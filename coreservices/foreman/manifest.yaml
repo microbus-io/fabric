@@ -5,7 +5,7 @@ general:
   hostname: foreman.core
   description: Foreman orchestrates agentic workflow execution.
   package: github.com/microbus-io/fabric/coreservices/foreman
-  modifiedAt: "2026-12-20T06:06:27Z"
+  modifiedAt: "2026-12-24T04:22:57Z"
 
 configs:
   Shards:
@@ -73,15 +73,15 @@ configs:
     default: 96h
 
 metrics:
-  AckTimeouts:
-    signature: AckTimeouts(value int, task_url string, outcome string)
+  UndeliveredTasks:
+    signature: UndeliveredTasks(value int, task_url string, outcome string)
     description: |-
-      AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task
-      endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent
-      and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the
-      framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.
+      UndeliveredTasks counts the dispatches of tasks that no handler took, because no microservice acked them, or the one
+      that did was shutting down or did not receive the whole request, keyed by the task endpoint and the outcome: "retry"
+      when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent and the step was failed. The
+      "giveup" series is the alertable "a microservice is missing" signal. The Prometheus exporter appends the _total suffix.
     kind: counter
-    otelName: microbus_foreman_timeout_requests
+    otelName: microbus_foreman_undelivered_tasks
 
 functions:
   Create:

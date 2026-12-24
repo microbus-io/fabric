@@ -84,7 +84,7 @@ func TestConnector_DroppedAckUnicast(t *testing.T) {
 
 // TestConnector_DroppedResponse arms the dropResponse fault so a served request is acknowledged
 // but its response is never sent. The caller does not fast-fail at the ack timeout (an ack arrived);
-// it waits out the full time budget and returns a 408, releasing its registration.
+// it waits out the full time budget and returns a 504, releasing its registration.
 func TestConnector_DroppedResponse(t *testing.T) {
 	// No parallel - Time sensitive
 	assert := testarossa.For(t)
@@ -115,7 +115,7 @@ func TestConnector_DroppedResponse(t *testing.T) {
 	dur := time.Since(t0)
 
 	assert.Error(err)
-	assert.Equal(http.StatusRequestTimeout, errors.Convert(err).StatusCode)
+	assert.Equal(http.StatusGatewayTimeout, errors.Convert(err).StatusCode)
 	// The caller waited the budget, not the shorter ack timeout.
 	assert.True(dur >= budget && dur < budget+time.Second, dur)
 	assert.Zero(con.reqs.Len())
@@ -366,7 +366,7 @@ func TestConnector_MulticastHeldPastAckTimeout(t *testing.T) {
 }
 
 // TestConnector_ResponseBufferedPastTimeBudget holds a request past its time budget after its response was delivered,
-// and expects the response rather than a 408.
+// and expects the response rather than a 504.
 func TestConnector_ResponseBufferedPastTimeBudget(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -448,7 +448,7 @@ func TestConnector_LateResponseLogged(t *testing.T) {
 
 	con.seams.Break(checkpointBeforeResponseSend)
 	_, err = con.Request(ctx, pub.GET("https://late.response.logged.connector/slow"), pub.Timeout(con.ackTimeout+200*time.Millisecond))
-	assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+	assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err))
 	assert.NotContains(buf.String(), "Response received after timeout")
 	con.seams.Resume(checkpointBeforeResponseSend)
 	deadline := time.Now().Add(5 * time.Second)

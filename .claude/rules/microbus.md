@@ -525,21 +525,23 @@ return errors.New("another person has this email", http.StatusConflict, "cause",
 
 A fault code names the cause of an error independent of its status code, so that a caller can act on the cause without
 parsing the message. Read it with `errors.FaultCode(err)`. It survives wrapping and the bus, and is not shown to
-external clients outside `LOCAL` and `TESTING`. The framework marks three of the errors it raises:
+external clients outside `LOCAL` and `TESTING`. The framework marks two of the errors it raises:
 
-- `ack_timeout`, a `404`: no microservice took the request, so nothing ran.
+- `undelivered`: no microservice handled the request, so nothing ran. It is a `404` when no microservice took the
+  request, and a `503` when the one that took it was shutting down, or its body did not arrive in full. Only the
+  microservice that made the request sees it: a handler that returns it replies to its own caller without the fault
+  code, and with a `502` in place of a `404`, so a `404` from a microservice is always its own answer, such as a record
+  that does not exist. To answer otherwise when a dependency is missing, check for `undelivered` where the call is made,
+  and return the error you want.
 - `severed`, a `503`: the work was cut off and may run again, because the microservice that took the request shut down
-  or went away, its reply was lost on the bus, or a request or reply sent in fragments stopped arriving. The work may
-  have been done, and may still be running.
-- `time_budget`, a `408`: the time budget of the call chain ran out.
+  or went away while it worked on it, its reply was lost on the bus, or a reply sent in fragments stopped arriving. The
+  work may have been done, and may still be running. It reaches the callers further up too, since their work was cut
+  off with it.
+
+A time budget that runs out is a `504`, with no fault code.
 
 A request whose time budget is longer than 20 seconds asks its responder to ack it again every 5 seconds while it works
 on it, outside `LOCAL`, and fails with `severed` when the responder goes silent for 20 seconds after its ack.
-
-A request that no microservice answers fails with a `404` and the fault code `ack_timeout`, which only the microservice
-that sent it sees. A handler that returns that error replies to its own caller with a `502`, without the fault code, so
-a `404` from a microservice is always its own answer, such as a record that does not exist. To answer otherwise when a
-dependency is missing, check for `ack_timeout` where the call is made, and return the error you want.
 
 ### Caching
 

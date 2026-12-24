@@ -23,8 +23,8 @@ import (
 //   - ExecuteTask - mint the actor token from baggage, POST the flow to the task, redeliver what was not delivered.
 
 // LoadGraph fetches a workflow graph by issuing a GET to its URL over the bus, as the flow's actor, and decoding the
-// {"graph": ...} wrapper the workflow endpoint serves. An ack timeout of the URL is a 503, and a 404 returned by the
-// endpoint means no such graph. Implements engine.Host.
+// {"graph": ...} wrapper the workflow endpoint serves. A request that no microservice took is a 503, and a 404
+// returned by the endpoint means no such graph. Implements engine.Host.
 func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflow.Graph, error) {
 	u := workflowURL
 	if !strings.Contains(u, "://") {
@@ -38,7 +38,7 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 	// A subgraph is loaded on the engine's context, which carries the flow's baggage but no actor
 	if frame.Of(ctx).Get(frame.HeaderActor) == "" {
 		actorToken, err := svc.mintActorToken(ctx)
-		if errors.FaultCode(err) == "ack_timeout" {
+		if errors.FaultCode(err) == "undelivered" {
 			return nil, errors.Trace(err, http.StatusServiceUnavailable)
 		}
 		if errors.FaultCode(err) == "severed" {
@@ -53,7 +53,7 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 	}
 	httpRes, err := svc.Request(ctx, opts...)
 	if err != nil {
-		if errors.FaultCode(err) == "ack_timeout" {
+		if errors.FaultCode(err) == "undelivered" {
 			return nil, errors.Trace(err, http.StatusServiceUnavailable)
 		}
 		if errors.FaultCode(err) == "severed" {
@@ -83,15 +83,17 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 // engine sees the changes and any control signals (goto/retry/sleep/interrupt/subgraph) the task armed.
 // A step that was not delivered is sent again later with flow.Redeliver, and fails with a 503 once the waits pass
 // the RedeliveryHorizon: when no microservice takes the task, when the mint of its token fails for the moment, such
-// as while the database of a claims transformer is down, or when its work was cut off, which waits past the step's deadline
-// too. Every other error is the task's, and is returned undecorated. A task that
-// arms flow.Redeliver itself fails, since that is the host's alone. Implements engine.Host.
+// as while the database of a claims transformer is down, or when its work was cut off, which waits past the step's
+// deadline too. Every other error is the task's, and is returned undecorated. A task that arms flow.Redeliver itself
+// fails, since that is the host's alone. Implements engine.Host.
 func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workflow.Flow) error {
 	actorToken, err := svc.mintActorToken(ctx)
 	if err != nil {
-		// The task was not sent, so it can be sent later. A 4xx is for good, other than a timeout or a rate limit
+		// The task was not sent, so it can be sent later. A 4xx is for good, other than a mint that was not delivered or
+		// was cut off, a timeout or a rate limit
 		status := errors.StatusCode(err)
-		isTemporary := errors.FaultCode(err) == "ack_timeout" || status >= 500 ||
+		code := errors.FaultCode(err)
+		isTemporary := code == "undelivered" || code == "severed" || status >= 500 ||
 			status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
 		if isTemporary && !errors.Is(err, context.Canceled) {
 			_, err = svc.redeliver(flow, err, 0)
@@ -121,13 +123,13 @@ func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workf
 	httpRes, err := svc.Request(ctx, opts...)
 	if err != nil {
 		switch errors.FaultCode(err) {
-		case "ack_timeout":
-			// The task never ran. The engine cannot count this - it never sees the ack timeout.
+		case "undelivered":
+			// The task never ran. The engine cannot count this - it never sees the fault code.
 			gaveUp, err := svc.redeliver(flow, err, 0)
 			if err == nil {
-				svc.IncrementAckTimeouts(ctx, 1, taskURL, "retry")
+				svc.IncrementUndeliveredTasks(ctx, 1, taskURL, "retry")
 			} else if gaveUp {
-				svc.IncrementAckTimeouts(ctx, 1, taskURL, "giveup")
+				svc.IncrementUndeliveredTasks(ctx, 1, taskURL, "giveup")
 			}
 			return err // No trace
 		case "severed":

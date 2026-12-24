@@ -54,10 +54,8 @@ func TestConnector_DecodeResponseError(t *testing.T) {
 		{body: strings.NewReader("{}"), code: http.StatusInternalServerError},
 		{body: strings.NewReader(`{"err":{"error":"failure"}}`), code: http.StatusInternalServerError},
 		{body: strings.NewReader(`{"err":{"error":"failure","statusCode":409}}`), code: http.StatusConflict},
-		{body: strings.NewReader(`{"err":{"error":"failure","statusCode":408,"faultCode":"time_budget"}}`), code: http.StatusRequestTimeout, faultCode: "time_budget"},
 		{body: strings.NewReader(`{"err":{"error":"failure","statusCode":503,"faultCode":"severed"}}`), code: http.StatusServiceUnavailable, faultCode: "severed"},
-		// Only the caller's own connector raises an ack timeout
-		{body: strings.NewReader(`{"err":{"error":"failure","statusCode":404,"faultCode":"ack_timeout"}}`), code: http.StatusNotFound},
+		{body: strings.NewReader(`{"err":{"error":"failure","statusCode":404,"faultCode":"undelivered"}}`), code: http.StatusNotFound, faultCode: "undelivered"},
 	} {
 		err := errors.Convert(decodeResponseError(test.body, "GET /example", traceID))
 		assert.Equal(test.code, err.StatusCode)
@@ -1038,8 +1036,8 @@ func TestConnector_TimeoutDrawdown(t *testing.T) {
 		pub.GET("https://timeout.drawdown.connector/next"),
 	)
 	assert.Error(err)
-	assert.Equal(http.StatusRequestTimeout, errors.Convert(err).StatusCode)
-	assert.Equal("time_budget", errors.FaultCode(err))
+	assert.Equal(http.StatusGatewayTimeout, errors.Convert(err).StatusCode)
+	assert.Equal("", errors.FaultCode(err))
 	d := int(depth.Load())
 	assert.True(d >= 7 && d <= 8, "%d", d)
 }
@@ -1065,13 +1063,13 @@ func TestConnector_TimeoutReachesCaller(t *testing.T) {
 	assert.NoError(err)
 	defer con.Shutdown(ctx)
 
-	// The handler's 408 reaches the caller before the caller times out on its own
+	// The handler's 504 reaches the caller before the caller times out on its own
 	budgetedCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 	_, err = con.Request(budgetedCtx, pub.GET("https://timeout.reaches.caller.connector/slow"))
 	assert.Error(err)
-	assert.Equal(http.StatusRequestTimeout, errors.Convert(err).StatusCode)
-	assert.Equal("time_budget", errors.FaultCode(err))
+	assert.Equal(http.StatusGatewayTimeout, errors.Convert(err).StatusCode)
+	assert.Equal("", errors.FaultCode(err))
 
 	// A budget that is the margin, once rounded down to whole milliseconds, is refused before it is sent
 	calls.Store(0)
@@ -1079,8 +1077,8 @@ func TestConnector_TimeoutReachesCaller(t *testing.T) {
 	defer cancel()
 	_, err = con.Request(budgetedCtx, pub.GET("https://timeout.reaches.caller.connector/slow"))
 	assert.Error(err)
-	assert.Equal(http.StatusRequestTimeout, errors.Convert(err).StatusCode)
-	assert.Equal("time_budget", errors.FaultCode(err))
+	assert.Equal(http.StatusGatewayTimeout, errors.Convert(err).StatusCode)
+	assert.Equal("", errors.FaultCode(err))
 	assert.Zero(calls.Load())
 }
 
@@ -1153,7 +1151,7 @@ func TestConnector_TimeoutNotFound(t *testing.T) {
 	dur = time.Since(t0)
 	assert.Error(err)
 	assert.Equal(http.StatusNotFound, errors.Convert(err).StatusCode)
-	assert.Equal("ack_timeout", errors.FaultCode(err))
+	assert.Equal("undelivered", errors.FaultCode(err))
 	assert.True(dur >= con.ackTimeout && dur < con.ackTimeout+time.Second)
 }
 
@@ -1458,8 +1456,8 @@ func TestConnector_MulticastPartialTimeout(t *testing.T) {
 			assert.True(string(body) == "fast" || string(body) == "slow")
 			respondedOK++
 		} else {
-			assert.Equal(http.StatusRequestTimeout, errors.Convert(err).StatusCode)
-			assert.Equal("time_budget", errors.FaultCode(err))
+			assert.Equal(http.StatusGatewayTimeout, errors.Convert(err).StatusCode)
+			assert.Equal("", errors.FaultCode(err))
 			respondedErr++
 		}
 	}
@@ -2923,7 +2921,7 @@ func TestConnector_LocalityLearnedFromAck(t *testing.T) {
 		alpha.localResponder.Delete(url)
 		_, err := alpha.Request(ctx, pub.GET(url), pub.Timeout(4*alpha.networkRoundtrip))
 		<-entered
-		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+		assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err))
 		locality, _ := alpha.localResponder.Load(url)
 		assert.Equal("us-west-dc2-az1", locality)
 	})
@@ -3006,7 +3004,7 @@ func TestConnector_LocalityNoRetryOnHandlerAckTimeout(t *testing.T) {
 			hosts = append(hosts, r.Host)
 			mux.Unlock()
 			_, err := beta.GET(r.Context(), "https://nowhere.locality.no.retry.ack.timeout.connector/x")
-			assert.Equal("ack_timeout", errors.FaultCode(err))
+			assert.Equal("undelivered", errors.FaultCode(err))
 			return errors.Trace(err)
 		},
 		sub.At("GET", "relay"),
@@ -3037,9 +3035,9 @@ func TestConnector_LocalityNoRetryOnHandlerAckTimeout(t *testing.T) {
 	mux.Unlock()
 }
 
-// TestConnector_AckTimeoutPastFirstHop verifies that a request that no one acks is a 404 marked ack_timeout to the
+// TestConnector_AckTimeoutPastFirstHop verifies that a request that no one acks is a 404 marked undelivered to the
 // microservice that sent it, and a 502 without the mark to those up the call chain, unless a handler gives the error a
-// status of its own.
+// status of its own, and that a handler that returns another undelivered error replies without the mark.
 func TestConnector_AckTimeoutPastFirstHop(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -3065,7 +3063,7 @@ func TestConnector_AckTimeoutPastFirstHop(t *testing.T) {
 		func(w http.ResponseWriter, r *http.Request) error {
 			_, err := gamma.GET(r.Context(), "https://delta.ack.timeout.past.first.hop.connector/x")
 			assert.Equal(http.StatusNotFound, errors.StatusCode(err))
-			assert.Equal("ack_timeout", errors.FaultCode(err))
+			assert.Equal("undelivered", errors.FaultCode(err))
 			return errors.Trace(err)
 		},
 		sub.At("GET", "relay"),
@@ -3086,6 +3084,14 @@ func TestConnector_AckTimeoutPastFirstHop(t *testing.T) {
 		sub.At("GET", "not-found"),
 		sub.Web(),
 	)
+	gamma.Subscribe("Unavailable",
+		func(w http.ResponseWriter, r *http.Request) error {
+			// As a microservice that was shutting down answers a request of the handler's own
+			return errors.New("shutting down", http.StatusServiceUnavailable, "[undelivered]")
+		},
+		sub.At("GET", "unavailable"),
+		sub.Web(),
+	)
 
 	// Startup the microservices
 	for _, con := range []*Connector{alpha, beta, gamma} {
@@ -3103,6 +3109,10 @@ func TestConnector_AckTimeoutPastFirstHop(t *testing.T) {
 
 	_, err = alpha.GET(ctx, "https://gamma.ack.timeout.past.first.hop.connector/not-found")
 	assert.Equal(http.StatusNotFound, errors.StatusCode(err))
+
+	_, err = alpha.GET(ctx, "https://gamma.ack.timeout.past.first.hop.connector/unavailable")
+	assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+	assert.Equal("", errors.FaultCode(err))
 }
 
 func TestConnector_LocalityRetryIndependentBody(t *testing.T) {
@@ -3282,8 +3292,8 @@ func TestConnector_MakeRequestExpiredDeadline(t *testing.T) {
 		}
 		cancel()
 		assert.Nil(res)
-		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err), "remaining %v", remaining)
-		assert.Equal("time_budget", errors.FaultCode(err), "remaining %v", remaining)
+		assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err), "remaining %v", remaining)
+		assert.Equal("", errors.FaultCode(err), "remaining %v", remaining)
 	}
 }
 
@@ -3410,7 +3420,7 @@ func TestConnector_UnicastCancelled(t *testing.T) {
 	defer cancel()
 	body := &countingReader{}
 	_, err = client.Request(expiredCtx, pub.POST("https://unicast.cancelled.server/slow"), pub.Body(io.Reader(body)))
-	assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+	assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err))
 	assert.Zero(body.reads)
 
 	// A deadline that passes is still a timeout
@@ -3419,8 +3429,8 @@ func TestConnector_UnicastCancelled(t *testing.T) {
 	shortCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	res, err = client.Request(shortCtx, pub.GET("https://unicast.cancelled.server/slow"))
-	assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
-	assert.Equal("time_budget", errors.FaultCode(err))
+	assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err))
+	assert.Equal("", errors.FaultCode(err))
 	assert.Equal(server.ID(), frame.Of(res).FromID())
 
 	// A cancellation that lands while no one has acked waits for the ack timeout, which tells that no one will
@@ -3434,7 +3444,7 @@ func TestConnector_UnicastCancelled(t *testing.T) {
 	assert.True(client.seams.WaitTimeout(ctx, checkpointAwaitingResponses, 8*time.Second))
 	cancel()
 	client.seams.Resume(checkpointAwaitingResponses)
-	assert.Equal("ack_timeout", errors.FaultCode(<-done))
+	assert.Equal("undelivered", errors.FaultCode(<-done))
 }
 
 // TestConnector_OutstandingResponders checks that a multicast that is cancelled or times out ends with an error for
@@ -3580,8 +3590,8 @@ func TestConnector_OutstandingResponders(t *testing.T) {
 		assert.Equal([]string{quick.ID()}, responded)
 		assert.Equal(slowIDs, failed)
 		for _, err := range errs {
-			assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
-			assert.Equal("time_budget", errors.FaultCode(err))
+			assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err))
+			assert.Equal("", errors.FaultCode(err))
 		}
 	})
 
@@ -3733,7 +3743,7 @@ func TestConnector_CancellationBeforeTimeout(t *testing.T) {
 	refused, ok := awaitSent(client, awaiting, n, done)
 	assert.True(ok)
 	for _, err := range refused {
-		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+		assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err))
 	}
 	cancel()
 	assert.True(awaitVisits(client, checkpointCallerDone, observed+n-len(refused)))
@@ -3800,7 +3810,7 @@ func TestConnector_TimersInDeadlineOrder(t *testing.T) {
 		assert.True(ok)
 		for _, call := range refused {
 			if assert.Len(call, 1) {
-				assert.Equal(http.StatusRequestTimeout, errors.StatusCode(call[0].err))
+				assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(call[0].err))
 			}
 		}
 		cancel() // Before the collectors read anything
@@ -3852,7 +3862,7 @@ func TestConnector_TimersInDeadlineOrder(t *testing.T) {
 				assert.Equal("id-late", call[0].fromID)
 				assert.Equal("", call[1].fromID)
 				for _, r := range call {
-					assert.Equal(http.StatusRequestTimeout, errors.StatusCode(r.err), "%v", r.err)
+					assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(r.err), "%v", r.err)
 				}
 			}
 		}
@@ -3923,7 +3933,7 @@ func TestConnector_CancellationReadAfterTimer(t *testing.T) {
 	refused, ok := awaitSent(client, awaiting, n, results)
 	assert.True(ok)
 	for _, r := range refused {
-		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(r.err))
+		assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(r.err))
 	}
 	cancel()
 	// A seam cannot wait for a timer. The cancellation, the timer and the ack all wait to be read
@@ -3937,7 +3947,7 @@ func TestConnector_CancellationReadAfterTimer(t *testing.T) {
 }
 
 // TestConnector_BudgetRunsOutBeforeSend checks that a request whose time budget runs out while it is prepared is not
-// sent, but fails with a 408.
+// sent, but fails with a 504.
 func TestConnector_BudgetRunsOutBeforeSend(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -3974,8 +3984,8 @@ func TestConnector_BudgetRunsOutBeforeSend(t *testing.T) {
 	time.Sleep(3*client.networkRoundtrip + client.networkRoundtrip/2)
 	client.seams.Resume(checkpointReqRegistered)
 	err := <-done
-	assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
-	assert.Equal("time_budget", errors.FaultCode(err))
+	assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err))
+	assert.Equal("", errors.FaultCode(err))
 	assert.Equal(delivered, server.seams.Visits(checkpointBeforeRequestCounted("Handle"))) // Not sent
 }
 
@@ -4249,10 +4259,10 @@ func TestConnector_TimedOutFragments(t *testing.T) {
 		time.Sleep(5 * client.networkRoundtrip)
 		client.seams.Resume(checkpointAwaitingResponses)
 		for range sentN {
-			assert.Equal(http.StatusRequestTimeout, errors.StatusCode(<-done))
+			assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(<-done))
 		}
 		for _, err := range refused {
-			assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+			assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err))
 		}
 		assert.True(awaitVisits(client, checkpointFragmentsDone, sent+sentN))
 		assert.Equal(delivered+sentN, server.seams.Visits(checkpointBeforeRequestCounted("Upload"))) // The first fragments only

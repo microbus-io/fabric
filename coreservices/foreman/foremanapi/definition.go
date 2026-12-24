@@ -17,7 +17,7 @@ const Hostname = "foreman.core"
 const Name = "Foreman"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 70
+const Version = 71
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Foreman orchestrates agentic workflow execution.`
@@ -558,13 +558,13 @@ var HistoryMermaid = define.Web{ // MARKER: HistoryMermaid
 }
 
 /*
-AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task
-endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent
-and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the
-framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.
+UndeliveredTasks counts the dispatches of tasks that no handler took, because no microservice acked them, or the one
+that did was shutting down or did not receive the whole request, keyed by the task endpoint and the outcome: "retry"
+when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent and the step was failed. The
+"giveup" series is the alertable "a microservice is missing" signal. The Prometheus exporter appends the _total suffix.
 */
-var AckTimeouts = define.Metric{ // MARKER: AckTimeouts
-	Name: "AckTimeouts",
+var UndeliveredTasks = define.Metric{ // MARKER: UndeliveredTasks
+	Name: "UndeliveredTasks",
 	Kind: define.Counter, Value: int(0), Labels: []string{"task_url", "outcome"},
-	OTelName: "microbus_foreman_timeout_requests",
+	OTelName: "microbus_foreman_undelivered_tasks",
 }

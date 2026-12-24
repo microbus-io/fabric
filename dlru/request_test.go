@@ -103,7 +103,7 @@ func TestDLRU_CallerFrameNotSent(t *testing.T) {
 			// The context is one that fails a request to the other replica
 			_, err := alpha.Request(ctx, pub.GET("https://"+beta.ID()+"."+beta.Hostname()+":888/ping"))
 			if assert.Error(err) {
-				assert.NotEqual("ack_timeout", errors.FaultCode(err))
+				assert.NotEqual("undelivered", errors.FaultCode(err))
 			}
 			for _, owner := range []string{alpha.ID(), beta.ID()} {
 				key := keyOwnedBy(a, "key", owner)
@@ -154,7 +154,7 @@ func TestDLRU_ComputedValueReturnedWhenNotStored(t *testing.T) {
 
 		err := a.Store(t.Context(), key, []byte("v"))
 		if assert.Error(err) {
-			assert.Equal("ack_timeout", errors.FaultCode(err))
+			assert.Equal("undelivered", errors.FaultCode(err))
 			assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
 		}
 		for range 3 {

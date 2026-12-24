@@ -38,7 +38,7 @@ is not one.
 `Support` is a **workflow**, not a synchronous `llmapi.Chat` call, and this is deliberate. A multi-turn
 tool-calling agent conversation (the model reasons, calls `Balance`/`Transactions`, reasons again) routinely
 outlasts a single request's time budget: `llmapi.Chat` runs the whole loop under one shrinking deadline, so a
-mid-loop provider call gets whatever budget is left and 408s. `Support`'s one task, `RunSupport`, instead runs
+mid-loop provider call gets whatever budget is left and fails with a 504. `Support`'s one task, `RunSupport`, instead runs
 `llm.core`'s `ChatLoop` as a subgraph, so every turn is its own durable foreman step with a fresh per-step budget
 - the framework's prescribed way to use an LLM inside a workflow. (This is why `banksupport` depends on
 `foreman.core` and not directly on `llm.core`: the `ChatLoop` subgraph is foreman-dispatched.)

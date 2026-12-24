@@ -56,9 +56,9 @@ func (c *Connector) POST(ctx context.Context, url string, body any) (*http.Respo
 }
 
 // Request makes an HTTP request then awaits and returns a single response synchronously.
-// If no microservice acknowledges the request, it returns a 404 error with the fault code ack_timeout. If one does but
-// its response does not arrive, it returns a 408 marked time_budget when the time budget runs out, or a 503 marked
-// severed when the responder goes silent.
+// If no microservice acknowledges the request, it returns a 404 error with the fault code undelivered. If one does but
+// its response does not arrive, it returns a 504 when the time budget runs out, or a 503 marked severed when the
+// responder goes silent.
 // If ctx is cancelled, Request returns an error that wraps [context.Canceled]: at once if it was cancelled before the
 // call, which then sends nothing, and otherwise once a responder acknowledged the request, or the ack timeout error if
 // none did. The responder is not told, and may still complete the request. If one acknowledged the request before it
@@ -98,8 +98,7 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= c.timeBudgetMargin() {
 		err := errors.New(
 			"timeout",
-			http.StatusRequestTimeout,
-			"[time_budget]",
+			http.StatusGatewayTimeout,
 			c.Span(ctx).TraceID(),
 		)
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
@@ -200,7 +199,7 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 			return rr
 		}
 		res, err := firstResponse(queue).Get()
-		if lastKnownLocality != "" && errors.FaultCode(err) == "ack_timeout" {
+		if lastKnownLocality != "" && errors.FaultCode(err) == "undelivered" {
 			// No responder at the localized URL so retry at the original URL
 			c.localResponder.Delete(localityCacheKey)
 			lastKnownLocality = ""
@@ -417,8 +416,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		releaseInbox()
 		err = errors.New(
 			"timeout",
-			http.StatusRequestTimeout,
-			"[time_budget]",
+			http.StatusGatewayTimeout,
 			c.Span(ctx).TraceID(),
 		)
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
@@ -739,8 +737,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 			newTimeoutErr := func() error {
 				return errors.New(
 					"timeout: %s", req.Canonical(),
-					http.StatusRequestTimeout,
-					"[time_budget]",
+					http.StatusGatewayTimeout,
 					c.Span(ctx).TraceID(),
 				)
 			}
@@ -757,7 +754,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 				ctx,
 				"microbus_client_timeout_requests",
 				1,
-				"code", http.StatusRequestTimeout,
+				"code", http.StatusGatewayTimeout,
 			)
 			// Known responders optimization
 			if req.Multicast {
@@ -842,7 +839,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 					err := errors.New(
 						"ack timeout: %s", req.Canonical(),
 						http.StatusNotFound,
-						"[ack_timeout]",
+						"[undelivered]",
 						c.Span(ctx).TraceID(),
 					)
 					soloResponse = pub.NewErrorResponse(nil, err)
@@ -987,9 +984,6 @@ func decodeResponseError(body io.Reader, canonical string, traceID string) error
 		)
 	}
 	envelope.Err.Trace = traceID
-	if envelope.Err.FaultCode == "ack_timeout" {
-		envelope.Err.FaultCode = "" // Only the caller's own connector raises it
-	}
 	if envelope.Err.StatusCode == 0 {
 		envelope.Err.StatusCode = http.StatusInternalServerError
 	}

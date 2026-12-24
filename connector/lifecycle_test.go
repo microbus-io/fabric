@@ -491,7 +491,7 @@ func TestConnector_NoHandlerAfterDrain(t *testing.T) {
 	assert.False(handlerRanInOnShutdown)
 	if assert.Error(resultInOnShutdown) {
 		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(resultInOnShutdown))
-		assert.Equal("severed", errors.FaultCode(resultInOnShutdown))
+		assert.Equal("undelivered", errors.FaultCode(resultInOnShutdown))
 	}
 }
 
@@ -962,7 +962,7 @@ func TestConnector_ShutdownEndsFragmentSweepers(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	dc := newDefragCache[*httpx.DefragRequest]()
+	dc := newDefragCache[*httpx.DefragRequest]("undelivered")
 	dc.configureSweeper(time.Minute)
 	assert.True(dc.admit(transferKey{msgID: "a"}, httpx.NewDefragRequest(), time.Now().Add(time.Minute), 0, nil))
 	done := make(chan bool)

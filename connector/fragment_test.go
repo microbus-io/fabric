@@ -431,9 +431,9 @@ func TestConnector_DefragRequestOfAnother(t *testing.T) {
 
 	// The same IDs, from another host or on another activation
 	_, err = con.defragRequest(makeFragment("another.connector", 2, "injected"), 1)
-	assert.Equal("severed", errors.FaultCode(err))
+	assert.Equal("undelivered", errors.FaultCode(err))
 	_, err = con.defragRequest(makeFragment("sender.connector", 2, "injected"), 2)
-	assert.Equal("severed", errors.FaultCode(err))
+	assert.Equal("undelivered", errors.FaultCode(err))
 
 	integrated, err = con.defragRequest(makeFragment("sender.connector", 2, "second"), 1)
 	if assert.NoError(err) && assert.NotNil(integrated) {
@@ -589,48 +589,64 @@ func TestConnector_DefragSweepExpiresStalledTransfer(t *testing.T) {
 }
 
 // TestConnector_DefragExpiredTransferReachesCaller expires an admitted transfer while its fragments are held after
-// the ack, and asserts the dispatcher answers the caller with the reassembly error.
+// the ack, once by its deadline and once by inactivity, and asserts the dispatcher answers the caller with the
+// reassembly error: a 504 for the deadline, and a 503 marked undelivered for a transfer that stalled, since the handler
+// never ran.
 func TestConnector_DefragExpiredTransferReachesCaller(t *testing.T) {
 	// No parallel - drives a breakpoint
-	assert := testarossa.For(t)
-	ctx := t.Context()
+	for _, tc := range []struct {
+		name    string
+		at      time.Duration // When the sweep runs, from now
+		status  int
+		message string
+		fault   string
+	}{
+		{"deadline", time.Hour, http.StatusGatewayTimeout, "transfer outlived its time budget", ""},
+		{"stalled", 0, http.StatusServiceUnavailable, "transfer stalled", "undelivered"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			ctx := t.Context()
 
-	server := New("defrag.expired.server")
-	server.Subscribe("Big",
-		func(w http.ResponseWriter, r *http.Request) error {
-			return nil
-		},
-		sub.At("POST", "big"),
-		sub.Web(),
-	)
-	client := New("defrag.expired.client")
+			server := New(tc.name + ".defrag.expired.server")
+			server.Subscribe("Big",
+				func(w http.ResponseWriter, r *http.Request) error {
+					return nil
+				},
+				sub.At("POST", "big"),
+				sub.Web(),
+			)
+			client := New(tc.name + ".defrag.expired.client")
 
-	err := server.Startup(ctx)
-	assert.NoError(err)
-	defer server.Shutdown(ctx)
-	err = client.Startup(ctx)
-	assert.NoError(err)
-	defer client.Shutdown(ctx)
+			err := server.Startup(ctx)
+			assert.NoError(err)
+			defer server.Shutdown(ctx)
+			err = client.Startup(ctx)
+			assert.NoError(err)
+			defer client.Shutdown(ctx)
 
-	// Warmup flushes residual control traffic so the breakpoint catches only the measured request.
-	_, err = client.POST(ctx, "https://defrag.expired.server/big", []byte("warmup"))
-	assert.NoError(err)
-	client.maxFragmentSize = 128
+			// Warmup flushes residual control traffic so the breakpoint catches only the measured request.
+			_, err = client.POST(ctx, "https://"+tc.name+".defrag.expired.server/big", []byte("warmup"))
+			assert.NoError(err)
+			client.maxFragmentSize = 128
 
-	server.seams.Break(checkpointAfterAck)
-	go func() {
-		if server.seams.WaitTimeout(ctx, checkpointAfterAck, time.Second) {
-			assert.Equal(1, server.requestDefrags.len())
-			server.requestDefrags.sweep(time.Now().Add(time.Hour), 0)
-		}
-		server.seams.Resume(checkpointAfterAck)
-	}()
-	body := []byte(utils.RandomIdentifier(int(client.maxFragmentSize)*2 + 16))
-	_, err = client.POST(ctx, "https://defrag.expired.server/big", body)
-	if assert.Error(err) {
-		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
-		assert.Contains(err.Error(), "transfer outlived its time budget")
-		assert.Equal("time_budget", errors.FaultCode(err))
+			server.seams.Break(checkpointAfterAck)
+			go func() {
+				if server.seams.WaitTimeout(ctx, checkpointAfterAck, time.Second) {
+					assert.Equal(1, server.requestDefrags.len())
+					time.Sleep(5 * time.Millisecond) // Inactivity is measured in whole milliseconds
+					server.requestDefrags.sweep(time.Now().Add(tc.at), 0)
+				}
+				server.seams.Resume(checkpointAfterAck)
+			}()
+			body := []byte(utils.RandomIdentifier(int(client.maxFragmentSize)*2 + 16))
+			_, err = client.POST(ctx, "https://"+tc.name+".defrag.expired.server/big", body)
+			if assert.Error(err) {
+				assert.Equal(tc.status, errors.StatusCode(err))
+				assert.Contains(err.Error(), tc.message)
+				assert.Equal(tc.fault, errors.FaultCode(err))
+			}
+		})
 	}
 }
 
@@ -676,7 +692,7 @@ func TestConnector_FragMulticastExpiredTransfer(t *testing.T) {
 		_, err := e.Get()
 		if err != nil {
 			errCount++
-			assert.Equal("time_budget", errors.FaultCode(err))
+			assert.Equal("", errors.FaultCode(err))
 		} else {
 			okCount++
 		}

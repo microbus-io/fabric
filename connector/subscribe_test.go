@@ -1108,7 +1108,7 @@ func TestConnector_SubscriptionTimeBudget(t *testing.T) {
 
 // TestConnector_SubscriptionTimeBudgetReject verifies that when sub.TimeBudget
 // shortens the budget below a network round-trip, the subscriber rejects the
-// request by sending a 408 error response - so the caller fails fast - rather
+// request by sending a 504 error response - so the caller fails fast - rather
 // than acking and then silently dropping it, which strands the caller until its
 // own (possibly much larger) pub.Timeout. Reproduces the foreman/timebudgetflow
 // hang where a 50ms declared budget under a 100ms NATS round-trip wedged a worker
@@ -1153,8 +1153,8 @@ func TestConnector_SubscriptionTimeBudgetReject(t *testing.T) {
 	elapsed := time.Since(start)
 
 	assert.Error(err)
-	assert.Equal(http.StatusRequestTimeout, errors.Convert(err).StatusCode)
-	assert.Equal("time_budget", errors.FaultCode(err))
+	assert.Equal(http.StatusGatewayTimeout, errors.Convert(err).StatusCode)
+	assert.Equal("", errors.FaultCode(err))
 	assert.True(elapsed < 2*time.Second,
 		"caller must fail fast on a rejected budget, not block until pub.Timeout (%v); took %v",
 		callerTimeout, elapsed)
@@ -2005,9 +2005,9 @@ func TestConnector_ActorKeyFetchDuringShutdown(t *testing.T) {
 	assert.NoError(fetchErr)
 }
 
-// TestConnector_ActorKeyWaitSeveredByShutdown verifies that a request whose actor key is still being fetched when its
-// microservice shuts down is answered as severed, not as a token that failed to verify.
-func TestConnector_ActorKeyWaitSeveredByShutdown(t *testing.T) {
+// TestConnector_ActorKeyWaitUndeliveredByShutdown verifies that a request whose actor key is still being fetched when
+// its microservice shuts down is answered as undelivered, not as a token that failed to verify.
+func TestConnector_ActorKeyWaitUndeliveredByShutdown(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 	ctx := t.Context()
@@ -2043,7 +2043,7 @@ func TestConnector_ActorKeyWaitSeveredByShutdown(t *testing.T) {
 		sub.At("GET", ":888/jwks"),
 		sub.Web(),
 	)
-	con := New("actor.key.wait.severed.connector")
+	con := New("actor.key.wait.undelivered.connector")
 	con.Subscribe("Who",
 		func(w http.ResponseWriter, r *http.Request) error {
 			return nil
@@ -2051,7 +2051,7 @@ func TestConnector_ActorKeyWaitSeveredByShutdown(t *testing.T) {
 		sub.At("GET", "who"),
 		sub.Web(),
 	)
-	client := New("client.actor.key.wait.severed.connector")
+	client := New("client.actor.key.wait.undelivered.connector")
 	for _, c := range []*Connector{issuer, con, client} {
 		err = c.Startup(ctx)
 		if !assert.NoError(err) {
@@ -2062,7 +2062,7 @@ func TestConnector_ActorKeyWaitSeveredByShutdown(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := client.Request(ctx, pub.GET("https://actor.key.wait.severed.connector/who"), pub.Token(signed))
+		_, err := client.Request(ctx, pub.GET("https://actor.key.wait.undelivered.connector/who"), pub.Token(signed))
 		done <- err
 	}()
 	select {
@@ -2076,7 +2076,7 @@ func TestConnector_ActorKeyWaitSeveredByShutdown(t *testing.T) {
 	select {
 	case err = <-done:
 		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
-		assert.Equal("severed", errors.FaultCode(err))
+		assert.Equal("undelivered", errors.FaultCode(err))
 	case <-time.After(8 * time.Second):
 		t.Fatal("the caller did not hear of the shutdown")
 	}
@@ -2774,8 +2774,8 @@ func TestConnector_ReactivationDuringDeactivation(t *testing.T) {
 	assert.NoError(<-called)
 }
 
-// TestConnector_HandlerOutOfTime pins that a handler that returns because its time budget ran out answers with a 408
-// marked time_budget, unless it chose a status.
+// TestConnector_HandlerOutOfTime pins that a handler that returns because its time budget ran out answers with a 504,
+// unless it chose a status.
 func TestConnector_HandlerOutOfTime(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -2815,8 +2815,8 @@ func TestConnector_HandlerOutOfTime(t *testing.T) {
 		code  int
 		fault string
 	}{
-		{"plain", http.StatusRequestTimeout, "time_budget"},
-		{"wrapped", http.StatusRequestTimeout, "time_budget"},
+		{"plain", http.StatusGatewayTimeout, ""},
+		{"wrapped", http.StatusGatewayTimeout, ""},
 		{"status", http.StatusBadGateway, ""},
 		{"other", http.StatusInternalServerError, ""},
 		{"early", http.StatusInternalServerError, ""},
@@ -3053,7 +3053,7 @@ func TestConnector_PartialRequestRejected(t *testing.T) {
 			case err = <-called:
 				if assert.Error(err) {
 					assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
-					assert.Equal("severed", errors.FaultCode(err))
+					assert.Equal("undelivered", errors.FaultCode(err))
 				}
 			case <-time.After(10 * time.Second):
 				assert.True(false, "still waiting")
@@ -3102,7 +3102,7 @@ func TestConnector_PartialRequestOvertaken(t *testing.T) {
 
 	// The sender hears of it, or has given up on an ack, rather than run out of time
 	if err = <-called; assert.Error(err) {
-		assert.NotEqual(http.StatusRequestTimeout, errors.StatusCode(err))
+		assert.NotEqual(http.StatusGatewayTimeout, errors.StatusCode(err))
 	}
 	assert.Zero(con.requestDefrags.len())
 }

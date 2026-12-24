@@ -358,7 +358,7 @@ func (c *Connector) fetchConfigValues(ctx context.Context) (values map[string]st
 		pub.POST("https://configurator.core:888/values"),
 		pub.Body(req),
 	)
-	if errors.FaultCode(err) == "ack_timeout" {
+	if errors.FaultCode(err) == "undelivered" {
 		return nil, errors.New("no response from configurator", err, http.StatusServiceUnavailable)
 	}
 	if err != nil {

@@ -137,8 +137,8 @@ Key returns the issuer's valid public key with the given key ID. It waits for a 
 and no longer than ctx allows. Any fetch it starts runs on ctx without its cancellation and with an empty frame.
 
 It returns [ErrUnknownKey] if the latest fetch succeeded but no valid key has the ID, or if the issuer reports the key as
-compromised, the error of the latest fetch if it failed, or the error of ctx if it ends first: a 408 marked time_budget
-for a deadline that passed.
+compromised, the error of the latest fetch if it failed, or the error of ctx if it ends first: a 504 for a deadline that
+passed.
 */
 func (s *Store) Key(ctx context.Context, issuer string, kid string) (key ed25519.PublicKey, err error) {
 	for {
@@ -176,7 +176,7 @@ func (s *Store) Key(ctx context.Context, issuer string, kid string) (key ed25519
 		}
 		// Both may be ready at once, and the context takes precedence
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, errors.Trace(ctx.Err(), http.StatusRequestTimeout, "[time_budget]")
+			return nil, errors.Trace(ctx.Err(), http.StatusGatewayTimeout)
 		}
 		if ctx.Err() != nil {
 			return nil, errors.Trace(ctx.Err())

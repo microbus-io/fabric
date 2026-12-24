@@ -451,22 +451,14 @@ failed, and `ERROR` marks a failure of the ingress itself.
 
 ### A time budget that runs out behind the ingress is a `504`
 
-On the bus, the framework raises a `408` when a time budget runs out, the ingress's own `TimeBudget` or a
-microservice's further in, and when a fragmented transfer between two microservices outlives it. To an external client,
-a `408` means that the server did not receive the complete request in time, which is the client's doing, and RFC 9110
-lets the client send the request again. So the ingress answers a `408` that carries the framework's fault code
-`time_budget` with a `504`, as a gateway whose upstream did not answer in time
-(`TestHTTPIngress_DownstreamTimeoutIs504`), and leaves the `408` for a request the client was slow to send. The
-`GatewayErrors` middleware does it. It runs right after `Logger`, so the log and the response have the `504`, and it
-covers the middleware after it, such as the token exchange's wait for keys in `Authorization`, as well as the request
-over the bus. The middleware after it sees the `408`. As a 5xx, the `504` forces the trace, which covers the one
+The framework answers a time budget that ran out on the bus with a `504`, as a gateway whose upstream did not answer in
+time, whether it was the ingress's own `TimeBudget` or a microservice's further in, so the ingress passes it on as it is
+(`TestHTTPIngress_DownstreamTimeoutIs504`). A `408` reaches the client only as an answer about the client: a request
+that it was slow to send, which `RequestBody` refuses, or a `408` that a microservice returns as its own answer. To an
+external client, a `408` means that the server did not receive the complete request in time, which is the client's
+doing, and RFC 9110 lets the client send the request again. As a 5xx, the `504` forces the trace, which covers the one
 timeout that no microservice forces: a microservice that ignores its context and answers after the ingress has given
 up.
-
-The fault code is what tells the two apart, wherever it was raised: it survives wrapping, so a handler that passes on a
-time budget that ran out further down passes on its fault code too, and its `408` becomes a `504`. A `408` that a
-handler returns as its own answer, whether as an error without the fault code or as a response it writes, passes through
-to the client.
 
 ### A missing microservice is a `404` only when the client addressed it
 
@@ -476,10 +468,11 @@ does not serve. Do not answer it with a 5xx for the sake of the second: a client
 forced trace, with any made-up URL.
 
 A microservice missing further in arrives as a `502`, with which the connector of its caller replies
-(`connector/CLAUDE.md`). `exchangeToken` gives the ack timeout of its call to `Mint` the `502` itself, since the ingress
-makes that call, and the client did not choose its URL. Left a `404`, it would tell the client that the resource does
-not exist, and show it the internal URL, as `ErrorPrinter` prints the message of a 4xx in every deployment. A middleware
-of a project that calls a microservice does the same for its own calls (`TestHTTPIngress_MissingMicroservice`).
+(`connector/CLAUDE.md`). `exchangeToken` gives its call to `Mint` that no handler took, marked `undelivered`, the `502`
+itself, since the ingress makes that call, and the client did not choose its URL. Left a `404`, it would tell the client
+that the resource does not exist, and show it the internal URL, as `ErrorPrinter` prints the message of a 4xx in every
+deployment. A middleware of a project that calls a microservice does the same for its own calls
+(`TestHTTPIngress_MissingMicroservice`).
 
 ### The body is read before the time budget starts
 
@@ -658,10 +651,9 @@ which the first token of the new key brings about (`TestHTTPIngress_CompromisedB
 The lookup's outcome decides the exchange (`TestHTTPIngress_ExchangeTokenOutcomes`). An unknown or withdrawn key, and
 a 404 from the fetch, which means no bearer token service is running, leave the request anonymous, as an invalid
 signature does, so endpoints that require claims reject it and public ones serve it. Any other failure is returned
-with its status, including the 408 of a request whose deadline passes while it waits for the keys, which
-`GatewayErrors` answers with a 504; reporting it as anonymous would hide an outage behind a stream of 401s. The fetch
-timeout is a fixed 2s, since the ingress cannot read the connector's round-trip time. It leaves time for a replica to
-collect the keys of the others.
+with its status, including the 504 of a request whose deadline passes while it waits for the keys; reporting it as
+anonymous would hide an outage behind a stream of 401s. The fetch timeout is a fixed 2s, since the ingress cannot read
+the connector's round-trip time. It leaves time for a replica to collect the keys of the others.
 
 ### The ingress trusts no proxy, except to attribute the client IP
 

@@ -37,21 +37,23 @@ preserved on the error (a 429 stays a 429), but it is not a control signal.
 
 **The one exception: the foreman sends again a step it could not deliver.** When the step did not reach its task, or its
 work was cut off, the task could not arm its own `flow.Retry`, so `ExecuteTask` arms `flow.Redeliver` on the carrier and
-returns `nil`, and the engine sends the step again as it stands. It reads the connector's fault codes:
+returns `nil`, and the engine sends the step again as it stands. It reads the fault codes of the connector:
 
-- `ack_timeout` of the task: no microservice took it, so nothing ran. Only the foreman's own connector raises it: an ack
-  timeout that a task ran into on a call of its own, and returned, arrives as a `502`, an ordinary failure.
-- An error of the mint of the actor's token, other than a 4xx that is not an `ack_timeout`, a timeout or a rate limit: the
-  task was not sent, so it is safe to send whatever went wrong. The mint runs the claims transformers of the application, whose errors
-  often have no status and are a `500`, such as that of a database that is down for a minute.
+- `undelivered` of the task: no handler took it, so nothing ran, and the step waits for its backoff alone. It is only
+  ever about the foreman's own call: the connector clears it from the error that a task returns, so an ack timeout that a
+  task ran into on a call of its own arrives as a `502`, an ordinary failure.
+- An error of the mint of the actor's token, other than a 4xx that is not `undelivered` or `severed`, a timeout or a
+  rate limit: the task was not sent, so it is safe to send whatever went wrong. The mint runs the claims transformers of
+  the application, whose errors often have no status and are a `500`, such as that of a database that is down for a
+  minute.
 - `severed` of the task, raised at any depth: a microservice shut down or went silent, or a reply was lost. The task may
   still run until its deadline, so the step waits for that, plus 30 seconds of padding, before its backoff, and two runs
   do not overlap unless the first ignores its context.
 
-Anything else is the task's answer, a `408` marked `time_budget` included: a task that ran past its deadline while its
-microservice kept sending heartbeats is too slow or does not end, and another run would most likely end the same way and
-hold back the flow's `onError` route. Below the heartbeats' threshold, a budget of 20 seconds or less or in `LOCAL`, a
-`408` cannot tell a task that does not end from a host that crashed or a reply that was lost, so a crash then fails the
+Anything else is the task's answer, a `504` included: a task that ran past its deadline while its microservice kept
+sending heartbeats is too slow or does not end, and another run would most likely end the same way and hold back the
+flow's `onError` route. Below the heartbeats' threshold, a budget of 20 seconds or less or in `LOCAL`, a `504` cannot
+tell a task that does not end from a host that crashed or a reply that was lost, so a crash then fails the
 step too, the safer guess when it may be the task that does not end. Do not use `flow.Retry` to send a step again: it
 starts the step over, so a task whose microservice went away after a human answered its `Interrupt`, or after its
 subgraph returned, would ask again or run a new child.
@@ -101,21 +103,22 @@ the per-shard gauges are load-bearing rather than cosmetic: `dwarf_steps_pending
 `dwarf_steps_pending` aggregates with `max` per shard and priority, then `sum` across shards, and the oldest-pending age
 and `dwarf_steps_dispatch_lag_seconds` aggregate with `max`. The per-replica gauges sum.)
 
-**The foreman emits exactly one microbus metric of its own: `AckTimeouts`** (OTel name
-`microbus_foreman_timeout_requests`; the Prometheus exporter appends `_total`, so it queries as
-`microbus_foreman_timeout_requests_total`, labeled `task_url`, `outcome`). It records the 404 ack-timeout path in
-`ExecuteTask` - `outcome="retry"` on each redelivery, `outcome="giveup"` when the horizon is spent and the step is
-failed (the alertable "a microservice is missing" signal). It lives here, not in the engine, because the engine is
-host-agnostic and never sees the ack-timeout: it counts a redelivery, as
-`dwarf_steps_executed_total{status="redelivered"}`, but not for which task, nor that the last one gave up, which is a
-failure like any other. The label is `task_url`, the dispatch URL `ExecuteTask` receives. A call that the engine's
-`Shutdown` cancels within its ack window also ends as an ack timeout, and counts as a `retry`.
+**The foreman emits exactly one microbus metric of its own: `UndeliveredTasks`** (OTel name
+`microbus_foreman_undelivered_tasks`; the Prometheus exporter appends `_total`, so it queries as
+`microbus_foreman_undelivered_tasks_total`, labeled `task_url`, `outcome`). It records the dispatches in `ExecuteTask`
+that end `undelivered` - `outcome="retry"` on each redelivery, `outcome="giveup"` when the horizon is spent and the step
+is failed (the alertable "a microservice is missing" signal). A dispatch is undelivered when no microservice acked it,
+and also when the one that did was shutting down, or did not receive the whole request, so a deploy shows as a short
+run of retries. It lives here, not in the engine, because the engine is host-agnostic and never sees the fault code: it
+counts a redelivery, as `dwarf_steps_executed_total{status="redelivered"}`, but not for which task, nor that the last
+one gave up, which is a failure like any other. The label is `task_url`, the dispatch URL `ExecuteTask` receives. A call
+that the engine's `Shutdown` cancels within its ack window also ends undelivered, and counts as a `retry`.
 
-The name parallels the framework's own `microbus_client_timeout_requests`, which the connector already increments
-for *every* downstream timeout. We do not just filter that by `service="foreman.core"` because (a) it conflates the
-ack-timeout with the foreman's other downstream calls (token mint, graph load) and carries no `retry`/`giveup`
-split, and (b) the `service` label is the deploy-time hostname, so an alternative-hostname deployment would silently
-break a dashboard hard-coded to `foreman.core`. The dedicated metric is hostname-independent and pre-split.
+We do not just filter the connector's `microbus_client_timeout_requests` by `service="foreman.core"` because (a) it
+conflates the dispatch with the foreman's other downstream calls (token mint, graph load), counts every kind of
+timeout and none of the other undelivered dispatches, and carries no `retry`/`giveup` split, and (b) the `service`
+label is the deploy-time hostname, so an alternative-hostname deployment would silently break a dashboard hard-coded to
+`foreman.core`. The dedicated metric is hostname-independent and pre-split.
 
 **TESTING runs the engine of production, not `NewEngineUnderTest`.** Do not switch to the engine's test constructor: it
 runs none of the engine's background jobs, which it leaves to dwarf's own tests to drive. One of them wakes a step that
@@ -259,8 +262,8 @@ flow's baggage and no actor, so a workflow with `requiredClaims` would refuse ev
 from the baggage, as `ExecuteTask` does. At `Create` and `Run` the context is that of the caller, who is the flow's
 actor, so the request passes the actor on and nothing is minted.
 
-**`LoadGraph` tells a missing worker from a missing graph.** An ack timeout of the graph's URL, or of the mint of the
-actor's token for it, means no microservice answered, which the engine hands back to a calling task's `flow.Subgraph` as
+**`LoadGraph` tells a missing worker from a missing graph.** An `undelivered` request for the graph, or for the mint of
+the actor's token for it, means no microservice handled it, which the engine hands back to a calling task's `flow.Subgraph` as
 a 503 it may wait out with `flow.Retry`. A `404` returned by a responding endpoint means there is no such graph,
 reported to the engine as `(nil, nil)`, which it turns into its own 404. An ack timeout that the endpoint ran into on a
 call of its own arrives as a `502` and is returned as it is: a 503 would have the calling task wait out what may be a

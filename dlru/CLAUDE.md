@@ -321,8 +321,8 @@ Without the copies, an element of 8 bytes took about 800.
 misses runs it, on its own goroutine, and the others wait for its result or for their own deadline (`computeOnce`). If
 its request ends before the value is ready, one of the others takes over, so that a client that disconnects does not
 fail the requests of others. A maker that calls a microservice fails a round trip or more before its caller's deadline,
-since each call is given less time than its caller has, so an error with the `time_budget` fault code in the last
-second of the first caller counts as the end of its request too (`outOfTime`). With more time left than that, it is an
+since each call is given less time than its caller has, so a `504` in the last second of the first caller counts as
+the end of its request too (`outOfTime`). With more time left than that, it is an
 endpoint that ran out of a budget of its own, and the others would fail on it one after another. The others are
 released once the value is ready, and only the first caller waits for it to be stored: the store at an owner that
 crashed takes several ack timeouts to fail. The cache keeps the runs itself rather than use `singleflight`, whose `Do`

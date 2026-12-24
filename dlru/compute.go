@@ -20,6 +20,7 @@ import (
 	"context"
 	"hash/maphash"
 	"math/rand/v2"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -114,7 +115,7 @@ func outOfTime(ctx context.Context, err error) bool {
 		return true
 	}
 	deadline, ok := ctx.Deadline()
-	return ok && errors.FaultCode(err) == "time_budget" && time.Until(deadline) < time.Second
+	return ok && errors.StatusCode(err) == http.StatusGatewayTimeout && time.Until(deadline) < time.Second
 }
 
 // endComputation has callers that miss on the key from now on start a run of their own, and reports whether any joined

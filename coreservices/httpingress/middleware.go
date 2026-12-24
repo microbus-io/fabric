@@ -39,7 +39,6 @@ const (
 	XForwarded      = "XForwarded"
 	BlockedPaths    = "BlockedPaths"
 	Logger          = "Logger"
-	GatewayErrors   = "GatewayErrors"
 	Hosts           = "Hosts"
 	Enter           = "Enter"
 	SecureRedirect  = "SecureRedirect"
@@ -66,7 +65,6 @@ func (svc *Service) defaultMiddleware() *middleware.Chain {
 	m.Append(XForwarded, middleware.XForwarded())
 	m.Append(BlockedPaths, middleware.BlockedPaths(svc.isPathBlocked))
 	m.Append(Logger, middleware.Logger(svc))
-	m.Append(GatewayErrors, middleware.GatewayErrors())
 	m.Append(Hosts, middleware.Hosts(svc.hostAllowed))
 	m.Append(Enter, middleware.NoOp()) // Marker
 	m.Append(SecureRedirect, middleware.SecureRedirect(func() bool {

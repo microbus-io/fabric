@@ -119,8 +119,8 @@ Use `401` and `403` for nothing else. A microservice or an API that the transfor
 
 ```go
 user, err := userapi.NewClient(svc).Load(ctx, userID)
-// A 404 with the fault code ack_timeout means that the microservice is down, not that there is no such user
-isGone := errors.StatusCode(err) == http.StatusNotFound && errors.FaultCode(err) != "ack_timeout"
+// A 404 with the fault code undelivered means that the microservice is down, not that there is no such user
+isGone := errors.StatusCode(err) == http.StatusNotFound && errors.FaultCode(err) != "undelivered"
 if isGone || err == nil && user.Deleted {
 	return errors.New("no such user", http.StatusForbidden)
 }

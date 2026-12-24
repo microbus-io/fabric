@@ -291,10 +291,10 @@ takes the default FairnessWeight unless one is set.`),
 		sub.Description(`HistoryMermaid renders an HTML page with a Mermaid diagram of the flow's execution history.`),
 		sub.Web(),
 	)
-	svc.DescribeCounter(foremanapi.AckTimeouts.OTelName, `AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task
-endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent
-and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the
-framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.`) // MARKER: AckTimeouts
+	svc.DescribeCounter(foremanapi.UndeliveredTasks.OTelName, `UndeliveredTasks counts the dispatches of tasks that no handler took, because no microservice acked them, or the one
+that did was shutting down or did not receive the whole request, keyed by the task endpoint and the outcome: "retry"
+when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent and the step was failed. The
+"giveup" series is the alertable "a microservice is missing" signal. The Prometheus exporter appends the _total suffix.`) // MARKER: UndeliveredTasks
 	svc.DefineConfig( // MARKER: Shards
 		foremanapi.Shards.Name,
 		cfg.Description(`Shards declares the database shards that hold flows and steps, one entry per shard. Each carries its own
@@ -651,13 +651,13 @@ func (svc *Intermediate) doContinue(w http.ResponseWriter, r *http.Request) (err
 }
 
 /*
-AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task
-endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent
-and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the
-framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.
+UndeliveredTasks counts the dispatches of tasks that no handler took, because no microservice acked them, or the one
+that did was shutting down or did not receive the whole request, keyed by the task endpoint and the outcome: "retry"
+when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent and the step was failed. The
+"giveup" series is the alertable "a microservice is missing" signal. The Prometheus exporter appends the _total suffix.
 */
-func (svc *Intermediate) IncrementAckTimeouts(ctx context.Context, value int, task_url string, outcome string) (err error) { // MARKER: AckTimeouts
-	return svc.IncrementCounter(ctx, foremanapi.AckTimeouts.OTelName, float64(value),
+func (svc *Intermediate) IncrementUndeliveredTasks(ctx context.Context, value int, task_url string, outcome string) (err error) { // MARKER: UndeliveredTasks
+	return svc.IncrementCounter(ctx, foremanapi.UndeliveredTasks.OTelName, float64(value),
 		"task_url", task_url,
 		"outcome", outcome,
 	)

@@ -1005,8 +1005,8 @@ func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (acce
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return "", nil // A claims transformer refused the actor, which leaves the request anonymous
 	}
-	if errors.FaultCode(err) == "ack_timeout" {
-		// access.token.core is not running, which says nothing of the URL that the client requested
+	if errors.FaultCode(err) == "undelivered" {
+		// access.token.core did not take the request, which says nothing of the URL that the client requested
 		return "", errors.Trace(err, http.StatusBadGateway)
 	}
 	if err != nil {

@@ -476,7 +476,7 @@ func TestKeystore_WaiterDeadline(t *testing.T) {
 	shortCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	_, err := s.Key(shortCtx, "issuer", "k1")
 	cancel()
-	assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+	assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err))
 
 	// Another request keeps waiting for the same fetch, which the first request's exit did not end
 	returned := make(chan error, 1)
@@ -681,7 +681,7 @@ func TestKeystore_EndedContextTakesPrecedence(t *testing.T) {
 
 		s = New(issuer.Fetch, inlineLauncher)
 		_, err = s.Key(expired, "issuer", "k1")
-		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
-		assert.Equal("time_budget", errors.FaultCode(err))
+		assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err))
+		assert.Equal("", errors.FaultCode(err))
 	}
 }

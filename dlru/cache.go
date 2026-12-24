@@ -671,7 +671,7 @@ func (c *Cache) load(ctx context.Context, key string, opts cacheOptions) (value 
 func (c *Cache) loadFrom(ctx context.Context, owner string, q url.Values) (value []byte, ok bool, rev uint64, err error) {
 	res, err := c.svc.Request(ownFrame(ctx), pub.GET(c.ownerURL(owner)+"/one?"+q.Encode()))
 	if err != nil {
-		if errors.FaultCode(err) == "ack_timeout" {
+		if errors.FaultCode(err) == "undelivered" {
 			c.triggerDiscover()
 			return nil, false, 0, nil
 		}
@@ -1011,7 +1011,7 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 			return // The owner did not serve the load, nor would it take the value
 		}
 		err := c.store(ctx, key, run.value, run, options...)
-		if err != nil && ctx.Err() == nil && errors.FaultCode(err) != "ack_timeout" {
+		if err != nil && ctx.Err() == nil && errors.FaultCode(err) != "undelivered" {
 			// An owner that does not ack has most likely crashed, which the cache recovers from by itself
 			c.svc.LogWarn(ctx, "Computed value not cached",
 				"cache", c.name,

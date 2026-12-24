@@ -63,7 +63,7 @@ the caller's own code, as it does with `http.NewRequest`.
 A request that fails before there is a response is a `502`, as is a body that fails to read, so that a caller can tell
 a remote server that is down from a failure of the egress. An error with a status of its own, such as the `403` of a
 refusal, keeps it, and one that ends the request's context stays without a status, so that the connector gives it the
-`408` of a time budget that ran out.
+`504` of a time budget that ran out.
 
 `MakeRequest` does not force the trace of an error. The connector does, for those that are failures, and a refusal is not
 one: a client can cause it at will, by the URL that it gives to a microservice that fetches it.

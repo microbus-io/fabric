@@ -155,7 +155,7 @@ func (svc *Service) fetchDocument(r *http.Request, hostname string) (doc *openap
 		return nil, errors.Trace(err, http.StatusBadRequest)
 	}
 	doc, status, err := controlapi.NewClient(svc).ForHost(hostname).OpenAPI(r.Context())
-	if errors.FaultCode(err) == "ack_timeout" {
+	if errors.FaultCode(err) == "undelivered" {
 		return nil, errors.New("no microservice with the hostname '%s'", hostname, http.StatusNotFound)
 	}
 	if err != nil {

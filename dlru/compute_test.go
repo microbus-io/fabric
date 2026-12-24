@@ -991,7 +991,7 @@ type unansweredLoadsTransport struct {
 func (s *unansweredLoadsTransport) Request(ctx context.Context, opts ...pub.Option) (*http.Response, error) {
 	u, err := protocolRequestURL(opts)
 	if err == nil && u.Query().Get("do") == "load" {
-		return nil, errors.New("ack timeout", http.StatusNotFound, "[ack_timeout]")
+		return nil, errors.New("ack timeout", http.StatusNotFound, "[undelivered]")
 	}
 	return s.Connector.Request(ctx, opts...)
 }

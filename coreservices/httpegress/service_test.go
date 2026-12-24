@@ -1238,7 +1238,7 @@ func TestHttpegress_FailedRequest(t *testing.T) { // MARKER: MakeRequest
 		{"connection_refused", refusing.URL + "/s3cret?key=s3cret", http.StatusBadGateway, true},
 		{"connection_dropped", server.URL + "/s3cret?key=s3cret", http.StatusBadGateway, true},
 		{"redirect_loop", server.URL + "/loop/s3cret?key=s3cret", http.StatusBadGateway, true},
-		{"time_budget", server.URL + "/stall/s3cret?key=s3cret", http.StatusRequestTimeout, true},
+		{"time_budget", server.URL + "/stall/s3cret?key=s3cret", http.StatusGatewayTimeout, true},
 		{"unsupported_scheme", "ftp://example.com/s3cret?key=s3cret", http.StatusBadRequest, false},
 		{"space_in_query", server.URL + "/s3cret?key=s3cret s3cret", http.StatusBadRequest, true},
 		{"malformed_redirect", server.URL + "/malformed", http.StatusBadGateway, true},
@@ -1278,7 +1278,7 @@ func TestHttpegress_FailedRequest(t *testing.T) { // MARKER: MakeRequest
 					err := callMakeRequest(callCtx, hiding, httptest.NewRecorder(), tc.url)
 					if assert.Error(err) {
 						if tc.name == "time_budget" {
-							assert.True(errors.Is(err, context.DeadlineExceeded)) // A 408 once it leaves the connector
+							assert.True(errors.Is(err, context.DeadlineExceeded)) // A 504 once it leaves the connector
 						} else {
 							assert.Equal(tc.status, errors.StatusCode(err))
 						}

@@ -89,7 +89,7 @@ cancellation and deadline. Every request, including the one that started the fet
 the fetch ends or its own context does. So no request's deadline or cancellation can shorten or end a fetch that other
 requests wait on, and none waits past its own deadline. When the fetch completes just as a request's context ends, the
 context wins and the lookup fails with the context's error, so a request whose context is done does not go on to run its
-handler with a fresh key. A deadline that passed is a 408 marked `time_budget`, and a cancellation, such as a
+handler with a fresh key. A deadline that passed is a 504, and a cancellation, such as a
 shutdown's, is returned as it is. Do not run the fetch on the context of the first caller, as `singleflight` would:
 every waiter would share that caller's deadline.
 

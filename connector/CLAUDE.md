@@ -176,9 +176,9 @@ that input in `OnShutdown`, with manual subscriptions that stay live for it.
 2. **Drain the runtime context** (`runtimeOps`). A request is counted when it arrives, so that one whose subscription
    is removed with `Unsubscribe` is still waited for. Then cancel the runtime context, which is the only kill Go
    allows, and drain briefly again for what observes it; what remains is logged. A handler that returns because of
-   the cancellation answers `503`, since the replica went away. A request acked before its subscription came off that
-   reaches its handler only after the cancellation is answered `503` without running it, so that no handler starts
-   during `OnShutdown`. From the cancellation on, `Go` refuses to launch.
+   the cancellation answers `503` marked `severed`, since the replica went away. A request acked before its subscription
+   came off that reaches its handler only after the cancellation is answered `503` marked `undelivered` without running
+   it, so that no handler starts during `OnShutdown`. From the cancellation on, `Go` refuses to launch.
 3. **`OnShutdown`**, with the lifetime context valid, the transport connected and the manual subscriptions on. User
    code stops its own workers, takes its manual subscriptions off and closes its distributed caches.
    `DeactivateSubscription` drains the manual ones as step 2 drains the automatic ones: it waits, cancels the requests
@@ -286,16 +286,16 @@ beyond `[0-9a-zA-Z]*`.
 
 Time budget propagates as a duration header (decremented per hop by the margin, `timeBudgetMargin`), not a deadline
 timestamp - clocks across replicas are not assumed to be synchronized. A request whose remaining budget is no more than
-the margin errors out as `408 Request Timeout` rather than being dispatched.
+the margin errors out as `504 Gateway Timeout` rather than being dispatched.
 
-The context of a handler ends a margin before its caller's budget, so that its `408` reaches the caller before the
+The context of a handler ends a margin before its caller's budget, so that its `504` reaches the caller before the
 caller times out on its own, and the caller gets the handler's error, which says where the time went. In that margin the
 request travels, the handler returns once its context is done, and its reply travels back. `networkRoundtrip` covers the
 travel, and over NATS it is padded already. `replySlack`, 20 ms, covers the handler's return and its reply, which take
 time of their own, more than the 10 ms of an in-process round trip leaves under load. The margin is taken once per hop,
 so a deep call chain gives up that much of its budget at each.
 
-That 408 is delivered to the caller as an `OpCodeError` response, not signalled by a bare early `return` from
+That 504 is delivered to the caller as an `OpCodeError` response, not signalled by a bare early `return` from
 `handleRequest`. `onRequest` acks before it spawns the handler goroutine, so once acked the caller is past the
 ack-timeout fast-fail and is waiting for a real response; a subscriber that rejected the request but sent nothing back
 would strand the caller until its own `pub.Timeout`. This bites hardest when the budget is shortened below a round-trip
@@ -309,7 +309,7 @@ matches any method. `onRequest` refuses it with a `501` sent in place of the ack
 the error as it would a response that arrived before its ack. `501` is what RFC 9110 gives a method that the server
 supports for no resource, as the HTTP ingress answers too; a `405` would need an `Allow` header. A request dropped
 without an answer would leave the caller to wait out the ack timeout and get a `404`. Refusing before the ack, rather
-than through the handler path as the 408 above does, admits no fragment transfer, so a fragmented request is not sent in
+than through the handler path as the 504 above does, admits no fragment transfer, so a fragmented request is not sent in
 full only to be refused once per fragment. It also runs no handler, starts no span and records no request metrics, so a
 sender cannot create a series per method.
 
@@ -319,7 +319,7 @@ fragment that the caller is not cancelled and that more than the margin remains,
 carries. It does so for every send, the locality-aware retry included, whose first attempt has spent part of the budget.
 Fragmenting the body and registering the inbox take time, and a budget that runs out meanwhile would otherwise go out
 stale, or, when it runs out as it is taken, as no budget at all, which the receiver replaces with the default. Both
-checks give way to a cancellation, so that a unicast cancelled close to its deadline is not reported as a `408`.
+checks give way to a cancellation, so that a unicast cancelled close to its deadline is not reported as a `504`.
 `makeRequest` falls back to the default time budget only for a context with no deadline. Treating an expired deadline
 the same way would give a retry sent after the caller's deadline a fresh default budget.
 
@@ -331,7 +331,7 @@ detector - at depth 64 `Publish` returns `508 Loop Detected` synchronously witho
 `makeRequest` waits up to `ackTimeout` (defaulting to the transport's measured latency) for any responder to ack. If no
 ack arrives:
 
-- For unicast: synthesize a `404 Not Found` "ack timeout" error, with the fault code `ack_timeout`.
+- For unicast: synthesize a `404 Not Found` "ack timeout" error, with the fault code `undelivered`.
 - For multicast: assume zero responders matched, drop the known-responders cache entry, return cleanly with no
   responses.
 
@@ -357,7 +357,7 @@ budget. Without this, a waiting goroutine descheduled past the timeout finds bot
 the timer ready, and `select` picks either at random. Over the short-circuit transport the receiver acks inside the
 sender's publish call, so the ack is always in the inbox before the timer starts, and losing the draw to the timer
 fails an acked unicast with a 404 and ends an acked multicast with no responses. Losing it to the time budget answers
-work that was done with a `408`. The 10ms short-circuit ack timeout makes it likely under `-race` with the suite's
+work that was done with a `504`. The 10ms short-circuit ack timeout makes it likely under `-race` with the suite's
 parallel tests.
 
 In LOCAL deployment only, if the ack window ends after `8 * ackTimeout` of wall time the window is reopened and a debug
@@ -456,52 +456,63 @@ responder that went away, the default time budget is the maximum, 15 minutes.
 
 ### Fault codes mark the errors that callers decide on
 
-A status code cannot say why an error was raised: a `404` is a missing record or a request that no responder acked, a
-`408` a time budget that ran out or a handler's own answer, and a `503` work that was cut off or a dependency a handler
-found unavailable. So the connector marks the errors it raises that a caller decides on with a fault code
-(`errors.FaultCode`):
+A status code cannot say why an error was raised: a `404` is a missing record or a request that no responder acked,
+and a `503` work that was cut off, a request that no handler took, or a dependency a handler found unavailable. So the
+connector marks the errors it raises that a caller decides on with a fault code (`errors.FaultCode`). There are two, for
+the one thing a caller decides: whether the work can have run.
 
-- `ack_timeout`, the `404` of a unicast that no responder acked, raised by `makeRequest`. Nothing ran.
-- `severed`, the `503` of work that was cut off and may run again: a responder that went silent while it worked on a
-  request (see "Heartbeats tell a caller that its responder went away"), a microservice that shut down while it handled
-  a request or before it could (`handleRequest`, `rejectPartialRequests`), and a transfer whose fragments stopped
-  arriving, or a fragment that finds no transfer to join.
-- `time_budget`, the `408` of a time budget that ran out: one too small to send a request (`Publish`, `makeRequest`) or
-  to serve it (`handleRequest`), one that ran out while awaiting the response, and a transfer that outlived it.
-  `handleRequest` gives it also to the error of a handler that returned because its budget ran out: one that wraps
-  `context.DeadlineExceeded`, once the deadline of the request's context has passed, and has the default status. The key
-  stores raise it too, when the deadline passes while a request waits for keys.
+- `undelivered`: no handler took the request, so nothing ran, and it can be sent again at once. It is the `404` of a
+  unicast that no responder acked (`makeRequest`), and the `503` of a request that the responder's connector failed
+  before its handler ran: one that reaches its handler after the shutdown's drain, one that a shutdown cancels while
+  it waits for an actor's key, and one whose body cannot arrive in full, because its subscription went off the bus
+  (`rejectPartialRequests`), its fragments stopped arriving, or a fragment found no transfer to join. The `404` is
+  inferred from silence, so an ack that is late or lost over NATS can hide a responder that did take the request.
+- `severed`: the work was cut off and may run again: a responder that went silent while it worked on a request (see
+  "Heartbeats tell a caller that its responder went away"), a handler that a shutdown cancelled, and a reply whose
+  fragments stopped arriving, or found no transfer to join. It is a `503`.
+
+A time budget that runs out is a `504`, with no fault code: one too small to send a request (`Publish`, `makeRequest`)
+or to serve it (`handleRequest`), one that runs out while awaiting the response, a transfer or a wait for keys that
+outlives it, and a handler that returns because its budget ran out, with an error that wraps `context.DeadlineExceeded`
+and has the default status, once the deadline of the request's context has passed. No caller decides on it by more than
+its status. `504` is what a gateway answers when the server behind it did not answer in time, and what gRPC maps a
+deadline that passed to. Do not give it a `408`: that tells an external client that it was slow to send its request,
+and that it may send it again, which the HTTP ingress answers only when a client was.
 
 A fault code exists only for an error that a caller acts on, where its status alone does not say what happened. Do not
 mark every error the framework raises: the `508` of a call depth overflow is the framework's alone, and nothing decides
 on it, so it has none. A new code comes with the decision that needs it.
 
-`severed` and `time_budget` survive wrapping and the bus, and mean the same at any depth. Work cut off anywhere below
-was cut off, and a budget that ran out below ran out for the whole chain: the HTTP ingress answers a `408` marked
-`time_budget` with a `504` wherever it was raised, and a caller that sends `severed` work again waits past its deadline,
-by when every deadline below has passed.
+`severed` survives wrapping and the bus, and means the same at any depth: work cut off anywhere below was cut off, and
+a caller that sends it again waits past its deadline, by when every deadline below has passed.
 
-`ack_timeout` concerns only the caller whose request no one acked, since only that caller chose the URL that nothing
-answers at. `decodeResponseError` clears it from every error that it decodes from a reply, so a caller sees it only from
-its own connector, and a responder cannot forge it. The locality fallback, `refreshConfig`, the distributed cache's load
-from an owner and the foreman's dispatch act on the code alone. When a handler returns an ack timeout, `handleRequest`
-replies with a `502`, so a caller further up does not take a missing dependency for a missing record, and the failure is
-logged and traced as any other 5xx is (`TestConnector_AckTimeoutPastFirstHop`). It is not a `503`, which suggests that a
-retry will succeed: the hostname may be a mistake in the code that called it. An error to which the handler gave another
-status keeps it.
+`undelivered` concerns only the caller of the request that no handler took. One hop up it is false, since the handler
+that made the request may have done other work before it. So `handleRequest` clears it from the error that a handler
+returns, and replies with a `502` in place of its `404`, so a caller further up does not take a missing dependency for
+a missing record, and the failure is logged and traced as any other 5xx is (`TestConnector_AckTimeoutPastFirstHop`). It
+is not a `503`, which suggests that a retry will succeed: the hostname may be a mistake in the code that called it. An
+error to which the handler gave another status keeps the status. The connector's own errors from before the handler
+(`ownUndelivered`) keep the code, since they are about the request itself. The rule is in `handleRequest` because that
+is the hop: where a handler's error becomes a reply, over either transport. The locality fallback, `refreshConfig`, the
+distributed cache, the foreman's dispatch and the HTTP ingress's token exchange act on it.
+
+A caller takes `undelivered` on the word of the responder's connector, so a process that writes its replies to NATS
+itself could send it. It could send `severed` too, which also has its caller send the work again, so all it would gain
+is that the work is sent again sooner.
 
 Do not tell where an error was raised by counting the replies it crossed, nor by naming an emitter on each frame of its
-stack: the count must be kept in the right places, and both are the responder's word, which it can forge. Clearing
-`ack_timeout` where an error enters the caller is the one answer to "where" that a decision needs. Nor mark the
-connector's errors with Go sentinels, which every caller that checks them, such as the foreman, would have to import.
+stack: the count must be kept in the right places, and both are the responder's word, which it can forge. Nor keep
+`undelivered` in a Go sentinel, or in a part of the error that is not serialized, so that it cannot cross the wire: a
+caller would read one code with `errors.Is` and the other with `errors.FaultCode`, and the limit would rest on
+serialization, which is not the hop, since an error is also stored, and passed between goroutines.
 
 The codes are written out as strings where they are raised and where they are checked, with no constants. They are
 values on the wire, which code that does not import the connector, such as Dwarf's, matches as strings too, and a raise
 site has to write the code in brackets anyway. Each check is a single expression, such as `errors.FaultCode(err) ==
-"ack_timeout"`, so it is not wrapped in a helper either.
+"undelivered"`, so it is not wrapped in a helper either.
 
-The configurator's `503` in `refreshConfig` wraps the ack timeout and inherits its fault code: the status says that
-the microservice cannot start, and the fault code why.
+The configurator's `503` in `refreshConfig` wraps the error of a request that no configurator took, and inherits its
+fault code: the status says that the microservice cannot start, and the fault code why.
 
 ### An error reply travels under a status that has a body
 
@@ -679,10 +690,11 @@ responders), `Publish` falls back to the original URL once, within what is left 
 the cache entry. Over a few requests the publisher converges on the most specific slot whose subscribers take the
 request.
 
-Only an ack timeout of the request itself triggers the fallback. A `404` returned by a handler is the handler's
-answer, and retrying it would run the handler a second time, repeating whatever it did. `Publish` recognizes the ack
-timeout by its `ack_timeout` fault code, as the foreman does. An ack timeout that the handler ran into on a
-downstream call of its own, and returned, arrives as a `502` without the code, and is returned as it is
+Only a request that no handler took triggers the fallback, which `Publish` recognizes by its `undelivered` fault code,
+as the foreman does: one that no responder in the slot acked, or that the one that did refused before its handler ran,
+such as while shutting down. A `404` returned by a handler is the handler's answer, and retrying it would run the
+handler a second time, repeating whatever it did. An ack timeout that the handler ran into on a downstream call of its
+own, and returned, arrives as a `502` without the code, and is returned as it is
 (`TestConnector_LocalityNoRetryOnHandlerAckTimeout`).
 
 A request whose host already carries a slot skips locality optimization: an instance ID (`https://id-<id>.host/...`)
@@ -923,13 +935,13 @@ One invariant carries the design:
 **Only fragment 1 creates an entry, and it is created synchronously in `onRequest` before the ack**
 (`admitFirstFragment`), *not* in the handler goroutine. Request handlers run concurrently, so creating the entry
 in the handler would let consecutive fragments lookup race ahead of fragment 1's create.
-A fragment with index >1 that finds no entry is rejected with a `503` marked `severed` rather than starting a fresh
+A fragment with index >1 that finds no entry is rejected with a `503` marked `undelivered` rather than starting a fresh
 assembly.
 
 The entry's deadline is the arrival of fragment 1 plus the time budget that it carries, or the default when it carries
 none, as `handleRequest` reads it. The assembly completes the headers that describe the whole request, as if it had just
 arrived in one message: the length of the body, no fragment header, and as its budget what remains of the transfer's,
-or it rejects the request `408` if nothing does. The deadline is the one record of when fragment 1 arrived, so do not
+or it rejects the request `504` if nothing does. The deadline is the one record of when fragment 1 arrived, so do not
 move the budget out of the assembly into `handleRequest`, which would need the deadline passed through the assembly
 and a case of its own for a request in fragments. `handleRequest` reads the budget after the assembly. Read before it,
 from the fragment that completed the request, the budget would be counted again from the arrival of the last fragment,
@@ -1051,19 +1063,17 @@ entries roll out without an explicit TTL sweep. Buffer capacity is fixed at 8192
 `ForceTrace` broadcasts to `https://all:888/trace?id=...` so every microservice with spans on that trace exports its
 share - without this fan-out only the connector that hit the error would flush.
 
-An error a handler returns forces its trace only with a 5xx or a `408` status. Most 4xx are outcomes, not failures:
-a `404` from a lookup, a `401` or `403`, a `400` from validating what a user sent. A client can set them off at will on
-any public endpoint, and each forced trace costs a broadcast to every microservice. A `408` is a time budget that ran
-out, which a client cannot set, since the HTTP ingress strips the `Microbus-` headers, and its trace shows where the
-time went. An ack timeout that a handler returns forces the trace too, since the handler's reply is a `502` (see "Fault
+An error a handler returns forces its trace only with a 5xx status, a time budget that ran out included. Most 4xx are
+outcomes, not failures: a `404` from a lookup, a `401` or `403`, a `400` from validating what a user sent. A client can
+set them off at will on any public endpoint, and each forced trace costs a broadcast to every microservice. An ack
+timeout that a handler returns forces the trace too, since the handler's reply is a `502` (see "Fault
 codes mark the errors that callers decide on"): the endpoint exists, so a dependency that does not answer is a bug to
 report. Do not exempt a handler that builds a downstream URL from what the client sent. One that returns the ack timeout
 without handling it has a bug too, even though a client can then set it off at will.
 
-The log grades a handler's error by the same rule, so that the log and the trace agree on what failed: a 5xx or a `408`
-is logged as an error, a `404` as info and any other 4xx as a warning, as the HTTP ingress's `Logger` middleware grades
-them, except that the ingress logs a `408` as a warning, since at the edge it is a client that was slow to send its
-request. A client that sets off 4xx at will would otherwise fill the error log of the microservice it reaches, and
+The log grades a handler's error by the same rule, so that the log and the trace agree on what failed: a 5xx is logged
+as an error, a `404` as info and any other 4xx as a warning, as the HTTP ingress's `Logger` middleware grades them. A
+client that sets off 4xx at will would otherwise fill the error log of the microservice it reaches, and
 `microbus_log_messages` with the `ERROR` severity, which is what alerts watch.
 
 ### OTLP exporter resilience
@@ -1344,8 +1354,8 @@ round trips, and at least a second: a fetch for which the issuer collects keys i
 multicast, and the floor keeps the 10ms short-circuit round trip from failing healthy fetches under load. A lookup
 failure of any kind is a 401, with the fetch's error wrapped when there is one, except when the request's own context
 ends while it waits for the key: that is the request's error, not the token's, and it is returned as it is, so that a
-shutdown that cancels the request answers `severed`, and a budget that runs out a `408`
-(`TestConnector_ActorKeyWaitSeveredByShutdown`).
+shutdown that cancels the request answers `undelivered`, and a budget that runs out a `504`
+(`TestConnector_ActorKeyWaitUndeliveredByShutdown`).
 
 The 401 is the caller's answer, and the request's log and trace follow its status: a warning, no forced trace. A failed
 fetch is the operator's concern, so `fetchActorKeys` logs it as an error and forces the trace of the request that

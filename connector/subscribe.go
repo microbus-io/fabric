@@ -389,7 +389,7 @@ func (c *Connector) Unsubscribe(name string) error {
 const replySlack = 20 * time.Millisecond
 
 // timeBudgetMargin returns how much earlier than its caller's time budget the context of a handler ends, so that its
-// reply, a 408 when the budget runs out, reaches the caller before the caller times out on its own. A request with no
+// reply, a 504 when the budget runs out, reaches the caller before the caller times out on its own. A request with no
 // more than the margin left is refused rather than sent or handled.
 func (c *Connector) timeBudgetMargin() time.Duration {
 	return c.networkRoundtrip + replySlack
@@ -885,12 +885,16 @@ func (c *Connector) handleRequest(
 
 	// Handler error captures the first error in the pipeline that is returned to the caller
 	var handlerErr error
+	// ownUndelivered tells that the connector itself failed the request before its handler ran, so that the error keeps
+	// the fault code undelivered
+	ownUndelivered := false
 
 	// Integrate fragments together, before the budget is read, which an integrated request carries as what remains
 	integrated, err := c.defragRequest(httpReq, activation)
 	if err != nil {
 		// Inform the caller so it fails fast rather than waiting out its time budget.
 		handlerErr = errors.Trace(err)
+		ownUndelivered = true
 	} else if integrated == nil {
 		// Not all fragments arrived yet
 		return nil
@@ -912,7 +916,7 @@ func (c *Connector) handleRequest(
 
 	// Fail fast if the budget is too small
 	if handlerErr == nil && budget <= c.timeBudgetMargin() {
-		handlerErr = errors.New("timeout", http.StatusRequestTimeout, "[time_budget]")
+		handlerErr = errors.New("timeout", http.StatusGatewayTimeout)
 	}
 
 	// OpenTelemetry: create a child span only when all fragments have arrived
@@ -960,12 +964,14 @@ func (c *Connector) handleRequest(
 
 	// A request that reaches its handler after the shutdown drain ended must not run during OnShutdown
 	if handlerErr == nil && stopping() {
-		handlerErr = errors.New("shutting down", http.StatusServiceUnavailable, "[severed]")
+		handlerErr = errors.New("shutting down", http.StatusServiceUnavailable, "[undelivered]")
+		ownUndelivered = true
 	}
 
 	// Call the handler
 	httpRecorder := httpx.NewResponseRecorder()
-	if handlerErr == nil {
+	handlerRan := handlerErr == nil
+	if handlerRan {
 		handlerErr = errors.CatchPanic(func() error {
 			return s.Handler.(HTTPHandler)(httpRecorder, httpReq)
 		})
@@ -985,19 +991,26 @@ func (c *Connector) handleRequest(
 		copiedErr := *errors.Convert(handlerErr) // Handlers can return one error to many requests at once
 		convertedErr := &copiedErr
 		handlerErr = convertedErr
+		if convertedErr.FaultCode == "undelivered" && !ownUndelivered {
+			// A request that the handler sent was not handled, which says nothing of the handler's own work
+			convertedErr.FaultCode = ""
+			if convertedErr.StatusCode == http.StatusNotFound {
+				// Not a 404 of the URL that the caller requested
+				convertedErr.StatusCode = http.StatusBadGateway
+			}
+		}
 		if outOfTime && convertedErr.StatusCode == http.StatusInternalServerError {
 			// The handler returned because its time budget ran out
-			convertedErr.StatusCode = http.StatusRequestTimeout
-			convertedErr.FaultCode = cmp.Or(convertedErr.FaultCode, "time_budget")
+			convertedErr.StatusCode = http.StatusGatewayTimeout
 		}
 		if shutDown && convertedErr.StatusCode == http.StatusInternalServerError {
-			// The microservice is shutting down
+			// The microservice is shutting down, before the handler ran or while it did
 			convertedErr.StatusCode = http.StatusServiceUnavailable
-			convertedErr.FaultCode = cmp.Or(convertedErr.FaultCode, "severed")
-		}
-		if convertedErr.FaultCode == "ack_timeout" && convertedErr.StatusCode == http.StatusNotFound {
-			// No one acked a request that the handler sent, which is not a 404 of the URL that its caller requested
-			convertedErr.StatusCode = http.StatusBadGateway
+			if handlerRan {
+				convertedErr.FaultCode = cmp.Or(convertedErr.FaultCode, "severed")
+			} else {
+				convertedErr.FaultCode = cmp.Or(convertedErr.FaultCode, "undelivered")
+			}
 		}
 		if convertedErr.Error() == "http: request body too large" || // https://go.dev/src/net/http/request.go#L1150
 			convertedErr.Error() == "http: POST too large" { // https://go.dev/src/net/http/request.go#L1240
@@ -1008,7 +1021,7 @@ func (c *Connector) handleRequest(
 			statusCode = http.StatusInternalServerError
 		}
 		responseCode = statusCode
-		failed := statusCode >= 500 || statusCode == http.StatusRequestTimeout
+		failed := statusCode >= 500
 		logFunc := c.LogWarn
 		if failed {
 			logFunc = c.LogError

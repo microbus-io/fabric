@@ -52,12 +52,16 @@ type defragCache[T defraggable] struct {
 	stopping    bool          // set at shutdown; blocks new sweepers
 	sweeperStop chan struct{} // closed at shutdown to end the sweeper at once
 	sweeperDone chan struct{} // non-nil while a sweeper runs, closed by it on exit
+	stalled     string        // the fault code of a transfer that stalls
 }
 
-func newDefragCache[T defraggable]() *defragCache[T] {
+// newDefragCache creates a cache whose stalled transfers fail with the fault code stalled: undelivered for requests,
+// whose handler has not run, and severed for responses, whose handler has.
+func newDefragCache[T defraggable](stalled string) *defragCache[T] {
 	return &defragCache[T]{
 		entries:     map[transferKey]*defragEntry[T]{},
 		sweeperStop: make(chan struct{}),
+		stalled:     stalled,
 	}
 }
 
@@ -208,9 +212,9 @@ func (dc *defragCache[T]) sweep(now time.Time, inactivity time.Duration) {
 	for key, entry := range dc.entries {
 		var err error
 		if now.After(entry.deadline) {
-			err = errors.New("transfer outlived its time budget", http.StatusRequestTimeout, "[time_budget]")
+			err = errors.New("transfer outlived its time budget", http.StatusGatewayTimeout)
 		} else if entry.defragger.LastActivity() > inactivity {
-			err = errors.New("transfer stalled", http.StatusServiceUnavailable, "[severed]")
+			err = errors.New("transfer stalled", http.StatusServiceUnavailable, "["+dc.stalled+"]")
 		} else {
 			continue
 		}

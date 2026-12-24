@@ -875,7 +875,7 @@ func TestMcpportal_FetchError(t *testing.T) {
 
 	svc := NewService()
 	assert.NoError(svc.SetDeployment(connector.PROD))
-	missing := errors.New("ack timeout: https://openapi.json", http.StatusNotFound, "[ack_timeout]")
+	missing := errors.New("ack timeout: https://openapi.json", http.StatusNotFound, "[undelivered]")
 	assert.Equal("bad gateway", svc.fetchError(t.Context(), missing).Message)
 }
 

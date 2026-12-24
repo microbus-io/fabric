@@ -107,8 +107,9 @@ A tool that fails to invoke returns a `content` array with `isError: true` rathe
 
 The error message is plain text, prefixed with the HTTP status code when present (e.g. `[404] tool not found`). MCP clients pass the content directly to the model as natural language - JSON envelopes are unnecessary structure that the model would just have to parse out. The status code prefix is the one piece of structured information worth surfacing because models reason differently about retryable failures (5XX) versus permanent ones (4XX).
 
-So a tool whose microservice is not on the bus, as during a deployment, is a `502`, and a time budget that ran out is a
-`504`, rather than the `404` and the `408` of the framework. The portal does not retry either.
+So a tool whose microservice is not on the bus, as during a deployment, is a `502`, rather than the `404` marked
+`undelivered` of the framework, and a time budget that ran out is the framework's `504`. The portal does not retry
+either.
 
 In LAB and PROD, `utils.ToolError` keeps the message of a 4xx, which tells the model what to correct, and replaces that
 of any other error with the standard text of its status, as the HTTP ingress does for its clients. The portal has to do

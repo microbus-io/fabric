@@ -597,14 +597,14 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "round(sum(increase(microbus_foreman_timeout_requests_total{deployment=~\"$deployment\", service=~\"$service\", outcome=\"giveup\"}[$__range])))",
+          "expr": "round(sum(increase(microbus_foreman_undelivered_tasks_total{deployment=~\"$deployment\", service=~\"$service\", outcome=\"giveup\"}[$__range])))",
           "instant": false,
           "legendFormat": "__auto",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Ack-Timeout Give-ups",
+      "title": "Undelivered Task Give-ups",
       "type": "stat"
     },
     {
@@ -663,14 +663,14 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "round(sum(increase(microbus_foreman_timeout_requests_total{deployment=~\"$deployment\", service=~\"$service\", outcome=\"retry\"}[$__range])))",
+          "expr": "round(sum(increase(microbus_foreman_undelivered_tasks_total{deployment=~\"$deployment\", service=~\"$service\", outcome=\"retry\"}[$__range])))",
           "instant": false,
           "legendFormat": "__auto",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Ack-Timeout Retries",
+      "title": "Undelivered Task Retries",
       "type": "stat"
     },
     {
@@ -759,14 +759,14 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "round(sum by (task_url, outcome) (increase(microbus_foreman_timeout_requests_total{deployment=~\"$deployment\", service=~\"$service\"}[$interval])))",
+          "expr": "round(sum by (task_url, outcome) (increase(microbus_foreman_undelivered_tasks_total{deployment=~\"$deployment\", service=~\"$service\"}[$interval])))",
           "instant": false,
           "legendFormat": "{{task_url}} {{outcome}}",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Ack-Timeouts by Task & Outcome",
+      "title": "Undelivered Tasks by Task & Outcome",
       "type": "timeseries"
     },
     {
@@ -855,14 +855,14 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "round(sum by (task_url) (increase(microbus_foreman_timeout_requests_total{deployment=~\"$deployment\", service=~\"$service\", outcome=\"giveup\"}[$interval])))",
+          "expr": "round(sum by (task_url) (increase(microbus_foreman_undelivered_tasks_total{deployment=~\"$deployment\", service=~\"$service\", outcome=\"giveup\"}[$interval])))",
           "instant": false,
           "legendFormat": "{{task_url}}",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Ack-Timeout Give-ups by Task",
+      "title": "Undelivered Task Give-ups by Task",
       "type": "timeseries"
     },
     {

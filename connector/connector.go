@@ -173,8 +173,8 @@ func NewConnector() *Connector {
 		postRequestData:   lru.New[string, string](256<<10, time.Minute), // 256KB
 		localResponder:    lru.New[string, string](64<<10, 24*time.Hour), // 64KB
 		metricInstruments: map[string]*metricInstrument{},
-		requestDefrags:    newDefragCache[*httpx.DefragRequest](),
-		responseDefrags:   newDefragCache[*httpx.DefragResponse](),
+		requestDefrags:    newDefragCache[*httpx.DefragRequest]("undelivered"),
+		responseDefrags:   newDefragCache[*httpx.DefragResponse]("severed"),
 		maxFragmentSize:   1 << 20, // 1MB
 	}
 	c.lifetimeCtx, c.lifetimeCancel = context.WithCancel(context.Background())

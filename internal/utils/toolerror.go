@@ -23,15 +23,12 @@ import (
 )
 
 // ToolError returns the status code and the message with which to tell an LLM or an MCP client that a tool failed. The
-// status is the one that the HTTP ingress shows an external client: a time budget that ran out is a 504, and a tool whose
-// microservice is missing is a 502, since the caller did not choose its URL. When redacted, only a 4xx keeps its message,
-// and others get the standard text of their status.
+// status is the one that the HTTP ingress shows an external client: a tool whose microservice is missing is a 502, since
+// the caller did not choose its URL. When redacted, only a 4xx keeps its message, and others get the standard text of
+// their status.
 func ToolError(err error, redact bool) (statusCode int, message string) {
 	statusCode = errors.StatusCode(err)
-	switch {
-	case statusCode == http.StatusRequestTimeout && errors.FaultCode(err) == "time_budget":
-		statusCode = http.StatusGatewayTimeout
-	case statusCode == http.StatusNotFound && errors.FaultCode(err) == "ack_timeout":
+	if statusCode == http.StatusNotFound && errors.FaultCode(err) == "undelivered" {
 		statusCode = http.StatusBadGateway
 	}
 	if !redact {
