@@ -138,10 +138,10 @@ joins its peers during `OnStartup`, and they stay on the bus through `OnShutdown
 `Subscribe` refuses a route that overlaps with that of another subscription of the connector (`checkSubOverlap`), and
 `SetHostname` a hostname that makes two of them overlap. In one queue, the transport gives such a request to either
 subscription at random rather than to the more specific one, so `/orders/search` would often run the handler of
-`/orders/{id}`. In different queues or none, both handlers run and the connector replies twice, while a caller takes one
-reply from each connector ID: a multicast completes when every responder that acked has replied, and drops a second
-reply. The fragments of a request are also addressed to a connector, and not to one of its subscriptions, so both would
-take them.
+`/orders/{id}`. In different queues or none, both handlers run and the connector replies twice, while a caller takes the
+replies of a connector ID for those of one handler: a multicast completes when every responder that acked is done, and
+drops the reply of the second handler. The fragments of a request are also addressed to a connector, and not to one of
+its subscriptions, so both would take them.
 
 The rule admits no exception for a port or a queue. A `:0/{path...}` route overlaps with the built-in `:888` endpoints
 and is refused for it. Overlaps among connectors are unaffected, such as of two versions of a microservice during a
@@ -342,13 +342,14 @@ the caller: it pushes the responses to a `pub.ResponseQueue`, which is unbounded
 
 The collector keeps one timer, set to the next of its deadlines: the end of the ack window, the end of the time budget,
 and the end of the silence of each responder that sends heartbeats (see "Heartbeats tell a caller that its responder
-went away"). When it fires, it handles the deadlines that have passed, however late it is read. Of the ack window and
-the time budget, the one that ended first decides. An ack window that ended is closed before the responders that went
-silent are failed, whichever ended first. The silence of a responder lasts at least 4 seconds from its ack, at the
-shortest interval that a responder sends, so it ends after the ack window, unless the ack timeout is that long. The
-responders found silent fail together, in no particular order. Do not go back to a timer for each: `select` picks at
-random among channels that are ready, so whenever both had fired, which came first would be decided by chance, and every
-rule that depends on it would need a patch of its own. One timer allocates less too.
+went away") or whose answers are missing (see "A handler can send several answers"). When it fires, it handles the
+deadlines that have passed, however late it is read. Of the ack window and the time budget, the one that ended first
+decides. An ack window that ended is closed before the responders that went silent are failed, whichever ended first.
+The silence of a responder that sends heartbeats lasts at least 4 seconds from its ack, at the shortest interval that a
+responder sends, and that of one whose answers are missing 8 ack timeouts, so it ends after the ack window, unless the
+ack timeout is that long. The responders found silent fail together, in no particular order. Do not go back to a timer
+for each: `select` picks at random among channels that are ready, so whenever both had fired, which came first would be
+decided by chance, and every rule that depends on it would need a patch of its own. One timer allocates less too.
 
 When the timer fires, the messages already in the inbox are handled before the deadlines are acted on. They arrived
 before the timer was read, so they count as in time. Only as many as were in the inbox when the timer was read are
@@ -369,8 +370,9 @@ knowing who acked, so that a cancelled request would end as timed out.
 ### A `Nop` is a reply that its caller does not see
 
 A request can reach a responder that has nothing to answer, such as a replica of a proxy without a queue that does not
-hold what the request names. It replies with the op code `Nop`, which its handler sets on its response in place of the
-`Res` that the connector would. An error that the handler returns is sent as an `Err` whether it set `Nop` or not.
+hold what the request names. Its handler calls `NoAnswer`, and the connector replies with the op code `Nop`. An error that
+the handler returns is sent as an `Err` in its place. A handler that sets the op code of its response to `Nop` itself has
+the same effect.
 
 A `Nop` counts as the reply of its responder in all but the result. A multicast does not yield it, learns its sender
 among the known responders, and completes early once every one of them replied, those with a `Nop` included. Do not have
@@ -389,6 +391,44 @@ again to a wider locality, nor from the short-circuit transport to NATS, in sear
 (`TestConnector_NopLocalityNoRetry`). The replicas of a stateful microservice are not identical, such as those of the
 HTTP ingress, each of which holds connections of its own: its caller finds the replica first, and addresses it by its
 instance ID.
+
+### A handler can send several answers
+
+A proxy that passes a request on to many, such as to connections that it holds, has an answer from each. So the
+`http.ResponseWriter` of a handler is also an `httpx.Answerer`, whose `Answer` sends a whole response at once
+(`httpx.MultiResponseRecorder`, whose callback is in `handleRequest`). They are not collected and sent once the handler
+returns, which would hold all of them until the slowest is in.
+
+Each answer is a reply with `Microbus-Answer: i/?`, its index in the order that the handler sent them, and a count that is
+not known yet. When the handler returns, the connector sends the last reply, `N+1/N+1`, in place of what the handler wrote:
+a `Nop`, or the handler's error. Only then does the caller know the count, and is done with the responder once it has
+every reply of it. A reply without the header is the only one, `1/1`, so the collector handles both alike, and `NoAnswer`
+alone makes a plain `Nop`. The header is always set on the last reply, or removed, since a handler can copy an answer of
+another microservice to its response, whose header would have its caller wait for more
+(`TestConnector_AnswerCopiedToReply`).
+
+Each answer is a reply of its own in all else. It is in fragments if it is large, whose transfer is told apart by the
+index of the answer, and its headers have the limit of any reply. An answer keeps the op code `Nop` or `Err` that the
+handler gave it, for a proxy that passes on such a reply. There is no limit on the number of answers, nor on what a caller
+holds of them, as there is none on the fragments of a reply.
+
+An `Err` that a handler answers with is an error that it passes on, so it loses the fault code `undelivered` as an error
+that the handler returns does (`clearUndelivered`). Left on, it would have the caller send the whole request again,
+though the handler took it (`TestConnector_AnswerPassesOnUndelivered`).
+
+Each answer that fails gives the caller an error of its own, whoever else learns of it, since a handler can ignore the
+error that `Answer` returns. One that cannot be sent, because its headers are too large or its body cannot be read, is
+an `Err` in its place, as an only reply that cannot be sent is. One whose fragments stop arriving is a `503` marked
+`severed` in its place, as that of any reply, and the others go on.
+
+An answer that NATS refuses, or that is lost on its way, leaves a gap, which the count of the last reply shows. The
+caller awaits those missing for 8 ack timeouts, as it awaits the fragments of a reply, and then yields a `503` marked
+`severed` for each, whose response has the index of the answer. Do not fail them as soon as the last reply arrives: NATS
+keeps the order of the messages of one connection, but a responder that reconnects to another server of a cluster can
+have its last reply overtake an answer. When the last reply is lost, or never comes, the count is not known, so there is
+one error for the responder, when the heartbeats stop or the time budget runs out.
+
+An answer is recorded before it is yielded, since from then on its consumer may change it.
 
 ### A caller that stops waiting gets an error for each outstanding responder
 
@@ -494,7 +534,7 @@ the one thing a caller decides: whether the work can have run.
   responder that did take the request.
 - `severed`: the work was cut off and may run again: a responder that went silent while it worked on a request (see
   "Heartbeats tell a caller that its responder went away"), a handler that a shutdown cancelled, and a reply whose
-  fragments stopped arriving, or found no transfer to join. It is a `503`.
+  fragments stopped arriving, or found no transfer to join, or whose answers did not all arrive. It is a `503`.
 
 A time budget that runs out is a `504`, with no fault code: one too small to send a request (`Publish`, `makeRequest`)
 or to serve it (`handleRequest`), one that runs out while awaiting the response, a transfer or a wait for keys that
@@ -964,8 +1004,8 @@ caller was acked, so a response that is not sent would have it wait out its time
 
 Reassembly state lives in `defragCache` (`defragcache.go`), a plain map keyed by transfer. Each entry carries its
 assembler and a lifetime deadline. The map has no count cap; a stalled transfer is reclaimed by the cache's own sweeper
-on inactivity. The key (`transferKey`) is the sender's verified hostname, its instance ID and the message ID, and for a
-request also the activation of the subscription. The two IDs are the sender's word, and with them alone another sender
+on inactivity. The key (`transferKey`) is the sender's verified hostname, its instance ID and the message ID, for a
+request also the activation of the subscription, and for a response the index of the answer. The two IDs are the sender's word, and with them alone another sender
 could add to a transfer, or complete a request on another subscription, whose handler and claims would then apply to it.
 One invariant carries the design:
 

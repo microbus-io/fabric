@@ -50,6 +50,7 @@ const (
 	HeaderActor         = HeaderPrefix + "Actor"
 	HeaderClientIP      = HeaderPrefix + "Client-Ip"
 	HeaderHeartbeat     = HeaderPrefix + "Heartbeat"
+	HeaderAnswer        = HeaderPrefix + "Answer"
 
 	OpCodeError    = "Err"
 	OpCodeAck      = "Ack"
@@ -361,6 +362,41 @@ func (f Frame) SetFragment(index int, max int) {
 		f.h.Del(HeaderFragment)
 	} else {
 		f.Set(HeaderFragment, strconv.Itoa(index)+"/"+strconv.Itoa(max))
+	}
+}
+
+// Answer returns the index of a reply out of the total number of replies that its responder sends to the request, or a
+// total of -1 if the responder does not know it yet.
+// Replies are indexed starting at 1. The one whose index is the total ends the replies of the responder.
+func (f Frame) Answer() (index int, max int) {
+	before, after, ok := strings.Cut(f.h.Get(HeaderAnswer), "/")
+	if !ok {
+		return 1, 1
+	}
+	index, err := strconv.Atoi(before)
+	if err != nil || index < 1 {
+		return 1, 1
+	}
+	if after == "?" {
+		return index, -1
+	}
+	max, err = strconv.Atoi(after)
+	if err != nil || max < index {
+		return 1, 1
+	}
+	return index, max
+}
+
+// SetAnswer sets the index of a reply out of the total number of replies that its responder sends to the request. The
+// total is negative if the responder does not know it yet.
+// Replies are indexed starting at 1.
+func (f Frame) SetAnswer(index int, max int) {
+	if index < 1 || max == 0 || (index == 1 && max == 1) {
+		f.h.Del(HeaderAnswer)
+	} else if max < 0 {
+		f.Set(HeaderAnswer, strconv.Itoa(index)+"/?")
+	} else {
+		f.Set(HeaderAnswer, strconv.Itoa(index)+"/"+strconv.Itoa(max))
 	}
 }
 

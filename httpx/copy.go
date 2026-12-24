@@ -29,14 +29,17 @@ Copy writes the [http.Response] to the [http.ResponseWriter]: headers are added,
 status code is overwritten. Like [io.Copy], it writes the body from its current read position to its end, and
 leaves it fully read.
 
-As an optimization, when the response body is a [BodyReader] and the writer is a [ResponseRecorder], Copy hands
-parts of the response to the recorder rather than copying them: the header map if the recorder has no headers
-yet, and the unread body bytes if the recorder has no body yet. The response must not be used after either
+As an optimization, when the response body is a [BodyReader] and the writer is a [ResponseRecorder] or a
+[MultiResponseRecorder], Copy hands parts of the response to the recorder rather than copying them: the header map if
+the recorder has no headers yet, and the unread body bytes if the recorder has no body yet. The response must not be used after either
 transfer, and the bytes should be considered read-only.
 */
 func Copy(w http.ResponseWriter, res *http.Response) error {
 	// Optimize for ResponseRecorder and BodyReader
 	rr, ok1 := w.(*ResponseRecorder)
+	if mrr, ok := w.(*MultiResponseRecorder); ok {
+		rr, ok1 = mrr.ResponseRecorder, true
+	}
 	br, ok2 := res.Body.(*BodyReader)
 	if ok1 && ok2 {
 		if len(rr.header) == 0 && res.Header != nil {

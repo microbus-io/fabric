@@ -30,6 +30,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -968,13 +969,68 @@ func (c *Connector) handleRequest(
 		ownUndelivered = true
 	}
 
-	// Call the handler
-	httpRecorder := httpx.NewResponseRecorder()
+	// Call the handler, which can send any number of answers of its own
+	var answers, answersSize atomic.Int64
+	multiRecorder := httpx.NewMultiResponseRecorder(func(res *http.Response, answerErr error) error {
+		if answerErr == nil {
+			size := headerSize(res.Header)
+			if size > maxHeaderSize {
+				answerErr = errors.New("response headers too large at %d bytes", size)
+			}
+		}
+		opCode := frame.OpCodeResponse
+		header := http.Header{}
+		replyErr := answerErr
+		if answerErr != nil {
+			// The caller gets the error in place of the answer
+			c.LogError(ctx, "Answering request",
+				"error", answerErr,
+				"path", s.Path,
+			)
+			c.ForceTrace(ctx)
+		} else if frame.Of(res).OpCode() == frame.OpCodeError {
+			// The handler passes on an error, as one that it returns
+			header = res.Header
+			replyErr = decodeResponseError(res.Body, s.Canonical(), span.TraceID())
+		} else if frame.Of(res).OpCode() == frame.OpCodeNop {
+			opCode = frame.OpCodeNop
+		}
+		if replyErr != nil {
+			opCode = frame.OpCodeError
+			copiedErr := *errors.Convert(replyErr)
+			copiedErr.Trace = span.TraceID()
+			clearUndelivered(&copiedErr)
+			rr, err := c.recordError(&copiedErr)
+			if err != nil {
+				return errors.Trace(err)
+			}
+			res = rr.Result()
+			maps.Copy(header, res.Header)
+			res.Header = header
+		}
+		c.stampReply(res, opCode, msgID, queue)
+		frame.Of(res).SetAnswer(int(answers.Add(1)), -1)
+		answersSize.Add(res.ContentLength)
+		if c.seams.Enabled() && c.seams.IsFault(faultDropAnswer(s.Name)) {
+			return nil
+		}
+		err := c.sendReply(res, fromHost, fromId)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		return answerErr // No trace
+	})
+	httpRecorder := multiRecorder.ResponseRecorder
 	handlerRan := handlerErr == nil
 	if handlerRan {
 		handlerErr = errors.CatchPanic(func() error {
-			return s.Handler.(HTTPHandler)(httpRecorder, httpReq)
+			return s.Handler.(HTTPHandler)(multiRecorder, httpReq)
 		})
+	}
+	if multiRecorder.Close() {
+		// The answers end with a nop, or with the handler's error, in place of what the handler wrote
+		httpRecorder = httpx.NewResponseRecorder()
+		frame.Of(httpRecorder).SetOpCode(frame.OpCodeNop)
 	}
 	if handlerErr == nil {
 		size := headerSize(httpRecorder.Header())
@@ -991,13 +1047,8 @@ func (c *Connector) handleRequest(
 		copiedErr := *errors.Convert(handlerErr) // Handlers can return one error to many requests at once
 		convertedErr := &copiedErr
 		handlerErr = convertedErr
-		if convertedErr.FaultCode == "undelivered" && !ownUndelivered {
-			// A request that the handler sent was not handled, which says nothing of the handler's own work
-			convertedErr.FaultCode = ""
-			if convertedErr.StatusCode == http.StatusNotFound {
-				// Not a 404 of the URL that the caller requested
-				convertedErr.StatusCode = http.StatusBadGateway
-			}
+		if !ownUndelivered {
+			clearUndelivered(convertedErr)
 		}
 		if outOfTime && convertedErr.StatusCode == http.StatusInternalServerError {
 			// The handler returned because its time budget ran out
@@ -1045,28 +1096,7 @@ func (c *Connector) handleRequest(
 		convertedErr.Trace = span.TraceID()
 
 		// Prepare an error response instead
-		httpRecorder = httpx.NewResponseRecorder()
-		httpRecorder.Header().Set("Content-Type", "application/json")
-		httpRecorder.WriteHeader(errorReplyStatus(statusCode))
-		encoder := json.NewEncoder(httpRecorder)
-		if c.Deployment() == LOCAL {
-			encoder.SetIndent("", "  ")
-		}
-		serializedErr := struct {
-			Err error `json:"err"`
-		}{
-			Err: convertedErr,
-		}
-		err = encoder.Encode(serializedErr)
-		if err != nil {
-			// Leave out the properties that JSON cannot hold, such as a NaN, rather than leave the caller without a reply
-			convertedErr.Properties = maps.Clone(convertedErr.Properties)
-			maps.DeleteFunc(convertedErr.Properties, func(_ string, v any) bool {
-				_, err := json.Marshal(v)
-				return err != nil
-			})
-			err = encoder.Encode(serializedErr)
-		}
+		httpRecorder, err = c.recordError(convertedErr)
 		if err != nil {
 			span.End()
 			return errors.Trace(err)
@@ -1093,7 +1123,7 @@ func (c *Connector) handleRequest(
 	_ = c.RecordHistogram(
 		ctx,
 		"microbus_server_response_body_bytes",
-		float64(httpRecorder.ContentLength()),
+		float64(int64(httpRecorder.ContentLength())+answersSize.Load()),
 		"name", s.Name,
 		"port", s.Port,
 		"method", httpReq.Method,
@@ -1109,18 +1139,15 @@ func (c *Connector) handleRequest(
 
 	// Set control headers on the response
 	httpResponse := httpRecorder.Result()
-	frame.Of(httpResponse).SetMessageID(msgID)
-	frame.Of(httpResponse).SetFromHost(c.hostname)
-	frame.Of(httpResponse).SetFromID(c.id)
-	frame.Of(httpResponse).SetFromVersion(c.version)
-	frame.Of(httpResponse).SetQueue(queue)
+	opCode := frame.OpCodeResponse
 	if handlerErr != nil {
-		frame.Of(httpResponse).SetOpCode(frame.OpCodeError)
-	} else if frame.Of(httpResponse).OpCode() != frame.OpCodeNop {
-		// A handler with nothing to answer sets Nop itself
-		frame.Of(httpResponse).SetOpCode(frame.OpCodeResponse)
+		opCode = frame.OpCodeError
+	} else if frame.Of(httpResponse).OpCode() == frame.OpCodeNop {
+		opCode = frame.OpCodeNop
 	}
-	frame.Of(httpResponse).SetLocality(c.locality)
+	c.stampReply(httpResponse, opCode, msgID, queue)
+	last := int(answers.Load()) + 1
+	frame.Of(httpResponse).SetAnswer(last, last)
 
 	// OpenTelemetry: record the status code
 	if handlerErr == nil {
@@ -1134,22 +1161,84 @@ func (c *Connector) handleRequest(
 	}
 	c.seams.Checkpoint(c.Lifetime(), checkpointBeforeResponseSend)
 
-	// Send back the response, in fragments if needed
-	fragger, err := httpx.NewFragResponse(httpResponse, c.maxFragmentSize)
+	// Send back the response
+	err = c.sendReply(httpResponse, fromHost, fromId)
+	return errors.Trace(err)
+}
+
+// clearUndelivered takes the fault code undelivered off an error that a handler passes on to its own caller: that a
+// request that the handler sent was not handled says nothing of the handler's own work.
+func clearUndelivered(err *errors.TracedError) {
+	if err.FaultCode != "undelivered" {
+		return
+	}
+	err.FaultCode = ""
+	if err.StatusCode == http.StatusNotFound {
+		// Not a 404 of the URL that the caller requested
+		err.StatusCode = http.StatusBadGateway
+	}
+}
+
+// recordError records the response that carries an error to the caller of a request. It takes out of the error what
+// cannot be encoded.
+func (c *Connector) recordError(replyErr *errors.TracedError) (rr *httpx.ResponseRecorder, err error) {
+	rr = httpx.NewResponseRecorder()
+	rr.Header().Set("Content-Type", "application/json")
+	rr.WriteHeader(errorReplyStatus(cmp.Or(replyErr.StatusCode, http.StatusInternalServerError)))
+	encoder := json.NewEncoder(rr)
+	if c.Deployment() == LOCAL {
+		encoder.SetIndent("", "  ")
+	}
+	serializedErr := struct {
+		Err error `json:"err"`
+	}{
+		Err: replyErr,
+	}
+	err = encoder.Encode(serializedErr)
+	if err != nil {
+		// Leave out the properties that JSON cannot hold, such as a NaN, rather than leave the caller without a reply
+		replyErr.Properties = maps.Clone(replyErr.Properties)
+		maps.DeleteFunc(replyErr.Properties, func(_ string, v any) bool {
+			_, err := json.Marshal(v)
+			return err != nil
+		})
+		err = encoder.Encode(serializedErr)
+	}
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	return rr, nil
+}
+
+// stampReply sets the control headers of a reply to a request.
+func (c *Connector) stampReply(res *http.Response, opCode string, msgID string, queue string) {
+	frm := frame.Of(res)
+	frm.SetOpCode(opCode)
+	frm.SetMessageID(msgID)
+	frm.SetFromHost(c.hostname)
+	frm.SetFromID(c.id)
+	frm.SetFromVersion(c.version)
+	frm.SetQueue(queue)
+	frm.SetLocality(c.locality)
+}
+
+// sendReply sends a reply to the caller of a request, in fragments if needed.
+func (c *Connector) sendReply(res *http.Response, toHost string, toID string) (err error) {
+	fragger, err := httpx.NewFragResponse(res, c.maxFragmentSize)
 	if err != nil {
 		return errors.Trace(err)
 	}
+	subject := subjectOfResponse(c.plane, c.hostname, toHost, toID)
 	for f := 1; f <= fragger.N(); f++ {
 		fragment, err := fragger.Fragment(f)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		err = c.transportConn.Response(subjectOfResponse(c.plane, c.hostname, fromHost, fromId), fragment)
+		err = c.transportConn.Response(subject, fragment)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-
 	return nil
 }
 

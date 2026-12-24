@@ -390,3 +390,34 @@ func TestFrame_IfActor(t *testing.T) {
 		assert.False(ok)
 	}
 }
+
+func TestFrame_Answer(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	f := Of(http.Header{})
+	for _, test := range []struct {
+		index  int
+		max    int
+		header string
+	}{
+		{2, -1, "2/?"},
+		{1, -1, "1/?"},
+		{3, 3, "3/3"},
+		{1, 1, ""},
+	} {
+		f.SetAnswer(test.index, test.max)
+		assert.Equal(test.header, f.Get(HeaderAnswer))
+		index, max := f.Answer()
+		assert.Equal(test.index, index)
+		assert.Equal(test.max, max)
+	}
+
+	// One that cannot be read is an only reply
+	for _, header := range []string{"", "2", "x/?", "0/?", "-1/?", "2/x", "3/2", "2/-1", "2/0"} {
+		f.Set(HeaderAnswer, header)
+		index, max := f.Answer()
+		assert.Equal(1, index)
+		assert.Equal(1, max, "%s", header)
+	}
+}

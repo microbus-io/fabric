@@ -34,6 +34,12 @@ func faultDropResponse(subName string) string {
 	return "dropResponse:" + subName
 }
 
+// faultDropAnswer names the fault that makes one of the several answers of the handler of one subscription get lost on
+// its way, without the handler being told.
+func faultDropAnswer(subName string) string {
+	return "dropAnswer:" + subName
+}
+
 // faultDropHeartbeats names the fault that makes the responder of one subscription skip sending the heartbeats of the
 // requests it handles, while its acks still name their interval, as if its replica had gone away.
 func faultDropHeartbeats(subName string) string {

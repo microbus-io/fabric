@@ -210,6 +210,21 @@ so the godoc contract is the only protection there.
 A nil source header map is not adopted, since a nil `Header()` would panic on the next write to it, including the one
 `Result` makes to set `Content-Length`.
 
+### `MultiResponseRecorder` is a type of its own
+
+The connector gives a `MultiResponseRecorder` to every handler, since it cannot know which will answer through the
+`Answerer`. It embeds a `ResponseRecorder`, which holds what a handler writes, rather than add the methods of the
+`Answerer` to it: most recorders have no one to send an answer to, such as those of a middleware or a fragmentor. It
+knows nothing of the bus, so that a test can give one to a handler and collect its answers.
+
+`Copy` has to recognize both types, or a handler that copies a response to its writer loses the ownership transfer above,
+with no error (`TestHttpx_CopyToMultiResponseRecorder`).
+
+`Answer` passes the response through a recorder of its own, so that a response made by hand, without a header map, a
+status or a length, goes out as one that a handler wrote. One that cannot be read is handed over as its error, for the
+connector to send in its place. `Close` waits for the answers being sent, so that no answer is numbered after the last
+reply.
+
 ### `DecodeDeepObject`: bracket and dot notation are interchangeable
 
 `DecodeDeepObject(values, target)` accepts both `a[b][c]=v` and `a.b.c=v` for the same key path. The first step

@@ -35,6 +35,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -4206,4 +4207,212 @@ func TestConnector_EveryHostInOpenAPI(t *testing.T) {
 		_, ok := doc.Paths["/proxy.every.host.in.openapi.connector:435/{path}"]
 		assert.True(ok, "%v", doc.Paths)
 	}
+}
+
+// answersPair starts a server with the endpoint /answers, and a client.
+func answersPair(t *testing.T, hostname string, handler HTTPHandler) (server *Connector, client *Connector) {
+	server = New(hostname)
+	err := server.Subscribe("Answers", handler, sub.At("GET", "answers"), sub.Web(), sub.NoQueue())
+	testarossa.For(t).NoError(err)
+	client = New("client." + hostname)
+	for _, con := range []*Connector{server, client} {
+		err := con.Startup(t.Context())
+		if !testarossa.For(t).NoError(err) {
+			t.FailNow()
+		}
+		t.Cleanup(func() {
+			con.Shutdown(context.Background())
+		})
+	}
+	return server, client
+}
+
+// textAnswer is an answer with a body and an op code, if any.
+func textAnswer(body string, opCode string) *http.Response {
+	rr := httpx.NewResponseRecorder()
+	rr.Write([]byte(body))
+	if opCode != "" {
+		frame.Of(rr).SetOpCode(opCode)
+	}
+	return rr.Result()
+}
+
+func TestConnector_Answers(t *testing.T) {
+	t.Parallel()
+	const hostname = "answers.connector"
+	server, client := answersPair(t, hostname, func(w http.ResponseWriter, r *http.Request) error {
+		answerer := w.(httpx.Answerer)
+		w.Header().Set("Ignored", "true")
+		w.Write([]byte("ignored"))
+		var err error
+		switch r.URL.Query().Get("mode") {
+		case "none":
+			answerer.NoAnswer()
+		case "three":
+			var wg sync.WaitGroup
+			for _, body := range []string{"1", "2", "3"} {
+				wg.Go(func() {
+					testarossa.For(t).NoError(answerer.Answer(textAnswer(body, "")))
+				})
+			}
+			wg.Wait()
+		case "two_and_error":
+			answerer.Answer(textAnswer("1", ""))
+			answerer.Answer(textAnswer("2", ""))
+			err = errors.New("failed", http.StatusConflict)
+		case "none_and_error":
+			answerer.NoAnswer()
+			err = errors.New("failed", http.StatusConflict)
+		case "one_and_panic":
+			answerer.Answer(textAnswer("1", ""))
+			panic("failed")
+		case "nop_and_one":
+			answerer.Answer(textAnswer("", frame.OpCodeNop))
+			answerer.Answer(textAnswer("1", ""))
+		case "only_nops":
+			answerer.Answer(textAnswer("", frame.OpCodeNop))
+			answerer.Answer(textAnswer("", frame.OpCodeNop))
+		case "error_and_one":
+			answerer.Answer(textAnswer(`{"err":{"error":"failed","statusCode":409}}`, frame.OpCodeError))
+			answerer.Answer(textAnswer("1", ""))
+		case "bad_and_one":
+			large := textAnswer("large", "")
+			large.Header.Set("X-Large", strings.Repeat("x", maxHeaderSize))
+			testarossa.For(t).Contains(answerer.Answer(large), "response headers too large")
+			unreadable := &http.Response{Body: io.NopCloser(iotest.ErrReader(errors.New("unreadable", http.StatusBadGateway)))}
+			testarossa.For(t).Contains(answerer.Answer(unreadable), "unreadable")
+			testarossa.For(t).Contains(answerer.Answer(nil), "nil response")
+			answerer.Answer(textAnswer("1", ""))
+		}
+		return err
+	})
+
+	for _, test := range []struct {
+		mode  string
+		want  []string // The results of a multicast
+		first []string // Those that a unicast can return
+	}{
+		{"none", nil, nil},
+		{"three", []string{"1", "2", "3"}, []string{"1", "2", "3"}},
+		{"two_and_error", []string{"1", "2", "failed"}, []string{"1"}},
+		{"none_and_error", []string{"failed"}, []string{"failed"}},
+		{"one_and_panic", []string{"1", "failed"}, []string{"1"}},
+		{"nop_and_one", []string{"1"}, []string{"1"}},
+		{"only_nops", nil, nil},
+		{"error_and_one", []string{"1", "failed"}, []string{"failed"}},
+		{
+			"bad_and_one",
+			[]string{"1", "nil response", "response headers too large", "unreadable"},
+			[]string{"response headers too large"},
+		},
+	} {
+		t.Run(test.mode, func(t *testing.T) {
+			assert := testarossa.For(t)
+			options := []pub.Option{
+				pub.GET("https://" + hostname + "/answers"),
+				pub.QueryArg("mode", test.mode),
+				pub.Timeout(8 * time.Second),
+			}
+			result := func(res *http.Response, err error) string {
+				assert.Equal(server.ID(), frame.Of(res).FromID())
+				if err != nil {
+					message, _, _ := strings.Cut(err.Error(), " at ")
+					return message
+				}
+				assert.Equal("", res.Header.Get("Ignored"))
+				body, _ := io.ReadAll(res.Body)
+				clear(res.Header) // The consumer owns the response
+				return string(body)
+			}
+			t0 := time.Now()
+			var got []string
+			for r := range client.Publish(t.Context(), options...) {
+				got = append(got, result(r.Get()))
+			}
+			slices.Sort(got)
+			assert.Equal(test.want, got)
+
+			res, err := client.Request(t.Context(), options...)
+			if test.first != nil {
+				assert.Contains(test.first, result(res, err))
+			} else {
+				assert.Equal("undelivered", errors.FaultCode(err))
+			}
+			assert.True(time.Since(t0) < 4*time.Second, "took %v", time.Since(t0)) // No reply was awaited in vain
+		})
+	}
+}
+
+func TestConnector_AnswersInFragments(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	const n = 16
+	body := func(i int) string {
+		return strings.Repeat(string(rune('a'+i)), 1000*(i+1))
+	}
+	server, client := answersPair(t, "answers.in.fragments.connector", func(w http.ResponseWriter, r *http.Request) error {
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Go(func() {
+				assert.NoError(w.(httpx.Answerer).Answer(textAnswer(body(i), "")))
+			})
+		}
+		wg.Wait()
+		return nil
+	})
+	server.maxFragmentSize = 1024
+
+	// The fragments of the answers interleave
+	for range 4 {
+		got := answers(t, client.Publish(t.Context(), pub.GET("https://answers.in.fragments.connector/answers")))
+		if assert.Len(got, n) {
+			for i := range n {
+				assert.True(got[i] == body(i), "answer %d of %d bytes", i, len(got[i]))
+			}
+		}
+	}
+	assert.Zero(client.responseDefrags.len())
+}
+
+// TestConnector_AnswerAfterReturn checks that an answer is refused once the handler returned.
+func TestConnector_AnswerAfterReturn(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	answerers := make(chan httpx.Answerer, 1)
+	_, client := answersPair(t, "answer.after.return.connector", func(w http.ResponseWriter, r *http.Request) error {
+		answerers <- w.(httpx.Answerer)
+		return nil
+	})
+	_, err := client.GET(t.Context(), "https://answer.after.return.connector/answers")
+	assert.NoError(err)
+	assert.Error((<-answerers).Answer(textAnswer("late", "")))
+}
+
+// TestConnector_AnswerCopiedToReply checks that a handler that copies one of several answers of another microservice to
+// its response sends an only reply.
+func TestConnector_AnswerCopiedToReply(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	var server *Connector
+	server, client := answersPair(t, "answer.copied.to.reply.connector", func(w http.ResponseWriter, r *http.Request) error {
+		if r.URL.Query().Get("copy") == "" {
+			w.(httpx.Answerer).Answer(textAnswer("1", ""))
+			return w.(httpx.Answerer).Answer(textAnswer("2", ""))
+		}
+		res, err := server.GET(r.Context(), "https://answer.copied.to.reply.connector/answers")
+		if err != nil {
+			return errors.Trace(err)
+		}
+		index, count := frame.Of(res).Answer()
+		assert.Equal(1, index)
+		assert.Equal(-1, count)
+		return errors.Trace(httpx.Copy(w, res))
+	})
+	t0 := time.Now()
+	got := answers(t, client.Publish(t.Context(),
+		pub.GET("https://answer.copied.to.reply.connector/answers?copy=1"),
+		pub.Timeout(8*time.Second),
+	))
+	assert.Equal([]string{"1"}, got)
+	assert.True(time.Since(t0) < 4*time.Second, "took %v", time.Since(t0))
 }

@@ -28,11 +28,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/mem"
 	"github.com/microbus-io/fabric/internal/transport"
 	"github.com/microbus-io/fabric/internal/utils"
@@ -5022,4 +5024,296 @@ func TestConnector_LateAckAfterLastReply(t *testing.T) {
 			assert.Equal("undelivered", errors.FaultCode(errs[0]))
 		}
 	})
+}
+
+// TestConnector_AnswersOutOfOrder checks that a responder is done once all its answers arrived, in whichever order.
+func TestConnector_AnswersOutOfOrder(t *testing.T) {
+	t.Parallel()
+
+	const hostname = "answers.out.of.order.connector"
+	msgIDs := make(chan string, 1)
+	release := make(chan struct{})
+	server, client := answersPair(t, hostname, func(w http.ResponseWriter, r *http.Request) error {
+		msgIDs <- frame.Of(r).MessageID()
+		<-release
+		return nil
+	})
+	defer close(release)
+	client.ackTimeout = 100 * time.Millisecond
+
+	type message struct {
+		index  int
+		count  int
+		opCode string
+	}
+	answer := func(index int) message {
+		return message{index, -1, frame.OpCodeResponse}
+	}
+	for _, test := range []struct {
+		name     string
+		messages []message
+		want     []string
+		lost     []int
+	}{
+		{"in_order", []message{answer(1), answer(2), {3, 3, frame.OpCodeNop}}, []string{"1", "2"}, nil},
+		{"last_first", []message{{3, 3, frame.OpCodeNop}, answer(2), answer(1)}, []string{"2", "1"}, nil},
+		{"last_between", []message{answer(2), {3, 3, frame.OpCodeNop}, answer(1)}, []string{"2", "1"}, nil},
+		{"duplicates", []message{answer(1), answer(1), answer(2), answer(2), {3, 3, frame.OpCodeNop}}, []string{"1", "2"}, nil},
+		{"one_missing", []message{answer(2), {3, 3, frame.OpCodeNop}}, []string{"2"}, []int{1}},
+		{"all_missing", []message{{3, 3, frame.OpCodeNop}}, nil, []int{1, 2}},
+		{"wrong_count", []message{answer(1), answer(5), {3, 3, frame.OpCodeNop}, answer(7)}, []string{"1", "5"}, []int{2}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			t0 := time.Now()
+			ch := client.Publish(t.Context(), pub.GET("https://"+hostname+"/answers"), pub.Timeout(8*time.Second))
+			msgID := <-msgIDs
+			for _, m := range test.messages {
+				res := textAnswer(strconv.Itoa(m.index), m.opCode)
+				frame.Of(res).SetMessageID(msgID)
+				frame.Of(res).SetFromID(server.ID())
+				frame.Of(res).SetAnswer(m.index, m.count)
+				client.onResponse(&transport.Msg{
+					Subject:  subjectOfResponse(client.plane, hostname, client.hostname, client.id),
+					Response: res,
+				})
+			}
+			var got []string
+			var lost []int
+			for r := range ch {
+				res, err := r.Get()
+				if err != nil {
+					// Each that is missing has an error of its own, whose response names it
+					assert.Equal("severed", errors.FaultCode(err))
+					assert.Contains(err.Error(), "lost answer")
+					assert.Equal(server.ID(), frame.Of(res).FromID())
+					index, _ := frame.Of(res).Answer()
+					lost = append(lost, index)
+					clear(res.Header) // The consumer owns the response
+					continue
+				}
+				body, _ := io.ReadAll(res.Body)
+				got = append(got, string(body))
+			}
+			assert.Equal(test.want, got)
+			assert.Equal(test.lost, lost)
+			took := time.Since(t0)
+			if len(test.lost) > 0 {
+				assert.True(took >= 8*client.ackTimeout && took < 4*time.Second, "took %v", took)
+			} else {
+				assert.True(took < 4*client.ackTimeout, "took %v", took)
+			}
+		})
+	}
+}
+
+// TestConnector_AnswersCutOff checks how a request ends whose responder stops midway through its answers.
+func TestConnector_AnswersCutOff(t *testing.T) {
+	t.Parallel()
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	defer close(release)
+	responder, caller := heartbeatPair(t, "answers.cut.off.connector", func(w http.ResponseWriter, r *http.Request) error {
+		answerer := w.(httpx.Answerer)
+		answerer.Answer(textAnswer("1", ""))
+		if r.URL.Query().Get("hang") != "" {
+			entered <- struct{}{}
+			<-release
+		}
+		return nil
+	})
+	const url = "https://answers.cut.off.connector/work"
+
+	collect := func(ctx context.Context, options ...pub.Option) (answers int, err error) {
+		for r := range caller.Publish(ctx, append([]pub.Option{pub.GET(url)}, options...)...) {
+			res, e := r.Get()
+			testarossa.For(t).Equal(responder.ID(), frame.Of(res).FromID())
+			if e != nil {
+				testarossa.For(t).NoError(err) // One error for the responder
+				err = e
+			} else {
+				answers++
+			}
+		}
+		return answers, err
+	}
+
+	t.Run("lost_answer", func(t *testing.T) {
+		assert := testarossa.For(t)
+		responder.seams.InjectN(faultDropAnswer("Work"), 1)
+		n, err := collect(t.Context(), pub.Timeout(8*time.Second))
+		assert.Equal(0, n)
+		assert.Equal("severed", errors.FaultCode(err))
+
+		// A unicast does not take it for a responder with no answer
+		responder.seams.InjectN(faultDropAnswer("Work"), 1)
+		_, err = caller.Request(t.Context(), pub.GET(url), pub.Timeout(8*time.Second))
+		assert.Equal("severed", errors.FaultCode(err))
+	})
+
+	t.Run("timeout", func(t *testing.T) {
+		assert := testarossa.For(t)
+		n, err := collect(t.Context(), pub.QueryArg("hang", "1"), pub.Timeout(500*time.Millisecond))
+		<-entered
+		assert.Equal(1, n)
+		assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err))
+	})
+
+	t.Run("cancelled", func(t *testing.T) {
+		assert := testarossa.For(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() {
+			<-entered
+			time.Sleep(50 * time.Millisecond) // The caller gets the answer
+			cancel()
+		}()
+		n, err := collect(ctx, pub.QueryArg("hang", "1"), pub.Timeout(8*time.Second))
+		assert.Equal(1, n)
+		assert.True(errors.Is(err, context.Canceled))
+	})
+
+	t.Run("silent", func(t *testing.T) {
+		assert := testarossa.For(t)
+		responder.seams.InjectN(faultDropHeartbeats("Work"), 1000)
+		t0 := time.Now()
+		n, err := collect(t.Context(), pub.QueryArg("hang", "1"), pub.Timeout(3*time.Second))
+		<-entered
+		assert.Equal(1, n)
+		assert.Equal("severed", errors.FaultCode(err))
+		assert.True(time.Since(t0) < 2*time.Second, "took %v", time.Since(t0))
+	})
+}
+
+// TestConnector_AnswerStalls checks that an answer whose fragments stop arriving fails alone.
+func TestConnector_AnswerStalls(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	const hostname = "answer.stalls.connector"
+	msgIDs := make(chan string, 1)
+	release := make(chan struct{})
+	server, client := answersPair(t, hostname, func(w http.ResponseWriter, r *http.Request) error {
+		msgIDs <- frame.Of(r).MessageID()
+		<-release
+		return nil
+	})
+	defer close(release)
+
+	ch := client.Publish(t.Context(), pub.GET("https://"+hostname+"/answers"), pub.Timeout(8*time.Second))
+	msgID := <-msgIDs
+	send := func(res *http.Response, index int, count int, fragments int) {
+		frame.Of(res).SetMessageID(msgID)
+		frame.Of(res).SetFromID(server.ID())
+		frame.Of(res).SetAnswer(index, count)
+		fragger, err := httpx.NewFragResponse(res, 1024)
+		assert.NoError(err)
+		for f := range fragments {
+			fragment, err := fragger.Fragment(f + 1)
+			assert.NoError(err)
+			client.onResponse(&transport.Msg{
+				Subject:  subjectOfResponse(client.plane, hostname, client.hostname, client.id),
+				Response: fragment,
+			})
+		}
+	}
+	send(textAnswer(strings.Repeat("1", 2000), frame.OpCodeResponse), 1, -1, 1) // Its second fragment is lost
+	send(textAnswer(strings.Repeat("2", 2000), frame.OpCodeResponse), 2, -1, 2)
+	client.responseDefrags.sweep(time.Now().Add(time.Hour), 0)
+	send(textAnswer("3", frame.OpCodeResponse), 3, -1, 1)
+	send(textAnswer("", frame.OpCodeNop), 4, 4, 1)
+
+	var got []string
+	for r := range ch {
+		res, err := r.Get()
+		if err != nil {
+			got = append(got, "error")
+			continue
+		}
+		body, _ := io.ReadAll(res.Body)
+		got = append(got, string(body))
+	}
+	assert.Equal([]string{strings.Repeat("2", 2000), "error", "3"}, got)
+}
+
+// TestConnector_AnswersKnownResponders checks that a multicast completes early with responders that send several answers
+// or none.
+func TestConnector_AnswersKnownResponders(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	const hostname = "answers.known.responders.connector"
+	_, client := answersPair(t, hostname, func(w http.ResponseWriter, r *http.Request) error {
+		w.(httpx.Answerer).NoAnswer()
+		for i := range 3 {
+			err := w.(httpx.Answerer).Answer(textAnswer(strconv.Itoa(i), ""))
+			if err != nil {
+				return errors.Trace(err)
+			}
+		}
+		return nil
+	})
+	client.ackTimeout = time.Second
+	for i := range 3 {
+		t0 := time.Now()
+		got := answers(t, client.Publish(t.Context(), pub.GET("https://"+hostname+"/answers")))
+		assert.Equal([]string{"0", "1", "2"}, got)
+		if i > 0 {
+			assert.True(time.Since(t0) < client.ackTimeout/2, "took %v", time.Since(t0))
+		}
+	}
+}
+
+// TestConnector_AnswerPassesOnUndelivered checks that an answer does not pass on the fault code undelivered, which would
+// have the caller send again a request that the handler took.
+func TestConnector_AnswerPassesOnUndelivered(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	const hostname = "answer.passes.on.undelivered.connector"
+	near, far := New(hostname), New(hostname)
+	near.SetLocality("az1.dc2.west.us")
+	far.SetLocality("az1.dc1.north.eu")
+	var nearCalls, farCalls atomic.Int32
+	near.Subscribe("Find", func(w http.ResponseWriter, r *http.Request) error {
+		nearCalls.Add(1)
+		if r.URL.Query().Get("unreadable") != "" {
+			undelivered := errors.New("missing", http.StatusNotFound, "[undelivered]")
+			w.(httpx.Answerer).Answer(&http.Response{Body: io.NopCloser(iotest.ErrReader(undelivered))})
+			return nil
+		}
+		res := textAnswer(`{"err":{"error":"missing","statusCode":404,"faultCode":"undelivered"}}`, frame.OpCodeError)
+		res.Header.Set("X-Client", "7")
+		return w.(httpx.Answerer).Answer(res)
+	}, sub.At("GET", "find"), sub.Web(), sub.NoQueue())
+	far.Subscribe("Find", func(w http.ResponseWriter, r *http.Request) error {
+		farCalls.Add(1)
+		return nil
+	}, sub.At("GET", "find"), sub.Web(), sub.NoQueue())
+	caller := New("caller." + hostname)
+	caller.SetLocality("az1.dc2.west.us")
+	for _, con := range []*Connector{near, far, caller} {
+		err := con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer con.Shutdown(ctx)
+	}
+
+	const url = "https://" + hostname + "/find"
+	for i, query := range []string{"", "?unreadable=1"} {
+		caller.localResponder.Store(url, "us-west-dc2-az1")
+		res, err := caller.GET(ctx, url+query)
+		assert.Contains(err, "missing")
+		assert.Equal("", errors.FaultCode(err))
+		assert.Equal(http.StatusBadGateway, errors.StatusCode(err)) // As for an error that the handler returns
+		assert.Equal(near.ID(), frame.Of(res).FromID())
+		if query == "" {
+			assert.Equal("7", res.Header.Get("X-Client"))
+		}
+		assert.Equal(int32(i+1), nearCalls.Load())
+		assert.Zero(farCalls.Load())
+	}
 }

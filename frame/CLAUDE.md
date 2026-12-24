@@ -64,6 +64,13 @@ no heartbeats.
 
 A missing, malformed, or partially-numeric `Microbus-Fragment` header yields `(1, 1)` - i.e. "this is the sole fragment." This defensive default lets the defragger treat any malformed input as a complete message, but it also means the connector can't distinguish "header missing" from "header garbage." A function that returned an error would make this obvious; the current shape silently swallows it. If the distinction matters for your case, read `Get(HeaderFragment)` directly.
 
+### `Microbus-Answer` wire format
+
+`Microbus-Answer` is the index of a reply, a slash, and the number of replies that its responder sends to the request, or
+`?` until the responder knows it, for which `Answer()` returns `-1`. The reply whose index is the number is the last one
+(see "A handler can send several answers" in `connector/CLAUDE.md`). A header that is absent, or that does not parse,
+reads as `(1, 1)`, an only reply, so that a caller does not wait for others.
+
 ### Baggage prefix convention
 
 Baggage entries land in headers named `Microbus-Baggage-<name>`. Because HTTP headers are case-insensitive, baggage names are too - `SetBaggage("UserID", ...)` and `Baggage("userid")` access the same value. This also means baggage names are reserved against the control namespace by prefix: a baggage entry named `Time-Budget` does *not* collide with `Microbus-Time-Budget` because the storage is `Microbus-Baggage-Time-Budget`.

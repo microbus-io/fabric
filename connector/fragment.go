@@ -47,12 +47,14 @@ func headerSize(h http.Header) int {
 
 // transferKey identifies the transfer that a fragment belongs to. It includes the hostname of the sender, which is
 // verified, so that a fragment cannot join the transfer of another sender, and for a request the activation of the
-// subscription, so that it cannot join a transfer on another subscription.
+// subscription, so that it cannot join a transfer on another subscription. For a response, it includes the index of the
+// response among the answers of its sender.
 type transferKey struct {
 	activation uint64
 	fromHost   string
 	fromID     string
 	msgID      string
+	answer     int
 }
 
 // requestTransferKey identifies the transfer that a fragment of a request belongs to.
@@ -143,10 +145,12 @@ func (c *Connector) addRequestFragment(key transferKey, d *httpx.DefragRequest, 
 // responseTransferKey identifies the transfer that a fragment of a response belongs to.
 func responseTransferKey(r *http.Response) transferKey {
 	frm := frame.Of(r)
+	answer, _ := frm.Answer()
 	return transferKey{
 		fromHost: frm.FromHost(),
 		fromID:   frm.FromID(),
 		msgID:    frm.MessageID(),
+		answer:   answer,
 	}
 }
 
