@@ -27,8 +27,13 @@ import (
 )
 
 // JoinHostAndPath combines the route with a hostname, which may include a port.
-// A port or host in the route overrides that of the hostname.
+// A port or host in the route overrides that of the hostname, other than the host `*` of a route on every host, such as
+// `//*:435/path`, which stands for the hostname.
 func JoinHostAndPath(host string, route string) string {
+	if rest, ok := strings.CutPrefix(route, "//*"); ok && (rest == "" || rest[0] == ':' || rest[0] == '/') {
+		// //*:1080/path
+		route = rest
+	}
 	if route == "" {
 		// (empty)
 		return "https://" + host

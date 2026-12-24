@@ -83,6 +83,10 @@ func TestConnector_SubjectOfSubscription(t *testing.T) {
 	assert.Equal("p0.safe.443.*.example_com.id-abcd1234.GET.path", SubjectOfRequestSub("p0", "443", "example.com", "ID-ABCD1234", "GET", "path"))
 	// URL-special character in hostname segment: '$' becomes %24, '.' stays '_'.
 	assert.Equal("p0.safe.443.*.my%24_xml._.GET.path", SubjectOfRequestSub("p0", "443", "my$.xml", "", "GET", "path"))
+	// A subscription on every host has any host for its destination, but only for the exact host *
+	assert.Equal("p0.safe.435.*.*._.*.>", SubjectOfRequestSub("p0", "435", "*", "", "ANY", "/{path...}"))
+	assert.Equal("p0.safe.435.*.*.id-abcd1234.POST.x", SubjectOfRequestSub("p0", "435", "*", "id-abcd1234", "POST", "/x"))
+	assert.Equal("p0.safe.435.*.%2a_example._.GET.x", SubjectOfRequestSub("p0", "435", "*.example", "", "GET", "/x"))
 }
 
 func TestConnector_SubjectOfRequest(t *testing.T) {
@@ -106,6 +110,8 @@ func TestConnector_SubjectOfRequest(t *testing.T) {
 	assert.Equal("p0.safe.443.by_com.example_com.id-abcd1234.GET.path", SubjectOfRequest("p0", "443", "by.com", "example.com", "id-abcd1234", "GET", "path"))
 	// Per-locality position
 	assert.Equal("p0.safe.443.by_com.example_com.loc-us-west.GET.path", SubjectOfRequest("p0", "443", "by.com", "example.com", "loc-us-west", "GET", "path"))
+	// The host * is escaped in a request, which Publish refuses to send
+	assert.Equal("p0.safe.435.by_com.%2a._.GET.x", SubjectOfRequest("p0", "435", "by.com", "*", "", "GET", "x"))
 }
 
 // The receiver rebuilds the subject from the request it parses, and drops a request whose subject differs, so every

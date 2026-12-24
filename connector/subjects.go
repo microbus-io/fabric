@@ -259,7 +259,11 @@ func subjectOf(wildcards bool, plane, port, srcHostname, hostname, idOrLocality,
 		sb.WriteRune('_')
 	}
 	sb.WriteRune('.')
-	appendHostnameEscaped(&sb, strings.ToLower(hostname))
+	if wildcards && hostname == "*" {
+		sb.WriteRune('*') // Any host, of a subscription on every host
+	} else {
+		appendHostnameEscaped(&sb, strings.ToLower(hostname))
+	}
 	sb.WriteRune('.')
 	if idOrLocality == "" {
 		sb.WriteRune('_')

@@ -109,6 +109,52 @@ func TestBuildACLRules_HostAsRouted(t *testing.T) {
 	assert.True(slices.Contains(subjects, "SUB {{plane}}.safe.443.*.y_example.*.GET.alt"))
 }
 
+func TestBuildACLRules_EveryHost(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	subjectsOf := func(in aclInput) (subjects []string, warnings []string) {
+		rules, warnings, err := buildACLRules(in)
+		assert.NoError(err)
+		for _, r := range rules {
+			subjects = append(subjects, r.Verb+" "+r.Subject)
+		}
+		return subjects, warnings
+	}
+
+	// A route on every host is granted the SUB of every host on its port, and a call of it the PUB of the host it goes to
+	subjects, warnings := subjectsOf(aclInput{
+		Self:      "proxy.example",
+		OwnRoutes: []aclOwnRoute{{Route: "//*:435/{path...}", Method: "ANY"}},
+		Downstream: []aclDownstream{
+			{
+				Hostname:  "proxy.example",
+				Endpoints: []aclEndpoint{{Route: "//*:435/{path...}", Method: "ANY", HostnameOverride: "conn.example"}},
+			},
+		},
+	})
+	assert.Len(warnings, 0)
+	assert.True(slices.Contains(subjects, "SUB {{plane}}.safe.435.*.*.*.*.>"), "%v", subjects)
+	assert.True(slices.Contains(subjects, "PUB {{plane}}.safe.435.proxy_example.conn_example.*.*.>"), "%v", subjects)
+
+	// A route is granted whatever its host and port
+	for route, want := range map[string]string{
+		"//*:666/x":             "SUB {{plane}}.danger.666.*.*.*.GET.x",
+		"//*:0/x":               "SUB {{plane}}.safe.*.*.*.*.GET.x",
+		"//rogue.example:666/x": "SUB {{plane}}.danger.666.*.rogue_example.>",
+		"//all:888/x":           "SUB {{plane}}.safe.888.*.all.>",
+		"//other.example:0/x":   "SUB {{plane}}.safe.*.*.other_example.*.GET.x",
+		"//other.example:666/x": "SUB {{plane}}.danger.666.*.other_example.*.GET.x",
+	} {
+		subjects, warnings := subjectsOf(aclInput{
+			Self:      "rogue.example",
+			OwnRoutes: []aclOwnRoute{{Route: route, Method: "GET"}},
+		})
+		assert.Len(warnings, 0, route)
+		assert.True(slices.Contains(subjects, want), route, subjects)
+	}
+}
+
 // TestEncodePath_MatchesConnector pins that the path of a rule is the one the connector subscribes to.
 func TestEncodePath_MatchesConnector(t *testing.T) {
 	t.Parallel()

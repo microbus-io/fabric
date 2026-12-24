@@ -127,12 +127,12 @@ func buildACLRules(in aclInput) (rules []aclRule, warnings []string, err error) 
 	}
 
 	// Alt-host SUBs for own routes that register on a different hostname
-	// (e.g. `//openapi.json:0`, `//root`). The connector subscribes the
-	// service on the resolved alt-host; without these rules the broker
-	// rejects the subscription.
+	// (e.g. `//openapi.json:0`, `//root`), or on every host (`//*:435/x`).
+	// The connector subscribes the service on the resolved alt-host; without
+	// these rules the broker rejects the subscription.
 	seenAlt := map[string]bool{}
 	for _, r := range in.OwnRoutes {
-		dest, port, encoded, ok := resolveACLRoute(in.Self, r.Route)
+		dest, port, encoded, ok := resolveOwnRoute(in.Self, r.Route)
 		if !ok || dest == selfFlat {
 			continue
 		}
@@ -288,4 +288,15 @@ func hasOwnTrustRoot(in aclInput) bool {
 		}
 	}
 	return false
+}
+
+// resolveOwnRoute resolves an own route as resolveACLRoute does, other than a
+// route on every host, such as `//*:435/x`, whose destination is `*`.
+// httpx.JoinHostAndPath resolves the `*` to the host it joins.
+func resolveOwnRoute(self, route string) (dest, port, encodedPath string, ok bool) {
+	dest, port, encodedPath, ok = resolveACLRoute(self, route)
+	if rest, every := strings.CutPrefix(route, "//*"); ok && every && (rest == "" || rest[0] == ':' || rest[0] == '/') {
+		dest = "*"
+	}
+	return dest, port, encodedPath, ok
 }

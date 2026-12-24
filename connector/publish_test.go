@@ -4496,3 +4496,63 @@ func TestConnector_ShutdownEndsWaitingHandler(t *testing.T) {
 		t.Fatal("the caller did not hear of the shutdown")
 	}
 }
+
+func TestConnector_RequestToEveryHost(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	proxy := everyHostProxy(t, "proxy.request.to.every.host.connector")
+	err := proxy.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer proxy.Shutdown(ctx)
+
+	// A request to the host * would reach every subscription on every host of its port, so it is refused
+	for _, u := range []string{"https://*:435/x", "https://id-abc.*:435/x", "https://ext-abc.*:435/x"} {
+		_, err = proxy.GET(ctx, u)
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err), u)
+		for r := range proxy.Publish(ctx, pub.GET(u)) {
+			_, err := r.Get()
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err), u)
+		}
+	}
+}
+
+func TestConnector_EveryHostEvictsKnownResponders(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	wrapper := New("wrapper.every.host.evicts.known.responders.connector")
+	err := wrapper.Subscribe("X", func(w http.ResponseWriter, r *http.Request) error {
+		w.Write([]byte("wrapper"))
+		return nil
+	}, sub.At("GET", ":435/x"), sub.Web())
+	assert.NoError(err)
+	caller := New("caller.every.host.evicts.known.responders.connector")
+	for _, con := range []*Connector{wrapper, caller} {
+		err := con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer con.Shutdown(ctx)
+	}
+
+	// Warm the caller's cache of the wrapper's responders
+	const u = "https://wrapper.every.host.evicts.known.responders.connector:435/x"
+	for range 2 {
+		assert.Equal([]string{"wrapper"}, answers(t, caller.Publish(ctx, pub.GET(u))))
+	}
+
+	// A proxy that comes on the bus on every host has the next multicast wait for it
+	proxy := everyHostProxy(t, "proxy.every.host.evicts.known.responders.connector")
+	err = proxy.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer proxy.Shutdown(ctx)
+	got := answers(t, caller.Publish(ctx, pub.GET(u)))
+	assert.Equal([]string{proxy.ID() + " wrapper.every.host.evicts.known.responders.connector:435", "wrapper"}, got)
+}

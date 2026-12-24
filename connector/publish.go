@@ -345,6 +345,15 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	// Send the message
 	host := httpReq.URL.Hostname()
 	host, idOrLocality := routingHost(host)
+	if host == "*" {
+		releaseInbox()
+		err := errors.New(
+			"host '*' stands for every host, which only a subscription may name",
+			http.StatusBadRequest,
+			c.Span(ctx).TraceID(),
+		)
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
+	}
 	subject := SubjectOfRequest(c.plane, port, c.hostname, host, idOrLocality, httpReq.Method, httpReq.URL.Path)
 	if len(subject) > maxSubjectLength {
 		releaseInbox()
@@ -1088,6 +1097,9 @@ func knownRespondersHostKey(host string) string {
 	return escapeHostname(strings.ToLower(host))
 }
 
+// everyHostKey is the [knownRespondersHostKey] of the host `*` of a subscription on every host.
+var everyHostKey = knownRespondersHostKey("*")
+
 // knownRespondersGeneration returns the current generation of the known-responders cache for multicasts to a host,
 // identified by its [knownRespondersHostKey].
 func (c *Connector) knownRespondersGeneration(hostKey string) knownRespondersGen {
@@ -1150,6 +1162,10 @@ func (c *Connector) advanceKnownRespondersGenerations(hostKeys []string) {
 	}
 	for _, hostKey := range hostKeys {
 		c.knownRespondersHostEpochs[hostKey]++
+		if hostKey == everyHostKey {
+			// A subscription on every host fences the multicasts to every host
+			c.knownRespondersEpoch++
+		}
 	}
 	if len(c.knownRespondersHostEpochs) > maxKnownRespondersHosts {
 		// Discard the table and fence all hosts

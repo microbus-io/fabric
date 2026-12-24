@@ -137,6 +137,10 @@ func NewSubscription(name string, defaultHost string, handler HTTPHandler, optio
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
+	canonicalHost, err = everyHost(canonicalHost, s.specPath)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
 	port := httpx.EffectivePort(u)
 	portNumber, err := strconv.Atoi(port)
 	if err != nil || portNumber < 0 || portNumber > 65535 {
@@ -276,6 +280,24 @@ func (sub *Subscription) RefreshHostname(defaultHost string) error {
 	if err != nil {
 		return errors.Trace(err)
 	}
+	canonicalHost, err = everyHost(canonicalHost, sub.specPath)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	sub.Host = canonicalHost
 	return nil
+}
+
+// everyHost returns the host `*` for a route on every host, written as `//*:435/path`, which a join with the default
+// host resolves to that host, and the host as it is otherwise. It refuses the host `*` in a route written another way,
+// such as `https://*:435/path`.
+func everyHost(host string, route string) (string, error) {
+	rest, ok := strings.CutPrefix(route, "//*")
+	if ok && (rest == "" || rest[0] == ':' || rest[0] == '/') {
+		return "*", nil
+	}
+	if host == "*" {
+		return "", errors.New("route '%s' on every host must be written as //*:<port>/<path>", route)
+	}
+	return host, nil
 }

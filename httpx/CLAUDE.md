@@ -353,6 +353,12 @@ route that names none. The copy of the function in `define` follows the same rul
 with a host that names a port is refused by `pub.Confine`, so for a generated client a route without a port always
 means `:443`.
 
+The host `*` of a route on every host, as in `//*:435/{path...}`, is the exception: it stands for the host it is joined
+with, as a route without a host does. A subscription on such a route receives the requests to every host, and a call of
+its endpoint goes to one host, the generated client's own or the one that `ForHost` gives, which `pub.Confine` and the
+grants then compare with. `sub` and `gencreds`, which need the `*` itself, read it from the route. Only the exact host
+`*` is special: `//*.example/x` names the literal host `*.example`.
+
 ### `FillPathArguments` and `ResolveURL` unescape `{` and `}`
 
 `url.Parse` percent-encodes braces (`{` -> `%7B`, `}` -> `%7D`), which is correct for arbitrary URLs but breaks

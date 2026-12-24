@@ -52,6 +52,20 @@ verified-source path pin against; route hostnames are URL patterns where the ing
 URL-special characters into the hostname segment. The same `Connector` typically owns both - its identity passes the
 strict check directly, and any additional `//other.host/path` routes pass through the translation pre-pass.
 
+### A route on every host
+
+A route written `//*:<port>/<path>` is on every host: its `Host` is `*`, and the connector subscribes it with any host
+for the destination of its subjects, so that it receives the requests to that port whatever their host. A microservice
+that owns a port this way serves as a proxy for its delivery. The queue decides the delivery, as for any subscription:
+without a queue every replica receives each request, and with one, one replica does. `httpx.JoinHostAndPath` resolves the
+`*` to the host it joins, so `NewSubscription` takes it from the route itself (`everyHost`). Only that spelling counts:
+the host `*` in a route written as a full URL, such as `https://*:435/x`, is refused, and `//*.example/x` names the
+literal host `*.example`.
+
+No route is refused by its host and port, `*` included. Do not refuse a route on another named host by its port at
+registration: tests stand in for another microservice's control endpoints that way, such as the metrics service's, which
+subscribe to `//<host>:888/metrics` from a connector of another name, since one of that name has the route already.
+
 ### `Subscription.Subs` is the connector piggybacking on this struct
 
 The `Subs` field (slice of `*transport.Subscription`) is populated by the connector during `activateSub` with one

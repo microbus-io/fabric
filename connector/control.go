@@ -130,10 +130,15 @@ func (c *Connector) handleOpenAPI(w http.ResponseWriter, r *http.Request) error 
 		if !strings.HasPrefix(route, ":") && !strings.HasPrefix(route, "/") {
 			route = "/" + route
 		}
+		host := s.Host
+		if host == "*" {
+			// A subscription on every host is shown on the microservice's own, as a route without a host is
+			host = c.hostname
+		}
 		oapiSvc.Endpoints = append(oapiSvc.Endpoints, &openapi.Endpoint{
 			Type:        s.Type,
 			Name:        s.Name,
-			Hostname:    s.Host,
+			Hostname:    host,
 			Method:      s.Method,
 			Route:       ":" + s.Port + route,
 			Summary:     summarizeSubscription(s),

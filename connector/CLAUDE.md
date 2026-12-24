@@ -607,6 +607,12 @@ subscribed lacks itself, so a multicast on it could complete before its own repl
 The generation is per host, not connector-wide, so that an invalidation fences only the multicasts to its hosts, and
 a multicast to an unrelated host still caches its responders.
 
+A subscription on every host, such as `//*:435/{path...}`, takes part in the multicasts to every host on its port, so
+its activation has to evict them all. Its own connector does so by its subjects, whose destination is `*`. Peers receive
+only the host `*`, without a port, so they evict their whole cache, and the host advances the shared generation, which
+fences the multicasts in flight to every host (`everyHostKey`). That is more than the port's entries, but a proxy comes
+on the bus rarely, at startup (`TestConnector_EveryHostEvictsKnownResponders`).
+
 Hosts are keyed by their encoded destination segment (`knownRespondersHostKey`, lowercased then escaped exactly as
 `subjectOf` does), both for generations and when `invalidateKnownRespondersCache` matches cached subjects, because
 spellings that differ in case map to the same subject. The match compares
@@ -754,7 +760,10 @@ Path segments are case-sensitive: uppercase letters pass through unchanged. Host
 segment are lowercased before encoding; path segments are not.
 
 Subscription wildcards: port `0` becomes `*` (any port - by convention nothing publishes to port `0`); method `ANY`
-becomes `*` (any method); the source segment is always `*` (see below).
+becomes `*` (any method); the host `*` of a route on every host, such as `//*:435/{path...}`, becomes `*` (any host);
+the source segment is always `*` (see below). Only the exact host `*` is a wildcard, and only in a subscription: the
+host `*.example` is escaped as any other, and `Publish` refuses a request to the host `*`, since its escaped form,
+`%2a`, would reach every subscription on every host of its port.
 
 Reply subjects use `reply._` for the trust+port slots: `<plane>.reply._.<src_flat>.<dest_flat>.<id>`. The trust segment
 alone identifies the channel; the port slot uses the `_` placeholder for symmetry with request subjects of constant

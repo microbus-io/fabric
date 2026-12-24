@@ -259,3 +259,41 @@ func TestSub_RepeatedPathArguments(t *testing.T) {
 		})
 	}
 }
+
+func TestSub_EveryHost(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	noop := func(w http.ResponseWriter, r *http.Request) error { return nil }
+
+	// A route on every host keeps * as its host
+	for route, port := range map[string]string{
+		"//*:435/{path...}": "435",
+		"//*:436":           "436",
+		"//*:1080/x":        "1080",
+	} {
+		s, err := NewSubscription("X", "www.example.com", noop, At("ANY", route), Web())
+		if assert.NoError(err, route) {
+			assert.Equal("*", s.Host, route)
+			assert.Equal(port, s.Port, route)
+			assert.NoError(s.RefreshHostname("other.example.com"), route)
+			assert.Equal("*", s.Host, route)
+		}
+	}
+
+	// Only the exact host * is every host
+	s, err := NewSubscription("X", "www.example.com", noop, At("GET", "//*.example.com:435/x"), Web())
+	if assert.NoError(err) {
+		assert.Equal("*.example.com", s.Host)
+	}
+	_, err = NewSubscription("X", "www.example.com", noop, At("GET", "https://*:435/x"), Web())
+	assert.Error(err)
+
+	// A route is not refused by its host and port
+	for _, route := range []string{
+		"//*/x", "//*:443/x", "//*:0/x", "//*:666/x", "//*:888/x",
+		"//other.example.com:666/x", "//other.example.com:888/x", "//other.example.com:0/x",
+	} {
+		_, err := NewSubscription("X", "www.example.com", noop, At("GET", route), Web())
+		assert.NoError(err, route)
+	}
+}

@@ -46,6 +46,13 @@ func TestHttpx_JoinHostAndPath(t *testing.T) {
 	assert.Equal("https://example.org:123/path", JoinHostAndPath("example.com:1234", "//example.org:123/path"))
 	assert.Equal("https://[::1]:123/path", JoinHostAndPath("[::1]:1234", ":123/path"))
 	assert.Equal("https://[::1]:123/path", JoinHostAndPath("[::1]", ":123/path"))
+
+	// The host * of a route on every host stands for the hostname
+	assert.Equal("https://example.com:435/path", JoinHostAndPath("example.com", "//*:435/path"))
+	assert.Equal("https://example.com:435/path", JoinHostAndPath("example.com:1234", "//*:435/path"))
+	assert.Equal("https://example.com:1234/path", JoinHostAndPath("example.com:1234", "//*/path"))
+	assert.Equal("https://example.com", JoinHostAndPath("example.com", "//*"))
+	assert.Equal("https://*.example.org/path", JoinHostAndPath("example.com", "//*.example.org/path"))
 }
 
 func TestHttpx_ParseURLValid(t *testing.T) {

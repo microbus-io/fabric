@@ -29,6 +29,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -4047,5 +4048,162 @@ func TestConnector_DeclaredContentLength(t *testing.T) {
 			len(body), 0,
 			res.Header.Values("Content-Length"), []string(nil),
 		)
+	}
+}
+
+// everyHostProxy starts a replica of a proxy that owns port :435 on every host, and answers with its ID and the host
+// that a request was sent to.
+func everyHostProxy(t *testing.T, hostname string, options ...sub.Option) *Connector {
+	con := New(hostname)
+	options = append([]sub.Option{sub.At("ANY", "//*:435/{path...}"), sub.Web()}, options...)
+	err := con.Subscribe("Proxy", func(w http.ResponseWriter, r *http.Request) error {
+		w.Write([]byte(con.ID() + " " + r.Host))
+		return nil
+	}, options...)
+	testarossa.For(t).NoError(err)
+	return con
+}
+
+// answers returns the answers to a multicast, sorted.
+func answers(t *testing.T, responses func(yield func(*pub.Response) bool)) []string {
+	var out []string
+	for r := range responses {
+		res, err := r.Get()
+		if testarossa.For(t).NoError(err) {
+			body, _ := io.ReadAll(res.Body)
+			out = append(out, string(body))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestConnector_EveryHostWithoutQueue(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	proxy1 := everyHostProxy(t, "proxy.every.host.without.queue.connector", sub.NoQueue())
+	proxy2 := everyHostProxy(t, "proxy.every.host.without.queue.connector", sub.NoQueue())
+	caller := New("caller.every.host.without.queue.connector")
+	for _, con := range []*Connector{proxy1, proxy2, caller} {
+		err := con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer con.Shutdown(ctx)
+	}
+
+	// Every replica receives a request to any host on the port
+	got := answers(t, caller.Publish(ctx, pub.GET("https://wrapper.every.host.without.queue.connector:435/x")))
+	want := []string{
+		proxy1.ID() + " wrapper.every.host.without.queue.connector:435",
+		proxy2.ID() + " wrapper.every.host.without.queue.connector:435",
+	}
+	slices.Sort(want)
+	assert.Equal(want, got)
+
+	// A replica is addressed alone by its instance ID
+	got = answers(t, caller.Publish(ctx, pub.GET("https://"+proxy2.ID()+".another.every.host.connector:435/x")))
+	assert.Equal([]string{proxy2.ID() + " " + proxy2.ID() + ".another.every.host.connector:435"}, got)
+
+	// The port is the proxy's alone
+	_, err := caller.GET(ctx, "https://wrapper.every.host.without.queue.connector:436/x")
+	assert.Equal(http.StatusNotFound, errors.StatusCode(err))
+}
+
+func TestConnector_EveryHostWithQueue(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	proxy1 := everyHostProxy(t, "proxy.every.host.with.queue.connector")
+	proxy2 := everyHostProxy(t, "proxy.every.host.with.queue.connector")
+	caller := New("caller.every.host.with.queue.connector")
+	for _, con := range []*Connector{proxy1, proxy2, caller} {
+		err := con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer con.Shutdown(ctx)
+	}
+
+	// One replica receives a request to any host on the port
+	got := answers(t, caller.Publish(ctx, pub.GET("https://wrapper.every.host.with.queue.connector:435/x")))
+	if assert.Len(got, 1) {
+		assert.Contains(got[0], " wrapper.every.host.with.queue.connector:435")
+	}
+	res, err := caller.GET(ctx, "https://other.every.host.with.queue.connector:435/y")
+	if assert.NoError(err) {
+		body, _ := io.ReadAll(res.Body)
+		assert.Contains(string(body), " other.every.host.with.queue.connector:435")
+	}
+}
+
+func TestConnector_EveryHostBesideEndpoint(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	proxy := everyHostProxy(t, "proxy.every.host.beside.endpoint.connector")
+	wrapper := New("wrapper.every.host.beside.endpoint.connector")
+	err := wrapper.Subscribe("X", func(w http.ResponseWriter, r *http.Request) error {
+		w.Write([]byte("wrapper"))
+		return nil
+	}, sub.At("GET", ":435/x"), sub.Web())
+	assert.NoError(err)
+	caller := New("caller.every.host.beside.endpoint.connector")
+	for _, con := range []*Connector{proxy, wrapper, caller} {
+		err := con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer con.Shutdown(ctx)
+	}
+
+	// An ordinary endpoint on the proxy's port receives the request too
+	got := answers(t, caller.Publish(ctx, pub.GET("https://wrapper.every.host.beside.endpoint.connector:435/x")))
+	assert.Equal([]string{proxy.ID() + " wrapper.every.host.beside.endpoint.connector:435", "wrapper"}, got)
+}
+
+func TestConnector_EveryHostOverlap(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// A route on every host overlaps with the connector's own routes on its port
+	con := everyHostProxy(t, "every.host.overlap.connector")
+	noop := func(w http.ResponseWriter, r *http.Request) error { return nil }
+	err := con.Subscribe("Own", noop, sub.At("GET", ":435/own"), sub.Web())
+	assert.Error(err)
+	err = con.Subscribe("Other", noop, sub.At("GET", "//other.every.host.overlap.connector:435/other"), sub.Web())
+	assert.Error(err)
+	err = con.Subscribe("OtherPort", noop, sub.At("GET", ":436/own"), sub.Web())
+	assert.NoError(err)
+}
+
+func TestConnector_EveryHostInOpenAPI(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	proxy := everyHostProxy(t, "proxy.every.host.in.openapi.connector")
+	err := proxy.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer proxy.Shutdown(ctx)
+
+	// The endpoint is shown on the microservice's own host, as a route without a host is
+	res, err := proxy.GET(ctx, "https://proxy.every.host.in.openapi.connector:888/openapi.json")
+	if !assert.NoError(err) {
+		return
+	}
+	var doc struct {
+		Paths map[string]any `json:"paths"`
+	}
+	err = json.NewDecoder(res.Body).Decode(&doc)
+	if assert.NoError(err) {
+		_, ok := doc.Paths["/proxy.every.host.in.openapi.connector:435/{path}"]
+		assert.True(ok, "%v", doc.Paths)
 	}
 }

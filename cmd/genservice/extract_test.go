@@ -654,6 +654,9 @@ func TestParseServiceRejectsInvalidRoutes(t *testing.T) {
 		"//root":                       "",
 		"https://other.host/x":         "",
 		"//my_route.xml/x":             "",
+		"//*:435/{path...}":            "",
+		"//*:443/x":                    "",
+		"//*/x":                        "",
 	} {
 		_, err := parseService(writeDefinition(t, `var F = define.Web{Name: "F", Host: Hostname, Method: "GET", Route: "`+route+`"}`+"\n"))
 		if want == "" {

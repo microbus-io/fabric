@@ -117,7 +117,11 @@ warnings. It exits nonzero if there are any, which suits CI too
 - Per-route PUB rules from each downstream call.
 - Per-route SUB rules from inbound event hooks.
 - Alt-host SUB rules for own routes registered on a different
-  hostname (e.g. `//openapi.json:0`, `//root`).
+  hostname (e.g. `//openapi.json:0`, `//root`), and on every host
+  (`//*:435/{path...}`), whose rule has `*` for its destination.
+  `httpx.JoinHostAndPath` resolves the `*` of such a route to the host it
+  joins, which is what a call of it goes to, so the own routes take the
+  `*` from the route itself (`resolveOwnRoute`).
 
 The destination of every rule is the host the connector routes on
 (`schema.RoutingHost`): lowercased, and without the leading `id-`,
