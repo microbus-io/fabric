@@ -1302,6 +1302,47 @@ func TestHTTPIngress_WebSocketTwoReplicas(t *testing.T) {
 		t.Fatalf("replies across replicas: %v", got)
 	}
 
+	// A client that has a connection to each replica gets an event on both, under the same ID, and drops the second
+	tabs := make([]*websocket.Conn, len(replicas))
+	for i := range replicas {
+		conn, res, err := websocket.Dial(ctx, bases[i]+"/two.replicas.fixture/connect?tab=both&clientKey=reconnecting01234", &websocket.DialOptions{
+			Subprotocols: []string{webSocketProtocol},
+		})
+		if err != nil {
+			t.Fatalf("upgrade to replica %d: %v, %v", i, res, err)
+		}
+		defer conn.CloseNow()
+		conn.SetReadLimit(socketChunkBytes + socketHeaderLimit)
+		tabs[i] = conn
+	}
+	seen := map[string]int{}
+	for _, size := range []int{0, 1, 3 * socketChunkBytes} {
+		responses = gateway.Publish(ctx, pub.POST("https://chatroom.example:435/on-message"), pub.Body(make([]byte, size)),
+			httpingressapi.Select("tab", "both"),
+		)
+		for i, conn := range tabs {
+			// The ID is claimed, and a repeat is answered, once the last chunk is in
+			m := f.read(conn)
+			for index, count := frame.Of(m.h).Fragment(); index < count; index, count = frame.Of(m.h).Fragment() {
+				m = f.read(conn)
+			}
+			id := m.h.Get(frame.HeaderMsgId)
+			seen[id]++
+			opCode, body := frame.OpCodeResponse, strconv.Itoa(i)
+			if seen[id] > 1 {
+				opCode, body = frame.OpCodeNop, ""
+			}
+			f.write(conn, "HTTP/1.1 200 OK", id, http.Header{frame.HeaderOpCode: []string{opCode}}, []byte(body))
+		}
+		got = repliesOf(t, responses)
+		if len(got) != 1 || !slices.Contains(slices.Collect(maps.Values(got)), "0") {
+			t.Fatalf("replies of a client with two connections: %v", got)
+		}
+	}
+	if len(seen) != 3 {
+		t.Fatalf("IDs of three events: %v", seen)
+	}
+
 	// Every replica refuses one that selects no clients
 	refused := map[string]bool{}
 	for r := range gateway.Publish(ctx, pub.POST("https://chatroom.example:435/on-message")) {

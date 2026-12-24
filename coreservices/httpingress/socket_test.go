@@ -434,6 +434,19 @@ func TestHTTPIngress_WebSocketCallerHeaders(t *testing.T) {
 	f.requireResult(call, 200, "ok")
 }
 
+// TestHTTPIngress_WebSocketNopReply checks that a client that got a request already has no answer to it.
+func TestHTTPIngress_WebSocketNopReply(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host, _ := f.dial()
+	call := f.send(f.ctx, host, "/again", nil)
+	m := f.read(conn)
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), http.Header{frame.HeaderOpCode: []string{frame.OpCodeNop}}, nil)
+	result := receiveSocketFixture(t, f.ctx, call)
+	if errors.FaultCode(result.err) != "undelivered" || !strings.Contains(result.err.Error(), "no answer") {
+		t.Fatalf("call that the client answered with a nop: %v", result.err)
+	}
+}
+
 func TestHTTPIngress_WebSocketRequestReusingPendingID(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host, _ := f.dial()

@@ -920,8 +920,14 @@ has to be, every microservice could send to every user's browser.
   connections by `clientKey` and `sub`, and relays to the newest of each group, or to the next if that one is gone
   (`socketCatalog.clients`). It groups by `sub` too, so that a page that connects with the key of another user's client
   does not take the place of that client's connection: its own `sub` puts it in a group of its own. An anonymous client
-  has no `sub`, and is grouped by its key alone. A replica does not see the connections of the others, so a client with
-  connections to two replicas gets the event from both.
+  has no `sub`, and is grouped by its key alone.
+- **A client that is connected to two replicas drops the repeat itself.** A replica does not see the connections of the
+  others, so both relay the event. They give it the same `Microbus-Msg-Id` (`socketRequestID`), and the client answers
+  the second copy with a `Nop`, which the caller skips. The ID is a hash of the sender's host, instance ID and message
+  ID, which are the same in every replica's copy, while one that each replica made up would tell the client of two
+  events. The message ID alone would not do, since it is short and unique only among the requests in flight of the
+  instance that sent it, and the hash keeps hostnames of the application from the client. Do not have the replicas tell
+  each other of a client's connections instead: an event could reach the old connection while the word was on its way.
 - **The ingress does not pick one of many clients,** such as a worker for a step. A caller that sends work to one finds
   them with `FindSockets`, picks one, and calls its host. Returning after the first reply of an event is not that: every
   client got the event, and does the work.
@@ -1010,10 +1016,11 @@ nothing marks when the last reader is done, so a freed block could be overwritte
 
 - Every request and response has `Microbus-Msg-Id`. A reply echoes the request's ID. IDs are scoped to the
   request sender. An ID is 1 to 64 ASCII letters, digits, periods, underscores, or hyphens.
-- Every reply has `Microbus-Op-Code`, as one of a microservice does: `Res` for a response, or `Err` for an error, whose
-  body is `{"err":{"error":"message","statusCode":404}}`. The ingress drops a reply without one, or with another, which
-  leaves room for a client to send others later, such as `Ack`. The call then times out, so what it drops and why is in
-  the debug log, for whoever writes a client.
+- Every reply has `Microbus-Op-Code`, as one of a microservice does: `Res` for a response, `Err` for an error, whose
+  body is `{"err":{"error":"message","statusCode":404}}`, or `Nop`, without a body, for a request that the client got
+  already on another of its connections. The ingress drops a reply without one, or with another, which leaves room for a
+  client to send others later, such as `Ack`. The call then times out, so what it drops and why is in the debug log, for
+  whoever writes a client.
 - A message split across multiple chunks repeats its HTTP start line and headers, with
   `Microbus-Fragment: index/count` and a `Content-Length` for that chunk, as bus fragments do. Indexing starts
   at one. Chunks for different IDs can be interleaved. Reassemble the full body before invoking the handler or
@@ -1182,10 +1189,17 @@ above:
   including requests that first arrive after `go-away`, and close it once the new one is open and every request of
   the old one is answered. The ingress stops sending to the old connection a few seconds after `go-away`.
 - Reassemble a request sent in chunks (`Microbus-Fragment: index/count`), whose chunks may interleave with other
-  requests' chunks.
-- Answer each request with exactly one HTTP/1.1 response carrying the request's `Microbus-Msg-Id`, and `Microbus-Op-Code`:
-  `Res`, or `Err` for an error, with the error in the body as `{"err":{"error":"message","statusCode":500}}`. Send a body over
-  64 KiB in chunks, each WebSocket message at most 96 KiB with a header block of at most 32 KiB. A reply in a message over
-  that fails its call with a `502`. `Content-Length` is optional.
+  requests' chunks. Do so for each connection apart, since another connection can bring the chunks of the same request.
+- Claim the `Microbus-Msg-Id` of each request once its last chunk is in, before handling it, in a cache that the sockets
+  of the client share. A client that reconnects can get the same request on its old connection and on its new one, under
+  the same ID. Handle the one that is complete first, and answer the other with `Microbus-Op-Code: Nop`, whether or not
+  the first is done. Do not answer before the last chunk, since the ingress drops a reply to a request that it is still
+  sending. Keep the ID for the `Microbus-Time-Budget` of the request and 10 seconds more: the other copy can wait behind
+  other messages of its connection for as long as the budget lasts.
+- Answer each request with exactly one HTTP/1.1 response carrying the request's `Microbus-Msg-Id`, and
+  `Microbus-Op-Code`: `Res`, `Nop` for a repeat, or `Err` for an error, with the error in the body as
+  `{"err":{"error":"message","statusCode":500}}`. Send a body over 64 KiB in chunks, each WebSocket message at most 96
+  KiB with a header block of at most 32 KiB. A reply in a message over that fails its call with a `502`.
+  `Content-Length` is optional.
 - Apply `Microbus-Time-Budget`, in milliseconds, to the request. A reply after it has run out is dropped.
 - Send nothing over the socket but replies, and make its own calls over HTTP. The ingress drops anything else.

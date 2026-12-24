@@ -341,12 +341,12 @@ func (s *socket) writeChunk(job *socketWrite) bool {
 
 // request sends a request to the client and waits for its reply. A call that did not reach the client, because the
 // connection is closed or draining, fails with socket_gone, one whose connection closes before the reply with severed,
-// one whose context ends with a 504, and one that the client answers with an error with that error.
+// one whose context ends with a 504, and one that the client answers with an error with that error. The reply has the op
+// code Nop if the client got a request with the same ID on another connection.
 func (s *socket) request(
-	ctx context.Context, method string, path string, h http.Header, body []byte,
+	ctx context.Context, id string, method string, path string, h http.Header, body []byte,
 ) (*http.Response, error) {
 	call := &socketCall{reply: make(chan *http.Response, 1)}
-	id := utils.RandomIdentifier(22)
 	headers := socketPublicHeaders(h)
 	headers.Del("Authorization")
 	headers.Del("Cookie")
@@ -411,7 +411,7 @@ func (s *socket) request(
 // relay sends a request that came over the bus to the client, with the given path and body, and returns the reply as the
 // caller is to get it.
 func (s *socket) relay(ctx context.Context, r *http.Request, path string, body []byte) (*http.Response, error) {
-	res, err := s.request(ctx, r.Method, path, r.Header, body)
+	res, err := s.request(ctx, socketRequestID(r), r.Method, path, r.Header, body)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
@@ -552,8 +552,13 @@ func (s *socket) receiveReply(m *socketMessage) {
 		replyErr = socketReplyError(res)
 		res = nil
 	} else {
+		isNop := frame.Of(res.Header).OpCode() == frame.OpCodeNop
 		res.Header = socketPublicHeaders(res.Header)
 		res.Header.Set("Content-Length", strconv.FormatInt(res.ContentLength, 10))
+		if isNop {
+			// The client got the request on another of its connections, so the caller is to skip this reply
+			frame.Of(res.Header).SetOpCode(frame.OpCodeNop)
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

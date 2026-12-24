@@ -105,7 +105,8 @@ func parseSocketMessage(data []byte) (*socketMessage, error) {
 		return nil, errors.New("invalid WebSocket message ID")
 	}
 	opCode := frame.Of(m.header).OpCode()
-	if len(m.header.Values(frame.HeaderOpCode)) != 1 || opCode != frame.OpCodeResponse && opCode != frame.OpCodeError {
+	if len(m.header.Values(frame.HeaderOpCode)) != 1 ||
+		opCode != frame.OpCodeResponse && opCode != frame.OpCodeError && opCode != frame.OpCodeNop {
 		return nil, errors.New("invalid WebSocket op code")
 	}
 	if fragments := len(m.header.Values(frame.HeaderFragment)); fragments != 0 {

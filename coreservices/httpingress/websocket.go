@@ -18,6 +18,7 @@ package httpingress
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -478,6 +479,14 @@ func (svc *Service) relayWebSocket(w http.ResponseWriter, r *http.Request) error
 		return errors.Trace(err)
 	}
 	return httpx.Copy(w, res)
+}
+
+// socketRequestID returns the ID of a request to a client, derived from the microservice that sent it and its message ID.
+// Every replica gives an event the same ID, by which a client with connections to two of them knows the event again.
+func socketRequestID(r *http.Request) string {
+	frm := frame.Of(r)
+	hash := sha256.Sum256([]byte(frm.FromHost() + "\n" + frm.FromID() + "\n" + frm.MessageID()))
+	return base64.RawURLEncoding.EncodeToString(hash[:16])
 }
 
 // relayEvent relays a request to each client that has a connection to this replica that its selector matches, and answers
