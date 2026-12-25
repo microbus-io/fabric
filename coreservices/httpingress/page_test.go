@@ -111,11 +111,11 @@ class WebSocket {
 }
 const crypto = { getRandomValues: (bytes) => bytes.map(randomByte) }
 const console = { error: (err) => log("" + err), warn: (text) => log(text) }
-globalThis.joinTab = async (tab) => { // As an application has a page ask for its labels
+globalThis.joinTab = async (tab, address = client.address) => { // As an application has a page ask for its labels
 	const res = await fetch(ingress + "socket.fixture/join", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ address: client.address, tab }),
+		body: JSON.stringify({ address, tab }),
 		credentials: "include",
 		redirect: "manual",
 		signal: new AbortController().signal,

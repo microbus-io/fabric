@@ -830,8 +830,8 @@ the user, a reconnect or the backend moved it.
 - **It is queued under the lock of the catalog,** which an event takes to find its connections, so it is ahead of any event that
   the new labels match. An event that the old labels matched can come after it, since the relay queues it once it has let go of
   the lock, so a page checks each event against what it shows.
-- **A control request is written whole,** where the chunks of others take turns, or a long list of labels would end after the
-  shorter one that replaced it. One that cannot be written closes the connection, as any failed write does, so a client that is
+- **A control request is not interleaved with calls,** whose chunks take turns, or a long list of labels would end after the
+  shorter one that replaced it. Only a `go-away` can come between its chunks, which does it no harm. One that cannot be written closes the connection, as any failed write does, so a client that is
   connected has the labels that it was told of last. The client does not reply to it.
 - **The bang is part of the name,** in a selector too, as with the properties of errors that a client may see. The client gets the
   name without it. Labels are private unless the application says so, since one may tell what a user is not to know.
@@ -1058,12 +1058,12 @@ nothing marks when the last reader is done, so a freed block could be overwritte
   address of the connection. It needs no reply.
 - `POST /labels` tells the client of its public labels, all of them, each time that one changes. Its body is
   `{"labels":{"room":["lobby"]}}`. It needs no reply.
-- `POST /go-away` means the connection is draining. The client opens another connection at
-  once, or once the one that this one replaced has closed, keeps reading and serving the old one, and replies to the `go-away` with a `Res` on the old one once it has the
-  new one, and the application labeled it. Shortly after, the ingress sends no new requests on the old one, and closes
-  it with `1001` once those pending are answered. The ingress spreads its `go-away`s over time itself, so that the
-  clients of a replica do not reconnect at once. It sends `go-away` ahead of requests already queued, which can
-  therefore arrive after it. A client sends only replies, and the ingress drops any other message.
+- `POST /go-away` means the connection is draining. The client opens another connection, as below, keeps reading and
+  serving the old one, and replies to the `go-away` with a `Res` on the old one once it has the new one, and the
+  application labeled it. Shortly after, the ingress sends no new requests on the old one, and closes it with `1001`
+  once those pending are answered. The ingress spreads its `go-away`s over time itself, so that the clients of a replica
+  do not reconnect at once. It sends `go-away` ahead of requests already queued, which can therefore arrive after it. A
+  client sends only replies, and the ingress drops any other message.
 - Requests are not cancelled, as on the bus. A call whose time budget expires fails at the ingress, which drops
   the client's late reply, and the client applies the same budget to the request.
 
@@ -1221,20 +1221,22 @@ above:
 - Take the public labels of a connection from `POST /labels`, whose body is `{"labels":{"room":["lobby"]}}`, with all of them
   each time. A new connection has none. Ignore those of the one that it replaced.
 - Reconnect when the connection drops, but not after `1000` normal closure, which a gateway sends to end the connection on
-  purpose. A new connection has no labels, also when it replaces another, so have the application ask for them each time, and
-  load what is new. If it cannot get them, close the connection, and the one that it replaced if that is still open, and connect
+  purpose. How a connection closes that was replaced does not matter. A gateway can close it by a label that the client has
+  left. A new connection has no labels, also when it replaces another, so have the application ask for them each time, and load
+  what is new. If it cannot get them, close the connection, and the one that it replaced if that is still open, and connect
   again after a while, which grows until the client is labeled. If a new connection cannot be opened, stay on the one that it
   was to replace.
 - Read continuously. The WebSocket stack answers the ingress's pings only while the client reads, and a client that
   stops is closed by the heartbeat.
-- Serve requests on two ports: the default one, which `Host` names with the bare connection ID, for the
-  application's requests, and `:888`, which `Host` names as `<conn>:888`, for the ingress's control requests:
-  `POST /connected` and `POST /labels`, above, and `POST /go-away`. Reply to the last one only. A control request has no time
-  budget, and can come in chunks. On a `go-away`, open another connection at once, or once the one that this one replaced has
-  closed, so that there are two at most, keep reading and serving the old one, including requests that first arrive after
-  `go-away`, and reply to the `go-away` on the old one, with the op code `Res`, once the new one is open and has its labels. The ingress sends requests to the old one until shortly after, and closes it once every
-  request on it is answered. It drops one that has no reply to its `go-away` within a minute, or by the deadline of a
-  shutdown if that is sooner.
+- Serve requests on two ports: the default one, which `Host` names with the bare connection ID, for the application's
+  requests, and `:888`, which `Host` names as `<conn>:888`, for the ingress's control requests: `POST /connected` and
+  `POST /labels`, above, and `POST /go-away`. Reply to the last one only. A control request has no time budget, and can
+  come in chunks. On a `go-away`, open another connection, once this one has its labels and the one that it replaced has
+  closed, so that two at most serve the client, keep reading and serving the old one, including requests that first
+  arrive after `go-away`, and reply to the `go-away` on the old one, with the op code `Res`, once the new one is open
+  and has its labels. The ingress sends requests to the old one until shortly after, and closes it once every request on
+  it is answered. It drops one that has no reply to its `go-away` within a minute, or by the deadline of a shutdown if
+  that is sooner.
 - Reassemble a request sent in chunks (`Microbus-Fragment: index/count`), whose chunks may interleave with other
   requests' chunks. Do so for each connection apart, since another connection can bring the chunks of the same request.
 - Claim the `Microbus-Msg-Id` of each request once its last chunk is in, before handling it, in a cache that the sockets

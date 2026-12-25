@@ -291,7 +291,7 @@ func (s *socket) writeConnected() bool {
 }
 
 // writeLoop writes the address of the connection to the client, and then the queued messages a chunk at a time, rotating among
-// them so that a large message does not hold up the others. A control request is written whole, so that the client gets the last of
+// them so that a large message does not hold up the others. A control request does not take turns, so that the client gets the last of
 // its labels last. It closes a retired connection once nothing remains to write or await.
 func (s *socket) writeLoop() {
 	if !s.writeConnected() { // Not queued, since a go-away goes to the front of the queue

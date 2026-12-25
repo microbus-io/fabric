@@ -41,9 +41,9 @@ import (
 func connectScript(path string, options string) string {
 	return `
 		var client = connect("https://socket.fixture` + path + `", {
-			onConnected: async () => {
+			onConnected: async ({ address }) => {
 				await globalThis.gate?.()
-				await joinTab(globalThis.tab ?? "a")
+				await joinTab(globalThis.tab ?? "a", address)
 				record("connected")
 			},
 			onDisconnected: () => record("disconnected"),
@@ -307,6 +307,30 @@ func TestHTTPIngress_PageReconnects(t *testing.T) {
 		f.waitLabeled("hostname", chatroomHost, 1)
 	})
 
+	t.Run("told_to_leave_before_it_is_labeled", func(t *testing.T) {
+		assert := testarossa.For(t)
+		page := newTestPage(t, f.ctx, f.base)
+		page.run(`gate = () => { record("asking"); return new Promise((resolve) => { globalThis.open = resolve }) }`)
+		page.run(connectScript("/connect", ""))
+		page.expect("asking")
+		received := page.received.Load()
+		for _, s := range f.svc.sockets.Load().all() {
+			if s.host == page.run("client.address") {
+				s.drain()
+			}
+		}
+		for page.received.Load() == received {
+			time.Sleep(time.Millisecond)
+		}
+		page.settle()
+		page.expectNothing()
+		assert.Equal(int64(1), page.run("sockets.length")) // The next one waits until the page is done with this one
+		page.run("gate = null; open()")
+		page.expect("connected", "connected")
+		assert.Equal(int64(2), page.run("sockets.length"))
+		page.run("client.close()")
+	})
+
 	t.Run("closed_by_the_server", func(t *testing.T) {
 		assert := testarossa.For(t)
 		err := f.api.CloseSockets(f.ctx, httpingressapi.SocketSelector{"hostname": chatroomHost})
@@ -459,11 +483,10 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		receiveSocketFixture(t, f.ctx, old.done)
 		page.run("advanceToFetch()")
 		page.expect("asking") // On a third connection
-		page.run(`var asked = joinTab; joinTab = () => { joinTab = asked; record("refused"); throw new Error("odd") }`)
 		open(0)
-		page.expect("refused") // For the second one, which does not count
-		page.run("0")
+		page.settle() // It asks for the labels of the second one, which is gone, and that does not count
 		page.expectNothing()
+		f.waitListed("a", 0)
 		open(1)
 		page.expect("connected")
 		page.run("gate = null")
@@ -528,6 +551,26 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		f.svc.seams.Resume(checkpointSocketAccepted)
 		page.expect("connected")
 		f.waitListed("a", 1)
+	})
+
+	t.Run("the_server_closes_the_old_one", func(t *testing.T) {
+		assert := testarossa.For(t)
+		open := hold()
+		old := onlySocket(t, f.svc)
+		old.drain()
+		page.expect("asking")
+		page.run(`tab = "b"; joinTab(tab).then(() => record("moved"))`)
+		page.expect("moved")
+		err := f.api.CloseSockets(f.ctx, httpingressapi.SocketSelector{"tab": "a"}) // Which the page has left
+		assert.NoError(err)
+		receiveSocketFixture(t, f.ctx, old.done)
+		page.run("0")
+		page.expectNothing()
+		open(0)
+		page.expect("connected")
+		page.run(`gate = null; tab = "a"; joinTab(tab).then(() => record("moved"))`)
+		page.expect("moved")
+		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil))
 	})
 
 	t.Run("the_new_one_drops_after", func(t *testing.T) {
@@ -663,6 +706,18 @@ func TestHTTPIngress_PageRefused(t *testing.T) {
 		f.svc.seams.Resume(checkpointSocketAccepted)
 		page.expectRetrying("connected")
 	})
+	t.Run("closed_by_the_server_during_the_handshake", func(t *testing.T) {
+		assert := testarossa.For(t)
+		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
+		f.svc.seams.Break(checkpointSocketAccepted)
+		page := newTestPage(t, f.ctx, f.base)
+		page.run(connectScript("/connect", ""))
+		receiveSocketFixture(t, f.ctx, accepted)
+		err := f.api.CloseSockets(f.ctx, httpingressapi.SocketSelector{"clientKey": page.run("client.key").(string)})
+		assert.NoError(err)
+		f.svc.seams.Resume(checkpointSocketAccepted)
+		page.expect("closed undefined closed by the server")
+	})
 	t.Run("closed_during_the_handshake", func(t *testing.T) {
 		assert := testarossa.For(t)
 		page := newTestPage(t, f.ctx, f.base)
@@ -772,9 +827,9 @@ func TestHTTPIngress_PageLabels(t *testing.T) {
 	hold := func() {
 		page.run(`
 			var doJoinTab = joinTab
-			joinTab = async (tab) => {
+			joinTab = async (tab, address) => {
 				joinTab = doJoinTab
-				await joinTab(tab)
+				await joinTab(tab, address)
 				record("asked")
 				await new Promise((resolve) => { globalThis.open = resolve })
 			}`)

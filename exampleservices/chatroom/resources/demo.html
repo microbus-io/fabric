@@ -17,6 +17,7 @@
 		.message { margin: 8px 0; padding: 8px 12px; border-radius: 6px; background: #f5f5f5; overflow-wrap: anywhere; }
 		.message.mine { background: #e3f2fd; }
 		.message b { margin-right: 8px; }
+		#notice { min-height: 1.2em; margin-bottom: 4px; font-size: 0.95em; color: #c62828; }
 		#present { min-height: 1.2em; margin-bottom: 12px; font-size: 0.95em; color: #555; }
 		#send { display: flex; gap: 8px; }
 		#send input { flex: 1; padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 16px; }
@@ -36,6 +37,7 @@
 		{{range .}}<button type="button" data-room="{{.}}">#{{.}}</button>
 		{{end}}
 	</div>
+	<div id="notice"></div>
 	<div id="present"></div>
 	<div id="messages"></div>
 	<form id="send">
@@ -66,36 +68,40 @@
 					}
 				},
 			},
-			onConnected: () => joinRoom(),
+			onConnected: ({ address }) => {
+				showStatus("Online")
+				return joinRoom(address)
+			},
 			onLabelsChanged: (old, now) => showRoom(now.room ?? ""),
 			onDisconnected: () => showStatus("Offline, connecting..."),
 			onClosed: ({ message }) => showStatus(`Disconnected: ${message}`),
 		})
 
 		// joinRoom has the server label the page with the room that the user picked. The page moves once it hears of the label.
-		async function joinRoom() {
-			if (!wantedRoom) {
-				showStatus("Pick a room")
-				return
+		async function joinRoom(address) {
+			if (wantedRoom) {
+				await call("join-room", { address, room: wantedRoom })
 			}
-			await call("join-room", { address: client.address, room: wantedRoom })
 		}
 
 		async function pickRoom(name) {
 			wantedRoom = name
-			if (!client.address) {
+			showNotice("")
+			const address = client.address
+			if (!address) {
 				return // onConnected joins it
 			}
 			if (name === room.name) {
 				loadMessages() // Again, such as after an error, since the label does not change
 			}
 			try {
-				await joinRoom()
+				await joinRoom(address)
 			} catch (err) {
-				if (wantedRoom === name) {
-					wantedRoom = room.name || name // The page stays where it is, also when it connects again
+				// Unless a new connection joined it, the user picked another one, or the page got there all the same
+				if (address === client.address && wantedRoom === name && room.name !== name) {
+					wantedRoom = room.name // The page stays where it is, also when it connects again
+					showNotice(`Pick the room again: ${err.message}`)
 				}
-				showStatus(`Pick the room again: ${err.message}`)
 			}
 		}
 
@@ -110,7 +116,7 @@
 				roomButtons.forEach((button) => button.classList.toggle("current", button.dataset.room === name))
 			}
 			if (!name) {
-				showStatus("Pick a room")
+				showNotice("Pick a room")
 				return
 			}
 			loadMessages()
@@ -127,10 +133,10 @@
 					showMessage(message)
 					shown.loadedID = message.id
 				}
-				showStatus("Online")
+				showNotice("")
 			} catch (err) {
 				if (shown === room) {
-					showStatus(`Pick the room again to load its messages: ${err.message}`)
+					showNotice(`Pick the room again to load its messages: ${err.message}`)
 				}
 			}
 		}
@@ -170,8 +176,13 @@
 			list.scrollTop = list.scrollHeight
 		}
 
+		// showStatus shows whether the page is connected. Only the callbacks of the client know, and not a call that ends late.
 		function showStatus(status) {
 			element("status").textContent = status
+		}
+
+		function showNotice(notice) {
+			element("notice").textContent = notice
 		}
 
 		roomButtons.forEach((button) => button.addEventListener("click", () => pickRoom(button.dataset.room)))
@@ -185,9 +196,10 @@
 			element("text").value = ""
 			try {
 				await call("send", { room: room.name, user: element("user").value, text })
+				showNotice("")
 			} catch (err) {
 				element("text").value = text
-				showStatus(`Not sent: ${err.message}`)
+				showNotice(`Not sent: ${err.message}`)
 			}
 		})
 
