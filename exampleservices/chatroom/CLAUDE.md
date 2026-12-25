@@ -16,16 +16,24 @@ misses one, such as while it is offline, loads it when it joins its room again, 
 `JoinRoom` labels the connection before it reads the messages, so none falls between the two, and a message can then come
 both ways. The page tells it by its ID.
 
-**The microservice finds out who is in a room, and tells the pages.** It asks the pages of a room for the names of their users,
-which shows that a call to a page can have a result, and shows the list in them if it changed. It does so when a page joins a
-room, which it learns from `JoinRoom`, and every 10 seconds (`RefreshUsers`), since nothing tells it that a page is gone: the
-ingress announces no connects or disconnects. Do not have the pages ask for the list instead, since a room would then get the
-square of its number of pages in calls. A page that does not answer within 2 seconds, such as one whose window is frozen, is
-left out.
+**The microservice finds out who is in a room, and tells the pages.** `RefreshUsers` asks the pages of each room for the names of
+their users, which shows that a call to a page can have a result, and shows the list in them. It runs every 10 seconds, since
+nothing tells the microservice that a page is gone: the ingress announces no connects or disconnects. It also runs when a page
+joins a room, for all the rooms, since it is not known which one the page left. Do not have the pages ask for the list instead,
+since a room would then get the square of its number of pages in calls. A page that does not answer within 2 seconds, such as
+one whose window is frozen, is left out.
 
-**Each replica remembers the lists that it showed last** (`shown`), and refreshes on its own. The replica that showed a list
-last is the one that notices when it is out of date, so the replicas need not agree on one. A page that joins gets the list
-even if it is the same.
+**The list is sent at every refresh, also if it did not change.** Do not send only the changes. Two refreshes can overlap, and a
+page can miss a list or get the older of two last. It would then show the wrong users until the next change, since the
+microservice, comparing with what it sent, finds nothing to correct.
+
+**The page keeps an object for each time that the user picks a room,** with the last message that it loaded, and a reply that belongs
+to an earlier one is dropped. The name of the room does not tell them apart: a user can leave a room and come back while a call is
+on its way, and its reply would then move the new cursor past messages that the page no longer shows. `joinRoom` ends only once the
+page is in the room picked last, or the client would drop the old connection before the new one has the right label.
+
+**The IDs of the messages are small numbers,** since the page reads them as JavaScript numbers, which are exact up to 2^53. The
+`BIGSERIAL` of CockroachDB makes larger ones, so the column is an `IDENTITY`, which counts.
 
 **The room is the only label.** Two microservices can both have a `room`, since an event is only for the clients that act as
 its host.

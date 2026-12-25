@@ -290,6 +290,18 @@ func TestChatroom_JoinRoom(t *testing.T) { // MARKER: JoinRoom
 		assert.Equal(http.StatusNotFound, errors.StatusCode(err))
 		assert.Equal("", room)
 	})
+
+	t.Run("no_ingress", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// The page is not told that it is in the room when nothing labeled it
+		tester := connector.New("tester.client")
+		app := application.New()
+		app.Add(NewService(), tester)
+		app.RunInTest(t)
+		_, err := chatroomapi.NewClient(tester).JoinRoom(ctx, "Client0123456789", "general", 0)
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+	})
 }
 
 func TestChatroom_Send(t *testing.T) { // MARKER: Send
@@ -529,19 +541,16 @@ func TestChatroom_EndToEnd(t *testing.T) {
 
 	// One that is gone is noticed at the next refresh
 	bob.conn.CloseNow()
-	for len(cat.users) > 0 {
-		<-cat.users
-	}
-	for range 100 {
-		for _, svc := range chatrooms {
-			err = svc.RefreshUsers(ctx)
-			assert.NoError(err)
+	for bobIsListed := true; bobIsListed; {
+		for len(cat.users) > 0 {
+			<-cat.users
 		}
-		if len(cat.users) > 0 {
-			break
+		err = chatrooms[0].RefreshUsers(ctx)
+		if !assert.NoError(err) {
+			return
 		}
+		bobIsListed = !slices.Equal(<-cat.users, []string{"Cat K"})
 	}
-	untilShown(cat, "Cat K")
 }
 
 func TestChatroom_Introduce(t *testing.T) { // MARKER: Introduce
@@ -664,7 +673,9 @@ func TestChatroom_ShowUsers(t *testing.T) { // MARKER: ShowUsers
 			if err != nil || in.Room != selector.Values("room")[0] {
 				return errors.New("%v at %v", in, selector, err)
 			}
-			shown <- in
+			if in.Room == "random" {
+				shown <- in
+			}
 			return httpx.WriteOutputPayload(w, chatroomapi.ShowUsersOut{})
 		}
 		answerer := w.(httpx.Answerer)
@@ -686,22 +697,28 @@ func TestChatroom_ShowUsers(t *testing.T) { // MARKER: ShowUsers
 	})
 	both := chatroomapi.ShowUsersIn{Room: "random", Users: []string{"Bob W", "Larry M"}}
 
-	t.Run("only_what_changed", func(t *testing.T) {
+	t.Run("sorted_and_checked", func(t *testing.T) {
 		assert := testarossa.For(t)
 
 		err := svc.RefreshUsers(ctx)
 		assert.NoError(err)
 		assert.Equal(both, <-shown)
-		err = svc.RefreshUsers(ctx)
-		assert.NoError(err)
-		assert.Len(shown, 0)
 	})
 
-	t.Run("to_a_page_that_joins", func(t *testing.T) {
+	t.Run("again_if_not_changed", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		// Although the list is the same, since this page did not get it
-		_, err := svc.JoinRoom(ctx, "Client0123456789", "random", 0)
+		// A page can have missed the last list, or got an older one after it
+		err := svc.RefreshUsers(ctx)
+		assert.NoError(err)
+		assert.Equal(both, <-shown)
+	})
+
+	t.Run("when_a_page_joins", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// In all rooms, since the page may have left any of the others
+		_, err := svc.JoinRoom(ctx, "Client0123456789", "general", 0)
 		assert.NoError(err)
 		assert.Equal(both, <-shown)
 	})
@@ -741,7 +758,6 @@ func TestChatroom_RefreshUsers(t *testing.T) { // MARKER: RefreshUsers
 		assert := testarossa.For(t)
 
 		ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
-			assert.Equal("/introduce", r.URL.Path) // There is no one to show it to
 			w.(httpx.Answerer).AnswerNothing()
 			return nil
 		})

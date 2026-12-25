@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -60,14 +59,10 @@ type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
 	db *sequel.DB
-
-	mux   sync.Mutex
-	shown map[string][]string // By room, the users that this replica showed last in its pages
 }
 
 // OnStartup is called when the microservice is started up. It opens the database and applies its migrations.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
-	svc.shown = map[string][]string{}
 	dataSourceName := svc.SQLDataSourceName()
 	if dataSourceName == "" && svc.Deployment() == connector.LOCAL {
 		dataSourceName = "file:local.sqlite"
@@ -124,11 +119,16 @@ func (svc *Service) JoinRoom(ctx context.Context, clientKey string, room string,
 
 	// The page gets what is sent from now on. Label it before loading the messages, so that none falls between the two
 	selector := httpingressapi.SocketSelector{"clientKey": clientKey}
+	answered := false
 	for r := range httpingressapi.NewMulticastClient(svc).SetSocketLabels(ctx, selector, httpingressapi.SocketLabels{"room": room}) {
 		err = r.Get()
 		if err != nil {
 			return nil, errors.Trace(err)
 		}
+		answered = true
+	}
+	if !answered {
+		return nil, errors.New("no ingress labeled the page", http.StatusServiceUnavailable) // The page tries again
 	}
 	rows, err := svc.db.QueryContext(ctx,
 		"SELECT id, user_name, message_text FROM chat_messages WHERE room=? AND id>? ORDER BY id DESC LIMIT_OFFSET(?, 0)",
@@ -153,9 +153,7 @@ func (svc *Service) JoinRoom(ctx context.Context, clientKey string, room string,
 	slices.Reverse(messages)
 
 	// Show who is there now, in this room and in the one that the page may have left
-	err = svc.Go(ctx, func(ctx context.Context) (err error) {
-		return svc.refreshUsers(ctx, room)
-	})
+	err = svc.Go(ctx, svc.RefreshUsers)
 	return messages, errors.Trace(err)
 }
 
@@ -194,15 +192,10 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 }
 
 /*
-RefreshUsers asks the pages who their users are, and shows it in those of a room if it changed. No one tells the microservice
-that a page is gone.
+RefreshUsers asks the pages in each room who their users are, and shows the list in them. No one tells the microservice that a page
+is gone.
 */
 func (svc *Service) RefreshUsers(ctx context.Context) (err error) { // MARKER: RefreshUsers
-	return errors.Trace(svc.refreshUsers(ctx, ""))
-}
-
-// refreshUsers asks the pages of each room who their users are, and shows it in them if it changed, or if a user joined the room.
-func (svc *Service) refreshUsers(ctx context.Context, joinedRoom string) (err error) {
 	jobs := make([]func(ctx context.Context) error, len(rooms))
 	for i, room := range rooms {
 		jobs[i] = func(ctx context.Context) error {
@@ -216,13 +209,6 @@ func (svc *Service) refreshUsers(ctx context.Context, joinedRoom string) (err er
 				}
 			}
 			slices.Sort(users)
-			svc.mux.Lock()
-			isChanged := !slices.Equal(users, svc.shown[room])
-			svc.shown[room] = users
-			svc.mux.Unlock()
-			if !isChanged && room != joinedRoom {
-				return nil
-			}
 			for range chatroomapi.NewMulticastTrigger(svc).WithOptions(pages).ShowUsers(ctx, room, users) {
 				// Wait for the pages, since the call ends with ctx
 			}

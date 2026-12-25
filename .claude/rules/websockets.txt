@@ -63,11 +63,16 @@ The client asks for its other labels once it is connected, such as when it joins
 func (svc *Service) JoinRoom(ctx context.Context, clientKey string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) { // MARKER: JoinRoom
 	// Check that the user may enter the room
 	selector := httpingressapi.SocketSelector{"clientKey": clientKey}
+	answered := false
 	for r := range httpingressapi.NewMulticastClient(svc).SetSocketLabels(ctx, selector, httpingressapi.SocketLabels{"room": room}) {
 		err = r.Get()
 		if err != nil {
 			return nil, errors.Trace(err)
 		}
+		answered = true
+	}
+	if !answered {
+		return nil, errors.New("no ingress labeled the client", http.StatusServiceUnavailable) // The client tries again
 	}
 	messages, err = svc.loadMessages(ctx, room, sinceID)
 	return messages, errors.Trace(err)
@@ -247,15 +252,14 @@ The ingress serves a JavaScript client at `/sockets/client.js`:
 ```js
 import { connect } from "/sockets/client.js"
 
-let room = "general"
-let loadedID = 0 // The last message that the page loaded
-const shownIDs = new Set()
+// The room that the page is in, the last message that it loaded, and those that it shows. Replaced each time that the user picks one
+let room = { name: "general", loadedID: 0, shownIDs: new Set() }
 let joining = Promise.resolve()
 
 const client = connect("https://chatroom.example/connect", {
 	functions: {
 		"/message": (message) => {
-			if (message.room === room) { // Or it was on its way when the page left that room
+			if (message.room === room.name) { // Or it was on its way when the page left that room
 				showMessage(message)
 			}
 		},
@@ -266,49 +270,53 @@ const client = connect("https://chatroom.example/connect", {
 	onClosed: ({ message }) => showStatus(`Closed: ${message}`),
 })
 
-// joinRoom joins the room that the page is in. It makes one call at a time, and waits for each to end, or a slow one could undo a
-// later one. Cancelling a call does not help, since the server may still carry it out.
+// joinRoom joins the room that the user picked last. It makes one call at a time, and waits for each to end, or a slow one could undo
+// a later one. Cancelling a call does not help, since the server may still carry it out.
 function joinRoom() {
-	joining = joining.catch(() => {}).then(() => loadRoom(room))
+	joining = joining.catch(() => {}).then(async () => {
+		let joined
+		do {
+			joined = room
+			await loadRoom(joined)
+		} while (joined !== room) // The user moved on meanwhile
+	})
 	return joining
 }
 
 function pickRoom(name) {
-	room = name
-	loadedID = 0
-	shownIDs.clear()
+	room = { name, loadedID: 0, shownIDs: new Set() }
 	clearMessages()
 	joinRoom().catch(() => showStatus("Pick the room again"))
 }
 
-async function loadRoom(name) {
+async function loadRoom(joined) {
 	const res = await fetch("/chatroom.example/join-room", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ clientKey: client.key, room: name, sinceID: loadedID }),
+		body: JSON.stringify({ clientKey: client.key, room: joined.name, sinceID: joined.loadedID }),
 		signal: AbortSignal.timeout(30_000), // The network may be stuck
 	})
 	if (res.status === 403) {
-		showStatus(`No access to ${name}`) // For the user to pick another room
+		showStatus(`No access to ${joined.name}`) // For the user to pick another room
 		return
 	}
 	if (!res.ok) {
 		throw new Error(`join-room: ${res.status}`) // The client tries again
 	}
 	const { messages = [] } = await res.json() // An empty list is left out
-	if (name !== room) {
-		return // The user moved on, and the next call is for the other room
+	if (joined !== room) {
+		return // The user moved on, and joinRoom goes on to the other room
 	}
 	for (const message of messages) {
 		showMessage(message)
-		loadedID = message.id
+		joined.loadedID = message.id
 	}
 	showStatus("Online")
 }
 
 function showMessage({ id, user, text }) {
-	if (!shownIDs.has(id)) { // It can come both as an event and among those loaded
-		shownIDs.add(id)
+	if (!room.shownIDs.has(id)) { // It can come both as an event and among those loaded
+		room.shownIDs.add(id)
 		appendMessage(user, text)
 	}
 }
@@ -319,6 +327,7 @@ function showMessage({ id, user, text }) {
   budget runs out. It returns the results, of which `httpStatusCode` sets the status, or throws, such as an `HTTPError` that it
   imports from the client too.
 - `onConnected` runs for every new connection. Have it ask for the labels of the page, load what is new, and return its promise.
+  The promise should end once the page has the labels that it is to have by then, also if the user picked another room meanwhile.
   The page is connected once it succeeds. If it throws, or takes over a minute, the client goes on with the connection that it
   has, if any, and tries again, at most every 30 seconds. So throw if a call may succeed later, and handle one that will not, such
   as a `403`, without throwing.

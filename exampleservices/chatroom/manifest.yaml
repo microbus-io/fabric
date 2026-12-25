@@ -5,7 +5,7 @@ general:
   hostname: chatroom.example
   description: Chatroom is a chat with rooms, whose page gets the messages of its room over a WebSocket.
   package: github.com/microbus-io/fabric/exampleservices/chatroom
-  modifiedAt: "2026-12-24T23:44:16Z"
+  modifiedAt: "2026-12-25T00:10:28Z"
 
 configs:
   SQLDataSourceName:
@@ -59,6 +59,6 @@ tickers:
   RefreshUsers:
     signature: RefreshUsers()
     description: |-
-      RefreshUsers asks the pages who their users are, and shows it in those of a room if it changed. No one tells the microservice
-      that a page is gone.
+      RefreshUsers asks the pages in each room who their users are, and shows the list in them. No one tells the microservice that a page
+      is gone.
     interval: 10s

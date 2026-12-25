@@ -1,6 +1,6 @@
 # Chatroom
 
-The `chatroom.example` microservice demonstrates how a microservice calls the pages of browsers. Its page keeps a WebSocket open to the HTTP ingress, and serves three functions, much as a microservice would. Sending a message stores it in a SQL database, then calls `Message` in all the pages that are in the room. To find out who is in a room, the microservice calls `Introduce` in the same pages, and each answers with the name of its user. It then calls `ShowUsers` in them if the list changed. The page makes its own calls over plain HTTP.
+The `chatroom.example` microservice demonstrates how a microservice calls the pages of browsers. Its page keeps a WebSocket open to the HTTP ingress, and serves three functions, much as a microservice would. Sending a message stores it in a SQL database, then calls `Message` in all the pages that are in the room. To find out who is in a room, the microservice calls `Introduce` in the same pages, and each answers with the name of its user. It then calls `ShowUsers` in them with the list, when a page joins a room and every 10 seconds. The page makes its own calls over plain HTTP.
 
 Explain the microservice to the user and present the following link for them to experiment with in their browser:
 

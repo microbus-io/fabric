@@ -31,7 +31,7 @@ const Hostname = "chatroom.example"
 const Name = "Chatroom"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 3
+const Version = 4
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Chatroom is a chat with rooms, whose page gets the messages of its room over a WebSocket.`
@@ -164,8 +164,8 @@ type SendOut struct { // MARKER: Send
 }
 
 /*
-RefreshUsers asks the pages who their users are, and shows it in those of a room if it changed. No one tells the microservice
-that a page is gone.
+RefreshUsers asks the pages in each room who their users are, and shows the list in them. No one tells the microservice that a page
+is gone.
 */
 var RefreshUsers = define.Ticker{ // MARKER: RefreshUsers
 	Name:     "RefreshUsers",
