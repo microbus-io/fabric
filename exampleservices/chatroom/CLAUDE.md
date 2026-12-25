@@ -12,7 +12,7 @@ example of a page has the same shape as `resources/demo.html`. Change the two to
 ## Design notes
 
 **The database is the truth, and an event is a hint.** `Send` stores a message before it sends it to the pages. A page that
-misses one, such as while it is offline, loads it when it is in its room again, which it joins for each new connection. The page
+misses one, such as while it is offline, loads it when it is in its room again, which it joins once it is connected. The page
 loads the messages once its connection is labeled, so none falls between the two, and a message can then come both ways. The page
 tells it by its ID.
 
@@ -36,10 +36,10 @@ page can miss a list or get the older of two last. It would then show the wrong 
 microservice, comparing with what it sent, finds nothing to correct.
 
 **The page has one room, and only its label changes it.** Do not keep the room that the user picked apart from it, to
-join that one when a new connection opens. A pick can fail, or succeed after a later one, and each such reply would have
-to tell whether it may still change either. A pick that fails, or that is made while the page is offline or changes its
-connection, has the user pick again. A page whose label is removed is in no room, and joins none when it connects again.
-Nothing in this microservice removes the label, but the page is an example.
+join that one once the page is connected again. A pick can fail, or succeed after a later one, and each such reply would
+have to tell whether it may still change either. A pick that fails, or that is made while the page is offline, has the
+user pick again. A page whose label is removed is in no room, and joins none when it is connected again. Nothing in this
+microservice removes the label, but the page is an example.
 
 **The room is a new object each time that the page hears of its label,** also if it is the same room, so that the reply
 to an earlier load, or its error, is dropped. The name does not tell them apart: a user can leave a room and come back

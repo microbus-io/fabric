@@ -360,39 +360,25 @@ func TestHTTPIngress_WebSocketClientLabels(t *testing.T) {
 		t.Fatalf("labels without a clientKey: %v", labels)
 	}
 
-	// A page that gives the clientKey of another user's client is a client of its own, and the user's new connection
-	// takes the place of the old one
-	aliceOld := dial("shared0123456789", "alice")
-	mallory := dial("shared0123456789", "mallory")
-	aliceNew := dial("shared0123456789", "alice")
-	responses := f.fireOnMessage(httpingressapi.Select("clientKey", "shared0123456789"))
-	for _, conn := range []*websocket.Conn{mallory, aliceNew} {
-		m := f.read(conn)
-		f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	// A page that gives the clientKey of another user's client has a sub of its own, by which a selector tells the two apart
+	alice, mallory := dial("shared0123456789", "alice"), dial("shared0123456789", "mallory")
+	responses := f.fireOnMessage(httpingressapi.Select("clientKey", "shared0123456789", "sub", "alice"))
+	f.write(alice, "HTTP/1.1 200 OK", f.read(alice).h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	replies := repliesOf(t, responses)
+	if len(replies) != 1 {
+		t.Fatalf("replies: %v", replies)
 	}
-	replies := 0
-	for r := range responses {
-		_, err := r.Get()
-		if err != nil {
-			t.Fatal(err)
-		}
-		replies++
+	// Mallory got nothing before a request sent to them directly
+	found, err = f.findWebSockets(httpingressapi.SocketSelector{"clientKey": "shared0123456789", "sub": "mallory"})
+	if err != nil || len(found) != 1 {
+		t.Fatalf("connections of mallory: %+v, %v", found, err)
 	}
-	if replies != 2 {
-		t.Fatalf("replies: %d", replies)
-	}
-	// The old connection of Alice got nothing before a request sent to it directly
-	found, err = f.findWebSockets(httpingressapi.SocketSelector{"clientKey": "shared0123456789", "sub": "alice"})
-	if err != nil || len(found) != 2 {
-		t.Fatalf("connections of alice: %+v, %v", found, err)
-	}
-	oldest := slices.MinFunc(found, func(a, b httpingressapi.Socket) int { return a.ConnectedAt.Compare(b.ConnectedAt) })
-	probe := f.send(f.ctx, oldest.Host, "/probe", nil)
-	m := f.read(aliceOld)
+	probe := f.send(f.ctx, found[0].Host, "/probe", nil)
+	m := f.read(mallory)
 	if m.path != "/probe" {
-		t.Fatalf("the old connection got %s", m.path)
+		t.Fatalf("mallory got %s", m.path)
 	}
-	f.write(aliceOld, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, nil)
+	f.write(mallory, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, nil)
 	f.requireResult(probe, http.StatusOK, "")
 }
 

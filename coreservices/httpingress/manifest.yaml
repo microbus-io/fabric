@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-25T21:17:06Z"
+  modifiedAt: "2026-12-25T23:28:26Z"
 
 configs:
   TimeBudget:
@@ -215,6 +215,22 @@ functions:
       connection. The replica to which a client connects calls it.
     method: POST
     route: :444/claim-socket
+  HandOverSocket:
+    signature: HandOverSocket(address string, successor string, owner SocketLabels) (labels SocketLabels)
+    description: |-
+      HandOverSocket returns the labels that the application gave to the WebSocket connection at the address, for the connection at the
+      successor address, which its client is opening in its place. From then on, changes of its labels are passed on to the successor.
+      The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
+      connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+    method: POST
+    route: :444/hand-over-socket
+  RelabelSocket:
+    signature: RelabelSocket(address string, change string, labels SocketLabels)
+    description: |-
+      RelabelSocket makes a change of labels to the WebSocket connection at the address, which took over from the one that the change was
+      for. The change is add, set or remove. The replica that holds the earlier connection calls it.
+    method: POST
+    route: :444/relabel-socket
   LabelSocket:
     signature: LabelSocket(address string, labels SocketLabels)
     description: |-
@@ -224,8 +240,9 @@ functions:
       connection label it.
 
       The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
-      with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the
-      connection is closed, or its client has replaced it, the call fails with a 410 and the fault code socket_gone.
+      with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the client
+      is replacing the connection, the call labels the new one too. If the connection is closed, or was replaced a while ago, the call
+      fails with a 410 and the fault code socket_gone.
     method: POST
     route: :444/label-socket
   FindSockets:

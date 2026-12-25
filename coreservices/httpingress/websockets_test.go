@@ -188,17 +188,15 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 		assert.Len(found, 2)
 		found = slices.DeleteFunc(found, func(s httpingressapi.Socket) bool { return s.Host == olderHost })
 		newerHost, newerID := found[0].Host, found[0].ID
-		serve := func(conn *websocket.Conn, name string) {
-			m := f.read(conn)
-			assert.Equal("/rooms/a%20b/on-message", m.path)
-			f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte(name))
-		}
-		selection := httpingressapi.Select("clientKey", key)
-		responses := f.fireOnMessage(selection)
-		serve(newer, "newer")
+		responses := f.fireOnMessage(httpingressapi.Select("clientKey", key))
+		first, second := f.read(older), f.read(newer) // Until the client gives up one of them
+		id := first.h.Get(frame.HeaderMsgId)
+		assert.Equal(id, second.h.Get(frame.HeaderMsgId))
+		f.write(newer, "HTTP/1.1 200 OK", id, nil, []byte("newer"))
+		f.write(older, "HTTP/1.1 200 OK", id, http.Header{frame.HeaderOpCode: []string{frame.OpCodeNop}}, nil)
 		assert.Equal(map[string]string{newerHost: "newer"}, repliesOf(t, responses))
 
-		// The older one gets it if the newer one is gone by then
+		// One that is gone is left out
 		s, err := f.svc.sockets.Load().find(newerID)
 		if err != nil {
 			t.Fatal(err)
@@ -206,8 +204,8 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 		s.mu.Lock()
 		s.reason = "test"
 		s.mu.Unlock()
-		responses = f.fireOnMessage(selection)
-		serve(older, "older") // Its first event
+		responses = f.fireOnMessage(httpingressapi.Select("clientKey", key))
+		f.write(older, "HTTP/1.1 200 OK", f.read(older).h.Get(frame.HeaderMsgId), nil, []byte("older"))
 		assert.Equal(map[string]string{olderHost: "older"}, repliesOf(t, responses))
 		older.CloseNow()
 		newer.CloseNow()

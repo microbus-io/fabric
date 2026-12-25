@@ -203,37 +203,30 @@ func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.Soc
 	return result, nil
 }
 
-// clients returns the connections whose labels match the selector, other than those that take no new calls, grouped by
-// client, each client's newest first. A client is known by the clientKey and the sub of its connections, so that a page that
-// gives the clientKey of another user's client is not taken for that client.
-func (c *socketCatalog) clients(selector map[string][]string) (clients [][]*socket, err error) {
+// matching returns the connections whose labels match the selector, other than those that take no new calls. A client that is
+// replacing its connection has two for a moment, and drops what it gets twice.
+func (c *socketCatalog) matching(selector map[string][]string) (sockets []*socket, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	matched, err := c.matchLocked(selector)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	slices.SortFunc(matched, func(a, b *socket) int {
-		return b.connectedAt.Compare(a.connectedAt)
-	})
-	index := map[[2]string]int{}
-	for _, s := range matched {
-		s.mu.Lock()
-		retired := s.retired
-		s.mu.Unlock()
-		if retired {
-			continue
-		}
-		key := [2]string{strings.Join(s.labels[labelClientKey], " "), strings.Join(s.labels[labelSub], " ")}
-		i, ok := index[key]
-		if !ok {
-			i = len(clients)
-			index[key] = i
-			clients = append(clients, nil)
-		}
-		clients[i] = append(clients[i], s)
-	}
-	return clients, nil
+	return slices.DeleteFunc(matched, func(s *socket) bool { return s.isRetired() }), nil
+}
+
+// The ways to change labels, as RelabelSocket takes them
+const (
+	changeAdd    = "add"
+	changeSet    = "set"
+	changeRemove = "remove"
+)
+
+// changes are the functions that change the values that a connection has for a label by those given.
+var changes = map[string]func(values, given []string) []string{
+	changeAdd:    addValues,
+	changeSet:    setValues,
+	changeRemove: removeValues,
 }
 
 // addValues, setValues and removeValues change the values that a connection has for a label by those given.
@@ -251,29 +244,34 @@ func removeValues(values, given []string) []string {
 	return slices.DeleteFunc(values, func(value string) bool { return slices.Contains(given, value) })
 }
 
-// relabel changes the values of labels, of the connections whose labels match the selector.
-func (c *socketCatalog) relabel(selector, labels map[string][]string, change func(values, given []string) []string) error {
+// relabel changes labels of the connections that match the selector. It returns the addresses of those that are taking the place of
+// one of them, to which the change is to be passed on, since it may have reached their replica before they had the labels. Once the
+// client has given up the earlier connection, only the labels of its new one tell whether the change is for it.
+func (c *socketCatalog) relabel(selector, labels map[string][]string, change string) (successors []string, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	matched, err := c.matchLocked(selector)
 	if err != nil {
-		return errors.Trace(err)
+		return nil, errors.Trace(err)
 	}
 	for _, s := range matched {
 		c.relabelLocked(s, labels, change)
+		if s.successor != "" && !s.isReplaced() {
+			successors = append(successors, s.successor)
+		}
 	}
-	return nil
+	return successors, nil
 }
 
-// relabelLocked changes the values of labels of a connection, and tells its client if a public one changed. The caller holds c.mu.
-func (c *socketCatalog) relabelLocked(s *socket, labels map[string][]string, change func(values, given []string) []string) {
+// relabelLocked changes labels of a connection, and tells its client if a public one changed. The caller holds c.mu.
+func (c *socketCatalog) relabelLocked(s *socket, labels map[string][]string, change string) {
 	isPublic := false
 	for name, given := range labels {
 		if len(given) == 0 {
 			continue
 		}
 		before := s.labels[name]
-		after := change(slices.Clone(before), given)
+		after := changes[change](slices.Clone(before), given)
 		if slices.Equal(before, after) {
 			continue
 		}
@@ -285,30 +283,113 @@ func (c *socketCatalog) relabelLocked(s *socket, labels map[string][]string, cha
 		}
 		isPublic = isPublic || strings.HasSuffix(name, publicLabelSuffix)
 	}
-	if isPublic {
+	if isPublic && s.isIntroduced {
 		s.postLabels(publicLabels(s.labels)) // Before any event that the new labels match
 	}
 }
 
-// label sets the values of labels of a connection that takes calls, for the actor with the given sub, which is empty if there is
-// none. A connection that has a sub is labeled for that one only.
-func (c *socketCatalog) label(id string, sub string, labels map[string][]string) error {
+// introduce returns the labels that the client is told of as its connection opens. It is told of each change from then on.
+func (c *socketCatalog) introduce(s *socket) (labels map[string][]string, isSuccessor bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s := c.entries[id]
-	if s == nil || s.closing.Load() {
-		return socketGone(id)
-	}
-	s.mu.Lock()
-	retired := s.retired
-	s.mu.Unlock()
-	if retired {
-		return socketGone(id) // Its client has another one
+	s.isIntroduced = true
+	return publicLabels(s.labels), s.hasInherited
+}
+
+// label sets labels of a connection that takes calls, for the actor with the given sub, which is empty if there is none. A
+// connection that has a sub is labeled for that one only. It returns the address of the connection that is taking its place, if any.
+func (c *socketCatalog) label(id string, sub string, labels map[string][]string) (successor string, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, err := c.takingCallsLocked(id)
+	if err != nil {
+		return "", errors.Trace(err)
 	}
 	if owner := s.labels[labelSub]; len(owner) > 0 && !slices.Contains(owner, sub) {
-		return errors.New("the WebSocket connection is of another user", http.StatusForbidden)
+		return "", errors.New("the WebSocket connection is of another user", http.StatusForbidden)
 	}
-	c.relabelLocked(s, labels, setValues)
+	c.relabelLocked(s, labels, changeSet)
+	return s.successor, nil
+}
+
+// takingCallsLocked returns a connection that takes calls, other than one that its client replaced. The caller holds c.mu.
+func (c *socketCatalog) takingCallsLocked(id string) (*socket, error) {
+	s := c.entries[id]
+	if s == nil || s.closing.Load() || s.isRetired() {
+		return nil, socketGone(id)
+	}
+	return s, nil
+}
+
+// handOver returns the labels that the application gave to a connection, for the one at the successor address that its client is
+// opening in its place, and whose reserved labels are those of the owner. Later changes are to be passed on to the successor. An
+// attempt to replace a connection can fail, and the next one names another successor.
+func (c *socketCatalog) handOver(id string, successor string, owner map[string][]string) (labels httpingressapi.SocketLabels, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, err := c.takingCallsLocked(id)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	labels = httpingressapi.SocketLabels{}
+	for name, values := range s.labels {
+		labels[name] = slices.Clone(values)
+	}
+	for _, name := range reservedLabels {
+		if !slices.Equal(s.labels[name], owner[name]) {
+			return nil, errors.New("the WebSocket connection is of another client", http.StatusForbidden)
+		}
+		delete(labels, name)
+	}
+	s.successor = successor
+	return labels, nil
+}
+
+// beginInheriting has a connection that is yet to open keep the changes that are passed on to it, until it inherits the labels of the
+// one that its client replaces. It returns the reserved labels of the connection.
+func (c *socketCatalog) beginInheriting(s *socket) (owner httpingressapi.SocketLabels) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s.isInheriting = true
+	owner = httpingressapi.SocketLabels{}
+	for _, name := range reservedLabels {
+		if len(s.labels[name]) > 0 {
+			owner[name] = slices.Clone(s.labels[name])
+		}
+	}
+	return owner
+}
+
+// inherit gives a connection the labels of the one that its client replaces, if it could have them, and then makes the changes that
+// were passed on from there meanwhile.
+func (c *socketCatalog) inherit(s *socket, labels map[string][]string, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s.isInheriting = false
+	s.hasInherited = ok
+	if ok {
+		c.relabelLocked(s, labels, changeSet)
+		for _, passed := range s.passedOn {
+			c.relabelLocked(s, passed.labels, passed.change)
+		}
+	}
+	s.passedOn = nil
+}
+
+// takeOn makes a change that was passed on from the connection that this one replaces, or keeps it until it has the labels of that
+// one, which may arrive later.
+func (c *socketCatalog) takeOn(id string, labels map[string][]string, change string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, err := c.takingCallsLocked(id)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	if s.isInheriting {
+		s.passedOn = append(s.passedOn, passedChange{labels, change})
+		return nil
+	}
+	c.relabelLocked(s, labels, change)
 	return nil
 }
 

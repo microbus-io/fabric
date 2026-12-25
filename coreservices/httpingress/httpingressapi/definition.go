@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 440
+const Version = 441
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -330,14 +330,56 @@ type ClaimSocketOut struct { // MARKER: ClaimSocket
 }
 
 /*
+HandOverSocket returns the labels that the application gave to the WebSocket connection at the address, for the connection at the
+successor address, which its client is opening in its place. From then on, changes of its labels are passed on to the successor.
+The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
+connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+*/
+var HandOverSocket = define.Function{ // MARKER: HandOverSocket
+	Name: "HandOverSocket",
+	Host: Hostname, Method: "POST", Route: ":444/hand-over-socket", Manual: true,
+	In: HandOverSocketIn{}, Out: HandOverSocketOut{},
+}
+
+type HandOverSocketIn struct { // MARKER: HandOverSocket
+	Address   string       `json:"address,omitzero" jsonschema_description:"Address of the connection"`
+	Successor string       `json:"successor,omitzero" jsonschema_description:"Address of the connection that takes its place"`
+	Owner     SocketLabels `json:"owner,omitzero" jsonschema_description:"Labels hostname, clientKey and sub of the successor"`
+}
+
+type HandOverSocketOut struct { // MARKER: HandOverSocket
+	Labels SocketLabels `json:"labels,omitzero" jsonschema_description:"Labels that the application gave"`
+}
+
+/*
+RelabelSocket makes a change of labels to the WebSocket connection at the address, which took over from the one that the change was
+for. The change is add, set or remove. The replica that holds the earlier connection calls it.
+*/
+var RelabelSocket = define.Function{ // MARKER: RelabelSocket
+	Name: "RelabelSocket",
+	Host: Hostname, Method: "POST", Route: ":444/relabel-socket", Manual: true,
+	In: RelabelSocketIn{}, Out: RelabelSocketOut{},
+}
+
+type RelabelSocketIn struct { // MARKER: RelabelSocket
+	Address string       `json:"address,omitzero" jsonschema_description:"Address of the connection"`
+	Change  string       `json:"change,omitzero" jsonschema_description:"How to change the labels: add, set or remove" dv8:"notzero,oneof add|set|remove"`
+	Labels  SocketLabels `json:"labels,omitzero" jsonschema_description:"Labels to change"`
+}
+
+type RelabelSocketOut struct { // MARKER: RelabelSocket
+}
+
+/*
 LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
 a page joins a room. Its other labels stay. The ingress tells a client the address of its connection when it opens, and the
 client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
 connection label it.
 
 The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
-with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the
-connection is closed, or its client has replaced it, the call fails with a 410 and the fault code socket_gone.
+with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the client
+is replacing the connection, the call labels the new one too. If the connection is closed, or was replaced a while ago, the call
+fails with a 410 and the fault code socket_gone.
 */
 var LabelSocket = define.Function{ // MARKER: LabelSocket
 	Name: "LabelSocket",

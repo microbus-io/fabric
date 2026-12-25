@@ -69,26 +69,25 @@ export class HTTPError extends Error {
  * It takes the clientKey of the page beside connArgs, and returns the socketKey that it gets from the ingress.
  * @param {object} [options]
  * @param {object|function(): object} [options.connArgs] What else the function at the URL needs to tell whether the page may
- * connect. A function is called for every new connection.
+ * connect. A function is called for every new connection, also the one that replaces another about once an hour.
  * @param {Object<string, function(object, {signal: AbortSignal}): (object|Promise<object>|void)>} [options.functions]
  * What the page serves, by path. A function gets the arguments of the call, and a signal that fires when its time budget
  * runs out. It returns the results, of which httpStatusCode sets the status, or throws, such as an {@link HTTPError}.
- * @param {function({address: string}): (void|Promise<void>)} [options.onConnected] The page has a new connection, without labels: at
- * first, after the connection dropped, and about once an hour, when the server has the page replace it. Have the server label the
- * connection at the address, such as by joining a room, and return the promise of it. If it fails, the page is disconnected, and the
- * client connects again after a while. If the connection drops meanwhile, onDisconnected runs, then this again for the next one, and
- * how the first call ends does not matter.
+ * @param {function({address: string}): (void|Promise<void>)} [options.onConnected] The page is connected, at first and after each
+ * onDisconnected, by a connection without labels. Have the server label the connection at the address, such as by joining a room, and
+ * return the promise of it. If it fails, the page is disconnected, and the client connects again after a while. If the connection
+ * drops meanwhile, onDisconnected runs, then this again for the next one, and how the first call ends does not matter.
  * @param {function(Object<string, string|string[]>, Object<string, string|string[]>): (void|Promise<void>)} [options.onLabelsChanged]
  * The server changed the labels of the page's connection that it lets the page know of, from the first argument to the second. It
- * has the value of each label by its name, or a list of them if there are several. A new connection starts without labels, so this
- * is called for each one once it is labeled, also if it has the labels of the one before it, and maybe before onConnected completes.
- * The page may have missed events by then, so load what is new.
+ * has the value of each label by its name, or a list of them if there are several. A page that was disconnected starts without labels,
+ * so this is called once it is labeled, also if it has the same labels again, and maybe before onConnected completes. The page may have
+ * missed events by then, so load what is new.
  * @param {function(): void} [options.onDisconnected] The page has no connection, and gets no events until onConnected. The client goes
  * on trying to connect.
  * @param {function({status: number|undefined, message: string}): void} [options.onClosed] The client no longer tries. The
  * function at the URL refused it, with a status, or the server closed the connection. Not called after close().
  * @returns {{key: string, address: string, close: function(): void}} The key that tells this page apart; the address of its
- * connection, which is another one at each onConnected, or "" if there is none; and a function to disconnect the page.
+ * connection, which the client replaces from time to time, or "" if there is none; and a function to disconnect the page.
  */
 export function connect(url, options = {}) {
 	const client = new Client(url, options)
@@ -105,9 +104,10 @@ class Client {
 	#url
 	#options
 	#current = null // The connection of the page, or null
-	#sockets = new Set() // Also the one that is opening, or the one before the current one, which only brings events until it closes
+	#sockets = new Set() // Also the one that is opening, or the one before the current one, which brings events until it closes
 	#claimed = new Set() // The IDs of the last requests, which another connection may bring too
 	#dialing = null // Tells the attempt that is under way from those that were abandoned, or null if there is none
+	#labels = {} // Of the page, as it was told last
 	#isUp = null // What the page was last told, or null if nothing yet
 	#isClosed = false
 	#isAway = false // The page is in the back/forward cache
@@ -158,13 +158,14 @@ class Client {
 		}
 		this.#sockets.clear()
 		this.#current = null
+		this.#labels = {}
 		const abandoned = this.#dialing
 		this.#dialing = null
 		abandoned?.abort()
 	}
 
-	// dial opens a connection, unless an attempt to is under way: it has the server reserve one, and opens it. It is the current one
-	// from the moment that the server tells its address, and the page then has it labeled.
+	// dial opens a connection, in place of the current one if there is one, unless an attempt to is under way. It has the server reserve
+	// one, and opens it. It is the current one from the moment that the server tells its address.
 	async #dial() {
 		if (this.#isClosed || this.#isAway || this.#dialing) {
 			return
@@ -182,7 +183,7 @@ class Client {
 			if (this.#dialing !== attempt) {
 				return
 			}
-			socket = new Socket(socketKey, this)
+			socket = new Socket(socketKey, this, this.address)
 			this.#sockets.add(socket)
 			socket.onEnded = (code) => this.#ended(socket, attempt, code)
 			await within(attempt, new Promise((resolve) => { socket.onConnected = resolve }))
@@ -198,14 +199,26 @@ class Client {
 		}
 	}
 
-	// use makes a connection the current one, and lets the server close the one before it once the page is done with onConnected. If
-	// the page fails, it is disconnected.
+	// use makes a connection the current one. If it has the labels of the one that it replaces, the page need not know. Otherwise the
+	// page is connected anew, and has the connection labeled. If the page fails to, it is disconnected.
 	async #use(socket) {
 		const replaced = this.#current
+		if (replaced && !socket.isSuccessor) {
+			this.#disconnect(socket)
+		}
 		this.#current = socket
 		this.#wasMissing = false
+		if (this.#isUp) {
+			socket.isReady = true
+			this.#attempts = 0
+			replaced.release()
+			this.labeled(socket)
+			return
+		}
 		this.#isUp = true
-		const isDone = await this.#tell("onConnected", { address: socket.address }).then(() => true, () => false)
+		const connected = this.#tell("onConnected", { address: socket.address }).then(() => true, () => false)
+		this.labeled(socket) // It can have labels, if the one that it was to replace dropped meanwhile
+		const isDone = await connected
 		if (this.#current !== socket) {
 			return // It dropped meanwhile
 		}
@@ -215,7 +228,6 @@ class Client {
 		}
 		socket.isReady = true
 		this.#attempts = 0
-		replaced?.release()
 		this.#replace() // If it got go-away meanwhile
 	}
 
@@ -227,19 +239,26 @@ class Client {
 		}
 	}
 
-	// drop disconnects the page: it closes the current connection, and the one before it, and connects again after a while.
+	// drop disconnects the page, and connects it again after a while.
 	#drop() {
+		this.#disconnect()
+		if (!this.#dialing) {
+			this.#retryLater()
+		}
+	}
+
+	// disconnect closes the current connection, and the one before it, and tells the page. It leaves the one that is opening, or that
+	// opened just now.
+	#disconnect(opened) {
 		for (const socket of this.#sockets) {
-			if (socket.address) { // Or it is opening
+			if (socket.address && socket !== opened) {
 				socket.close()
 				this.#sockets.delete(socket)
 			}
 		}
 		this.#current = null
+		this.#labels = {}
 		this.#down()
-		if (!this.#dialing) {
-			this.#retryLater()
-		}
 	}
 
 	// failed gives up the attempt that is under way, and has another one follow, unless the server refused the page.
@@ -356,10 +375,12 @@ class Client {
 		this.#replace()
 	}
 
-	// labeled is called when the ingress changed the labels of a connection. Those of the one before the current one do not count.
-	labeled(socket, old, now) {
-		if (socket === this.#current) {
-			this.#tell("onLabelsChanged", old, now).catch(() => {})
+	// labeled is called when the ingress told the labels of a connection. Those of the one before the current one do not count.
+	labeled(socket) {
+		const old = this.#labels
+		if (socket === this.#current && JSON.stringify(socket.labels) !== JSON.stringify(old)) {
+			this.#labels = socket.labels
+			this.#tell("onLabelsChanged", old, socket.labels).catch(() => {})
 		}
 	}
 
@@ -411,18 +432,21 @@ class Client {
 // Socket is one WebSocket, which carries requests of the ingress and the replies of the page, as HTTP/1.1 messages.
 class Socket {
 	address = null // Of the connection, once the ingress told it
-	isReady = false // The page is done with onConnected
+	labels = {} // Those that the ingress tells
+	isSuccessor = false // It opened with the labels of the connection that it replaces
+	isReady = false // The page need not label it, or is done with onConnected
 	onConnected = null
 	onEnded = null
 	#ws
 	#client
 	#partial = new Map() // Requests of which not all chunks arrived, by ID
 	#goAwayID = null
-	#labels = {} // Those that the ingress tells
 
-	constructor(key, client) {
+	// The socket replaces the connection at an address, if any.
+	constructor(key, client, replaced) {
 		this.#client = client
-		this.#ws = new WebSocket(`${ingress.replace(/^http/, "ws")}sockets/connect?key=${key}`, protocol)
+		const query = `key=${key}` + (replaced && `&replaces=${replaced}`)
+		this.#ws = new WebSocket(`${ingress.replace(/^http/, "ws")}sockets/connect?${query}`, protocol)
 		this.#ws.binaryType = "arraybuffer"
 		this.#ws.onmessage = (event) => {
 			if (typeof event.data !== "string") {
@@ -469,14 +493,14 @@ class Socket {
 		if (request.host.endsWith(":888")) {
 			// The control requests of the ingress
 			if (request.path === "/connected") {
-				this.address = JSON.parse(decoder.decode(request.body)).address
+				const { address, labels } = JSON.parse(decoder.decode(request.body))
+				this.address = address
+				this.isSuccessor = !!labels
+				this.labels = readLabels(labels ?? {})
 				this.onConnected()
 			} else if (request.path === "/labels") {
-				const { labels } = JSON.parse(decoder.decode(request.body))
-				const values = Object.entries(labels).map(([name, list]) => [name, list.length === 1 ? list[0] : list])
-				const old = this.#labels
-				this.#labels = Object.fromEntries(values)
-				this.#client.labeled(this, old, this.#labels)
+				this.labels = readLabels(JSON.parse(decoder.decode(request.body)).labels)
+				this.#client.labeled(this)
 			} else if (request.path === "/go-away") {
 				this.#goAwayID = request.id
 				this.#client.goAway()
@@ -538,6 +562,11 @@ class Socket {
 			this.#ws.send(join([encoder.encode(head.join("\r\n") + "\r\n\r\n"), chunk]))
 		}
 	}
+}
+
+// readLabels returns the value of each label by its name, or a list of them if there are several.
+function readLabels(labels) {
+	return Object.fromEntries(Object.entries(labels).map(([name, values]) => [name, values.length === 1 ? values[0] : values]))
 }
 
 // parseMessage reads an HTTP/1.1 request, of which this may be one chunk.

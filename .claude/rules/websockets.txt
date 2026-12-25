@@ -76,8 +76,10 @@ func (svc *Service) JoinRoom(ctx context.Context, address string, room string) (
   for a member of the room and get none of its messages.
 - `LabelSocket` replaces the values that a label has, so the same function moves a client to another room. Labels that do not
   change make no difference, so a client may call it again at any time.
-- The client calls the function for every new connection, which starts without labels: at first, after a drop, and about once an
-  hour, when the ingress has it replace its connection.
+- The client calls the function when it is connected, at first and after a drop, since a new connection has no labels. When the
+  ingress has it replace its connection, about once an hour, the new one has the labels of the old one, and the application does
+  not hear of it. So a user can keep the label of a room that they lost access to. To control who reads the messages of a room,
+  send the clients a signal, such as that room 123 has a new message, and have them load it over HTTP, which checks access.
 - The connection of a user who is signed in is labeled for that user only. The call fails with a `403` for any other actor, so
   call it with the `ctx` of the client's own request. If a page lets its user change without a reload, have it close its client
   and connect again. The connection of a client that is not signed in is labeled for whoever has its address.
@@ -275,7 +277,7 @@ const client = connect("https://chatroom.example/connect", {
 		showStatus("Online")
 		const before = room
 		const isJoined = await joinRoom(address, room.name)
-		if (!isJoined && room === before) { // No label came meanwhile, so the page is in no room
+		if (!isJoined && room === before && address === client.address) { // Refused, and nothing changed meanwhile
 			showRoom("")
 		}
 	},
@@ -300,9 +302,12 @@ async function joinRoom(address, name) {
 }
 
 async function pickRoom(name) {
-	const address = client.address
-	const isJoined = await joinRoom(address, name).catch(() => false)
-	if (room.name !== name && (!isJoined || address !== client.address)) { // The label is on the connection before
+	if (!client.address) {
+		showNotice(`Offline. Pick ${name} again later`)
+		return
+	}
+	const isJoined = await joinRoom(client.address, name).catch(() => false)
+	if (!isJoined && room.name !== name) { // Or a later call got the page there
 		showNotice(`Not in ${name}. Pick it again, or another room`)
 	}
 }
@@ -316,8 +321,8 @@ async function showRoom(name) {
 		room = { name, loadedID: 0, shownIDs: new Set() }
 		clearMessages()
 	}
+	showNotice(name ? "" : "Pick a room")
 	if (!name) {
-		showNotice("Pick a room")
 		return
 	}
 	const shown = room
@@ -333,7 +338,6 @@ async function showRoom(name) {
 		showMessage(message)
 		shown.loadedID = message.id
 	}
-	showNotice("")
 }
 
 async function loadMessages(name, sinceID) {
@@ -366,32 +370,32 @@ function post(path, args) {
 - `functions` are what the page serves, by path. One gets the arguments of the event, and `{ signal }`, which fires when its time
   budget runs out. It returns the results, of which `httpStatusCode` sets the status, or throws, such as an `HTTPError` that it
   imports from the client too.
-- `onConnected` runs for every new connection: at first, after a drop, and about once an hour, when one replaces another, which
-  `onDisconnected` does not announce. Have it ask for the labels of the connection at the `address` that it gets, and return its
-  promise. If it throws, the client disconnects the page, which runs `onDisconnected`, and connects again, at most every 30
-  seconds. So throw if a call may succeed later, and handle one that will not, such as a `403`, without throwing. The page then
-  stays connected, without the labels.
-- The client replaces a connection only once `onConnected` returned for it without an error, with labels or without. After a drop it
-  does not wait: `onDisconnected` runs, and then `onConnected` again for the next connection, while the first one may still run. The
-  client ignores how that one ends, and its address is of no use by then.
+- `onConnected` runs when the page is connected, at first and after each `onDisconnected`. Have it ask for the labels of the
+  connection at the `address` that it gets, and return its promise. If it throws, the client disconnects the page, which runs
+  `onDisconnected`, and connects again, at most every 30 seconds. So throw if a call may succeed later, and handle one that will not,
+  such as a `403`, without throwing. The page then stays connected, without the labels.
+- If the connection drops before `onConnected` finished, `onDisconnected` runs, and then `onConnected` for the next connection, while
+  the first one may still run. The client ignores how that one ends, and its address is of no use by then.
+- About once an hour, and when a replica of the ingress shuts down, the client replaces the connection. The page is not told, as it
+  keeps its labels and misses no events. If the labels cannot be kept, `onDisconnected` and `onConnected` run.
 - `onLabelsChanged` runs with the public labels of the page before and after a change, such as `{ room: "general" }`. A label with
   several values has a list of them, and one that was removed is left out. Have the page change here, rather than when its call to
   change a label returns: the page gets the change over the WebSocket, in order with its events, and also when the backend made it.
-- `onLabelsChanged` also runs for a new connection once it is labeled, with `{}` as the labels before, since the page may have
-  missed events. This can be before `onConnected` completes. Load what is new each time. Compare the new labels with what the
-  page shows, and not with the old ones, before you clear anything. The client does not run it again if it fails.
+- `onLabelsChanged` also runs once the page is labeled after it was disconnected, with `{}` as the labels before, since the page
+  may have missed events. This can be before `onConnected` completes. Load what is new each time. Compare the new labels with
+  what the page shows, and not with the old ones, before you clear anything. The client does not run it again if it fails.
 - Check each event against what the page shows, and ignore one that does not match. The event is true, and was sent before the
   page changed.
 - Calls to change a label that overlap can take effect in any order. The page shows the room that it is in all the same. If it is to
   be the one picked last, make one call at a time.
-- Do not cancel a call that changes a label, since the server may still carry it out.
-- Have the labels alone change what the page is in, and not the calls to change them, which can end late, in another order, or for a
-  connection that the page no longer has. If `client.address` changed during such a call, the label is on the connection before, also
-  if the call succeeded. So tell the user, unless the page is there by then.
+- Do not cancel a call that changes a label to make way for another one, since the server may still carry it out. Do limit its
+  time.
+- Have the labels alone change what the page is in, and not the calls to change them, which can end late, or in another order.
+  Before you act on an error, check that it still matters.
 - Show whether the page is connected from `onConnected`, `onDisconnected` and `onClosed` only. A call that ends late does not know.
 - `client.address` is the address of the page's connection, or `""` if there is none. It is for a call that labels the page at
-  any other time, such as when the user picks a room. It changes at each `onConnected`, so read it for each call. `client.key`
-  is the `clientKey`, which stays the same until the page is loaded again.
+  any other time, such as when the user picks a room. It changes when the connection is replaced, so read it for each call.
+  `client.key` is the `clientKey`, which stays the same until the page is loaded again.
 - `onDisconnected` runs when the page has no connection. It gets no events until the next `onConnected`. The client goes on
   trying by itself.
 - `onClosed` runs when the client no longer tries, because the function refused the page, or the server closed the connection.

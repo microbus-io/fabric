@@ -30,27 +30,29 @@ import (
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
 type Mock struct {
 	*Intermediate
-	mockAllocateSocket                        func(ctx context.Context, hostname string, clientKey string) (socketKey string, err error)                        // MARKER: AllocateSocket
-	mockClaimSocket                           func(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error)                       // MARKER: ClaimSocket
-	mockLabelSocket                           func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                         // MARKER: LabelSocket
-	mockFindSockets                           func(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error)    // MARKER: FindSockets
-	mockAddSocketLabels                       func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) // MARKER: AddSocketLabels
-	mockSetSocketLabels                       func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) // MARKER: SetSocketLabels
-	mockRemoveSocketLabels                    func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) // MARKER: RemoveSocketLabels
-	mockCloseSockets                          func(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                     // MARKER: CloseSockets
-	mockClientJS                              func(w http.ResponseWriter, r *http.Request) (err error)                                                          // MARKER: ClientJS
-	mockRelayToSocket                         func(w http.ResponseWriter, r *http.Request) (err error)                                                          // MARKER: RelayToSocket
-	mockOnChangedPorts                        func(ctx context.Context) (err error)                                                                             // MARKER: Ports
-	mockOnChangedAllowedCredentialedOrigins   func(ctx context.Context) (err error)                                                                             // MARKER: AllowedCredentialedOrigins
-	mockOnChangedAllowedUncredentialedOrigins func(ctx context.Context) (err error)                                                                             // MARKER: AllowedUncredentialedOrigins
-	mockOnChangedAllowedHosts                 func(ctx context.Context) (err error)                                                                             // MARKER: AllowedHosts
-	mockOnChangedTrustedProxies               func(ctx context.Context) (err error)                                                                             // MARKER: TrustedProxies
-	mockOnChangedAllowedInternalPorts         func(ctx context.Context) (err error)                                                                             // MARKER: AllowedInternalPorts
-	mockOnChangedReadTimeout                  func(ctx context.Context) (err error)                                                                             // MARKER: ReadTimeout
-	mockOnChangedWriteTimeout                 func(ctx context.Context) (err error)                                                                             // MARKER: WriteTimeout
-	mockOnChangedReadHeaderTimeout            func(ctx context.Context) (err error)                                                                             // MARKER: ReadHeaderTimeout
-	mockOnChangedBlockedPaths                 func(ctx context.Context) (err error)                                                                             // MARKER: BlockedPaths
-	mockOnChangedWebSocketsEnabled            func(ctx context.Context) (err error)                                                                             // MARKER: WebSocketsEnabled
+	mockAllocateSocket                        func(ctx context.Context, hostname string, clientKey string) (socketKey string, err error)                                                     // MARKER: AllocateSocket
+	mockClaimSocket                           func(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error)                                                    // MARKER: ClaimSocket
+	mockHandOverSocket                        func(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (labels httpingressapi.SocketLabels, err error) // MARKER: HandOverSocket
+	mockRelabelSocket                         func(ctx context.Context, address string, change string, labels httpingressapi.SocketLabels) (err error)                                       // MARKER: RelabelSocket
+	mockLabelSocket                           func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                                      // MARKER: LabelSocket
+	mockFindSockets                           func(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error)                                 // MARKER: FindSockets
+	mockAddSocketLabels                       func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                              // MARKER: AddSocketLabels
+	mockSetSocketLabels                       func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                              // MARKER: SetSocketLabels
+	mockRemoveSocketLabels                    func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                              // MARKER: RemoveSocketLabels
+	mockCloseSockets                          func(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                                                  // MARKER: CloseSockets
+	mockClientJS                              func(w http.ResponseWriter, r *http.Request) (err error)                                                                                       // MARKER: ClientJS
+	mockRelayToSocket                         func(w http.ResponseWriter, r *http.Request) (err error)                                                                                       // MARKER: RelayToSocket
+	mockOnChangedPorts                        func(ctx context.Context) (err error)                                                                                                          // MARKER: Ports
+	mockOnChangedAllowedCredentialedOrigins   func(ctx context.Context) (err error)                                                                                                          // MARKER: AllowedCredentialedOrigins
+	mockOnChangedAllowedUncredentialedOrigins func(ctx context.Context) (err error)                                                                                                          // MARKER: AllowedUncredentialedOrigins
+	mockOnChangedAllowedHosts                 func(ctx context.Context) (err error)                                                                                                          // MARKER: AllowedHosts
+	mockOnChangedTrustedProxies               func(ctx context.Context) (err error)                                                                                                          // MARKER: TrustedProxies
+	mockOnChangedAllowedInternalPorts         func(ctx context.Context) (err error)                                                                                                          // MARKER: AllowedInternalPorts
+	mockOnChangedReadTimeout                  func(ctx context.Context) (err error)                                                                                                          // MARKER: ReadTimeout
+	mockOnChangedWriteTimeout                 func(ctx context.Context) (err error)                                                                                                          // MARKER: WriteTimeout
+	mockOnChangedReadHeaderTimeout            func(ctx context.Context) (err error)                                                                                                          // MARKER: ReadHeaderTimeout
+	mockOnChangedBlockedPaths                 func(ctx context.Context) (err error)                                                                                                          // MARKER: BlockedPaths
+	mockOnChangedWebSocketsEnabled            func(ctx context.Context) (err error)                                                                                                          // MARKER: WebSocketsEnabled
 }
 
 // NewMock creates a new mockable version of the microservice.
@@ -62,6 +64,8 @@ func NewMock() *Mock {
 	svc.onMockedStartup = func(ctx context.Context) (err error) {
 		err = svc.ActivateSubscription(
 			httpingressapi.ClaimSocket.Name,
+			httpingressapi.HandOverSocket.Name,
+			httpingressapi.RelabelSocket.Name,
 			httpingressapi.LabelSocket.Name,
 			httpingressapi.RelayToSocket.Name,
 			httpingressapi.FindSockets.Name,
@@ -75,6 +79,8 @@ func NewMock() *Mock {
 	svc.onMockedShutdown = func(ctx context.Context) (err error) {
 		err = svc.DeactivateSubscription(ctx,
 			httpingressapi.ClaimSocket.Name,
+			httpingressapi.HandOverSocket.Name,
+			httpingressapi.RelabelSocket.Name,
 			httpingressapi.LabelSocket.Name,
 			httpingressapi.RelayToSocket.Name,
 			httpingressapi.FindSockets.Name,
@@ -127,6 +133,34 @@ func (svc *Mock) ClaimSocket(ctx context.Context, socketKey string) (labels http
 		labels, err = svc.mockClaimSocket(ctx, socketKey)
 	}
 	return labels, errors.Trace(err)
+}
+
+// MockHandOverSocket sets up a mock handler for HandOverSocket.
+func (svc *Mock) MockHandOverSocket(handler func(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (labels httpingressapi.SocketLabels, err error)) *Mock { // MARKER: HandOverSocket
+	svc.mockHandOverSocket = handler
+	return svc
+}
+
+// HandOverSocket executes the mock handler.
+func (svc *Mock) HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (labels httpingressapi.SocketLabels, err error) { // MARKER: HandOverSocket
+	if svc.mockHandOverSocket != nil {
+		labels, err = svc.mockHandOverSocket(ctx, address, successor, owner)
+	}
+	return labels, errors.Trace(err)
+}
+
+// MockRelabelSocket sets up a mock handler for RelabelSocket.
+func (svc *Mock) MockRelabelSocket(handler func(ctx context.Context, address string, change string, labels httpingressapi.SocketLabels) (err error)) *Mock { // MARKER: RelabelSocket
+	svc.mockRelabelSocket = handler
+	return svc
+}
+
+// RelabelSocket executes the mock handler.
+func (svc *Mock) RelabelSocket(ctx context.Context, address string, change string, labels httpingressapi.SocketLabels) (err error) { // MARKER: RelabelSocket
+	if svc.mockRelabelSocket != nil {
+		err = svc.mockRelabelSocket(ctx, address, change, labels)
+	}
+	return errors.Trace(err)
 }
 
 // MockLabelSocket sets up a mock handler for LabelSocket.

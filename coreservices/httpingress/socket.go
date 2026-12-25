@@ -35,6 +35,12 @@ import (
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
+// passedChange is a change of labels that was passed on to a connection from the one that it replaces.
+type passedChange struct {
+	labels map[string][]string
+	change string
+}
+
 // socket is an upgraded WebSocket connection held by this ingress replica.
 type socket struct {
 	svc         *Service
@@ -43,7 +49,6 @@ type socket struct {
 	id          string
 	host        string // ext-<id>.id-<ingress>.http.ingress.core, which addresses the connection on the bus
 	connectedAt time.Time
-	labels      map[string][]string // Guarded by the catalog's lock
 	ctx         context.Context
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -51,6 +56,14 @@ type socket struct {
 	closed      chan struct{} // Closed when a close begins, ending the calls pending on the connection
 	lastWrite   atomic.Int64  // When a chunk was last written to the client, in Unix nanoseconds
 	expiry      time.Duration // How long the connection stays open before it drains
+
+	// Guarded by the catalog's lock
+	labels       map[string][]string
+	isIntroduced bool           // The client was told of its labels, and is told of each change
+	successor    string         // The address of the connection that is taking its place, or that failed to
+	isInheriting bool           // It is about to get the labels of the connection that it replaces
+	hasInherited bool           // It got them
+	passedOn     []passedChange // The changes that came from there before
 
 	closeStatus websocket.StatusCode // The status of a deliberate close, set with reason under mu
 
@@ -185,10 +198,7 @@ func (s *socket) drain() {
 
 // giveUp drops a draining connection, unless its client replied to go-away.
 func (s *socket) giveUp() {
-	s.mu.Lock()
-	isReplaced := s.retireTimer != nil
-	s.mu.Unlock()
-	if !isReplaced {
+	if !s.isReplaced() {
 		s.terminate("not_replaced")
 	}
 }
@@ -202,6 +212,20 @@ func (s *socket) replaced() {
 	}
 	s.drainTimer.Stop()
 	s.retireTimer = time.AfterFunc(socketOverlap, s.retire)
+}
+
+// isReplaced reports whether the client of a draining connection has another one.
+func (s *socket) isReplaced() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.retireTimer != nil
+}
+
+// isRetired reports whether the connection takes no new calls, since its client has another one.
+func (s *socket) isRetired() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.retired
 }
 
 // retire has the connection take no new calls, and the writer close it once none is pending.
@@ -278,16 +302,29 @@ func (s *socket) enqueueLocked(job *socketWrite) {
 	s.signal()
 }
 
-// writeConnected posts the address of the connection to the client, and reports whether it succeeded.
+// writeConnected posts the address of the connection to the client, with its labels if it has those of the connection that it
+// replaces, and reports whether it succeeded.
 func (s *socket) writeConnected() bool {
-	job := s.controlRequest(utils.RandomIdentifier(22), "/connected", []byte(`{"address":"`+s.host+`"}`))
+	in := map[string]any{"address": s.host}
+	labels, isSuccessor := s.catalog.introduce(s)
+	if isSuccessor {
+		in["labels"] = labels
+	}
+	body, _ := json.Marshal(in)
+	job := s.controlRequest(utils.RandomIdentifier(22), "/connected", body)
 	count, err := job.msg.prepare()
 	if err != nil {
 		s.terminate("write_failed")
 		return false
 	}
-	job.index, job.count = 1, count
-	return s.writeChunk(job)
+	job.count = count
+	for job.index < job.count {
+		job.index++
+		if !s.writeChunk(job) {
+			return false
+		}
+	}
+	return true
 }
 
 // writeLoop writes the address of the connection to the client, and then the queued messages a chunk at a time, rotating among

@@ -86,23 +86,21 @@
 		}
 
 		async function pickRoom(name) {
-			const address = client.address
-			let reason = "the connection changed" // The label is then on the one before
-			try {
-				await joinRoom(address, name)
-				if (address === client.address) {
-					return
-				}
-			} catch (err) {
-				reason = err.message
+			if (!client.address) {
+				showNotice(`Offline, pick #${name} again later`)
+				return
 			}
-			if (room.name !== name) { // Or a later call got the page there
-				showNotice(`Not in #${name}, pick it again: ${reason}`)
+			try {
+				await joinRoom(client.address, name)
+			} catch (err) {
+				if (room.name !== name) { // Or a later call got the page there
+					showNotice(`Not in #${name}, pick it again: ${err.message}`)
+				}
 			}
 		}
 
-		// showRoom shows the room that the page is in by now, whoever moved it there, and loads what is new. It runs for each new
-		// connection too, mostly with the same room. The name is empty if the server took the page out of its room.
+		// showRoom shows the room that the page is in by now, whoever moved it there, and loads what is new. It also runs once the page
+		// is back after it was offline, mostly with the same room. The name is empty if the server took the page out of its room.
 		function showRoom(name) {
 			if (name === room.name) {
 				room = { ...room }
@@ -112,10 +110,9 @@
 				element("present").textContent = ""
 			}
 			roomButtons.forEach((button) => button.classList.toggle("current", button.dataset.room === name))
+			showNotice(name ? "" : "Pick a room")
 			if (name) {
 				loadMessages()
-			} else {
-				showNotice("Pick a room")
 			}
 		}
 
@@ -130,7 +127,6 @@
 					showMessage(message)
 					shown.loadedID = message.id
 				}
-				showNotice("")
 			} catch (err) {
 				if (shown === room) {
 					showNotice(`Reload the page to see all messages: ${err.message}`)
@@ -195,7 +191,7 @@
 				await call("send", { room: room.name, user: element("user").value, text })
 				showNotice("")
 			} catch (err) {
-				element("text").value = text
+				element("text").value ||= text // Unless the user went on to the next one
 				showNotice(`Not sent: ${err.message}`)
 			}
 		})

@@ -143,16 +143,25 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		}
 		return call
 	}
-	// replace has the server ask the page to replace its connection. The function that it returns waits until the old one closed.
+	// replace has the page replace its connection. The function that it returns waits until the old one closed.
 	replace := func(t *testing.T) (closed func()) {
 		t.Helper()
 		old := onlySocket(t, f.svc)
 		old.drain()
+		f.waitReplaced(old)
 		return func() {
 			t.Helper()
 			f.endOverlap(old)
 			receiveSocketFixture(t, f.ctx, old.done)
 		}
+	}
+	// reconnect drops the connection of the page, which then opens another one
+	reconnect := func(t *testing.T) {
+		t.Helper()
+		onlySocket(t, f.svc).terminate("dropped by the test")
+		page.expect("Offline")
+		page.run("advance(1_000)") // Its clock stands still while a call is held
+		page.expect("Online")
 	}
 	// quiet checks that the page shows nothing more once it is done
 	quiet := func(t *testing.T) {
@@ -161,7 +170,7 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		page.expectNothing()
 	}
 	general, random := []string{"ann: one", "cat: three"}, []string{"bob: two"}
-	const loaded = "notice " // It is cleared
+	const noNotice = "notice "
 
 	t.Run("joins", func(t *testing.T) {
 		page.run(`
@@ -172,16 +181,14 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 			const userName = () => "ann"
 			AbortSignal.timeout = () => new AbortSignal()
 		` + script)
-		page.expect("Online")
+		page.expect("Online", noNotice)
 		page.expect(general...)
-		page.expect(loaded)
 	})
 
 	t.Run("moves", func(t *testing.T) {
 		page.run(`pickRoom("random")`)
-		page.expect("clear")
+		page.expect("clear", noNotice)
 		page.expect(random...)
-		page.expect(loaded)
 		push(t, message{4, "random", "ann", "four"}, "room!", "random")
 		push(t, message{4, "random", "ann", "four"}, "room!", "random") // It is shown once
 		push(t, message{5, "general", "ann", "late"}, "hostname", chatroomHost)
@@ -190,24 +197,32 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 	})
 
 	t.Run("replaces_its_connection", func(t *testing.T) {
+		closed := replace(t)
+		push(t, message{6, "random", "cat", "six"}, "room!", "random") // On both
+		page.expect("cat: six")
+		closed()
+		push(t, message{7, "random", "cat", "seven"}, "room!", "random")
+		page.expect("cat: seven")
+		quiet(t)
+	})
+
+	t.Run("loads_what_it_missed", func(t *testing.T) {
 		mu.Lock()
-		messages = append(messages, message{6, "random", "cat", "missed"})
+		messages = append(messages, message{8, "random", "cat", "missed"})
 		mu.Unlock()
 		random = append(random, "cat: missed")
-		closed := replace(t)
-		page.expect("Online", "cat: missed", loaded)
-		closed()
-		f.waitLabeled("room!", "random", 1)
+		reconnect(t)
+		page.expect(noNotice, "cat: missed")
 		quiet(t)
 	})
 
 	t.Run("pick_is_refused", func(t *testing.T) {
 		page.run(`pickRoom("secret")`)
 		page.expect("notice Not in secret. Pick it again, or another room")
-		closed := replace(t)
-		page.expect("Online", loaded) // It is not tried again
-		closed()
+		reconnect(t)
+		page.expect(noNotice) // It is not tried again
 		f.waitLabeled("room!", "random", 1)
+		quiet(t)
 	})
 
 	t.Run("pick_fails_after_a_later_one", func(t *testing.T) {
@@ -219,71 +234,88 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		page.run(`pickRoom("general")`)
 		third := next(t, "general")
 		second.answer <- 0
-		page.expect("clear", loaded)
+		page.expect("clear", noNotice)
 		third.answer <- 0
-		page.expect("clear")
+		page.expect("clear", noNotice)
 		page.expect(general...)
-		page.expect(loaded)
 		first.answer <- http.StatusInternalServerError
 		quiet(t) // The page is there
 	})
 
-	t.Run("pick_while_the_connection_changes", func(t *testing.T) {
+	t.Run("pick_while_the_connection_is_replaced", func(t *testing.T) {
 		release := hold("/join-room")
 		page.run(`pickRoom("random")`)
 		pick := next(t, "random")
 		closed := replace(t)
-		page.expect("Online")
-		next(t, "general").answer <- 0
-		page.expect(loaded)
-		pick.answer <- 0 // It labels the old connection
-		page.expect("notice Not in random. Pick it again, or another room")
+		pick.answer <- 0 // It is for the old connection, which passes it on
+		page.expect("clear", noNotice)
+		page.expect(random...)
 		release()
 		closed()
-		f.waitLabeled("room!", "general", 1)
+		f.waitLabeled("room!", "random", 1)
 		quiet(t)
+	})
+
+	t.Run("history_comes_after_a_notice", func(t *testing.T) {
+		release := hold("/get-messages")
+		page.run(`pickRoom("general")`)
+		page.expect("clear", noNotice)
+		history := next(t, "general")
+		page.run(`pickRoom("secret")`)
+		page.expect("notice Not in secret. Pick it again, or another room")
+		history.answer <- 0
+		page.expect(general...)
+		release()
+		quiet(t) // The notice stays
 	})
 
 	t.Run("rejoin_is_refused_after_a_pick", func(t *testing.T) {
 		release := hold("/join-room")
-		closed := replace(t)
-		page.expect("Online")
+		reconnect(t)
 		rejoin := next(t, "general")
 		page.run(`pickRoom("random")`)
 		next(t, "random").answer <- 0
-		page.expect("clear")
+		page.expect("clear", noNotice)
 		page.expect(random...)
-		page.expect(loaded)
 		rejoin.answer <- http.StatusForbidden
 		release()
-		closed()
 		quiet(t) // The page stays where the user moved it
+	})
+
+	t.Run("rejoin_is_refused_after_a_drop", func(t *testing.T) {
+		release := hold("/join-room")
+		reconnect(t)
+		first := next(t, "random")
+		onlySocket(t, f.svc).terminate("dropped by the test")
+		page.expect("Offline")
+		first.answer <- http.StatusForbidden
+		quiet(t) // It was about a connection that is gone
+		release()
+		page.expectRetrying("Online", noNotice)
+		f.waitLabeled("room!", "random", 1)
+		quiet(t)
 	})
 
 	t.Run("history_fails_after_a_later_load", func(t *testing.T) {
 		release := hold("/get-messages")
-		closed := replace(t)
-		page.expect("Online")
+		reconnect(t)
+		page.expect(noNotice)
 		first := next(t, "random")
-		closed()
-		closed = replace(t)
-		page.expect("Online")
+		reconnect(t)
+		page.expect(noNotice)
 		next(t, "random").answer <- 0
-		page.expect(loaded)
 		first.answer <- http.StatusInternalServerError
 		release()
-		closed()
 		quiet(t)
 	})
 
 	t.Run("moves_while_a_history_is_decoded", func(t *testing.T) {
 		page.run(`var beforeBody = () => { beforeBody = null; showRoom("general") }; showRoom("random")`)
-		page.expect("clear")
+		page.expect(noNotice, "clear", noNotice)
 		page.expect(general...)
-		page.expect(loaded)
 		quiet(t)
 		page.run(`pickRoom("general")`) // So that its label says so too
-		page.expect(loaded)
+		page.expect(noNotice)
 		quiet(t)
 	})
 
@@ -294,58 +326,52 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		page.expect("clear")
+		page.expect("clear", noNotice)
 		page.expect(random...)
-		page.expect(loaded)
 		err = f.api.RemoveSocketLabels(f.ctx, here, httpingressapi.SocketLabels{"room!": "random"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		page.expect("clear", "notice Pick a room")
-		closed := replace(t)
-		page.expect("Online", "notice Pick a room") // It joins none
-		closed()
+		reconnect(t)
+		page.expect("notice Pick a room") // It joins none
 		page.run(`pickRoom("general")`)
-		page.expect("clear")
+		page.expect("clear", noNotice)
 		page.expect(general...)
-		page.expect(loaded)
 	})
 
 	t.Run("pick_while_offline", func(t *testing.T) {
 		onlySocket(t, f.svc).terminate("dropped by the test")
 		page.expect("Offline")
-		page.run(`pickRoom("random")`)
-		page.expect("notice Not in random. Pick it again, or another room")
-		page.expectRetrying("Online")
-		page.expect(loaded)
+		for _, name := range []string{"random", "general"} {
+			page.run(`pickRoom("` + name + `")`)
+			page.expect("notice Offline. Pick " + name + " again later")
+		}
+		page.expectRetrying("Online", noNotice)
 		f.waitLabeled("room!", "general", 1)
+		quiet(t)
 	})
 
 	t.Run("rejoin_is_refused", func(t *testing.T) {
 		release := hold("/join-room")
-		closed := replace(t)
-		page.expect("Online")
+		reconnect(t)
 		next(t, "general").answer <- http.StatusForbidden
 		page.expect("clear", "notice Pick a room")
 		release()
-		closed()
 		f.waitLabeled("room!", "general", 0)
 		quiet(t)
 	})
 
 	t.Run("rejoin_fails", func(t *testing.T) {
 		page.run(`pickRoom("general")`)
-		page.expect("clear")
+		page.expect("clear", noNotice)
 		page.expect(general...)
-		page.expect(loaded)
 		release := hold("/join-room")
-		replace(t)
-		page.expect("Online")
+		reconnect(t)
 		next(t, "general").answer <- http.StatusServiceUnavailable
 		page.expect("Offline")
 		release()
-		page.expectRetrying("Online")
-		page.expect(loaded)
+		page.expectRetrying("Online", noNotice)
 		quiet(t)
 	})
 }

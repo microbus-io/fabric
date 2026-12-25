@@ -71,6 +71,8 @@ var reservedLabels = []string{labelHostname, labelClientKey, labelSub}
 // drained in OnShutdown, since a connection is to be found and reached for as long as it takes calls.
 var socketSubscriptions = []string{
 	httpingressapi.ClaimSocket.Name,
+	httpingressapi.HandOverSocket.Name,
+	httpingressapi.RelabelSocket.Name,
 	httpingressapi.LabelSocket.Name,
 	httpingressapi.RelayToSocket.Name,
 	httpingressapi.FindSockets.Name,
@@ -83,6 +85,7 @@ var socketSubscriptions = []string{
 // Seams for tests
 const (
 	checkpointListening        = "listening"        // OnStartup, once the listeners are open
+	checkpointSocketInherit    = "socketInherit"    // takeOver, before a connection gets the labels of the one that it replaces
 	checkpointSocketAccepted   = "socketAccepted"   // serveWebSocket, after Accept sent the 101, before the connection is attached
 	checkpointSocketEvent      = "socketEvent"      // relayEvent, before it picks the clients of the event
 	checkpointSocketChunk      = "socketChunk"      // writeChunk, before a chunk is marked sent and written
@@ -154,6 +157,19 @@ func (svc *Service) parseSocketAddress(address string) (conn string, replicaID s
 		return "", "", false
 	}
 	return match[1], match[2], true
+}
+
+// ownSocket returns the ID of the connection at the address, which this replica is to hold, and the catalog to find it in.
+func (svc *Service) ownSocket(address string) (conn string, catalog *socketCatalog, err error) {
+	conn, replicaID, ok := svc.parseSocketAddress(address)
+	if !ok || replicaID != svc.ID() {
+		return "", nil, errors.New("not the address of a WebSocket connection to this replica", http.StatusBadRequest)
+	}
+	catalog = svc.sockets.Load()
+	if catalog == nil {
+		return "", nil, socketGone(conn)
+	}
+	return conn, catalog, nil
 }
 
 // socketUpgrade is what an upgrade gets at the end of the middleware chain, in place of the answer of a microservice.
@@ -248,6 +264,10 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 	// WebSockets may have been turned off since, after the disable drained the catalog
 	if !svc.WebSocketsEnabled() {
 		return refuseUpgrade(w, http.StatusServiceUnavailable, "WebSocket connection unavailable")
+	}
+	replaced := r.URL.Query().Get("replaces")
+	if replaced != "" {
+		svc.takeOver(socket, replaced)
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(socketHandshakeTimeout))
 	conn, err = websocket.Accept(w, r, &websocket.AcceptOptions{
@@ -351,9 +371,9 @@ func checkReservedLabels(labels httpingressapi.SocketLabels) error {
 	return nil
 }
 
-// relabelSockets changes the values of labels, of the connections whose labels match the selector.
+// relabelSockets changes labels of the connections that match the selector, and of those that are taking their place.
 func (svc *Service) relabelSockets(
-	selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels, change func(values, given []string) []string,
+	ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels, change string,
 ) error {
 	err := checkReservedLabels(labels)
 	if err != nil {
@@ -363,7 +383,46 @@ func (svc *Service) relabelSockets(
 	if catalog == nil {
 		return nil
 	}
-	return errors.Trace(catalog.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change))
+	successors, err := catalog.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	jobs := make([]func(ctx context.Context) error, len(successors))
+	for i, successor := range successors {
+		jobs[i] = func(ctx context.Context) error {
+			return svc.passOn(ctx, successor, change, labels)
+		}
+	}
+	return errors.Trace(svc.Parallel(ctx, jobs...))
+}
+
+// takeOver gives a connection that is about to open the labels of the one that its client replaces. If it cannot have them, such as
+// because that one is gone, it opens without, and its client starts over.
+func (svc *Service) takeOver(s *socket, replaced string) {
+	_, replicaID, ok := svc.parseSocketAddress(replaced)
+	if !ok {
+		return
+	}
+	owner := s.catalog.beginInheriting(s)
+	ctx, cancel := context.WithTimeout(s.ctx, socketHandshakeTimeout) // Not that of the request, which has headers of the client
+	defer cancel()
+	labels, err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).HandOverSocket(ctx, replaced, s.host, owner)
+	if err != nil {
+		svc.LogInfo(s.ctx, "Replacing a WebSocket connection without its labels", "conn", s.id, "error", err)
+	}
+	svc.seams.Checkpoint(s.ctx, checkpointSocketInherit)
+	s.catalog.inherit(s, socketLabelsOf(labels), err == nil)
+}
+
+// passOn makes a change of labels to the connection at the address, which is taking the place of the one that the change was for. It
+// may be gone, as an attempt to replace a connection can fail.
+func (svc *Service) passOn(ctx context.Context, successor string, change string, labels httpingressapi.SocketLabels) error {
+	_, replicaID, _ := svc.parseSocketAddress(successor)
+	err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).RelabelSocket(ctx, successor, change, labels)
+	if isSocketGone(err) || errors.FaultCode(err) == "undelivered" {
+		return nil
+	}
+	return errors.Trace(err)
 }
 
 // socketOfHost returns the WebSocket connection that the ext- segment of a host names. Like routing, it reads only
@@ -450,15 +509,15 @@ func socketRequestID(r *http.Request) string {
 	return base64.RawURLEncoding.EncodeToString(hash[:16])
 }
 
-// relayEvent relays a request to each client that has a connection to this replica, for the host of the request, that its
-// selector matches, and answers with the reply of each.
+// relayEvent relays a request to each connection to this replica, for the host of the request, that its selector matches, and
+// answers with the reply of each.
 func (svc *Service) relayEvent(w http.ResponseWriter, r *http.Request, path string) error {
 	selector, err := httpingressapi.SelectorOf(r)
 	if err != nil {
 		return errors.Trace(err)
 	}
 	answerer := w.(httpx.Answerer)
-	answerer.AnswerNothing() // Unless a client replies
+	answerer.AnswerNothing() // Unless a client replies, other than that it got the event on another connection
 	svc.seams.Checkpoint(r.Context(), checkpointSocketEvent)
 	catalog := svc.sockets.Load()
 	if catalog == nil {
@@ -467,7 +526,7 @@ func (svc *Service) relayEvent(w http.ResponseWriter, r *http.Request, path stri
 	selected := socketLabelsOf(selector)
 	hostname, _, _ := strings.Cut(r.Host, ":")
 	selected[labelHostname] = []string{strings.ToLower(hostname)} // Those that act as the host of the event
-	clients, err := catalog.clients(selected)
+	sockets, err := catalog.matching(selected)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -476,27 +535,24 @@ func (svc *Service) relayEvent(w http.ResponseWriter, r *http.Request, path stri
 		return errors.Trace(err)
 	}
 	var answering sync.Mutex // The writer holds one answer at a time
-	jobs := make([]func(ctx context.Context) error, len(clients))
-	for i, sockets := range clients {
+	jobs := make([]func(ctx context.Context) error, len(sockets))
+	for i, s := range sockets {
 		jobs[i] = func(ctx context.Context) error {
-			for _, s := range sockets {
-				res, err := s.relay(ctx, r, path, body)
-				if isSocketGone(err) {
-					continue // To an older connection of the client, if it has one
-				}
-				answering.Lock()
-				defer answering.Unlock()
-				if err == nil {
-					err = httpx.Copy(w, res)
-				}
-				frame.Of(w).SetOnBehalfOf(s.host)
-				// The caller learns of an answer that fails, and the others go on
-				if err != nil {
-					_ = answerer.AnswerError(err)
-				} else {
-					_ = answerer.Answer()
-				}
+			res, err := s.relay(ctx, r, path, body)
+			if isSocketGone(err) {
 				return nil
+			}
+			answering.Lock()
+			defer answering.Unlock()
+			if err == nil {
+				err = httpx.Copy(w, res)
+			}
+			frame.Of(w).SetOnBehalfOf(s.host)
+			// The caller learns of an answer that fails, and the others go on
+			if err != nil {
+				_ = answerer.AnswerError(err)
+			} else {
+				_ = answerer.Answer()
 			}
 			return nil
 		}

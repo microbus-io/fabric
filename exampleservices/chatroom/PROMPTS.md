@@ -20,9 +20,9 @@ that shows how a microservice calls the pages of browsers over the WebSockets of
   nothing changed. `JoinRoom` runs it too, in the background.
 - `Demo` serves the page at `/demo`: a name, by default a common first name and an initial, such as "Bob W", a button
   for each room, such as "#general", who is in the room, the messages, and a form to send one. It uses
-  `/sockets/client.js`. It joins the room that it is in for each new connection, at first the first one, and another
-  room when the user picks it. Only `onLabelsChanged` moves it: it shows the room of its label and loads the messages
-  that are new, or asks the user to pick a room if it has none. If a pick fails, or the connection changed meanwhile, it
-  asks the user to pick again. It shows whether it is connected apart from errors of calls. It ignores a message of
-  another room, and shows the latest 100 messages at most.
+  `/sockets/client.js`. It joins the room that it is in when it is connected, at first the first one, and another room
+  when the user picks it. Only `onLabelsChanged` moves it: it shows the room of its label and loads the messages that
+  are new, or asks the user to pick a room if it has none. If a pick fails, or the page is offline, it asks the user to
+  pick again. It shows whether it is connected apart from errors of calls. It ignores a message of another room, and
+  shows the latest 100 messages at most.
 - Do not require a login. Say in comments where an application checks who the user is.

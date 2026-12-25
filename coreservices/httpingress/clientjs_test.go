@@ -307,30 +307,6 @@ func TestHTTPIngress_PageReconnects(t *testing.T) {
 		f.waitLabeled("hostname", chatroomHost, 1)
 	})
 
-	t.Run("told_to_leave_before_it_is_labeled", func(t *testing.T) {
-		assert := testarossa.For(t)
-		page := newTestPage(t, f.ctx, f.base)
-		page.run(`gate = () => { record("asking"); return new Promise((resolve) => { globalThis.open = resolve }) }`)
-		page.run(connectScript("/connect", ""))
-		page.expect("asking")
-		received := page.received.Load()
-		for _, s := range f.svc.sockets.Load().all() {
-			if s.host == page.run("client.address") {
-				s.drain()
-			}
-		}
-		for page.received.Load() == received {
-			time.Sleep(time.Millisecond)
-		}
-		page.settle()
-		page.expectNothing()
-		assert.Equal(int64(1), page.run("sockets.length")) // The next one waits until the page is done with this one
-		page.run("gate = null; open()")
-		page.expect("connected", "connected")
-		assert.Equal(int64(2), page.run("sockets.length"))
-		page.run("client.close()")
-	})
-
 	t.Run("closed_by_the_server", func(t *testing.T) {
 		assert := testarossa.For(t)
 		err := f.api.CloseSockets(f.ctx, httpingressapi.SocketSelector{"hostname": chatroomHost})
@@ -339,8 +315,7 @@ func TestHTTPIngress_PageReconnects(t *testing.T) {
 	})
 }
 
-// The server has a page replace its connection. The new one is the page's as soon as it is open, and the old one brings events until the
-// page is done with onConnected, and shortly after.
+// The server has a page replace its connection, and gives the new one the labels of the old one, so the page is not told.
 func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 	f := newSocketFixture(t, true)
 	page := newTestPage(t, f.ctx, f.base)
@@ -352,16 +327,6 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		},`))
 	page.expect("connected")
 	pong := []string{`200 {"pong":true}`}
-	// hold has the page hold each new connection before it asks for its labels, until the function that it returns opens its gate
-	hold := func() (open func(i int)) {
-		page.run(`
-			var gates = []
-			gate = () => {
-				record("asking")
-				return new Promise((resolve) => gates.push(resolve))
-			}`)
-		return func(i int) { page.run(fmt.Sprintf("gates[%d]()", i)) }
-	}
 	// newest returns the connection other than the old one
 	newest := func(old *socket) (s *socket) {
 		for _, s = range f.svc.sockets.Load().all() {
@@ -372,168 +337,68 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		t.Fatal("no other connection")
 		return nil
 	}
-	// isKept checks that the server calls the page on the old connection, and that the page has not let the server close it
-	isKept := func(t *testing.T, old *socket) {
+	// replace has the page replace its connection, and returns the old one, which still takes calls
+	replace := func(t *testing.T) (old *socket) {
+		t.Helper()
+		old = onlySocket(t, f.svc)
+		old.drain()
+		f.waitReplaced(old)
+		return old
+	}
+	// ends waits until the old connection closed, and checks that the page goes on with the other
+	ends := func(t *testing.T, old *socket) {
 		t.Helper()
 		assert := testarossa.For(t)
-		old.mu.Lock()
-		assert.Nil(old.retireTimer)
-		old.mu.Unlock()
-		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil))
-	}
-	// replaced checks that the page is done with its new connection, and that the old one closes
-	replaced := func(t *testing.T, old *socket) {
-		t.Helper()
-		page.expect("connected")
-		page.run("gate = null")
 		f.endOverlap(old)
 		receiveSocketFixture(t, f.ctx, old.done)
+		assert.Equal(onlySocket(t, f.svc).host, page.run("client.address"))
+		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil))
 		page.expectNothing()
-		testarossa.For(t).Equal(onlySocket(t, f.svc).host, page.run("client.address"))
 	}
 
 	t.Run("misses_nothing", func(t *testing.T) {
 		assert := testarossa.For(t)
-		open := hold()
-		old := onlySocket(t, f.svc)
-		old.drain()
-		page.expect("asking")
-		held := f.startCallPage(f.ctx, "a", "/hold") // On the old one, while the new one has no labels
+		held := f.startCallPage(f.ctx, "a", "/hold")
 		page.expect("held")
-		isKept(t, old)
+		old := replace(t)
 		assert.Equal(newest(old).host, page.run("client.address"))
-		open(0)
-		page.expect("connected")
-		page.run("gate = null")
+		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil)) // It gets the call on both, and answers once
 		f.endOverlap(old)
 		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil))
 		_, err := f.svc.socketPeer(old.id)
 		assert.NoError(err) // Open for the reply to the held call
 		page.run("release()")
 		assert.Equal([]string{`200 {"held":true}`}, receiveSocketFixture(t, f.ctx, held))
+		ends(t, old)
+	})
+
+	t.Run("cannot_have_the_labels", func(t *testing.T) {
+		held := f.startCallPage(f.ctx, "a", "/hold")
+		page.expect("held")
+		old := onlySocket(t, f.svc)
+		old.drain()
+		old.retire() // It gives no labels any more, and is open for the call only
+		page.expect("disconnected", "connected")
 		receiveSocketFixture(t, f.ctx, old.done)
+		receiveSocketFixture(t, f.ctx, held)
 		f.waitListed("a", 1)
 		page.expectNothing()
 	})
 
-	t.Run("moves_to_another_tab_meanwhile", func(t *testing.T) {
-		open := hold()
-		old := onlySocket(t, f.svc)
-		old.drain()
-		page.expect("asking")
-		page.run(`tab = "b"; joinTab(tab).then(() => record("moved"))`)
-		page.expect("moved")
-		f.waitListed("b", 1) // The new one
-		f.waitListed("a", 1)
-		open(0)
-		replaced(t, old)
-		f.waitListed("a", 0)
-		f.waitListed("b", 1)
-		page.run(`tab = "a"; joinTab(tab).then(() => record("moved"))`)
-		page.expect("moved")
-	})
-
-	t.Run("fails_to_ask_for_labels", func(t *testing.T) {
+	t.Run("told_to_leave_while_the_old_one_is_open", func(t *testing.T) {
 		assert := testarossa.For(t)
-		page.run(`
-			var asked = joinTab, random = Math.random
-			joinTab = () => { record("refused"); throw new Error("odd") }
-			Math.random = () => 1`)
-		onlySocket(t, f.svc).drain()
-		for _, wait := range []int64{1_000, 2_000, 4_000} { // It doubles, although each new connection opens
-			page.expect("refused", "disconnected")
-			assert.Equal("", page.run("client.address"))
-			f.waitLabeled("hostname", chatroomHost, 0) // The old one is closed too
-			page.run("var since = now")
-			if wait == 4_000 {
-				page.run("joinTab = asked; Math.random = random")
-			}
-			page.run("advanceToFetch()")
-			assert.Equal(wait, page.run("now - since"))
-		}
-		page.expect("connected")
-		assert.Equal(onlySocket(t, f.svc).host, page.run("client.address"))
-		assert.Equal(int64(0), page.run("timers.size"))
-	})
-
-	t.Run("does_not_finish_asking_for_labels", func(t *testing.T) {
-		open := hold()
-		old := onlySocket(t, f.svc)
-		old.drain()
-		page.expect("asking")
-		page.run("advance(600_000)") // The client has no limit for it
-		isKept(t, old)
-		old.giveUp()
-		receiveSocketFixture(t, f.ctx, old.done)
-		page.run("0")
-		page.expectNothing() // The page has the new one
-		open(0)
-		page.expect("connected")
-		page.run("gate = null")
-	})
-
-	t.Run("dropped_while_it_asks_for_labels", func(t *testing.T) {
-		assert := testarossa.For(t)
-		open := hold()
-		old := onlySocket(t, f.svc)
-		old.drain()
-		page.expect("asking")
-		newest(old).terminate("dropped by the test")
-		page.expect("disconnected")
-		receiveSocketFixture(t, f.ctx, old.done)
-		page.run("advanceToFetch()")
-		page.expect("asking") // On a third connection
-		open(0)
-		page.settle() // It asks for the labels of the second one, which is gone, and that does not count
-		page.expectNothing()
-		f.waitListed("a", 0)
-		open(1)
-		page.expect("connected")
-		page.run("gate = null")
-		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil))
-	})
-
-	t.Run("told_to_leave_while_it_asks_for_labels", func(t *testing.T) {
-		assert := testarossa.For(t)
-		open := hold()
-		old := onlySocket(t, f.svc)
-		old.drain()
-		page.expect("asking")
+		old := replace(t)
 		second := newest(old)
-		sent := page.received.Load()
+		received := page.received.Load()
 		second.drain()
-		for page.received.Load() == sent {
+		for page.received.Load() == received {
 			time.Sleep(time.Millisecond)
 		}
-		page.run("0")
-		page.expectNothing()
-		isKept(t, old)
-		open(0)
-		page.expect("connected")
-		f.waitReplaced(old)
-		page.expectNothing() // It has no third one while the old one is open
-		assert.Equal(int64(2), page.run("sockets.filter((ws) => ws.readyState < 3).length"))
+		page.settle()
+		assert.Equal(int64(2), page.run("sockets.filter((ws) => ws.readyState < 2).length")) // It has no third one
 		f.endOverlap(old)
-		page.expect("asking")
-		receiveSocketFixture(t, f.ctx, old.done)
-		isKept(t, second)
-		open(1)
-		replaced(t, second)
-	})
-
-	t.Run("the_old_one_drops_meanwhile", func(t *testing.T) {
-		open := hold()
-		old := onlySocket(t, f.svc)
-		old.drain()
-		page.expect("asking")
-		old.terminate("dropped by the test")
-		receiveSocketFixture(t, f.ctx, old.done)
-		page.run("0")
-		page.expectNothing() // The page has the new one
-		open(0)
-		page.expect("connected")
-		page.run("gate = null")
-		f.waitListed("a", 1)
+		f.waitReplaced(second)
+		ends(t, second)
 	})
 
 	t.Run("the_old_one_drops_before", func(t *testing.T) {
@@ -544,7 +409,6 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		old.drain()
 		receiveSocketFixture(t, f.ctx, accepted)
 		assert.Equal(old.host, page.run("client.address")) // The new one is not open yet
-		isKept(t, old)
 		old.terminate("dropped by the test")
 		page.expect("disconnected")
 		assert.Equal("", page.run("client.address"))
@@ -553,36 +417,49 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		f.waitListed("a", 1)
 	})
 
+	t.Run("the_old_one_drops_after", func(t *testing.T) {
+		old := replace(t)
+		old.terminate("dropped by the test")
+		ends(t, old)
+	})
+
 	t.Run("the_server_closes_the_old_one", func(t *testing.T) {
 		assert := testarossa.For(t)
-		open := hold()
-		old := onlySocket(t, f.svc)
-		old.drain()
-		page.expect("asking")
-		page.run(`tab = "b"; joinTab(tab).then(() => record("moved"))`)
+		old := replace(t)
+		page.run(`joinTab("b").then(() => record("moved"))`)
 		page.expect("moved")
 		err := f.api.CloseSockets(f.ctx, httpingressapi.SocketSelector{"tab": "a"}) // Which the page has left
 		assert.NoError(err)
 		receiveSocketFixture(t, f.ctx, old.done)
-		page.run("0")
-		page.expectNothing()
-		open(0)
-		page.expect("connected")
-		page.run(`gate = null; tab = "a"; joinTab(tab).then(() => record("moved"))`)
+		page.run(`joinTab("a").then(() => record("moved"))`)
 		page.expect("moved")
-		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil))
+		ends(t, old)
 	})
 
 	t.Run("the_new_one_drops_after", func(t *testing.T) {
-		old := onlySocket(t, f.svc)
-		old.drain()
-		page.expect("connected")
-		f.waitReplaced(old)
+		old := replace(t)
 		newest(old).terminate("dropped by the test")
 		page.expect("disconnected")
 		receiveSocketFixture(t, f.ctx, old.done) // A page that is disconnected gets no events
 		page.expectRetrying("connected")
 		f.waitListed("a", 1)
+	})
+
+	t.Run("the_new_one_does_not_open", func(t *testing.T) {
+		assert := testarossa.For(t)
+		page.stall.Store(true)
+		old := onlySocket(t, f.svc)
+		old.drain()
+		for page.run("sockets.at(-1).readyState") != int64(0) {
+			time.Sleep(time.Millisecond)
+		}
+		page.stall.Store(false)
+		page.run("advance(10_000)") // It gives it up
+		assert.Equal(old.host, page.run("client.address"))
+		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil))
+		page.run("advanceToFetch()")
+		f.waitReplaced(old)
+		ends(t, old)
 	})
 
 	t.Run("closes_meanwhile", func(t *testing.T) {
@@ -591,6 +468,99 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		f.waitLabeled("hostname", chatroomHost, 0)
 		page.settle()
 		page.expectNothing()
+	})
+}
+
+// A page has its connection labeled when it is connected, at first and after a drop.
+func TestHTTPIngress_PageAsksForLabels(t *testing.T) {
+	f := newSocketFixture(t, true)
+	page := newTestPage(t, f.ctx, f.base)
+	page.run(`
+		var gates = []
+		gate = () => {
+			record("asking")
+			return new Promise((resolve) => gates.push(resolve))
+		}`)
+	page.run(connectScript("/connect", ""))
+	page.expect("asking")
+	open := func(i int) { page.run(fmt.Sprintf("gates[%d]()", i)) }
+
+	t.Run("told_to_leave_meanwhile", func(t *testing.T) {
+		assert := testarossa.For(t)
+		s := onlySocket(t, f.svc)
+		received := page.received.Load()
+		s.drain()
+		for page.received.Load() == received {
+			time.Sleep(time.Millisecond)
+		}
+		page.settle()
+		page.expectNothing()
+		assert.Equal(int64(1), page.run("sockets.length")) // The next one is to have the labels of this one
+		open(0)
+		page.expect("connected")
+		f.endOverlap(s)
+		receiveSocketFixture(t, f.ctx, s.done)
+		f.waitListed("a", 1)
+		page.expectNothing()
+	})
+
+	t.Run("dropped_meanwhile", func(t *testing.T) {
+		onlySocket(t, f.svc).terminate("dropped by the test")
+		page.expect("disconnected")
+		page.run("advanceToFetch()")
+		page.expect("asking")
+		onlySocket(t, f.svc).terminate("dropped by the test")
+		page.expect("disconnected")
+		page.run("advanceToFetch()")
+		page.expect("asking")
+		open(1)
+		page.settle() // It asks for the labels of the one that is gone, and that does not count
+		page.expectNothing()
+		f.waitListed("a", 0)
+		open(2)
+		page.expect("connected")
+		f.waitListed("a", 1)
+	})
+
+	t.Run("does_not_finish", func(t *testing.T) {
+		onlySocket(t, f.svc).terminate("dropped by the test")
+		page.expect("disconnected")
+		page.run("advanceToFetch()")
+		page.expect("asking")
+		page.run("advance(600_000)") // The client has no limit for it
+		page.expectNothing()
+		s := onlySocket(t, f.svc)
+		s.drain()
+		s.giveUp()
+		page.expect("disconnected")
+		page.run("gate = null")
+		page.expectRetrying("connected")
+	})
+
+	t.Run("fails", func(t *testing.T) {
+		assert := testarossa.For(t)
+		page.run(`
+			var asked = joinTab, random = Math.random
+			joinTab = () => { record("refused"); throw new Error("odd") }
+			Math.random = () => 1`)
+		onlySocket(t, f.svc).terminate("dropped by the test")
+		page.expect("disconnected")
+		for _, wait := range []int64{1_000, 2_000, 4_000} { // It doubles, although each connection opens
+			assert.Equal("", page.run("client.address"))
+			f.waitLabeled("hostname", chatroomHost, 0)
+			page.run("var since = now")
+			if wait == 4_000 {
+				page.run("joinTab = asked; Math.random = random")
+			}
+			page.run("advanceToFetch()")
+			assert.Equal(wait, page.run("now - since"))
+			if wait < 4_000 {
+				page.expect("refused", "disconnected")
+			}
+		}
+		page.expect("connected")
+		assert.Equal(onlySocket(t, f.svc).host, page.run("client.address"))
+		assert.Equal(int64(0), page.run("timers.size"))
 	})
 }
 
@@ -878,21 +848,20 @@ func TestHTTPIngress_PageLabels(t *testing.T) {
 
 	label := func(t *testing.T, s *socket, tab string) {
 		t.Helper()
-		err := f.svc.sockets.Load().label(s.id, "", map[string][]string{"tab!": {tab}})
+		_, err := f.svc.sockets.Load().label(s.id, "", map[string][]string{"tab!": {tab}})
 		testarossa.For(t).NoError(err)
 	}
 
 	t.Run("of_the_new_connection", func(t *testing.T) {
 		assert := testarossa.For(t)
-		page.run(`tab = "b"`)
-		hold()
+		join("b")
+		page.expectAll(`{"tab":"short"} to {"tab":"b"}`, "joined")
 		old := onlySocket(t, f.svc)
 		old.drain()
-		page.expectAll(`{} to {"tab":"b"}`, "asked")
+		f.waitReplaced(old)
+		ping(t) // The page does not hear of the same labels again
 		label(t, old, "d")
-		ping(t) // The page does not hear of the old one
-		join("c")
-		page.expectAll(`{"tab":"b"} to {"tab":"c"}`, "joined")
+		ping(t) // Nor of the old one
 		for _, s := range f.svc.sockets.Load().all() {
 			if s != old {
 				label(t, s, "e")
@@ -902,15 +871,40 @@ func TestHTTPIngress_PageLabels(t *testing.T) {
 			_, err := r.Get()
 			assert.NoError(err)
 		}
-		page.expect(`{"tab":"c"} to {"tab":"e"}`, "ping") // Ahead of the events that the label brings
-		page.run("open()")
-		page.expect("connected")
+		page.expect(`{"tab":"b"} to {"tab":"e"}`, "ping") // Ahead of the events that the label brings
 		f.endOverlap(old)
 		receiveSocketFixture(t, f.ctx, old.done)
 		ping(t)
 	})
 
+	t.Run("changed_before_the_new_one_opens", func(t *testing.T) {
+		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
+		f.svc.seams.Break(checkpointSocketAccepted)
+		old := onlySocket(t, f.svc)
+		old.drain()
+		receiveSocketFixture(t, f.ctx, accepted)
+		join("b") // The new one gets it too
+		page.expectAll(`{"tab":"e"} to {"tab":"b"}`, "joined")
+		f.svc.seams.Resume(checkpointSocketAccepted)
+		f.endOverlap(old)
+		receiveSocketFixture(t, f.ctx, old.done)
+		ping(t)
+	})
+
+	t.Run("changed_after_the_new_one_opened", func(t *testing.T) {
+		old := onlySocket(t, f.svc)
+		old.drain()
+		f.waitReplaced(old)
+		page.run(`joinTab("c", "` + old.host + `").then(() => record("joined"))`) // A call from just before
+		page.expectAll(`{"tab":"b"} to {"tab":"c"}`, "joined")
+		f.endOverlap(old)
+		receiveSocketFixture(t, f.ctx, old.done)
+		join("b")
+		page.expectAll(`{"tab":"c"} to {"tab":"b"}`, "joined")
+	})
+
 	t.Run("after_a_drop", func(t *testing.T) {
+		page.run(`tab = "b"`)
 		hold()
 		onlySocket(t, f.svc).terminate("dropped by the test")
 		page.expect("disconnected")
@@ -945,7 +939,6 @@ func TestHTTPIngress_PageMovesBetweenReplicas(t *testing.T) {
 		old = onlySocket(t, replicas[from])
 		at.Store(1 - from)
 		old.drain()
-		page.expect("connected")
 		f.waitReplaced(old)
 		return old
 	}

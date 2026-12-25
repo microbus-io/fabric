@@ -240,14 +240,96 @@ func (_c MulticastClient) ClaimSocket(ctx context.Context, socketKey string) ite
 }
 
 /*
+HandOverSocket returns the labels that the application gave to the WebSocket connection at the address, for the connection at the
+successor address, which its client is opening in its place. From then on, changes of its labels are passed on to the successor.
+The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
+connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+*/
+func (_c Client) HandOverSocket(ctx context.Context, address string, successor string, owner SocketLabels) (labels SocketLabels, err error) { // MARKER: HandOverSocket
+	_in := HandOverSocketIn{Address: address, Successor: successor, Owner: owner}
+	_out := HandOverSocketOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, HandOverSocket.Method, HandOverSocket.Route, &_in, &_out)
+	return _out.Labels, err // No trace
+}
+
+// HandOverSocketResponse packs the response of HandOverSocket.
+type HandOverSocketResponse multicastResponse // MARKER: HandOverSocket
+
+// Get unpacks the return arguments of HandOverSocket.
+func (_res *HandOverSocketResponse) Get() (labels SocketLabels, err error) { // MARKER: HandOverSocket
+	_d := _res.data.(*HandOverSocketOut)
+	return _d.Labels, _res.err
+}
+
+/*
+HandOverSocket returns the labels that the application gave to the WebSocket connection at the address, for the connection at the
+successor address, which its client is opening in its place. From then on, changes of its labels are passed on to the successor.
+The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
+connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+*/
+func (_c MulticastClient) HandOverSocket(ctx context.Context, address string, successor string, owner SocketLabels) iter.Seq[*HandOverSocketResponse] { // MARKER: HandOverSocket
+	_in := HandOverSocketIn{Address: address, Successor: successor, Owner: owner}
+	_out := HandOverSocketOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, HandOverSocket.Method, HandOverSocket.Route, &_in, &_out)
+	return func(yield func(*HandOverSocketResponse) bool) {
+		for _r := range _queue {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*HandOverSocketResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
+/*
+RelabelSocket makes a change of labels to the WebSocket connection at the address, which took over from the one that the change was
+for. The change is add, set or remove. The replica that holds the earlier connection calls it.
+*/
+func (_c Client) RelabelSocket(ctx context.Context, address string, change string, labels SocketLabels) (err error) { // MARKER: RelabelSocket
+	_in := RelabelSocketIn{Address: address, Change: change, Labels: labels}
+	_out := RelabelSocketOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, RelabelSocket.Method, RelabelSocket.Route, &_in, &_out)
+	return err // No trace
+}
+
+// RelabelSocketResponse packs the response of RelabelSocket.
+type RelabelSocketResponse multicastResponse // MARKER: RelabelSocket
+
+// Get unpacks the return arguments of RelabelSocket.
+func (_res *RelabelSocketResponse) Get() (err error) { // MARKER: RelabelSocket
+	return _res.err
+}
+
+/*
+RelabelSocket makes a change of labels to the WebSocket connection at the address, which took over from the one that the change was
+for. The change is add, set or remove. The replica that holds the earlier connection calls it.
+*/
+func (_c MulticastClient) RelabelSocket(ctx context.Context, address string, change string, labels SocketLabels) iter.Seq[*RelabelSocketResponse] { // MARKER: RelabelSocket
+	_in := RelabelSocketIn{Address: address, Change: change, Labels: labels}
+	_out := RelabelSocketOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, RelabelSocket.Method, RelabelSocket.Route, &_in, &_out)
+	return func(yield func(*RelabelSocketResponse) bool) {
+		for _r := range _queue {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*RelabelSocketResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
+/*
 LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
 a page joins a room. Its other labels stay. The ingress tells a client the address of its connection when it opens, and the
 client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
 connection label it.
 
 The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
-with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the
-connection is closed, or its client has replaced it, the call fails with a 410 and the fault code socket_gone.
+with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the client
+is replacing the connection, the call labels the new one too. If the connection is closed, or was replaced a while ago, the call
+fails with a 410 and the fault code socket_gone.
 */
 func (_c Client) LabelSocket(ctx context.Context, address string, labels SocketLabels) (err error) { // MARKER: LabelSocket
 	_in := LabelSocketIn{Address: address, Labels: labels}
@@ -271,8 +353,9 @@ client passes it to the function of the application that labels it. Any replica 
 connection label it.
 
 The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
-with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the
-connection is closed, or its client has replaced it, the call fails with a 410 and the fault code socket_gone.
+with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the client
+is replacing the connection, the call labels the new one too. If the connection is closed, or was replaced a while ago, the call
+fails with a 410 and the fault code socket_gone.
 */
 func (_c MulticastClient) LabelSocket(ctx context.Context, address string, labels SocketLabels) iter.Seq[*LabelSocketResponse] { // MARKER: LabelSocket
 	_in := LabelSocketIn{Address: address, Labels: labels}
