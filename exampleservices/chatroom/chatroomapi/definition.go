@@ -31,7 +31,7 @@ const Hostname = "chatroom.example"
 const Name = "Chatroom"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 4
+const Version = 5
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Chatroom is a chat with rooms, whose page gets the messages of its room over a WebSocket.`
@@ -65,7 +65,7 @@ type MessageOut struct { // MARKER: Message
 }
 
 /*
-Introduce returns the name of the user of the page.
+Introduce returns the name of the user of the page, or no name if the page is not in the room.
 */
 var Introduce = define.OutboundEvent{ // MARKER: Introduce
 	Name: "Introduce",
@@ -75,11 +75,12 @@ var Introduce = define.OutboundEvent{ // MARKER: Introduce
 
 // IntroduceIn are the input arguments of Introduce.
 type IntroduceIn struct { // MARKER: Introduce
+	Room string `json:"room,omitzero" jsonschema_description:"Room is the room whose users are asked for"`
 }
 
 // IntroduceOut are the output arguments of Introduce.
 type IntroduceOut struct { // MARKER: Introduce
-	User string `json:"user,omitzero" jsonschema_description:"User is the name of the user"`
+	User string `json:"user,omitzero" jsonschema_description:"User is the name of the user, or empty if the page is not in the room"`
 }
 
 /*
@@ -132,9 +133,9 @@ var JoinRoom = define.Function{ // MARKER: JoinRoom
 
 // JoinRoomIn are the input arguments of JoinRoom.
 type JoinRoomIn struct { // MARKER: JoinRoom
-	ClientKey string `json:"clientKey,omitzero" jsonschema_description:"ClientKey is the key that the page connected with" dv8:"notzero"`
-	Room      string `json:"room,omitzero" jsonschema_description:"Room is the name of the room" dv8:"notzero"`
-	SinceID   int    `json:"sinceID,omitzero" jsonschema_description:"SinceID is the ID of the last message that the page loaded, to get only those after it"`
+	Address string `json:"address,omitzero" jsonschema_description:"Address is that of the connection of the page" dv8:"notzero"`
+	Room    string `json:"room,omitzero" jsonschema_description:"Room is the name of the room" dv8:"notzero"`
+	SinceID int    `json:"sinceID,omitzero" jsonschema_description:"SinceID is the ID of the last message that the page loaded, to get only those after it"`
 }
 
 // JoinRoomOut are the output arguments of JoinRoom.

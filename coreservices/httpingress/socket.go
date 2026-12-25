@@ -141,6 +141,21 @@ func (s *socket) signal() {
 	}
 }
 
+// controlRequest returns a request to the control port of the client, :888.
+func (s *socket) controlRequest(id string, path string, body []byte) *socketWrite {
+	h := make(http.Header)
+	h.Set("Host", s.id+":888")
+	frame.Of(h).SetMessageID(id)
+	return &socketWrite{
+		msg: &socketMessage{
+			start:  "POST " + path + " HTTP/1.1",
+			header: h,
+			body:   body,
+		},
+		ctx: s.ctx,
+	}
+}
+
 // drain posts go-away to the client on its control port, :888, so that it opens another connection. The connection takes calls
 // until the client replies, which it does once it has the other one, and is dropped if it does not reply in time.
 func (s *socket) drain() {
@@ -150,17 +165,8 @@ func (s *socket) drain() {
 		return
 	}
 	s.goAwayID = utils.RandomIdentifier(22)
-	h := make(http.Header)
-	h.Set("Host", s.id+":888")
-	frame.Of(h).SetMessageID(s.goAwayID)
 	// Written before the next chunk of any other message
-	s.queue.PushFront(&socketWrite{
-		msg: &socketMessage{
-			start:  "POST /go-away HTTP/1.1",
-			header: h,
-		},
-		ctx: s.ctx,
-	})
+	s.queue.PushFront(s.controlRequest(s.goAwayID, "/go-away", nil))
 	s.signal()
 	s.drainTimer = time.AfterFunc(socketReplaceTimeout, s.giveUp)
 }
@@ -260,9 +266,25 @@ func (s *socket) enqueueLocked(job *socketWrite) {
 	s.signal()
 }
 
-// writeLoop writes the queued messages to the client a chunk at a time, rotating among them so that a large message
-// does not hold up the others. It closes a retired connection once nothing remains to write or await.
+// writeConnected posts the address of the connection to the client, and reports whether it succeeded.
+func (s *socket) writeConnected() bool {
+	job := s.controlRequest(utils.RandomIdentifier(22), "/connected", []byte(`{"address":"`+s.host+`"}`))
+	job.msg.header.Set("Content-Type", "application/json")
+	count, err := job.msg.prepare()
+	if err != nil {
+		s.terminate("write_failed")
+		return false
+	}
+	job.index, job.count = 1, count
+	return s.writeChunk(job)
+}
+
+// writeLoop writes the address of the connection to the client, and then the queued messages a chunk at a time, rotating among
+// them so that a large message does not hold up the others. It closes a retired connection once nothing remains to write or await.
 func (s *socket) writeLoop() {
+	if !s.writeConnected() { // Not queued, since a go-away goes to the front of the queue
+		return
+	}
 	// A closing connection writes nothing more, not even a queued chunk after its close frame
 	for s.ctx.Err() == nil && !s.closing.Load() {
 		s.mu.Lock()

@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-24T20:37:33Z"
+  modifiedAt: "2026-12-25T04:18:51Z"
 
 configs:
   TimeBudget:
@@ -215,6 +215,19 @@ functions:
       connection. The replica to which a client connects calls it.
     method: POST
     route: :444/claim-socket
+  LabelSocket:
+    signature: LabelSocket(address string, labels SocketLabels)
+    description: |-
+      LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
+      a page joins a room. Its other labels stay. The ingress tells a client the address of its connection when it opens, and the
+      client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
+      connection label it.
+
+      The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
+      with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the
+      connection is closed, or its client has replaced it, the call fails with a 410 and the fault code socket_gone.
+    method: POST
+    route: :444/label-socket
   FindSockets:
     signature: FindSockets(selector SocketSelector) (sockets []Socket)
     description: |-

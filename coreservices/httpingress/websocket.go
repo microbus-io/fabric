@@ -68,6 +68,7 @@ var reservedLabels = []string{labelHostname, labelClientKey, labelSub}
 // drained in OnShutdown, since a connection is to be found and reached for as long as it takes calls.
 var socketSubscriptions = []string{
 	httpingressapi.ClaimSocket.Name,
+	httpingressapi.LabelSocket.Name,
 	httpingressapi.RelayToSocket.Name,
 	httpingressapi.FindSockets.Name,
 	httpingressapi.AddSocketLabels.Name,
@@ -133,6 +134,23 @@ func replicaOfSocketKey(socketKey string) (replicaID string, ok bool) {
 		return "", false
 	}
 	return string(match[1]), true
+}
+
+// socketAddressPattern is what comes before the hostname of the ingress in the address of a connection: the ID of the connection,
+// and that of the replica that holds it.
+var socketAddressPattern = regexp.MustCompile(`^ext-([a-z0-9]+)\.(id-[a-z0-9]+)$`)
+
+// parseSocketAddress returns the ID of the connection at the address, and that of the replica that holds it.
+func (svc *Service) parseSocketAddress(address string) (conn string, replicaID string, ok bool) {
+	prefix, ok := strings.CutSuffix(address, "."+svc.Hostname())
+	if !ok {
+		return "", "", false
+	}
+	match := socketAddressPattern.FindStringSubmatch(prefix)
+	if match == nil {
+		return "", "", false
+	}
+	return match[1], match[2], true
 }
 
 // socketUpgrade is what an upgrade gets at the end of the middleware chain, in place of the answer of a microservice.

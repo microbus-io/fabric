@@ -240,6 +240,56 @@ func (_c MulticastClient) ClaimSocket(ctx context.Context, socketKey string) ite
 }
 
 /*
+LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
+a page joins a room. Its other labels stay. The ingress tells a client the address of its connection when it opens, and the
+client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
+connection label it.
+
+The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
+with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the
+connection is closed, or its client has replaced it, the call fails with a 410 and the fault code socket_gone.
+*/
+func (_c Client) LabelSocket(ctx context.Context, address string, labels SocketLabels) (err error) { // MARKER: LabelSocket
+	_in := LabelSocketIn{Address: address, Labels: labels}
+	_out := LabelSocketOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, LabelSocket.Method, LabelSocket.Route, &_in, &_out)
+	return err // No trace
+}
+
+// LabelSocketResponse packs the response of LabelSocket.
+type LabelSocketResponse multicastResponse // MARKER: LabelSocket
+
+// Get unpacks the return arguments of LabelSocket.
+func (_res *LabelSocketResponse) Get() (err error) { // MARKER: LabelSocket
+	return _res.err
+}
+
+/*
+LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
+a page joins a room. Its other labels stay. The ingress tells a client the address of its connection when it opens, and the
+client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
+connection label it.
+
+The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
+with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the
+connection is closed, or its client has replaced it, the call fails with a 410 and the fault code socket_gone.
+*/
+func (_c MulticastClient) LabelSocket(ctx context.Context, address string, labels SocketLabels) iter.Seq[*LabelSocketResponse] { // MARKER: LabelSocket
+	_in := LabelSocketIn{Address: address, Labels: labels}
+	_out := LabelSocketOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, LabelSocket.Method, LabelSocket.Route, &_in, &_out)
+	return func(yield func(*LabelSocketResponse) bool) {
+		for _r := range _queue {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*LabelSocketResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
+/*
 FindSockets finds the connections of this replica whose labels match the selector. A connection that is draining is found for
 the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
 replica.

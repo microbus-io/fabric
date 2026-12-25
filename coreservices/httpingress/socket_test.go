@@ -38,6 +38,9 @@ import (
 func testWebSocketRoundTrip(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host, id := f.dial()
+	if address := f.readAddress(conn); address != host {
+		t.Fatalf("address %s of %s", address, host)
+	}
 
 	t.Run("out_of_order", func(t *testing.T) {
 		f := *f

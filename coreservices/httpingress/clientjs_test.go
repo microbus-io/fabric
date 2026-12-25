@@ -41,9 +41,9 @@ import (
 func connectScript(path string, options string) string {
 	return `
 		var client = connect("https://socket.fixture` + path + `", {
-			onConnected: async () => {
+			onConnected: async ({ address }) => {
 				await globalThis.gate?.()
-				await joinTab(globalThis.tab ?? "a")
+				await joinTab(globalThis.tab ?? "a", address)
 				record("connected")
 			},
 			onDisconnected: () => record("disconnected"),
@@ -277,9 +277,13 @@ func TestHTTPIngress_PageReconnects(t *testing.T) {
 
 	t.Run("dropped", func(t *testing.T) {
 		assert := testarossa.For(t)
-		onlySocket(t, f.svc).terminate("dropped by the test")
+		old := onlySocket(t, f.svc)
+		assert.Equal(old.host, page.run("client.address"))
+		old.terminate("dropped by the test")
 		page.expect("disconnected")
+		assert.Equal("", page.run("client.address"))
 		page.expectRetrying("connected")
+		assert.Equal(onlySocket(t, f.svc).host, page.run("client.address"))
 		assert.Equal([]string{`200 {"pong":true}`}, f.callPage(f.ctx, "a", "/ping", nil))
 	})
 
@@ -350,6 +354,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		f.endOverlap(old)
 		receiveSocketFixture(t, f.ctx, old.done)
 		page.expectNothing()
+		testarossa.For(t).Equal(onlySocket(t, f.svc).host, page.run("client.address"))
 	}
 
 	t.Run("misses_nothing", func(t *testing.T) {
@@ -361,6 +366,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		held := f.startCallPage(f.ctx, "a", "/hold") // On the old one, while the new one has no labels
 		page.expect("held")
 		isKept(t, old)
+		assert.Equal(old.host, page.run("client.address"))
 		open(0)
 		page.expect("connected")
 		page.run("gate = null")
@@ -400,6 +406,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 			page.expect("refused")
 			f.waitLabeled("hostname", chatroomHost, 1) // The new one is given up
 			isKept(t, old)
+			testarossa.For(t).Equal(old.host, page.run("client.address"))
 			page.run("var since = now")
 			if wait == 8_000 {
 				page.run("joinTab = asked; Math.random = random")
@@ -438,10 +445,11 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 		page.run("advanceToFetch()")
-		page.expect("asking") // On a third connection
+		page.expect("asking")                                     // On a third connection
+		page.run("var asked = joinTab; joinTab = async () => {}") // As if it was labeled before it dropped
 		open(0)
 		page.expect("connected") // What the page did for the second one is done, and does not count
-		page.run("0")
+		page.run("joinTab = asked")
 		isKept(t, old)
 		open(1)
 		replaced(t, old)
@@ -591,6 +599,25 @@ func TestHTTPIngress_PageRefused(t *testing.T) {
 		page.expect("disconnected")
 		page.expectRetrying("connected")
 		assert.Equal(int64(0), page.run("timers.size"))
+	})
+	t.Run("connection_without_an_address", func(t *testing.T) {
+		assert := testarossa.For(t)
+		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
+		f.svc.seams.Break(checkpointSocketAccepted)
+		defer f.svc.seams.Resume(checkpointSocketAccepted)
+		page := newTestPage(t, f.ctx, f.base)
+		page.run(connectScript("/connect", ""))
+		receiveSocketFixture(t, f.ctx, accepted)
+		for page.run("sockets[0].readyState") != int64(1) {
+			time.Sleep(time.Millisecond)
+		}
+		page.run("advance(9_999)")
+		page.expectNothing()
+		assert.Equal("", page.run("client.address"))
+		page.run("advance(1)")
+		page.expect("disconnected")
+		f.svc.seams.Resume(checkpointSocketAccepted)
+		page.expectRetrying("connected")
 	})
 	t.Run("closed_during_the_handshake", func(t *testing.T) {
 		assert := testarossa.For(t)

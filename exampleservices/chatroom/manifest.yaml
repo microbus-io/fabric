@@ -5,7 +5,7 @@ general:
   hostname: chatroom.example
   description: Chatroom is a chat with rooms, whose page gets the messages of its room over a WebSocket.
   package: github.com/microbus-io/fabric/exampleservices/chatroom
-  modifiedAt: "2026-12-25T00:10:28Z"
+  modifiedAt: "2026-12-25T04:24:31Z"
 
 configs:
   SQLDataSourceName:
@@ -20,8 +20,8 @@ outboundEvents:
     method: POST
     route: :435/message
   Introduce:
-    signature: Introduce() (user string)
-    description: Introduce returns the name of the user of the page.
+    signature: Introduce(room string) (user string)
+    description: Introduce returns the name of the user of the page, or no name if the page is not in the room.
     method: POST
     route: :435/introduce
   ShowUsers:
@@ -37,7 +37,7 @@ functions:
     method: POST
     route: /connect
   JoinRoom:
-    signature: JoinRoom(clientKey string, room string, sinceID int) (messages []ChatMessage)
+    signature: JoinRoom(address string, room string, sinceID int) (messages []ChatMessage)
     description: |-
       JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. It returns the
       latest messages of the room, 100 at most, in the order in which they were sent.

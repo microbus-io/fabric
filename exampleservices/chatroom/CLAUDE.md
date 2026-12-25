@@ -14,7 +14,13 @@ example of a page has the same shape as `resources/demo.html`. Change the two to
 **The database is the truth, and an event is a hint.** `Send` stores a message before it sends it to the pages. A page that
 misses one, such as while it is offline, loads it when it joins its room again, which it does for each new connection.
 `JoinRoom` labels the connection before it reads the messages, so none falls between the two, and a message can then come
-both ways. The page tells it by its ID.
+both ways. The page tells it by its ID. It fails if the connection was not labeled, so that a page never takes itself for
+being in a room whose messages it does not get.
+
+**Each call to the pages names its room, and the page checks it.** `JoinRoom` labels the page's newest connection. One that it
+just replaced keeps the label of the room that the page was in for the 2 seconds that it still takes calls, so a page that moves
+right after it reconnected gets calls for both rooms. Without the check in `Introduce`, it would be listed in the room that it
+left, until the next refresh.
 
 **The microservice finds out who is in a room, and tells the pages.** `RefreshUsers` asks the pages of each room for the names of
 their users, which shows that a call to a page can have a result, and shows the list in them. It runs every 10 seconds, since

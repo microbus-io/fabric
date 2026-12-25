@@ -250,8 +250,8 @@ func (_c MulticastClient) Connect(ctx context.Context, clientKey string) iter.Se
 JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. It returns the
 latest messages of the room, 100 at most, in the order in which they were sent.
 */
-func (_c Client) JoinRoom(ctx context.Context, clientKey string, room string, sinceID int) (messages []ChatMessage, err error) { // MARKER: JoinRoom
-	_in := JoinRoomIn{ClientKey: clientKey, Room: room, SinceID: sinceID}
+func (_c Client) JoinRoom(ctx context.Context, address string, room string, sinceID int) (messages []ChatMessage, err error) { // MARKER: JoinRoom
+	_in := JoinRoomIn{Address: address, Room: room, SinceID: sinceID}
 	_out := JoinRoomOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, JoinRoom.Method, JoinRoom.Route, &_in, &_out)
 	return _out.Messages, err // No trace
@@ -270,8 +270,8 @@ func (_res *JoinRoomResponse) Get() (messages []ChatMessage, err error) { // MAR
 JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. It returns the
 latest messages of the room, 100 at most, in the order in which they were sent.
 */
-func (_c MulticastClient) JoinRoom(ctx context.Context, clientKey string, room string, sinceID int) iter.Seq[*JoinRoomResponse] { // MARKER: JoinRoom
-	_in := JoinRoomIn{ClientKey: clientKey, Room: room, SinceID: sinceID}
+func (_c MulticastClient) JoinRoom(ctx context.Context, address string, room string, sinceID int) iter.Seq[*JoinRoomResponse] { // MARKER: JoinRoom
+	_in := JoinRoomIn{Address: address, Room: room, SinceID: sinceID}
 	_out := JoinRoomOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, JoinRoom.Method, JoinRoom.Route, &_in, &_out)
 	return func(yield func(*JoinRoomResponse) bool) {
@@ -411,10 +411,10 @@ func (_res *IntroduceResponse) Get() (user string, err error) { // MARKER: Intro
 }
 
 /*
-Introduce returns the name of the user of the page.
+Introduce returns the name of the user of the page, or no name if the page is not in the room.
 */
-func (_c MulticastTrigger) Introduce(ctx context.Context) iter.Seq[*IntroduceResponse] { // MARKER: Introduce
-	_in := IntroduceIn{}
+func (_c MulticastTrigger) Introduce(ctx context.Context, room string) iter.Seq[*IntroduceResponse] { // MARKER: Introduce
+	_in := IntroduceIn{Room: room}
 	_out := IntroduceOut{}
 	_inner := marshalPublish(ctx, _c.svc, _c.opts, _c.host, Introduce.Method, Introduce.Route, &_in, &_out)
 	return func(yield func(*IntroduceResponse) bool) {
@@ -429,14 +429,14 @@ func (_c MulticastTrigger) Introduce(ctx context.Context) iter.Seq[*IntroduceRes
 }
 
 /*
-Introduce returns the name of the user of the page.
+Introduce returns the name of the user of the page, or no name if the page is not in the room.
 */
-func (c Hook) Introduce(handler func(ctx context.Context) (user string, err error)) (unsub func() error, err error) { // MARKER: Introduce
+func (c Hook) Introduce(handler func(ctx context.Context, room string) (user string, err error)) (unsub func() error, err error) { // MARKER: Introduce
 	doIntroduce := func(w http.ResponseWriter, r *http.Request) error {
 		var in IntroduceIn
 		var out IntroduceOut
 		return marshalFunction(w, r, Introduce.Route, &in, &out, func(_ any, _ any) (err error) {
-			out.User, err = handler(r.Context())
+			out.User, err = handler(r.Context(), in.Room)
 			return err
 		}) // No trace
 	}

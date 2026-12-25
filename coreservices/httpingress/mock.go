@@ -32,6 +32,7 @@ type Mock struct {
 	*Intermediate
 	mockAllocateSocket                        func(ctx context.Context, hostname string, clientKey string) (socketKey string, err error)                        // MARKER: AllocateSocket
 	mockClaimSocket                           func(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error)                       // MARKER: ClaimSocket
+	mockLabelSocket                           func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                         // MARKER: LabelSocket
 	mockFindSockets                           func(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error)    // MARKER: FindSockets
 	mockAddSocketLabels                       func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) // MARKER: AddSocketLabels
 	mockSetSocketLabels                       func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) // MARKER: SetSocketLabels
@@ -61,6 +62,7 @@ func NewMock() *Mock {
 	svc.onMockedStartup = func(ctx context.Context) (err error) {
 		err = svc.ActivateSubscription(
 			httpingressapi.ClaimSocket.Name,
+			httpingressapi.LabelSocket.Name,
 			httpingressapi.RelayToSocket.Name,
 			httpingressapi.FindSockets.Name,
 			httpingressapi.AddSocketLabels.Name,
@@ -73,6 +75,7 @@ func NewMock() *Mock {
 	svc.onMockedShutdown = func(ctx context.Context) (err error) {
 		err = svc.DeactivateSubscription(ctx,
 			httpingressapi.ClaimSocket.Name,
+			httpingressapi.LabelSocket.Name,
 			httpingressapi.RelayToSocket.Name,
 			httpingressapi.FindSockets.Name,
 			httpingressapi.AddSocketLabels.Name,
@@ -124,6 +127,20 @@ func (svc *Mock) ClaimSocket(ctx context.Context, socketKey string) (labels http
 		labels, err = svc.mockClaimSocket(ctx, socketKey)
 	}
 	return labels, errors.Trace(err)
+}
+
+// MockLabelSocket sets up a mock handler for LabelSocket.
+func (svc *Mock) MockLabelSocket(handler func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)) *Mock { // MARKER: LabelSocket
+	svc.mockLabelSocket = handler
+	return svc
+}
+
+// LabelSocket executes the mock handler.
+func (svc *Mock) LabelSocket(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) { // MARKER: LabelSocket
+	if svc.mockLabelSocket != nil {
+		err = svc.mockLabelSocket(ctx, address, labels)
+	}
+	return errors.Trace(err)
 }
 
 // MockFindSockets sets up a mock handler for FindSockets.

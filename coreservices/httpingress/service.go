@@ -1332,3 +1332,36 @@ func (svc *Service) ClaimSocket(ctx context.Context, socketKey string) (labels h
 	}
 	return labels, nil
 }
+
+/*
+LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
+a page joins a room. Its other labels stay. The ingress tells a client the address of its connection when it opens, and the
+client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
+connection label it.
+
+The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
+with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the
+connection is closed, or its client has replaced it, the call fails with a 410 and the fault code socket_gone.
+*/
+func (svc *Service) LabelSocket(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) { // MARKER: LabelSocket
+	conn, replicaID, ok := svc.parseSocketAddress(address)
+	if !ok {
+		return errors.New("invalid address of a WebSocket connection", http.StatusBadRequest)
+	}
+	err = checkReservedLabels(labels)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	if replicaID != svc.ID() {
+		err = httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).LabelSocket(ctx, address, labels)
+		if errors.FaultCode(err) == "undelivered" {
+			return socketGone(conn) // The replica is gone, and the connection with it
+		}
+		return errors.Trace(err)
+	}
+	catalog := svc.sockets.Load()
+	if catalog == nil {
+		return socketGone(conn)
+	}
+	return errors.Trace(catalog.label(conn, actorSubject(ctx), socketLabelsOf(labels)))
+}

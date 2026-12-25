@@ -26,13 +26,13 @@ Lets the microservices of a Microbus application call a page over a WebSocket.
 				return { seen: !document.hidden }
 			},
 		},
-		onConnected: () => joinRoom(room),
+		onConnected: ({ address }) => joinRoom(address, room),
 		onDisconnected: () => showOffline(),
 		onClosed: ({ status, message }) => location.assign("/login"),
 	})
 
-The page makes its own calls with fetch, such as the one that joins the room. It passes client.key to an endpoint that is to label
-its connection, or to reach it.
+The page makes its own calls with fetch, such as the one that joins the room. It passes the address of its connection to an endpoint
+that is to label it, and client.key to one that is to reach the page.
 */
 
 const protocol = "microbus.v1"
@@ -73,19 +73,22 @@ export class HTTPError extends Error {
  * @param {Object<string, function(object, {signal: AbortSignal}): (object|Promise<object>|void)>} [options.functions]
  * What the page serves, by path. A function gets the arguments of the call, and a signal that fires when its time budget
  * runs out. It returns the results, of which httpStatusCode sets the status, or throws, such as an {@link HTTPError}.
- * @param {function(): (void|Promise<void>)} [options.onConnected] The page has a new connection, without labels: at first, after
- * the connection dropped, and about once an hour, when the server has the page replace it. Have the server label it here, such
- * as by joining a room, and load what is new. Return the promise of it. If it fails, or takes over a minute, the client gives up
- * the new connection, keeps the one that it was to replace, and tries again after a while.
+ * @param {function({address: string}): (void|Promise<void>)} [options.onConnected] The page has a new connection, without labels:
+ * at first, after the connection dropped, and about once an hour, when the server has the page replace it. Have the server label
+ * the one at the address here, such as by joining a room, and load what is new. Return the promise of it. If it fails, or takes
+ * over a minute, the client gives up the new connection, keeps the one that it was to replace, and tries again after a while.
  * @param {function(): void} [options.onDisconnected] The connection dropped, or could not be made. The client goes on trying.
  * @param {function({status: number|undefined, message: string}): void} [options.onClosed] The client no longer tries. The
  * function at the URL refused it, with a status, or the server closed the connection. Not called after close().
- * @returns {{key: string, close: function(): void}} The key that tells this page apart, and a function to disconnect it.
+ * @returns {{key: string, address: string, close: function(): void}} The key that tells this page apart; the address of the
+ * connection in use, which is the one that onConnected got last, once it succeeded, or "" if there is none; and a function to
+ * disconnect the page.
  */
 export function connect(url, options = {}) {
 	const client = new Client(url, options)
 	return {
 		key: client.key,
+		get address() { return client.address },
 		close: () => client.close(),
 	}
 }
@@ -124,6 +127,10 @@ class Client {
 			globalThis.addEventListener?.(type, listener)
 		}
 		Promise.resolve().then(() => this.#dial()) // Once the page has the client
+	}
+
+	get address() {
+		return this.#current?.address ?? ""
 	}
 
 	close() {
@@ -172,8 +179,8 @@ class Client {
 			socket = new Socket(socketKey, this)
 			this.#sockets.add(socket)
 			socket.onEnded = (code) => this.#ended(socket, attempt, code)
-			await within(attempt, dialTimeout, new Promise((resolve) => { socket.onOpened = resolve }))
-			await within(attempt, initTimeout, this.#tell("onConnected"))
+			await within(attempt, dialTimeout, new Promise((resolve) => { socket.onConnected = resolve }))
+			await within(attempt, initTimeout, this.#tell("onConnected", { address: socket.address }))
 		} catch (err) {
 			if (this.#dialing === attempt) {
 				this.#failed(socket, err)
@@ -364,7 +371,8 @@ class Client {
 
 // Socket is one WebSocket, which carries requests of the ingress and the replies of the page, as HTTP/1.1 messages.
 class Socket {
-	onOpened = null
+	address = null // Of the connection, once the ingress told it
+	onConnected = null
 	onEnded = null
 	#ws
 	#client
@@ -375,7 +383,6 @@ class Socket {
 		this.#client = client
 		this.#ws = new WebSocket(`${ingress.replace(/^http/, "ws")}sockets/connect?key=${key}`, protocol)
 		this.#ws.binaryType = "arraybuffer"
-		this.#ws.onopen = () => this.onOpened()
 		this.#ws.onmessage = (event) => {
 			if (typeof event.data !== "string") {
 				this.#receive(new Uint8Array(event.data)).catch((err) => console.error(err))
@@ -394,7 +401,7 @@ class Socket {
 
 	// close closes the connection, of which the client hears no more.
 	close() {
-		this.#ws.onopen = this.#ws.onmessage = this.#ws.onclose = null
+		this.#ws.onmessage = this.#ws.onclose = null
 		this.#ws.close(1000)
 		this.#forget()
 	}
@@ -420,7 +427,10 @@ class Socket {
 		}
 		if (request.host.endsWith(":888")) {
 			// The control requests of the ingress
-			if (request.path === "/go-away") {
+			if (request.path === "/connected") {
+				this.address = JSON.parse(decoder.decode(request.body)).address
+				this.onConnected()
+			} else if (request.path === "/go-away") {
 				this.#goAwayID = request.id
 				this.#client.goAway(this)
 			}

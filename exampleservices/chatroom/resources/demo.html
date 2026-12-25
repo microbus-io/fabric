@@ -59,27 +59,31 @@
 						showMessage(message)
 					}
 				},
-				"/introduce": () => ({ user: element("user").value }),
+				"/introduce": (asked) => asked.room === room.name ? { user: element("user").value } : {},
 				"/show-users": ({ room: shown, users = [] }) => {
 					if (shown === room.name) {
 						element("present").textContent = `Here now: ${users.join(", ")}`
 					}
 				},
 			},
-			onConnected: joinRoom,
+			onConnected: ({ address }) => joinRoom(address),
 			onDisconnected: () => showStatus("Offline, connecting..."),
 			onClosed: ({ message }) => showStatus(`Disconnected: ${message}`),
 		})
 
 		// joinRoom has the server send the page the messages of its room, and loads those that are new. It runs for each new
-		// connection, and when the user picks another room. It makes one call at a time, or a slow one could undo a later one, and
-		// ends once the page is in the room that the user picked last.
-		function joinRoom() {
+		// connection, with its address, and for the one in use when the user picks another room. It makes one call at a time, or a
+		// slow one could undo a later one, and ends once the page is in the room that the user picked last.
+		function joinRoom(newAddress) {
 			joining = joining.catch(() => {}).then(async () => {
 				let joined
 				do {
+					const address = newAddress ?? client.address
+					if (!address) {
+						return // The page joins the room once it is connected
+					}
 					joined = room
-					const { messages = [] } = await call("join-room", { clientKey: client.key, room: joined.name, sinceID: joined.loadedID })
+					const { messages = [] } = await call("join-room", { address, room: joined.name, sinceID: joined.loadedID })
 					if (joined === room) {
 						for (const message of messages) {
 							showMessage(message)

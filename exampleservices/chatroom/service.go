@@ -111,24 +111,16 @@ func (svc *Service) Connect(ctx context.Context, clientKey string) (socketKey st
 JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. It returns the
 latest messages of the room, 100 at most, in the order in which they were sent.
 */
-func (svc *Service) JoinRoom(ctx context.Context, clientKey string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) { // MARKER: JoinRoom
+func (svc *Service) JoinRoom(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) { // MARKER: JoinRoom
 	if !slices.Contains(rooms, room) {
 		return nil, errors.New("no such room", http.StatusNotFound)
 	}
 	// An application whose rooms are not open to all checks here whether the user may enter this one
 
 	// The page gets what is sent from now on. Label it before loading the messages, so that none falls between the two
-	selector := httpingressapi.SocketSelector{"clientKey": clientKey}
-	answered := false
-	for r := range httpingressapi.NewMulticastClient(svc).SetSocketLabels(ctx, selector, httpingressapi.SocketLabels{"room": room}) {
-		err = r.Get()
-		if err != nil {
-			return nil, errors.Trace(err)
-		}
-		answered = true
-	}
-	if !answered {
-		return nil, errors.New("no ingress labeled the page", http.StatusServiceUnavailable) // The page tries again
+	err = httpingressapi.NewClient(svc).LabelSocket(ctx, address, httpingressapi.SocketLabels{"room": room})
+	if err != nil {
+		return nil, errors.Trace(err) // The page is not in the room, and tries again
 	}
 	rows, err := svc.db.QueryContext(ctx,
 		"SELECT id, user_name, message_text FROM chat_messages WHERE room=? AND id>? ORDER BY id DESC LIMIT_OFFSET(?, 0)",
@@ -201,8 +193,8 @@ func (svc *Service) RefreshUsers(ctx context.Context) (err error) { // MARKER: R
 		jobs[i] = func(ctx context.Context) error {
 			pages := pub.Options(httpingressapi.Select("room", room), pub.Timeout(2*time.Second))
 			var users []string
-			for r := range chatroomapi.NewMulticastTrigger(svc).WithOptions(pages).Introduce(ctx) {
-				user, err := r.Get() // A page that is frozen or gone is left out
+			for r := range chatroomapi.NewMulticastTrigger(svc).WithOptions(pages).Introduce(ctx, room) {
+				user, err := r.Get() // A page that is frozen, gone or in another room by now is left out
 				user = strings.TrimSpace(user)
 				if err == nil && user != "" && utf8.RuneCountInString(user) <= maxUserLen { // A page can answer anything
 					users = append(users, user)

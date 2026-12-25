@@ -5,14 +5,14 @@ that shows how a microservice calls the pages of browsers over the WebSockets of
 
 - Keep the messages in a SQL database, as `.claude/rules/sequel.txt` describes, with an index by room and ID.
 - `Connect(clientKey) (socketKey)` lets a page open a WebSocket, with `AllocateSocket` of the HTTP ingress.
-- `JoinRoom(clientKey, room, sinceID) (messages)` labels the connection of the page with the room, and then returns the
-  messages of the room after `sinceID`, the latest 100 at most, in order. An unknown room is a 404, and it is a 503 if
-  no ingress answered, for the page to try again.
+- `JoinRoom(address, room, sinceID) (messages)` labels the connection of the page at the address with the room, with
+  `LabelSocket` of the HTTP ingress, and then returns the messages of the room after `sinceID`, the latest 100 at most, in
+  order. An unknown room is a 404. An error of `LabelSocket` is returned, for the page to try again.
 - `Send(room, user, text) (id)` stores a message, then fires `Message` at the pages of the room, without waiting for
   them.
 - `Message(id, room, user, text)` is served by the page on port `:435`.
-- `Introduce() (user)` and `ShowUsers(room, users)` are served by the page on port `:435`. The first returns the name of
-  its user, and the second shows who is in the room.
+- `Introduce(room) (user)` and `ShowUsers(room, users)` are served by the page on port `:435`. The first returns the name
+  of its user, or no name if the page is not in the room, and the second shows who is in the room.
 - `RefreshUsers` is a ticker of 10 seconds. For each room, it fires `Introduce` at the pages, waits up to 2 seconds for
   their replies, checks the names, since a page can answer anything, sorts them, and fires `ShowUsers`, also if
   nothing changed. `JoinRoom` runs it too, in the background.

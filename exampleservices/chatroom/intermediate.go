@@ -28,11 +28,11 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	Connect(ctx context.Context, clientKey string) (socketKey string, err error)                                              // MARKER: Connect
-	JoinRoom(ctx context.Context, clientKey string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) // MARKER: JoinRoom
-	Send(ctx context.Context, room string, user string, text string) (id int, err error)                                      // MARKER: Send
-	Demo(w http.ResponseWriter, r *http.Request) (err error)                                                                  // MARKER: Demo
-	RefreshUsers(ctx context.Context) (err error)                                                                             // MARKER: RefreshUsers
+	Connect(ctx context.Context, clientKey string) (socketKey string, err error)                                            // MARKER: Connect
+	JoinRoom(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) // MARKER: JoinRoom
+	Send(ctx context.Context, room string, user string, text string) (id int, err error)                                    // MARKER: Send
+	Demo(w http.ResponseWriter, r *http.Request) (err error)                                                                // MARKER: Demo
+	RefreshUsers(ctx context.Context) (err error)                                                                           // MARKER: RefreshUsers
 }
 
 // NewService creates a new instance of the microservice.
@@ -179,7 +179,7 @@ func (svc *Intermediate) doJoinRoom(w http.ResponseWriter, r *http.Request) (err
 	var in chatroomapi.JoinRoomIn
 	var out chatroomapi.JoinRoomOut
 	err = marshalFunction(w, r, chatroomapi.JoinRoom.Route, &in, &out, func(_ any, _ any) error {
-		out.Messages, err = svc.JoinRoom(r.Context(), in.ClientKey, in.Room, in.SinceID)
+		out.Messages, err = svc.JoinRoom(r.Context(), in.Address, in.Room, in.SinceID)
 		return err // No trace
 	})
 	return err // No trace

@@ -204,25 +204,18 @@ func allocateSocket(ctx context.Context, base string, clientKey string, header h
 	return out.SocketKey, res.StatusCode, errors.Trace(err)
 }
 
-// joinSocket serves the function that labels the connections of a client with the tab that the client names.
+// joinSocket serves the function that labels a connection with the tab that its client names.
 func joinSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.Request) error {
 	var in struct {
-		ClientKey string `json:"clientKey"`
-		Tab       string `json:"tab"`
+		Address string `json:"address"`
+		Tab     string `json:"tab"`
 	}
 	err := json.NewDecoder(r.Body).Decode(&in)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	client := httpingressapi.NewMulticastClient(gateway)
-	selector := httpingressapi.SocketSelector{"clientKey": in.ClientKey}
-	for r := range client.SetSocketLabels(r.Context(), selector, httpingressapi.SocketLabels{"tab": in.Tab}) {
-		err = r.Get()
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	return nil
+	err = httpingressapi.NewClient(gateway).LabelSocket(r.Context(), in.Address, httpingressapi.SocketLabels{"tab": in.Tab})
+	return errors.Trace(err)
 }
 
 // openSocket opens the connection that a key reserves, at the ingress at the base URL.
@@ -346,7 +339,31 @@ type fixtureFrame struct {
 	body   []byte
 }
 
+// readAddress reads the first message on a connection, which has its address.
+func (f *socketFixture) readAddress(conn *websocket.Conn) (address string) {
+	f.t.Helper()
+	m := f.readAny(conn)
+	var in struct {
+		Address string `json:"address"`
+	}
+	err := json.Unmarshal(m.body, &in)
+	if err != nil || m.method != "POST" || m.path != "/connected" || !strings.HasSuffix(m.host, ":888") {
+		f.t.Fatalf("first message: %+v, %v", m, err)
+	}
+	return in.Address
+}
+
+// read reads the next message on a connection, after the one with its address.
 func (f *socketFixture) read(conn *websocket.Conn) fixtureFrame {
+	f.t.Helper()
+	m := f.readAny(conn)
+	if m.path == "/connected" {
+		m = f.readAny(conn)
+	}
+	return m
+}
+
+func (f *socketFixture) readAny(conn *websocket.Conn) fixtureFrame {
 	f.t.Helper()
 	kind, wire, err := conn.Read(f.ctx)
 	if err != nil || kind != websocket.MessageBinary {

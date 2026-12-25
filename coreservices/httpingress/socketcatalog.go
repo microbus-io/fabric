@@ -260,18 +260,45 @@ func (c *socketCatalog) relabel(selector, labels map[string][]string, change fun
 		return errors.Trace(err)
 	}
 	for _, s := range matched {
-		for name, given := range labels {
-			if len(given) == 0 {
-				continue
-			}
-			c.indexLabels(s.id, map[string][]string{name: s.labels[name]}, false)
-			s.labels[name] = change(s.labels[name], given)
-			c.indexLabels(s.id, map[string][]string{name: s.labels[name]}, true)
-			if len(s.labels[name]) == 0 {
-				delete(s.labels, name)
-			}
+		c.relabelLocked(s, labels, change)
+	}
+	return nil
+}
+
+// relabelLocked changes the values of labels of a connection. The caller holds c.mu.
+func (c *socketCatalog) relabelLocked(s *socket, labels map[string][]string, change func(values, given []string) []string) {
+	for name, given := range labels {
+		if len(given) == 0 {
+			continue
+		}
+		c.indexLabels(s.id, map[string][]string{name: s.labels[name]}, false)
+		s.labels[name] = change(s.labels[name], given)
+		c.indexLabels(s.id, map[string][]string{name: s.labels[name]}, true)
+		if len(s.labels[name]) == 0 {
+			delete(s.labels, name)
 		}
 	}
+}
+
+// label sets the values of labels of a connection that takes calls, for the actor with the given sub, which is empty if there is
+// none. A connection that has a sub is labeled for that one only.
+func (c *socketCatalog) label(id string, sub string, labels map[string][]string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.entries[id]
+	if s == nil || s.closing.Load() {
+		return socketGone(id)
+	}
+	s.mu.Lock()
+	retired := s.retired
+	s.mu.Unlock()
+	if retired {
+		return socketGone(id) // Its client has another one
+	}
+	if owner := s.labels[labelSub]; len(owner) > 0 && !slices.Contains(owner, sub) {
+		return errors.New("the WebSocket connection is of another user", http.StatusForbidden)
+	}
+	c.relabelLocked(s, labels, setValues)
 	return nil
 }
 

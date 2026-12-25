@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 438
+const Version = 439
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -327,6 +327,30 @@ type ClaimSocketIn struct { // MARKER: ClaimSocket
 
 type ClaimSocketOut struct { // MARKER: ClaimSocket
 	Labels SocketLabels `json:"labels,omitzero" jsonschema_description:"Labels of the connection: hostname, clientKey and sub"`
+}
+
+/*
+LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
+a page joins a room. Its other labels stay. The ingress tells a client the address of its connection when it opens, and the
+client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
+connection label it.
+
+The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
+with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the
+connection is closed, or its client has replaced it, the call fails with a 410 and the fault code socket_gone.
+*/
+var LabelSocket = define.Function{ // MARKER: LabelSocket
+	Name: "LabelSocket",
+	Host: Hostname, Method: "POST", Route: ":444/label-socket", Manual: true,
+	In: LabelSocketIn{}, Out: LabelSocketOut{},
+}
+
+type LabelSocketIn struct { // MARKER: LabelSocket
+	Address string       `json:"address,omitzero" jsonschema_description:"Address of the connection, as the ingress told its client"`
+	Labels  SocketLabels `json:"labels,omitzero" jsonschema_description:"Labels to set"`
+}
+
+type LabelSocketOut struct { // MARKER: LabelSocket
 }
 
 /*

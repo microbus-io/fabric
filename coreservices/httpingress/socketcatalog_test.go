@@ -186,6 +186,7 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 			}
 		}
 	case "close":
+		f.readAddress(conn)
 		err := f.api.CloseSockets(f.ctx, one)
 		if err != nil {
 			t.Fatal(err)

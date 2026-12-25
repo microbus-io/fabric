@@ -53,38 +53,34 @@ func (svc *Service) Connect(ctx context.Context, clientKey string) (socketKey st
 - Pass the `Hostname` of the wrapper, which is that of the events that it defines. To use another name, such as
   `chatroom.remote`, define the events with it too, e.g. `Route: "//chatroom.remote:435/message"`.
 - The ingress gives the connection three labels, which an application cannot give: `hostname`; `clientKey`, a random key that
-  the client makes up and passes with its calls; and `sub`, the subject of the actor, if any.
+  the client makes up, the same for all its connections; and `sub`, the subject of the actor, if any.
 
 ## Labeling a Client
 
-The client asks for its other labels once it is connected, such as when it joins a room:
+The ingress tells the client the address of each connection that it opens. The client passes the address when it asks for its
+other labels, such as when it joins a room:
 
 ```go
-func (svc *Service) JoinRoom(ctx context.Context, clientKey string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) { // MARKER: JoinRoom
+func (svc *Service) JoinRoom(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) { // MARKER: JoinRoom
 	// Check that the user may enter the room
-	selector := httpingressapi.SocketSelector{"clientKey": clientKey}
-	answered := false
-	for r := range httpingressapi.NewMulticastClient(svc).SetSocketLabels(ctx, selector, httpingressapi.SocketLabels{"room": room}) {
-		err = r.Get()
-		if err != nil {
-			return nil, errors.Trace(err)
-		}
-		answered = true
-	}
-	if !answered {
-		return nil, errors.New("no ingress labeled the client", http.StatusServiceUnavailable) // The client tries again
+	err = httpingressapi.NewClient(svc).LabelSocket(ctx, address, httpingressapi.SocketLabels{"room": room})
+	if err != nil {
+		return nil, errors.Trace(err) // The client is not in the room, and tries again
 	}
 	messages, err = svc.loadMessages(ctx, room, sinceID)
 	return messages, errors.Trace(err)
 }
 ```
 
-- The `clientKey` is a secret of the page, so it is enough to select its connection. If the user is signed in, add the `sub` of
-  the actor, so that a page that got hold of the `clientKey` of another user reaches no one.
+- `LabelSocket` returns no error only if the connection has the labels. Do not ignore its error, or the client would take itself
+  for a member of the room and get none of its messages.
+- The connection of a user who is signed in is labeled for that user only. The call fails with a `403` for any other actor, so
+  call it with the `ctx` of the client's own request. If a page lets its user change without a reload, have it close its client
+  and connect again. The connection of a client that is not signed in is labeled for whoever has its address.
+- Give the address to `LabelSocket` only. Do not pass it to `ForHost`, since a client could then have you call any microservice.
 - Label the connection first, and load what the client missed after, so that nothing falls between the two. Take the ID of the
   last message that the client loaded, and return only those after it.
-- `SetSocketLabels` replaces the values that a label has, so the same function moves a client to another room. `AddSocketLabels`
-  keeps them, so the client would be in both rooms.
+- `LabelSocket` replaces the values that a label has, so the same function moves a client to another room.
 - The client calls the function for every new connection: at first, after a drop, and about once an hour, when the ingress has it
   replace its connection. The old connection stays, with its labels, until the call succeeds.
 
@@ -107,13 +103,15 @@ Fire the event with its generated multicast trigger, and select the clients with
 ```go
 for r := range chatroomapi.NewMulticastTrigger(svc).
 	WithOptions(httpingressapi.Select("room", room), pub.Timeout(2*time.Second)).
-	Introduce(ctx) {
+	Introduce(ctx, room) {
 	user, err := r.Get()
 	if err != nil {
 		svc.LogWarn(ctx, "Asking for the user", "client", frame.Of(r.HTTPResponse).OnBehalfOf(), "error", err)
 		continue
 	}
-	users = append(users, user)
+	if user != "" { // Or the page left the room meanwhile
+		users = append(users, user)
+	}
 }
 ```
 
@@ -133,13 +131,15 @@ err = svc.Go(ctx, func(ctx context.Context) (err error) {
 - `Select` takes the names and values of labels in pairs, all of which a client has to match. A value can be a slice, of which
   the client has any.
 - Set a short `pub.Timeout`, since a page may be frozen or on a slow network. A client that does not reply in time is a `504`.
+- Name what the clients were selected by in the call, such as the room, and have the client check it. A client that moves to
+  another room can still get calls for the one that it left, for the few seconds that a connection which it replaced takes calls.
 - Do not return the error of a client as your own, since one client would then decide what the caller of another gets. Log it,
   or count it.
 - Do not trust what a client replies any more than the input of an external request.
 - Expose the call as a function of the wrapper, such as `Send(room, text)`, with the `requiredClaims` of whoever may send.
 
-To reach the one page that made a request, have it pass its `clientKey` with the request, and select by it, and by the `sub` of
-the actor if the user is signed in:
+To reach the one page that made a request, whichever connection it has by then, have it pass its `clientKey` with the request, and
+select by it, and by the `sub` of the actor if the user is signed in:
 
 ```go
 httpingressapi.Select("clientKey", clientKey, "sub", actor.Sub)
@@ -184,7 +184,7 @@ workers:
 | --- | --- |
 | An error with no fault code | The client replied with it, whatever the status, or it is a `504` because the client did not reply in time |
 | `severed`, a `410` | The connection closed after the client got the request. It may have done the work, so repeat only what is safe to |
-| `socket_gone`, a `410` | Only when calling the host of a connection: the client did not get the request. An event leaves such a client out |
+| `socket_gone`, a `410` | Only when calling the host of a connection, or labeling one: it is closed, and the client did not get the request. An event leaves such a client out |
 | `undelivered`, a `404` | No replica acked the unicast in time, or the client had nothing to answer. Retry only what is safe to repeat |
 | A `400` | The event was fired without `httpingressapi.Select` |
 
@@ -196,9 +196,11 @@ finds none, arms `flow.Retry`.
 
 ## Changing Labels, and Closing Connections
 
-`AddSocketLabels`, `SetSocketLabels`, `RemoveSocketLabels`, `CloseSockets` and `FindSockets` of `httpingressapi` act on every
-connection that a `SocketSelector` matches, such as when a user leaves a room. Call them with
-`httpingressapi.NewMulticastClient(svc)`, and range over the responses, so that every replica of the ingress acts.
+A client labels its own connection, with `LabelSocket`. To act on the connections of others, such as to take a user out of a room
+on all their pages, use `AddSocketLabels`, `SetSocketLabels`, `RemoveSocketLabels`, `CloseSockets` and `FindSockets` of
+`httpingressapi`. They act on every connection that a `SocketSelector` matches, whoever calls them. Call them with
+`httpingressapi.NewMulticastClient(svc)`, and range over the responses, so that every replica of the ingress acts. A replica that
+does not get the call in time is left out, and nothing tells you.
 
 A selector matches the connections that have all the labels that it names, those of other wrappers included. Add the `hostname`
 to it if another wrapper may use the same label, such as `room`.
@@ -227,7 +229,7 @@ cuts the connection fails with `severed`.
 ## Testing
 
 Add a mock of the ingress to the test app of the wrapper. Its `AllocateSocket` gets the client that connects, its
-`SetSocketLabels` the labels, and its `RelayToSocket` gets the event in place of the clients:
+`LabelSocket` the labels, and its `RelayToSocket` gets the event in place of the clients:
 
 ```go
 ingress := httpingress.NewMock()
@@ -263,21 +265,26 @@ const client = connect("https://chatroom.example/connect", {
 				showMessage(message)
 			}
 		},
-		"/introduce": () => ({ user: userName() }),
+		"/introduce": (asked) => asked.room === room.name ? { user: userName() } : {},
 	},
-	onConnected: joinRoom,
+	onConnected: ({ address }) => joinRoom(address),
 	onDisconnected: () => showStatus("Offline"),
 	onClosed: ({ message }) => showStatus(`Closed: ${message}`),
 })
 
-// joinRoom joins the room that the user picked last. It makes one call at a time, and waits for each to end, or a slow one could undo
-// a later one. Cancelling a call does not help, since the server may still carry it out.
-function joinRoom() {
+// joinRoom joins the room that the user picked last, on a new connection, or on the one in use when the user picks a room. It makes
+// one call at a time, and waits for each to end, or a slow one could undo a later one. Cancelling a call does not help, since the
+// server may still carry it out.
+function joinRoom(newAddress) {
 	joining = joining.catch(() => {}).then(async () => {
 		let joined
 		do {
+			const address = newAddress ?? client.address
+			if (!address) {
+				return // The page joins the room once it is connected
+			}
 			joined = room
-			await loadRoom(joined)
+			await loadRoom(joined, address)
 		} while (joined !== room) // The user moved on meanwhile
 	})
 	return joining
@@ -289,11 +296,11 @@ function pickRoom(name) {
 	joinRoom().catch(() => showStatus("Pick the room again"))
 }
 
-async function loadRoom(joined) {
+async function loadRoom(joined, address) {
 	const res = await fetch("/chatroom.example/join-room", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ clientKey: client.key, room: joined.name, sinceID: joined.loadedID }),
+		body: JSON.stringify({ address, room: joined.name, sinceID: joined.loadedID }),
 		signal: AbortSignal.timeout(30_000), // The network may be stuck
 	})
 	if (res.status === 403) {
@@ -326,11 +333,13 @@ function showMessage({ id, user, text }) {
 - `functions` are what the page serves, by path. One gets the arguments of the event, and `{ signal }`, which fires when its time
   budget runs out. It returns the results, of which `httpStatusCode` sets the status, or throws, such as an `HTTPError` that it
   imports from the client too.
-- `onConnected` runs for every new connection. Have it ask for the labels of the page, load what is new, and return its promise.
-  The promise should end once the page has the labels that it is to have by then, also if the user picked another room meanwhile.
-  The page is connected once it succeeds. If it throws, or takes over a minute, the client goes on with the connection that it
-  has, if any, and tries again, at most every 30 seconds. So throw if a call may succeed later, and handle one that will not, such
-  as a `403`, without throwing.
+- `onConnected` runs for every new connection. Have it ask for the labels of the one at the `address` that it gets, load what is
+  new, and return its promise. The promise should end once the connection has the labels that it is to have by then, also if the
+  user picked another room meanwhile. The page is connected once it succeeds. If it throws, or takes over a minute, the client
+  goes on with the connection that it has, if any, and tries again, at most every 30 seconds. So throw if a call may succeed
+  later, and handle one that will not, such as a `403`, without throwing.
+- `client.address` is the address of the connection in use, or `""` if there is none. It becomes the new one's once `onConnected`
+  succeeds, so read it for each call. `client.key` is the `clientKey`, which stays the same until the page is loaded again.
 - `onDisconnected` runs when the page has no connection. The client goes on trying by itself.
 - `onClosed` runs when the client no longer tries, because the function refused the page, or the server closed the connection.
 

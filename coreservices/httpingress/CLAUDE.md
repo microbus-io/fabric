@@ -781,8 +781,9 @@ and `Publish` copies the actor, the baggage and the client IP from the context's
 would carry the client's own headers past the middleware that strips and rewrites them.
 
 The connection ID is 20 random lowercase letters and digits, about 100 bits. It identifies nothing but the connection:
-the replica is named by the `id-` segment of the connection's host. It must never collide but need not be secret, since
-a gateway lists connections through the catalog anyway.
+the replica is named by the `id-` segment of the connection's host. It must never collide, and no one may guess it, since whoever
+has the address of a connection without a `sub` can label it. It need not be kept from the application, which lists connections
+through the catalog anyway.
 
 ### A socket carries requests from the ingress only
 
@@ -799,18 +800,38 @@ to secure. It bought little: a browser page that authenticates with an `HttpOnly
 message, so it sent its authenticated calls with `fetch` anyway. Without it, a client is a small server that answers
 requests by their ID, with no map of its own calls awaiting replies.
 
-A call over HTTP does not say which connection its client holds. A handler that must reach that one connection selects it by
-two of the labels that the ingress gives every connection. `clientKey` is a random key that the client makes up when it starts and
-keeps in memory. It passes the key each time that it connects, and with the calls that act on its connection. A client that
+A client has two names. The address is that of one connection, `Socket.Host`, and `clientKey` that of the client, which can have
+several connections, one after the other and two for a moment. A call over HTTP does not say which connection its client holds, so
+the client passes one of the two.
+
+The address is for labeling, with `LabelSocket`. The ingress posts it to the client as the first message on a connection
+(`/connected`). Any replica takes the call, checks that the address is that of a connection, and passes the call on to the
+replica in the address, which labels the connection or fails.
+
+- **The call says whether the connection has the labels.** Do not have a client label itself with a selector instead, such as by
+  its `clientKey` with `SetSocketLabels`. That is a multicast, to which a replica that has no such connection answers as one that
+  labeled it, and one that misses the call does not answer at all. A page would then join a room with success, and get none of its
+  messages. The multicast would also reach every replica for every new connection of every client.
+- **The application never calls `ForHost` with an address that a client gave.** It would let the client choose the microservice
+  that is called, and `cmd/gencreds` would have to grant every hostname. The ingress makes that call, to a replica of its own.
+- **The connection of a user is labeled for that user.** The replica that holds the connection compares its `sub` with that of the
+  actor of the call, so an address that leaks is of no use to another user. A connection without a `sub` is protected by its
+  address alone, which has the 100 random bits of the connection ID. The functions that take a selector have no such check, since
+  they are for the backend, which acts on the connections of others.
+- **A connection that its client replaced is gone** for `LabelSocket`, as for any new call (`socket_gone`), so that a call that was
+  slow does not succeed on a connection that the client no longer uses. One that is draining can be labeled, since its client may
+  be opening it still when the `go-away` arrives.
+
+`clientKey` is for reaching the client, whichever connection it has by then, and for grouping its connections. It is a random key
+that the client makes up when it starts and keeps in memory, and passes each time that it connects. A client that
 passes none is a client of its own, keyed by its connection ID. A key is 16 to 64 letters and digits, the form of a
 connection ID: an anonymous client has no `sub`, so only a key that no one can guess keeps another client from being grouped
 with it, and the minimum rules out keys such as `1`, though it cannot prove that a key is random. `sub` is the subject of the
-actor of the call to `AllocateSocket`, which is that of the client's own request, if any. A handler selects on both,
-`clientKey` from the call and `sub` from its actor, so a page that passes the key of another user's client reaches none of
-that user's connections. The third label is the `hostname` that the client acts as. None of them can be changed through the
-catalog, which answers a `400`:
-The relay relies on them to tell clients apart. The labels are reserved rather than fields of `Socket`, so that a selector
-can name them like any other. A `sub` that is not a valid value of a label is left out.
+actor of the call to `AllocateSocket`, which is that of the client's own request, if any. A handler that is to push to the page
+that called it selects on both, `clientKey` from the call and `sub` from its actor, so a page that passes the key of another
+user's client reaches none of that user's connections. The third label is the `hostname` that the client acts as. None of them
+can be changed through the catalog, which answers a `400`: the relay relies on them to tell clients apart. The labels are
+reserved rather than fields of `Socket`, so that a selector can name them like any other. A `sub` that is not a valid value of a label is left out.
 
 The bus-only relay, `RelayToSocket` on `//*:435/{path...}`, and the catalog are manual subscriptions
 (`socketSubscriptions`), activated in `OnStartup` and deactivated after the drain. `OnStartup` puts the ingress live,
@@ -914,8 +935,8 @@ has to be, every microservice could send to every user's browser.
 - **A selector that is not valid fails the event before it is sent,** in the caller, where a multicast that no one
   iterates would hide it if the ingress refused it.
 
-The catalog acts by selector, never by connection, since an application knows the labels of its clients rather than
-their connections, which can be gone by the time it acts. Every replica subscribes to the catalog without a queue, and
+Other than `LabelSocket`, the catalog acts by selector, never by connection, since an application knows the labels of its clients
+rather than their connections, which can be gone by the time it acts. Every replica subscribes to the catalog without a queue, and
 acts on its own connections, so a gateway calls it with the multicast client to wait for all of them, and treats a
 replica that fails to answer as an incomplete list rather than as missing connections. The unicast client returns once
 the first replica answers, while the others may still be at work. A selector that names no label is refused, since every
@@ -929,10 +950,10 @@ the query or body anyway. Each route is its handler's name in kebab-case. The We
 the socket, one capital to a word, as `FindSockets` and `SocketSelector`, rather than with a prefix of capitals such as
 `WS`, and so is the fault code `socket_gone`. The configs, which operators read, keep "WebSocket" in full.
 
-`SetSocketLabels` replaces the values of the labels that it names, so that a page moves to another room in one step, and the
-caller need not know the room that it leaves. Do not offer one call that takes labels to add and labels to remove instead:
-the caller would have to know the old room, and the two arguments are of one type, so the compiler would not catch one
-passed for the other.
+`LabelSocket` and `SetSocketLabels` replace the values of the labels that they name, so that a page moves to another room in one
+step, and the caller need not know the room that it leaves. Do not offer one call that takes labels to add and labels to
+remove instead: the caller would have to know the old room, and the two arguments are of one type, so the compiler would not
+catch one passed for the other.
 
 `SocketLabels` are a connection's labels and `SocketSelector` picks connections. They are two types over the same
 `map[string]any`, so that the compiler catches one passed for the other, as in `AddSocketLabels(ctx, selector, labels)`.
@@ -1010,8 +1031,10 @@ nothing marks when the last reader is done, so a freed block could be overwritte
 - Ingress-originated requests carry `Microbus-Time-Budget` as the remaining milliseconds at the first chunk.
   The worker applies the budget locally. Ingress uses RFC WebSocket ping and pong frames for liveness.
 - A request's `Host` is the connection ID. An application request names no port, meaning the default, as HTTP
-  leaves out a default port. A control request names port 888, where Microbus keeps its control endpoints:
-  `POST /go-away` with `Host: <conn>:888` means the connection is draining. The client opens another connection at
+  leaves out a default port. A control request names port 888, as `Host: <conn>:888`, where Microbus keeps its control endpoints.
+- `POST /connected` is the first message on every connection, ahead of a `go-away` too. Its body is `{"address":"..."}`, the
+  address of the connection. It needs no reply.
+- `POST /go-away` means the connection is draining. The client opens another connection at
   once, keeps reading and serving the old one, and replies to the `go-away` with a `Res` on the old one once it has the
   new one, and the application labeled it. Shortly after, the ingress sends no new requests on the old one, and closes
   it with `1001` once those pending are answered. The ingress spreads its `go-away`s over time itself, so that the
@@ -1023,7 +1046,8 @@ nothing marks when the last reader is done, so a freed block could be overwritte
 Chunks are split and reassembled by the `httpx` fragmentors the bus uses, so a chunk is framed exactly as a bus
 fragment is, and the reassembled message takes its start line and headers from the first chunk. The ingress
 keeps only what the bus does not need: the round-robin order of writes. The writer rotates across ready messages
-after every chunk, and puts `go-away` ahead of them.
+after every chunk, and puts `go-away` ahead of them. `/connected` is written before the writer looks at its queue, rather than
+queued, since a drain that starts during the handshake puts its `go-away` in front.
 
 `go-away` is a request rather than a message type of its own, so a client receives one kind of message and handles
 control requests with the router it uses for the application's. The port is in `Host` rather than in the path
@@ -1161,13 +1185,16 @@ A client library, in any language, is a small HTTP server on a socket it dialed.
 above:
 
 - Make up a random `clientKey` of 16 to 64 letters and digits when it starts, and keep it in memory only, since tabs can share
-  storage. Pass it each time that it connects, the same across reconnects, and with the calls of the application that act on
-  its connection.
+  storage. Pass it each time that it connects, the same across reconnects, and with the calls of the application that are to
+  push to it later.
 - Connect in two steps: call the function of the application that accepts the client, authenticating as it requires, and open
   a WebSocket at `/sockets/connect?key=` of the ingress with the `socketKey` that it returns, and the subprotocol
   `microbus.v1`. A key opens one connection, so start over at every attempt. Stop when the function refuses the client
   with a `4xx`, other than a `408` or a `429`, but try once more after a `404`, which a microservice that is down for a moment
   gives too. If the WebSocket fails, or anything else, try again after a while.
+- Wait for the `POST /connected` of the new connection, and take the address of the connection from it. Pass the address with the
+  call of the application that labels the new connection. A change of labels that the user causes meanwhile, such as by picking
+  another room, is for both connections: the one in use, since the attempt can still fail, and the new one.
 - Reconnect when the connection drops, but not after `1000` normal closure, which a gateway sends to end the connection on
   purpose. A new connection has no labels, also when it replaces another, so have the application ask for them each time, and
   load what is new. Take that for a part of connecting: if it fails, or the new connection drops meanwhile, give that one up,
@@ -1176,8 +1203,8 @@ above:
 - Read continuously. The WebSocket stack answers the ingress's pings only while the client reads, and a client that
   stops is closed by the heartbeat.
 - Serve requests on two ports: the default one, which `Host` names with the bare connection ID, for the
-  application's requests, and `:888`, which `Host` names as `<conn>:888`, for the ingress's control requests. The
-  only control request is `POST /go-away`: open another connection at once, keep reading and serving the old one,
+  application's requests, and `:888`, which `Host` names as `<conn>:888`, for the ingress's control requests:
+  `POST /connected`, above, and `POST /go-away`. On a `go-away`, open another connection at once, keep reading and serving the old one,
   including requests that first arrive after `go-away`, and reply to the `go-away` on the old one, with the op code `Res`,
   once the new one is open and has its labels. The ingress sends requests to the old one until shortly after, and closes it once every
   request on it is answered. It drops one that has no reply to its `go-away` within a minute, or by the deadline of a

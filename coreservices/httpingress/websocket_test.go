@@ -250,14 +250,16 @@ func TestHTTPIngress_WebSocketDrainBeforeAttachment(t *testing.T) {
 		}
 	}
 
-	// Once attached, go-away goes first, and the queued call still completes on the draining connection
+	// Once attached, the client gets the address of the connection, then go-away, and the queued call still completes on the
+	// draining connection
 	f.svc.seams.Resume(checkpointSocketAccepted)
+	f.readAddress(conn)
 	if m := f.read(conn); m.path != "/go-away" {
-		t.Fatalf("first message: %+v", m)
+		t.Fatalf("second message: %+v", m)
 	}
 	m := f.read(conn)
 	if m.path != "/queued" {
-		t.Fatalf("second message: %+v", m)
+		t.Fatalf("third message: %+v", m)
 	}
 	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("done"))
 	f.requireResult(call, 200, "done")
@@ -443,8 +445,12 @@ func findDuringStartup(ctx context.Context, svc *Service) error {
 		return errors.New("connection found %d times during startup", len(found))
 	}
 
-	// The client answers one request, which the relay brings it
+	// The client answers one request, which the relay brings it after the address of the connection
 	go func() {
+		_, _, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
 		_, wire, err := conn.Read(ctx)
 		if err != nil {
 			return
@@ -471,6 +477,7 @@ func findDuringStartup(ctx context.Context, svc *Service) error {
 func TestHTTPIngress_WebSocketClosedWhileWriting(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host, id := f.dial()
+	f.readAddress(conn)
 	writing := f.svc.seams.Waiter(checkpointSocketChunk)
 	f.svc.seams.Break(checkpointSocketChunk)
 	defer f.svc.seams.Resume(checkpointSocketChunk)
@@ -633,8 +640,9 @@ func TestHTTPIngress_WebSocketOversizedReply(t *testing.T) {
 // life, as of a client on a slow link whose pong waits behind the data on its way, and closes a connection that shows neither.
 func TestHTTPIngress_WebSocketHeartbeatProgress(t *testing.T) {
 	f := newSocketFixture(t, true)
-	// The client does not read, so it answers no ping
-	_, host, id := f.dial()
+	// The client does not read any more, so it answers no ping
+	conn, host, id := f.dial()
+	f.readAddress(conn)
 	s, err := f.svc.socketPeer(id)
 	if err != nil {
 		t.Fatal(err)

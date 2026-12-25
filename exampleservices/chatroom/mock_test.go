@@ -61,10 +61,10 @@ func TestChatroom_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockJoinRoom(func(ctx context.Context, clientKey string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) {
+		_local.mock.MockJoinRoom(func(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) {
 			return
 		})
-		_, err := _local.mock.JoinRoom(ctx, _sublocal.in.ClientKey, _sublocal.in.Room, _sublocal.in.SinceID)
+		_, err := _local.mock.JoinRoom(ctx, _sublocal.in.Address, _sublocal.in.Room, _sublocal.in.SinceID)
 		_sublocal.assert.NoError(err)
 	})
 

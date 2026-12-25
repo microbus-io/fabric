@@ -47,6 +47,7 @@ type ToDo interface {
 	OnShutdown(ctx context.Context) (err error)
 	AllocateSocket(ctx context.Context, hostname string, clientKey string) (socketKey string, err error)                            // MARKER: AllocateSocket
 	ClaimSocket(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error)                              // MARKER: ClaimSocket
+	LabelSocket(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                // MARKER: LabelSocket
 	FindSockets(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error)           // MARKER: FindSockets
 	AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)    // MARKER: AddSocketLabels
 	SetSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)    // MARKER: SetSocketLabels
@@ -107,6 +108,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		return dv8.Compile(
 			httpingressapi.AllocateSocketIn{},     // MARKER: AllocateSocket
 			httpingressapi.ClaimSocketIn{},        // MARKER: ClaimSocket
+			httpingressapi.LabelSocketIn{},        // MARKER: LabelSocket
 			httpingressapi.FindSocketsIn{},        // MARKER: FindSockets
 			httpingressapi.AddSocketLabelsIn{},    // MARKER: AddSocketLabels
 			httpingressapi.SetSocketLabelsIn{},    // MARKER: SetSocketLabels
@@ -132,6 +134,20 @@ the client go, such as that of the microservice that defines them.`),
 connection. The replica to which a client connects calls it.`),
 		sub.Manual(),
 		sub.Function(httpingressapi.ClaimSocketIn{}, httpingressapi.ClaimSocketOut{}),
+	)
+	svc.Subscribe( // MARKER: LabelSocket
+		httpingressapi.LabelSocket.Name, svc.doLabelSocket,
+		sub.At(httpingressapi.LabelSocket.Method, httpingressapi.LabelSocket.Route),
+		sub.Description(`LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
+a page joins a room. Its other labels stay. The ingress tells a client the address of its connection when it opens, and the
+client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
+connection label it.
+
+The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
+with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the
+connection is closed, or its client has replaced it, the call fails with a 410 and the fault code socket_gone.`),
+		sub.Manual(),
+		sub.Function(httpingressapi.LabelSocketIn{}, httpingressapi.LabelSocketOut{}),
 	)
 	svc.Subscribe( // MARKER: FindSockets
 		httpingressapi.FindSockets.Name, svc.doFindSockets,
@@ -447,6 +463,17 @@ func (svc *Intermediate) doClaimSocket(w http.ResponseWriter, r *http.Request) (
 	var out httpingressapi.ClaimSocketOut
 	err = marshalFunction(w, r, httpingressapi.ClaimSocket.Route, &in, &out, func(_ any, _ any) error {
 		out.Labels, err = svc.ClaimSocket(r.Context(), in.SocketKey)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doLabelSocket handles marshaling for LabelSocket.
+func (svc *Intermediate) doLabelSocket(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: LabelSocket
+	var in httpingressapi.LabelSocketIn
+	var out httpingressapi.LabelSocketOut
+	err = marshalFunction(w, r, httpingressapi.LabelSocket.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.LabelSocket(r.Context(), in.Address, in.Labels)
 		return err // No trace
 	})
 	return err // No trace
