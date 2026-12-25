@@ -822,6 +822,21 @@ replica in the address, which labels the connection or fails.
   slow does not succeed on a connection that the client no longer uses. One that is draining can be labeled, since its client may
   be opening it still when the `go-away` arrives.
 
+A client is told of its public labels, those whose name ends with a bang, with a `POST /labels` each time that one changes,
+whichever function changed it (`relabelLocked`). A page reacts to the label rather than to the answer of its call: it moves to
+another room when it hears of the label, over the connection that brings the messages of the room, and in the same way whether
+the user, a reconnect or the backend moved it.
+
+- **It is queued under the lock of the catalog,** which an event takes to find its connections, so it is ahead of any event that
+  the new labels match. An event that the old labels matched can come after it, since the relay queues it once it has let go of
+  the lock, so a page checks each event against what it shows.
+- **A control request is written whole,** where the chunks of others take turns, or a long list of labels would end after the
+  shorter one that replaced it. One that cannot be written closes the connection, as any failed write does, so a client that is
+  connected has the labels that it was told of last. The client does not reply to it.
+- **The bang is part of the name,** in a selector too, as with the properties of errors that a client may see. The client gets the
+  name without it. Labels are private unless the application says so, since one may tell what a user is not to know.
+- **A label that does not change is not told,** so a client can ask for the same labels again at any time.
+
 `clientKey` is for reaching the client, whichever connection it has by then, and for grouping its connections. It is a random key
 that the client makes up when it starts and keeps in memory, and passes each time that it connects. A client that
 passes none is a client of its own, keyed by its connection ID. A key is 16 to 64 letters and digits, the form of a
@@ -852,10 +867,17 @@ along, cannot tell. Only the op code `Res` counts as the reply, since a client t
 with an error.
 
 The new connection has no labels of the application, and its client asks for them again, as it does after a drop. It replies to
-the `go-away` only once it has them, so the client is always found by its labels on one of the two. Do not have the ingress
-copy the labels from the old connection to the new one instead, to spare the client the call: the application can change them
-at the same moment, and the change reaches the two replicas at different moments, so the new connection can end up with the
-old labels, or with both, and nothing tells the client.
+the `go-away` only once it has them, so the client is always found by its labels on one of the two.
+
+The new connection is the client's from the moment that it is open, and the old one only brings events until it closes. If the
+client does not get its labels, it closes both and connects again, as after a drop. Do not have the client keep the new one on
+trial, and fall back on the old one if it gets no labels. Either could then turn out to be the client's, so each change of labels
+would have to reach both, on two replicas, of which one can be slow or gone, and the client could not tell whose labels it goes
+by: it can get an event on the new one that was sent by labels which it does not go by yet.
+
+Do not have the ingress copy the labels from the old connection to the new one, to spare the client the call. The application can
+change them at the same moment, and the change reaches the two replicas at different moments, so the new connection can end up
+with the old labels, or with both.
 
 The 2 seconds are for an event that is under way as the client moves. A replica picks the connections of an event when it
 gets it, and two replicas get it at different moments. Without the overlap, the client's new replica could handle an event
@@ -1034,8 +1056,10 @@ nothing marks when the last reader is done, so a freed block could be overwritte
   leaves out a default port. A control request names port 888, as `Host: <conn>:888`, where Microbus keeps its control endpoints.
 - `POST /connected` is the first message on every connection, ahead of a `go-away` too. Its body is `{"address":"..."}`, the
   address of the connection. It needs no reply.
+- `POST /labels` tells the client of its public labels, all of them, each time that one changes. Its body is
+  `{"labels":{"room":["lobby"]}}`. It needs no reply.
 - `POST /go-away` means the connection is draining. The client opens another connection at
-  once, keeps reading and serving the old one, and replies to the `go-away` with a `Res` on the old one once it has the
+  once, or once the one that this one replaced has closed, keeps reading and serving the old one, and replies to the `go-away` with a `Res` on the old one once it has the
   new one, and the application labeled it. Shortly after, the ingress sends no new requests on the old one, and closes
   it with `1001` once those pending are answered. The ingress spreads its `go-away`s over time itself, so that the
   clients of a replica do not reconnect at once. It sends `go-away` ahead of requests already queued, which can
@@ -1046,7 +1070,7 @@ nothing marks when the last reader is done, so a freed block could be overwritte
 Chunks are split and reassembled by the `httpx` fragmentors the bus uses, so a chunk is framed exactly as a bus
 fragment is, and the reassembled message takes its start line and headers from the first chunk. The ingress
 keeps only what the bus does not need: the round-robin order of writes. The writer rotates across ready messages
-after every chunk, and puts `go-away` ahead of them. `/connected` is written before the writer looks at its queue, rather than
+after every chunk of a call, and puts `go-away` ahead of them. `/connected` is written before the writer looks at its queue, rather than
 queued, since a drain that starts during the handshake puts its `go-away` in front.
 
 `go-away` is a request rather than a message type of its own, so a client receives one kind of message and handles
@@ -1192,21 +1216,23 @@ above:
   `microbus.v1`. A key opens one connection, so start over at every attempt. Stop when the function refuses the client
   with a `4xx`, other than a `408` or a `429`, but try once more after a `404`, which a microservice that is down for a moment
   gives too. If the WebSocket fails, or anything else, try again after a while.
-- Wait for the `POST /connected` of the new connection, and take the address of the connection from it. Pass the address with the
-  call of the application that labels the new connection. A change of labels that the user causes meanwhile, such as by picking
-  another room, is for both connections: the one in use, since the attempt can still fail, and the new one.
+- Wait for the `POST /connected` of the new connection, and take its address from it. The connection is the client's from then
+  on. Pass the address with each call of the application that is to label the client.
+- Take the public labels of a connection from `POST /labels`, whose body is `{"labels":{"room":["lobby"]}}`, with all of them
+  each time. A new connection has none. Ignore those of the one that it replaced.
 - Reconnect when the connection drops, but not after `1000` normal closure, which a gateway sends to end the connection on
   purpose. A new connection has no labels, also when it replaces another, so have the application ask for them each time, and
-  load what is new. Take that for a part of connecting: if it fails, or the new connection drops meanwhile, give that one up,
-  stay on the one that it was to replace, and try again after a while. An attempt that was given up must not reply to a
-  `go-away`, however late it completes.
+  load what is new. If it cannot get them, close the connection, and the one that it replaced if that is still open, and connect
+  again after a while, which grows until the client is labeled. If a new connection cannot be opened, stay on the one that it
+  was to replace.
 - Read continuously. The WebSocket stack answers the ingress's pings only while the client reads, and a client that
   stops is closed by the heartbeat.
 - Serve requests on two ports: the default one, which `Host` names with the bare connection ID, for the
   application's requests, and `:888`, which `Host` names as `<conn>:888`, for the ingress's control requests:
-  `POST /connected`, above, and `POST /go-away`. On a `go-away`, open another connection at once, keep reading and serving the old one,
-  including requests that first arrive after `go-away`, and reply to the `go-away` on the old one, with the op code `Res`,
-  once the new one is open and has its labels. The ingress sends requests to the old one until shortly after, and closes it once every
+  `POST /connected` and `POST /labels`, above, and `POST /go-away`. Reply to the last one only. A control request has no time
+  budget, and can come in chunks. On a `go-away`, open another connection at once, or once the one that this one replaced has
+  closed, so that there are two at most, keep reading and serving the old one, including requests that first arrive after
+  `go-away`, and reply to the `go-away` on the old one, with the op code `Res`, once the new one is open and has its labels. The ingress sends requests to the old one until shortly after, and closes it once every
   request on it is answered. It drops one that has no reply to its `go-away` within a minute, or by the deadline of a
   shutdown if that is sooner.
 - Reassemble a request sent in chunks (`Microbus-Fragment: index/count`), whose chunks may interleave with other

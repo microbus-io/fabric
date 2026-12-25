@@ -265,18 +265,28 @@ func (c *socketCatalog) relabel(selector, labels map[string][]string, change fun
 	return nil
 }
 
-// relabelLocked changes the values of labels of a connection. The caller holds c.mu.
+// relabelLocked changes the values of labels of a connection, and tells its client if a public one changed. The caller holds c.mu.
 func (c *socketCatalog) relabelLocked(s *socket, labels map[string][]string, change func(values, given []string) []string) {
+	isPublic := false
 	for name, given := range labels {
 		if len(given) == 0 {
 			continue
 		}
-		c.indexLabels(s.id, map[string][]string{name: s.labels[name]}, false)
-		s.labels[name] = change(s.labels[name], given)
-		c.indexLabels(s.id, map[string][]string{name: s.labels[name]}, true)
-		if len(s.labels[name]) == 0 {
+		before := s.labels[name]
+		after := change(slices.Clone(before), given)
+		if slices.Equal(before, after) {
+			continue
+		}
+		c.indexLabels(s.id, map[string][]string{name: before}, false)
+		c.indexLabels(s.id, map[string][]string{name: after}, true)
+		s.labels[name] = after
+		if len(after) == 0 {
 			delete(s.labels, name)
 		}
+		isPublic = isPublic || strings.HasSuffix(name, publicLabelSuffix)
+	}
+	if isPublic {
+		s.postLabels(publicLabels(s.labels)) // Before any event that the new labels match
 	}
 }
 

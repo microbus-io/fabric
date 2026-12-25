@@ -4322,6 +4322,35 @@ func TestHTTPIngress_LabelSocket(t *testing.T) { // MARKER: LabelSocket
 		}
 	})
 
+	t.Run("tells_the_client", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		conn, address := connect(t, "alice")
+		for _, tc := range []struct {
+			labels httpingressapi.SocketLabels
+			want   string // The body of what the client gets, or nothing
+		}{
+			{httpingressapi.SocketLabels{"plan": "free"}, ``},
+			{httpingressapi.SocketLabels{"room!": "lobby", "plan": "pro"}, `{"labels":{"room":["lobby"]}}`},
+			{httpingressapi.SocketLabels{"room!": "lobby"}, ``}, // No change
+			{httpingressapi.SocketLabels{"room": "hall"}, ``},   // Another label
+			{httpingressapi.SocketLabels{"seat!": []int{2, 1}}, `{"labels":{"room":["lobby"],"seat":["1","2"]}}`},
+		} {
+			err := f.api.WithOptions(as("alice")).LabelSocket(f.ctx, address, tc.labels)
+			assert.NoError(err)
+			f.send(f.ctx, address, "/next", nil)
+			if tc.want != "" {
+				m := f.read(conn)
+				assert.Equal("POST /labels", m.method+" "+m.path)
+				assert.True(strings.HasSuffix(m.host, ":888"))
+				assert.Equal(tc.want, string(m.body))
+			}
+			m := f.read(conn)
+			assert.Equal("/next", m.path)
+			f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, nil)
+		}
+	})
+
 	t.Run("reserved_labels", func(t *testing.T) {
 		assert := testarossa.For(t)
 

@@ -29,17 +29,19 @@ func TestHttpingressapi_Select(t *testing.T) {
 	assert := testarossa.For(t)
 
 	req, err := pub.NewRequest(pub.POST("https://chatroom.example:435/on-message"),
-		Select("room", []string{"lobby", "caf\u00e9 & bar"}, "vip", true, "floor", 3),
+		Select("room", []string{"lobby", "caf\u00e9 & bar"}, "vip", true, "floor", 3, "team!", "red"),
 	)
 	if !assert.NoError(err) {
 		return
 	}
 	selector, err := SelectorOf(&http.Request{Header: req.Header})
 	if assert.NoError(err) {
-		assert.Len(selector, 3)
+		assert.Len(selector, 4)
 		assert.Equal([]string{"lobby", "caf\u00e9 & bar"}, selector.Values("room"))
 		assert.Equal([]string{"true"}, selector.Values("vip"))
 		assert.Equal([]string{"3"}, selector.Values("floor"))
+		assert.Equal([]string{"red"}, selector.Values("team!"))
+		assert.Len(selector.Values("team"), 0) // Another label
 	}
 	for _, c := range req.Header.Get(headerSocketSelect) {
 		assert.True(c > ' ' && c < 127, "a header holds only ASCII")
@@ -53,6 +55,9 @@ func TestHttpingressapi_Select(t *testing.T) {
 		{1, "lobby"},
 		{"", "lobby"},
 		{"no spaces", "lobby"},
+		{"!", "lobby"},
+		{"room!!", "lobby"},
+		{"!room", "lobby"},
 		{"room", ""},
 		{"room", nil},
 		{"room", []string{}},

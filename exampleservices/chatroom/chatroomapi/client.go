@@ -247,31 +247,30 @@ func (_c MulticastClient) Connect(ctx context.Context, clientKey string) iter.Se
 }
 
 /*
-JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. It returns the
-latest messages of the room, 100 at most, in the order in which they were sent.
+JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. The page learns of it
+from the label of its connection, which names the room.
 */
-func (_c Client) JoinRoom(ctx context.Context, address string, room string, sinceID int) (messages []ChatMessage, err error) { // MARKER: JoinRoom
-	_in := JoinRoomIn{Address: address, Room: room, SinceID: sinceID}
+func (_c Client) JoinRoom(ctx context.Context, address string, room string) (err error) { // MARKER: JoinRoom
+	_in := JoinRoomIn{Address: address, Room: room}
 	_out := JoinRoomOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, JoinRoom.Method, JoinRoom.Route, &_in, &_out)
-	return _out.Messages, err // No trace
+	return err // No trace
 }
 
 // JoinRoomResponse packs the response of JoinRoom.
 type JoinRoomResponse multicastResponse // MARKER: JoinRoom
 
 // Get unpacks the return arguments of JoinRoom.
-func (_res *JoinRoomResponse) Get() (messages []ChatMessage, err error) { // MARKER: JoinRoom
-	_d := _res.data.(*JoinRoomOut)
-	return _d.Messages, _res.err
+func (_res *JoinRoomResponse) Get() (err error) { // MARKER: JoinRoom
+	return _res.err
 }
 
 /*
-JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. It returns the
-latest messages of the room, 100 at most, in the order in which they were sent.
+JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. The page learns of it
+from the label of its connection, which names the room.
 */
-func (_c MulticastClient) JoinRoom(ctx context.Context, address string, room string, sinceID int) iter.Seq[*JoinRoomResponse] { // MARKER: JoinRoom
-	_in := JoinRoomIn{Address: address, Room: room, SinceID: sinceID}
+func (_c MulticastClient) JoinRoom(ctx context.Context, address string, room string) iter.Seq[*JoinRoomResponse] { // MARKER: JoinRoom
+	_in := JoinRoomIn{Address: address, Room: room}
 	_out := JoinRoomOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, JoinRoom.Method, JoinRoom.Route, &_in, &_out)
 	return func(yield func(*JoinRoomResponse) bool) {
@@ -279,6 +278,43 @@ func (_c MulticastClient) JoinRoom(ctx context.Context, address string, room str
 			_clone := _out
 			_r.data = &_clone
 			if !yield((*JoinRoomResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
+/*
+GetMessages returns the latest messages of a room, 100 at most, in the order in which they were sent.
+*/
+func (_c Client) GetMessages(ctx context.Context, room string, sinceID int) (messages []ChatMessage, err error) { // MARKER: GetMessages
+	_in := GetMessagesIn{Room: room, SinceID: sinceID}
+	_out := GetMessagesOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, GetMessages.Method, GetMessages.Route, &_in, &_out)
+	return _out.Messages, err // No trace
+}
+
+// GetMessagesResponse packs the response of GetMessages.
+type GetMessagesResponse multicastResponse // MARKER: GetMessages
+
+// Get unpacks the return arguments of GetMessages.
+func (_res *GetMessagesResponse) Get() (messages []ChatMessage, err error) { // MARKER: GetMessages
+	_d := _res.data.(*GetMessagesOut)
+	return _d.Messages, _res.err
+}
+
+/*
+GetMessages returns the latest messages of a room, 100 at most, in the order in which they were sent.
+*/
+func (_c MulticastClient) GetMessages(ctx context.Context, room string, sinceID int) iter.Seq[*GetMessagesResponse] { // MARKER: GetMessages
+	_in := GetMessagesIn{Room: room, SinceID: sinceID}
+	_out := GetMessagesOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, GetMessages.Method, GetMessages.Route, &_in, &_out)
+	return func(yield func(*GetMessagesResponse) bool) {
+		for _r := range _queue {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*GetMessagesResponse)(_r)) {
 				return
 			}
 		}

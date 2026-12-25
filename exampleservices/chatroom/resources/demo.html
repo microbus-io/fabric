@@ -49,13 +49,13 @@
 		const element = (id) => document.getElementById(id)
 		const roomButtons = [...element("rooms").querySelectorAll("button")]
 
-		let room // The name of the room that the page is in, and the ID of the last message that it loaded. Replaced at each pick
-		let joining = Promise.resolve()
+		let wantedRoom = roomButtons[0].dataset.room // The one that the user picked last, which each new connection joins, or ""
+		let room = { name: "", loadedID: 0 } // The one that the page shows, and the last message that it loaded. Replaced at each move
 
 		const client = connect("https://chatroom.example/connect", {
 			functions: {
 				"/message": (message) => {
-					if (message.room === room.name) { // Or it was on its way when the page left that room
+					if (message.room === room.name) { // Or it was sent before the page left that room
 						showMessage(message)
 					}
 				},
@@ -66,34 +66,73 @@
 					}
 				},
 			},
-			onConnected: ({ address }) => joinRoom(address),
+			onConnected: () => joinRoom(),
+			onLabelsChanged: (old, now) => showRoom(now.room ?? ""),
 			onDisconnected: () => showStatus("Offline, connecting..."),
 			onClosed: ({ message }) => showStatus(`Disconnected: ${message}`),
 		})
 
-		// joinRoom has the server send the page the messages of its room, and loads those that are new. It runs for each new
-		// connection, with its address, and for the one in use when the user picks another room. It makes one call at a time, or a
-		// slow one could undo a later one, and ends once the page is in the room that the user picked last.
-		function joinRoom(newAddress) {
-			joining = joining.catch(() => {}).then(async () => {
-				let joined
-				do {
-					const address = newAddress ?? client.address
-					if (!address) {
-						return // The page joins the room once it is connected
-					}
-					joined = room
-					const { messages = [] } = await call("join-room", { address, room: joined.name, sinceID: joined.loadedID })
-					if (joined === room) {
-						for (const message of messages) {
-							showMessage(message)
-							joined.loadedID = message.id
-						}
-					}
-				} while (joined !== room) // The user moved on meanwhile
+		// joinRoom has the server label the page with the room that the user picked. The page moves once it hears of the label.
+		async function joinRoom() {
+			if (!wantedRoom) {
+				showStatus("Pick a room")
+				return
+			}
+			await call("join-room", { address: client.address, room: wantedRoom })
+		}
+
+		async function pickRoom(name) {
+			wantedRoom = name
+			if (!client.address) {
+				return // onConnected joins it
+			}
+			if (name === room.name) {
+				loadMessages() // Again, such as after an error, since the label does not change
+			}
+			try {
+				await joinRoom()
+			} catch (err) {
+				if (wantedRoom === name) {
+					wantedRoom = room.name || name // The page stays where it is, also when it connects again
+				}
+				showStatus(`Pick the room again: ${err.message}`)
+			}
+		}
+
+		// showRoom shows the room that the page is in by now, whoever moved it there, and loads what is new. It runs for each new
+		// connection too, mostly with the same room. The name is empty if the server took the page out of its room.
+		function showRoom(name) {
+			if (name !== room.name) {
+				wantedRoom = name
+				room = { name, loadedID: 0 }
+				element("messages").replaceChildren()
+				element("present").textContent = ""
+				roomButtons.forEach((button) => button.classList.toggle("current", button.dataset.room === name))
+			}
+			if (!name) {
+				showStatus("Pick a room")
+				return
+			}
+			loadMessages()
+		}
+
+		async function loadMessages() {
+			const shown = room
+			try {
+				const { messages = [] } = await call("get-messages", { room: shown.name, sinceID: shown.loadedID })
+				if (shown !== room) {
+					return // The page moved on meanwhile
+				}
+				for (const message of messages) {
+					showMessage(message)
+					shown.loadedID = message.id
+				}
 				showStatus("Online")
-			})
-			return joining
+			} catch (err) {
+				if (shown === room) {
+					showStatus(`Pick the room again to load its messages: ${err.message}`)
+				}
+			}
 		}
 
 		// call calls an endpoint of this microservice.
@@ -109,13 +148,6 @@
 				throw new Error(body.err.error)
 			}
 			return body
-		}
-
-		function pickRoom(name) {
-			room = { name, loadedID: 0 }
-			element("messages").replaceChildren()
-			element("present").textContent = ""
-			roomButtons.forEach((button) => button.classList.toggle("current", button.dataset.room === name))
 		}
 
 		// showMessage shows a message in its place, unless it is there: one can come both on its own and among those loaded.
@@ -142,10 +174,7 @@
 			element("status").textContent = status
 		}
 
-		roomButtons.forEach((button) => button.addEventListener("click", () => {
-			pickRoom(button.dataset.room)
-			joinRoom().catch((err) => showStatus(`Pick the room again: ${err.message}`))
-		}))
+		roomButtons.forEach((button) => button.addEventListener("click", () => pickRoom(button.dataset.room)))
 
 		element("send").addEventListener("submit", async (event) => {
 			event.preventDefault()
@@ -169,7 +198,6 @@
 		]
 		const pick = (list) => list[Math.floor(Math.random() * list.length)]
 		element("user").value = `${pick(names)} ${pick("ABCDEFGHIJKLMNOPQRSTUVWXYZ")}`
-		pickRoom(roomButtons[0].dataset.room)
 	</script>
 </body>
 </html>

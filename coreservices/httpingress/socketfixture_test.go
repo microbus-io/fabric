@@ -204,7 +204,7 @@ func allocateSocket(ctx context.Context, base string, clientKey string, header h
 	return out.SocketKey, res.StatusCode, errors.Trace(err)
 }
 
-// joinSocket serves the function that labels a connection with the tab that its client names.
+// joinSocket serves the function that labels a connection with the tab that its client names. The client is told of tab! alone.
 func joinSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		Address string `json:"address"`
@@ -214,7 +214,7 @@ func joinSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return errors.Trace(err)
 	}
-	err = httpingressapi.NewClient(gateway).LabelSocket(r.Context(), in.Address, httpingressapi.SocketLabels{"tab": in.Tab})
+	err = httpingressapi.NewClient(gateway).LabelSocket(r.Context(), in.Address, httpingressapi.SocketLabels{"tab": in.Tab, "tab!": in.Tab})
 	return errors.Trace(err)
 }
 

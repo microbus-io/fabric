@@ -31,7 +31,7 @@ const Hostname = "chatroom.example"
 const Name = "Chatroom"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 5
+const Version = 6
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Chatroom is a chat with rooms, whose page gets the messages of its room over a WebSocket.`
@@ -122,8 +122,8 @@ type ConnectOut struct { // MARKER: Connect
 }
 
 /*
-JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. It returns the
-latest messages of the room, 100 at most, in the order in which they were sent.
+JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. The page learns of it
+from the label of its connection, which names the room.
 */
 var JoinRoom = define.Function{ // MARKER: JoinRoom
 	Name: "JoinRoom",
@@ -135,11 +135,29 @@ var JoinRoom = define.Function{ // MARKER: JoinRoom
 type JoinRoomIn struct { // MARKER: JoinRoom
 	Address string `json:"address,omitzero" jsonschema_description:"Address is that of the connection of the page" dv8:"notzero"`
 	Room    string `json:"room,omitzero" jsonschema_description:"Room is the name of the room" dv8:"notzero"`
-	SinceID int    `json:"sinceID,omitzero" jsonschema_description:"SinceID is the ID of the last message that the page loaded, to get only those after it"`
 }
 
 // JoinRoomOut are the output arguments of JoinRoom.
 type JoinRoomOut struct { // MARKER: JoinRoom
+}
+
+/*
+GetMessages returns the latest messages of a room, 100 at most, in the order in which they were sent.
+*/
+var GetMessages = define.Function{ // MARKER: GetMessages
+	Name: "GetMessages",
+	Host: Hostname, Method: "POST", Route: "/get-messages",
+	In: GetMessagesIn{}, Out: GetMessagesOut{},
+}
+
+// GetMessagesIn are the input arguments of GetMessages.
+type GetMessagesIn struct { // MARKER: GetMessages
+	Room    string `json:"room,omitzero" jsonschema_description:"Room is the name of the room" dv8:"notzero"`
+	SinceID int    `json:"sinceID,omitzero" jsonschema_description:"SinceID is the ID of the last message that the page loaded, to get only those after it"`
+}
+
+// GetMessagesOut are the output arguments of GetMessages.
+type GetMessagesOut struct { // MARKER: GetMessages
 	Messages []ChatMessage `json:"messages,omitzero" jsonschema_description:"Messages are the messages of the room"`
 }
 

@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-25T04:18:51Z"
+  modifiedAt: "2026-12-25T21:17:06Z"
 
 configs:
   TimeBudget:

@@ -108,20 +108,33 @@ func (svc *Service) Connect(ctx context.Context, clientKey string) (socketKey st
 }
 
 /*
-JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. It returns the
-latest messages of the room, 100 at most, in the order in which they were sent.
+JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. The page learns of it
+from the label of its connection, which names the room.
 */
-func (svc *Service) JoinRoom(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) { // MARKER: JoinRoom
+func (svc *Service) JoinRoom(ctx context.Context, address string, room string) (err error) { // MARKER: JoinRoom
 	if !slices.Contains(rooms, room) {
-		return nil, errors.New("no such room", http.StatusNotFound)
+		return errors.New("no such room", http.StatusNotFound)
 	}
 	// An application whose rooms are not open to all checks here whether the user may enter this one
 
-	// The page gets what is sent from now on. Label it before loading the messages, so that none falls between the two
-	err = httpingressapi.NewClient(svc).LabelSocket(ctx, address, httpingressapi.SocketLabels{"room": room})
+	// The bang has the ingress tell the page of the label, on which it loads the messages of the room
+	err = httpingressapi.NewClient(svc).LabelSocket(ctx, address, httpingressapi.SocketLabels{"room!": room})
 	if err != nil {
-		return nil, errors.Trace(err) // The page is not in the room, and tries again
+		return errors.Trace(err) // The page is not in the room, and is not to take itself for being there
 	}
+	// Show who is there now, in this room and in the one that the page may have left
+	err = svc.Go(ctx, svc.RefreshUsers)
+	return errors.Trace(err)
+}
+
+/*
+GetMessages returns the latest messages of a room, 100 at most, in the order in which they were sent.
+*/
+func (svc *Service) GetMessages(ctx context.Context, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) { // MARKER: GetMessages
+	if !slices.Contains(rooms, room) {
+		return nil, errors.New("no such room", http.StatusNotFound)
+	}
+	// An application whose rooms are not open to all checks here too whether the user may read this one
 	rows, err := svc.db.QueryContext(ctx,
 		"SELECT id, user_name, message_text FROM chat_messages WHERE room=? AND id>? ORDER BY id DESC LIMIT_OFFSET(?, 0)",
 		room, sinceID, maxMessages,
@@ -143,10 +156,7 @@ func (svc *Service) JoinRoom(ctx context.Context, address string, room string, s
 		return nil, errors.Trace(err)
 	}
 	slices.Reverse(messages)
-
-	// Show who is there now, in this room and in the one that the page may have left
-	err = svc.Go(ctx, svc.RefreshUsers)
-	return messages, errors.Trace(err)
+	return messages, nil
 }
 
 /*
@@ -168,7 +178,7 @@ func (svc *Service) Send(ctx context.Context, room string, user string, text str
 	// The sender does not wait for the pages to show the message
 	err = svc.Go(ctx, func(ctx context.Context) (err error) {
 		chatroomapi.NewMulticastTrigger(svc).
-			WithOptions(httpingressapi.Select("room", room), pub.Timeout(20*time.Second)).
+			WithOptions(httpingressapi.Select("room!", room), pub.Timeout(20*time.Second)).
 			Message(ctx, id, room, user, text)
 		return nil
 	})
@@ -191,7 +201,7 @@ func (svc *Service) RefreshUsers(ctx context.Context) (err error) { // MARKER: R
 	jobs := make([]func(ctx context.Context) error, len(rooms))
 	for i, room := range rooms {
 		jobs[i] = func(ctx context.Context) error {
-			pages := pub.Options(httpingressapi.Select("room", room), pub.Timeout(2*time.Second))
+			pages := pub.Options(httpingressapi.Select("room!", room), pub.Timeout(2*time.Second))
 			var users []string
 			for r := range chatroomapi.NewMulticastTrigger(svc).WithOptions(pages).Introduce(ctx, room) {
 				user, err := r.Get() // A page that is frozen, gone or in another room by now is left out

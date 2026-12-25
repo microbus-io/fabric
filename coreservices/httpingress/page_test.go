@@ -23,6 +23,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -56,7 +57,7 @@ const sockets = []
 const isBusy = () => fetching > 0 || sockets.some((ws) => ws.readyState === 0)
 const timers = new Map()
 const performance = { now: () => now }
-const setTimeout = (run, ms) => { timers.set(++lastTimer, { run, at: now + Math.max(ms, 0) }); return lastTimer }
+const setTimeout = (run, ms) => { timers.set(++lastTimer, { run, at: now + (Math.max(ms, 0) || 0) }); return lastTimer }
 const clearTimeout = (id) => { timers.delete(id) }
 const advance = (ms) => {
 	const end = now + ms
@@ -69,6 +70,7 @@ const advance = (ms) => {
 	}
 	now = end
 }
+var advanceBy = advance // Which Go can get
 const holdUp = (ms) => { now += ms } // No timer fires while a script holds up the page
 const advanceToFetch = () => {
 	while (!isBusy() && timers.size) {
@@ -109,11 +111,11 @@ class WebSocket {
 }
 const crypto = { getRandomValues: (bytes) => bytes.map(randomByte) }
 const console = { error: (err) => log("" + err), warn: (text) => log(text) }
-globalThis.joinTab = async (tab, address = client.address) => { // As an application has a page ask for its labels
+globalThis.joinTab = async (tab) => { // As an application has a page ask for its labels
 	const res = await fetch(ingress + "socket.fixture/join", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ address, tab }),
+		body: JSON.stringify({ address: client.address, tab }),
 		credentials: "include",
 		redirect: "manual",
 		signal: new AbortController().signal,
@@ -223,6 +225,20 @@ func (page *testPage) expect(events ...string) {
 	}
 }
 
+// expectAll waits for the next events that the page records, in any order, such as those of an answer and of a WebSocket message.
+func (page *testPage) expectAll(events ...string) {
+	page.t.Helper()
+	got := make([]string, len(events))
+	for i := range got {
+		got[i] = receiveSocketFixture(page.t, page.ctx, page.events)
+	}
+	slices.Sort(got)
+	slices.Sort(events)
+	if !slices.Equal(got, events) {
+		page.t.Fatalf("the page recorded %q, want %q", got, events)
+	}
+}
+
 // expectRetrying waits for the next events that the page records, and moves its clock past each wait before it tries again.
 func (page *testPage) expectRetrying(events ...string) {
 	page.t.Helper()
@@ -277,6 +293,8 @@ func (page *testPage) dialWebSocket(ws *goja.Object, url string, protocol string
 			if ok {
 				page.call(f, page.vm.ToValue(event))
 			}
+			advance, _ := goja.AssertFunction(page.vm.Get("advanceBy")) // A timer that is due fires before the next message
+			page.call(advance, page.vm.ToValue(0))
 		}
 	}
 	go func() {

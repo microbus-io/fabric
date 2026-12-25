@@ -12,15 +12,17 @@ example of a page has the same shape as `resources/demo.html`. Change the two to
 ## Design notes
 
 **The database is the truth, and an event is a hint.** `Send` stores a message before it sends it to the pages. A page that
-misses one, such as while it is offline, loads it when it joins its room again, which it does for each new connection.
-`JoinRoom` labels the connection before it reads the messages, so none falls between the two, and a message can then come
-both ways. The page tells it by its ID. It fails if the connection was not labeled, so that a page never takes itself for
-being in a room whose messages it does not get.
+misses one, such as while it is offline, loads it when it is in its room again, which it joins for each new connection. The page
+loads the messages once its connection is labeled, so none falls between the two, and a message can then come both ways. The page
+tells it by its ID.
 
-**Each call to the pages names its room, and the page checks it.** `JoinRoom` labels the page's newest connection. One that it
-just replaced keeps the label of the room that the page was in for the 2 seconds that it still takes calls, so a page that moves
-right after it reconnected gets calls for both rooms. Without the check in `Introduce`, it would be listed in the room that it
-left, until the next refresh.
+**The page moves when it hears of its label.** `JoinRoom` only labels the page, with `room!`, whose bang has the ingress tell the
+page. `onLabelsChanged` then shows the room and calls `GetMessages`. This takes a call more than if `JoinRoom` returned the
+messages. In return, the page changes in order with the messages that it gets, and shows the room that it is in whoever moved it
+there, also if two calls to join took effect in the other order. A user whose click was overtaken so sees it, and clicks again.
+
+**Each call to the pages names its room, and the page checks it.** A call can be on its way while the page moves. Without the
+check in `Introduce`, the page would be listed in the room that it left, until the next refresh.
 
 **The microservice finds out who is in a room, and tells the pages.** `RefreshUsers` asks the pages of each room for the names of
 their users, which shows that a call to a page can have a result, and shows the list in them. It runs every 10 seconds, since
@@ -33,15 +35,19 @@ one whose window is frozen, is left out.
 page can miss a list or get the older of two last. It would then show the wrong users until the next change, since the
 microservice, comparing with what it sent, finds nothing to correct.
 
-**The page keeps an object for each time that the user picks a room,** with the last message that it loaded, and a reply that belongs
+**The page keeps an object for each time that it moves to a room,** with the last message that it loaded, and a reply that belongs
 to an earlier one is dropped. The name of the room does not tell them apart: a user can leave a room and come back while a call is
-on its way, and its reply would then move the new cursor past messages that the page no longer shows. `joinRoom` ends only once the
-page is in the room picked last, or the client would drop the old connection before the new one has the right label.
+on its way, and its reply would then move the new cursor past messages that the page no longer shows.
+
+**The page keeps the room that the user picked apart from the one that it shows,** since the click comes first. A connection that
+opens between the two joins the one that was picked. If the call to join fails, the page goes back to the room that it shows, or
+it would move at its next reconnect, long after the click. A page whose label is removed is in no room, shows none, and joins none
+when it connects again, until the user picks one. Nothing in this microservice removes the label, but the page is an example.
 
 **The IDs of the messages are small numbers,** since the page reads them as JavaScript numbers, which are exact up to 2^53. The
 `BIGSERIAL` of CockroachDB makes larger ones, so the column is an `IDENTITY`, which counts.
 
-**The room is the only label.** Two microservices can both have a `room`, since an event is only for the clients that act as
+**The room is the only label.** Two microservices can both have a `room!`, since an event is only for the clients that act as
 its host.
 
 **A message can become visible after one with a higher ID,** when two are sent at the same moment and the database commits them

@@ -118,7 +118,7 @@ func TestChatroom_Message(t *testing.T) { // MARKER: Message
 		ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 			selector, err := httpingressapi.SelectorOf(r)
 			assert.NoError(err)
-			assert.Equal([]string{"random"}, selector.Values("room"))
+			assert.Equal([]string{"random"}, selector.Values("room!"))
 			var in chatroomapi.MessageIn
 			err = httpx.ReadInputPayload(r, chatroomapi.Message.Route, &in)
 			assert.NoError(err)
@@ -220,22 +220,11 @@ func TestChatroom_JoinRoom(t *testing.T) { // MARKER: JoinRoom
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			messages, err := client.JoinRoom(ctx, address, room, sinceID)
-			assert.Expect(
-				messages, expectedMessages,
-				err, nil,
-			)
+			err := client.JoinRoom(ctx, address, room)
+			assert.NoError(err)
 		})
 	*/
 
-	send := func(t *testing.T, room, text string) (id int) {
-		t.Helper()
-		id, err := client.Send(ctx, room, "ann", text)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
 	ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 		return httpx.WriteOutputPayload(w, chatroomapi.MessageOut{})
 	})
@@ -244,41 +233,16 @@ func TestChatroom_JoinRoom(t *testing.T) { // MARKER: JoinRoom
 		if address != "here" {
 			return errors.New("not at '%s'", address, http.StatusGone)
 		}
-		room = labels.Values("room")[0]
+		room = labels.Values("room!")[0]
 		return nil
 	})
 
-	t.Run("messages_of_the_room", func(t *testing.T) {
+	t.Run("labels_the_page", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		first := send(t, "general", "one")
-		send(t, "random", "elsewhere")
-		second := send(t, "general", "two")
-		messages, err := client.JoinRoom(ctx, "here", "general", 0)
-		assert.Expect(
-			messages, []chatroomapi.ChatMessage{{ID: first, User: "ann", Text: "one"}, {ID: second, User: "ann", Text: "two"}},
-			err, nil,
-			room, "general",
-		)
-
-		// Only those after the last one that the page has
-		messages, err = client.JoinRoom(ctx, "here", "general", first)
-		assert.Expect(messages, []chatroomapi.ChatMessage{{ID: second, User: "ann", Text: "two"}}, err, nil)
-		messages, err = client.JoinRoom(ctx, "here", "general", second)
-		assert.Expect(len(messages), 0, err, nil)
-	})
-
-	t.Run("latest_messages", func(t *testing.T) {
-		assert := testarossa.For(t)
-
-		var last int
-		for i := range maxMessages + 5 {
-			last = send(t, "help", strconv.Itoa(i))
-		}
-		messages, err := client.JoinRoom(ctx, "here", "help", 0)
-		if assert.NoError(err) && assert.Len(messages, maxMessages) {
-			assert.Equal("5", messages[0].Text)
-			assert.Equal(last, messages[maxMessages-1].ID)
+		for _, name := range rooms {
+			err := client.JoinRoom(ctx, "here", name)
+			assert.Expect(err, nil, room, name)
 		}
 	})
 
@@ -286,7 +250,7 @@ func TestChatroom_JoinRoom(t *testing.T) { // MARKER: JoinRoom
 		assert := testarossa.For(t)
 
 		room = ""
-		_, err := client.JoinRoom(ctx, "here", "attic", 0)
+		err := client.JoinRoom(ctx, "here", "attic")
 		assert.Equal(http.StatusNotFound, errors.StatusCode(err))
 		assert.Equal("", room)
 	})
@@ -295,7 +259,7 @@ func TestChatroom_JoinRoom(t *testing.T) { // MARKER: JoinRoom
 		assert := testarossa.For(t)
 
 		// The page is not told that it is in the room when its connection is gone
-		_, err := client.JoinRoom(ctx, "elsewhere", "general", 0)
+		err := client.JoinRoom(ctx, "elsewhere", "general")
 		assert.Equal(http.StatusGone, errors.StatusCode(err))
 	})
 }
@@ -346,7 +310,7 @@ func TestChatroom_Send(t *testing.T) { // MARKER: Send
 		})
 		_, err := client.Send(ctx, "general", " ann ", " hi ")
 		assert.NoError(err)
-		messages, err := svc.JoinRoom(ctx, "here", "general", 0)
+		messages, err := svc.GetMessages(ctx, "general", 0)
 		if assert.NoError(err) && assert.Len(messages, 1) {
 			assert.Equal("ann", messages[0].User)
 			assert.Equal("hi", messages[0].Text)
@@ -440,8 +404,21 @@ func TestChatroom_EndToEnd(t *testing.T) {
 		user     string
 		conn     *websocket.Conn
 		address  string
+		rooms    chan string
 		messages chan string
 		users    chan []string
+	}
+	// join has a page join a room, and waits until it hears of it
+	join := func(p *page, room string) {
+		t.Helper()
+		err := client.JoinRoom(ctx, p.address, room)
+		assert.NoError(err)
+		select {
+		case got := <-p.rooms:
+			assert.Equal(room, got)
+		case <-ctx.Done():
+			t.Fatalf("%s does not hear of %s", p.user, room)
+		}
 	}
 	open := func(replica int, clientKey, room, user string) *page {
 		socketKey, err := client.Connect(ctx, clientKey)
@@ -455,6 +432,7 @@ func TestChatroom_EndToEnd(t *testing.T) {
 		p := &page{
 			user:     user,
 			conn:     conn,
+			rooms:    make(chan string, 99),
 			messages: make(chan string, 99),
 			users:    make(chan []string, 99),
 		}
@@ -472,6 +450,7 @@ func TestChatroom_EndToEnd(t *testing.T) {
 				}
 				var in struct {
 					Address string
+					Labels  struct{ Room []string }
 					Text    string
 					Users   []string
 				}
@@ -481,6 +460,9 @@ func TestChatroom_EndToEnd(t *testing.T) {
 				switch r.URL.Path {
 				case "/connected":
 					connected <- in.Address
+					continue
+				case "/labels":
+					p.rooms <- strings.Join(in.Labels.Room, " ")
 					continue
 				case "/message":
 					p.messages <- in.Text
@@ -498,8 +480,7 @@ func TestChatroom_EndToEnd(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatalf("%s does not connect", user)
 		}
-		_, err = client.JoinRoom(ctx, p.address, room, 0)
-		assert.NoError(err)
+		join(p, room)
 		return p
 	}
 	// untilShown waits until a page shows these users
@@ -542,7 +523,8 @@ func TestChatroom_EndToEnd(t *testing.T) {
 	send("random", "two", cat)
 
 	// A page that moves gets the messages of its new room only, and both rooms see it move
-	messages, err := client.JoinRoom(ctx, bob.address, "random", 0)
+	join(bob, "random")
+	messages, err := client.GetMessages(ctx, "random", 0)
 	if assert.NoError(err) && assert.Len(messages, 1) {
 		assert.Equal("two", messages[0].Text)
 	}
@@ -621,7 +603,7 @@ func TestChatroom_Introduce(t *testing.T) { // MARKER: Introduce
 				var in chatroomapi.IntroduceIn
 				err = httpx.ReadInputPayload(r, chatroomapi.Introduce.Route, &in)
 				assert.NoError(err)
-				assert.Equal([]string{in.Room}, selector.Values("room"))
+				assert.Equal([]string{in.Room}, selector.Values("room!"))
 				asked <- in.Room
 			}
 			return httpx.WriteOutputPayload(w, chatroomapi.IntroduceOut{})
@@ -689,7 +671,7 @@ func TestChatroom_ShowUsers(t *testing.T) { // MARKER: ShowUsers
 		if r.URL.Path == "/show-users" {
 			var in chatroomapi.ShowUsersIn
 			err = httpx.ReadInputPayload(r, chatroomapi.ShowUsers.Route, &in)
-			if err != nil || in.Room != selector.Values("room")[0] {
+			if err != nil || in.Room != selector.Values("room!")[0] {
 				return errors.New("%v at %v", in, selector, err)
 			}
 			if in.Room == "random" {
@@ -699,7 +681,7 @@ func TestChatroom_ShowUsers(t *testing.T) { // MARKER: ShowUsers
 		}
 		answerer := w.(httpx.Answerer)
 		answerer.AnswerNothing()
-		if selector.Values("room")[0] != "random" {
+		if selector.Values("room!")[0] != "random" {
 			return nil // No page is there
 		}
 		for _, user := range names {
@@ -737,7 +719,7 @@ func TestChatroom_ShowUsers(t *testing.T) { // MARKER: ShowUsers
 		assert := testarossa.For(t)
 
 		// In all rooms, since the page may have left any of the others
-		_, err := svc.JoinRoom(ctx, "here", "general", 0)
+		err := svc.JoinRoom(ctx, "here", "general")
 		assert.NoError(err)
 		assert.Equal(both, <-shown)
 	})
@@ -782,5 +764,96 @@ func TestChatroom_RefreshUsers(t *testing.T) { // MARKER: RefreshUsers
 		})
 		err := svc.RefreshUsers(ctx)
 		assert.NoError(err)
+	})
+}
+
+func TestChatroom_GetMessages(t *testing.T) { // MARKER: GetMessages
+	t.Parallel()
+	ctx := t.Context()
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// A mock of the HTTP ingress stands in for the pages
+	ingress := httpingress.NewMock()
+
+	// Initialize the tester client
+	tester := connector.New("tester.client")
+	client := chatroomapi.NewClient(tester)
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		ingress,
+		tester,
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			messages, err := client.GetMessages(ctx, room, sinceID)
+			assert.Expect(
+				messages, expectedMessages,
+				err, nil,
+			)
+		})
+	*/
+
+	send := func(t *testing.T, room, text string) (id int) {
+		t.Helper()
+		id, err := client.Send(ctx, room, "ann", text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
+		return httpx.WriteOutputPayload(w, chatroomapi.MessageOut{})
+	})
+
+	t.Run("messages_of_the_room", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		first := send(t, "general", "one")
+		send(t, "random", "elsewhere")
+		second := send(t, "general", "two")
+		messages, err := client.GetMessages(ctx, "general", 0)
+		assert.Expect(
+			messages, []chatroomapi.ChatMessage{{ID: first, User: "ann", Text: "one"}, {ID: second, User: "ann", Text: "two"}},
+			err, nil,
+		)
+
+		// Only those after the last one that the page has
+		messages, err = client.GetMessages(ctx, "general", first)
+		assert.Expect(messages, []chatroomapi.ChatMessage{{ID: second, User: "ann", Text: "two"}}, err, nil)
+		messages, err = client.GetMessages(ctx, "general", second)
+		assert.Expect(len(messages), 0, err, nil)
+	})
+
+	t.Run("latest_messages", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		var last int
+		for i := range maxMessages + 5 {
+			last = send(t, "help", strconv.Itoa(i))
+		}
+		messages, err := client.GetMessages(ctx, "help", 0)
+		if assert.NoError(err) && assert.Len(messages, maxMessages) {
+			assert.Equal("5", messages[0].Text)
+			assert.Equal(last, messages[maxMessages-1].ID)
+		}
+	})
+
+	t.Run("no_such_room", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		_, err := client.GetMessages(ctx, "attic", 0)
+		assert.Equal(http.StatusNotFound, errors.StatusCode(err))
 	})
 }

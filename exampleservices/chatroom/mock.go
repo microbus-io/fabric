@@ -14,11 +14,12 @@ import (
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
 type Mock struct {
 	*Intermediate
-	mockConnect      func(ctx context.Context, clientKey string) (socketKey string, err error)                                           // MARKER: Connect
-	mockJoinRoom     func(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) // MARKER: JoinRoom
-	mockSend         func(ctx context.Context, room string, user string, text string) (id int, err error)                                // MARKER: Send
-	mockDemo         func(w http.ResponseWriter, r *http.Request) (err error)                                                            // MARKER: Demo
-	mockRefreshUsers func(ctx context.Context) (err error)                                                                               // MARKER: RefreshUsers
+	mockConnect      func(ctx context.Context, clientKey string) (socketKey string, err error)                           // MARKER: Connect
+	mockJoinRoom     func(ctx context.Context, address string, room string) (err error)                                  // MARKER: JoinRoom
+	mockGetMessages  func(ctx context.Context, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) // MARKER: GetMessages
+	mockSend         func(ctx context.Context, room string, user string, text string) (id int, err error)                // MARKER: Send
+	mockDemo         func(w http.ResponseWriter, r *http.Request) (err error)                                            // MARKER: Demo
+	mockRefreshUsers func(ctx context.Context) (err error)                                                               // MARKER: RefreshUsers
 }
 
 // NewMock creates a new mockable version of the microservice.
@@ -57,15 +58,29 @@ func (svc *Mock) Connect(ctx context.Context, clientKey string) (socketKey strin
 }
 
 // MockJoinRoom sets up a mock handler for JoinRoom.
-func (svc *Mock) MockJoinRoom(handler func(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error)) *Mock { // MARKER: JoinRoom
+func (svc *Mock) MockJoinRoom(handler func(ctx context.Context, address string, room string) (err error)) *Mock { // MARKER: JoinRoom
 	svc.mockJoinRoom = handler
 	return svc
 }
 
 // JoinRoom executes the mock handler.
-func (svc *Mock) JoinRoom(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) { // MARKER: JoinRoom
+func (svc *Mock) JoinRoom(ctx context.Context, address string, room string) (err error) { // MARKER: JoinRoom
 	if svc.mockJoinRoom != nil {
-		messages, err = svc.mockJoinRoom(ctx, address, room, sinceID)
+		err = svc.mockJoinRoom(ctx, address, room)
+	}
+	return errors.Trace(err)
+}
+
+// MockGetMessages sets up a mock handler for GetMessages.
+func (svc *Mock) MockGetMessages(handler func(ctx context.Context, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error)) *Mock { // MARKER: GetMessages
+	svc.mockGetMessages = handler
+	return svc
+}
+
+// GetMessages executes the mock handler.
+func (svc *Mock) GetMessages(ctx context.Context, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) { // MARKER: GetMessages
+	if svc.mockGetMessages != nil {
+		messages, err = svc.mockGetMessages(ctx, room, sinceID)
 	}
 	return messages, errors.Trace(err)
 }
