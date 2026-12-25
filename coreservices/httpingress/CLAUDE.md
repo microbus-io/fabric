@@ -1231,10 +1231,11 @@ above:
 - Serve requests on two ports: the default one, which `Host` names with the bare connection ID, for the application's
   requests, and `:888`, which `Host` names as `<conn>:888`, for the ingress's control requests: `POST /connected` and
   `POST /labels`, above, and `POST /go-away`. Reply to the last one only. A control request has no time budget, and can
-  come in chunks. On a `go-away`, open another connection, once this one has its labels and the one that it replaced has
-  closed, so that two at most serve the client, keep reading and serving the old one, including requests that first
-  arrive after `go-away`, and reply to the `go-away` on the old one, with the op code `Res`, once the new one is open
-  and has its labels. The ingress sends requests to the old one until shortly after, and closes it once every request on
+  come in chunks. On a `go-away`, open another connection, once the client is done asking for the labels of this one,
+  and the one that it replaced has closed, so that two at most serve the client, keep reading and serving the old one,
+  including requests that first arrive after `go-away`, and reply to the `go-away` on the old one, with the op code
+  `Res`, once the client is done asking for the labels of the new one. A client that is refused a label is done too, and
+  goes on without it. The ingress sends requests to the old one until shortly after, and closes it once every request on
   it is answered. It drops one that has no reply to its `go-away` within a minute, or by the deadline of a shutdown if
   that is sooner.
 - Reassemble a request sent in chunks (`Microbus-Fragment: index/count`), whose chunks may interleave with other

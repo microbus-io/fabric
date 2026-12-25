@@ -26,7 +26,7 @@ Lets the microservices of a Microbus application call a page over a WebSocket.
 				return { seen: !document.hidden }
 			},
 		},
-		onConnected: ({ address }) => joinRoom(address, wantedRoom),
+		onConnected: ({ address }) => joinRoom(address, room),
 		onLabelsChanged: (old, now) => showRoom(now.room),
 		onDisconnected: () => showOffline(),
 		onClosed: ({ status, message }) => location.assign("/login"),

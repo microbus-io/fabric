@@ -35,15 +35,15 @@ one whose window is frozen, is left out.
 page can miss a list or get the older of two last. It would then show the wrong users until the next change, since the
 microservice, comparing with what it sent, finds nothing to correct.
 
-**The page keeps an object for each time that it moves to a room,** with the last message that it loaded, and a reply that belongs
-to an earlier one is dropped. The name of the room does not tell them apart: a user can leave a room and come back while a call is
-on its way, and its reply would then move the new cursor past messages that the page no longer shows.
+**The page has one room, and only its label changes it.** Do not keep the room that the user picked apart from it, to
+join that one when a new connection opens. A pick can fail, or succeed after a later one, and each such reply would have
+to tell whether it may still change either. A pick that fails, or that is made while the page is offline or changes its
+connection, has the user pick again. A page whose label is removed is in no room, and joins none when it connects again.
+Nothing in this microservice removes the label, but the page is an example.
 
-**The page keeps the room that the user picked apart from the one that it shows,** since the click comes first. A
-connection that opens between the two joins the one that was picked, so an error of a call that was made on an earlier
-connection is ignored. If the call to join fails, the page goes back to the room that it shows, or it would move at its
-next reconnect, long after the click. A page whose label is removed is in no room, shows none, and joins none when it
-connects again, until the user picks one. Nothing in this microservice removes the label, but the page is an example.
+**The room is a new object each time that the page hears of its label,** also if it is the same room, so that the reply
+to an earlier load, or its error, is dropped. The name does not tell them apart: a user can leave a room and come back
+while a call is on its way, and its reply would then move the new cursor past messages that the page no longer shows.
 
 **The status and the notice are apart.** The status says whether the page is connected, and only the callbacks of the client set it. A
 call that ends after the connection dropped would otherwise show "Online". Errors of calls go to the notice.
@@ -68,4 +68,5 @@ has the page fetch the message.
 `local.sqlite` in the working directory, and tests use a testing database for each app.
 
 **The end-to-end test** uses ports from 23000, a range that this package alone uses. It plays the page over a plain WebSocket.
-The JavaScript client has tests of its own in the package of the HTTP ingress, and the page is tried by hand.
+The JavaScript client has tests of its own in the package of the HTTP ingress, as does the example of a page in the rules, which has
+the shape of this one. This page itself is tried by hand.

@@ -258,8 +258,9 @@ The ingress serves a JavaScript client at `/sockets/client.js`:
 ```js
 import { connect } from "/sockets/client.js"
 
-let wantedRoom = "general" // The one that the user picked last, which each new connection joins, or ""
-let room = { name: "", loadedID: 0, shownIDs: new Set() } // The one that the page shows. Replaced each time that it moves
+// The room that the page is in, or joins first, the last message that it loaded, and those that it shows. A new object each time that
+// the page hears of its room tells a late reply that it is late
+let room = { name: "general", loadedID: 0, shownIDs: new Set() }
 
 const client = connect("https://chatroom.example/connect", {
 	functions: {
@@ -272,8 +273,9 @@ const client = connect("https://chatroom.example/connect", {
 	},
 	onConnected: async ({ address }) => {
 		showStatus("Online")
-		const isJoined = await joinRoom(address)
-		if (!isJoined && address === client.address) { // Or the connection dropped meanwhile
+		const before = room
+		const isJoined = await joinRoom(address, room.name)
+		if (!isJoined && room === before) { // No label came meanwhile, so the page is in no room
 			showRoom("")
 		}
 	},
@@ -282,12 +284,12 @@ const client = connect("https://chatroom.example/connect", {
 	onClosed: ({ message }) => showStatus(`Closed: ${message}`),
 })
 
-// joinRoom has the server label the page, and tells whether it did. The page moves once it hears of the label.
-async function joinRoom(address) {
-	if (!wantedRoom) {
+// joinRoom has the server label the page with the room, and tells whether it did. The page moves once it hears of the label.
+async function joinRoom(address, name) {
+	if (!name) {
 		return false
 	}
-	const res = await post("/chatroom.example/join-room", { address, room: wantedRoom })
+	const res = await post("/chatroom.example/join-room", { address, room: name })
 	if (res.status === 403) {
 		return false // The user is to pick another room
 	}
@@ -298,24 +300,19 @@ async function joinRoom(address) {
 }
 
 async function pickRoom(name) {
-	wantedRoom = name
 	const address = client.address
-	if (!address) {
-		return // onConnected joins it
-	}
-	const isJoined = await joinRoom(address).catch(() => false)
-	// Unless a new connection joined it, the user picked another one, or the page got there all the same
-	if (!isJoined && address === client.address && wantedRoom === name && room.name !== name) {
-		wantedRoom = room.name // The page stays where it is, also when it connects again
-		showNotice("Not in the room. Pick it again, or another one")
+	const isJoined = await joinRoom(address, name).catch(() => false)
+	if (room.name !== name && (!isJoined || address !== client.address)) { // The label is on the connection before
+		showNotice(`Not in ${name}. Pick it again, or another room`)
 	}
 }
 
 // showRoom shows the room that the page is in by now, whoever moved it there, and loads what is new. The name is empty if the page
 // is in no room, such as after the server took it out of one.
 async function showRoom(name) {
-	if (name !== room.name) {
-		wantedRoom = name
+	if (name === room.name) {
+		room = { ...room }
+	} else {
 		room = { name, loadedID: 0, shownIDs: new Set() }
 		clearMessages()
 	}
@@ -326,10 +323,10 @@ async function showRoom(name) {
 	const shown = room
 	const loaded = await loadMessages(name, shown.loadedID).catch(() => null)
 	if (shown !== room) { // Checked after the last wait
-		return // The page moved on meanwhile
+		return // The page moved on, or loads again
 	}
 	if (!loaded) {
-		showNotice("Reload the page") // Or try again
+		showNotice("Reload the page to see all messages")
 		return
 	}
 	for (const message of loaded) {
@@ -374,8 +371,9 @@ function post(path, args) {
   promise. If it throws, the client disconnects the page, which runs `onDisconnected`, and connects again, at most every 30
   seconds. So throw if a call may succeed later, and handle one that will not, such as a `403`, without throwing. The page then
   stays connected, without the labels.
-- If the connection drops before `onConnected` finishes, `onDisconnected` runs, and then `onConnected` again for the next connection.
-  The client ignores how the first one ends, and its address is of no use by then.
+- The client replaces a connection only once `onConnected` returned for it without an error, with labels or without. After a drop it
+  does not wait: `onDisconnected` runs, and then `onConnected` again for the next connection, while the first one may still run. The
+  client ignores how that one ends, and its address is of no use by then.
 - `onLabelsChanged` runs with the public labels of the page before and after a change, such as `{ room: "general" }`. A label with
   several values has a list of them, and one that was removed is left out. Have the page change here, rather than when its call to
   change a label returns: the page gets the change over the WebSocket, in order with its events, and also when the backend made it.
@@ -387,8 +385,9 @@ function post(path, args) {
 - Calls to change a label that overlap can take effect in any order. The page shows the room that it is in all the same. If it is to
   be the one picked last, make one call at a time.
 - Do not cancel a call that changes a label, since the server may still carry it out.
-- A call to change a label can fail late, after a new connection took the place of the one that it was for. `onConnected` asked for
-  the label by then, so ignore an error of a call that was made with another `client.address`.
+- Have the labels alone change what the page is in, and not the calls to change them, which can end late, in another order, or for a
+  connection that the page no longer has. If `client.address` changed during such a call, the label is on the connection before, also
+  if the call succeeded. So tell the user, unless the page is there by then.
 - Show whether the page is connected from `onConnected`, `onDisconnected` and `onClosed` only. A call that ends late does not know.
 - `client.address` is the address of the page's connection, or `""` if there is none. It is for a call that labels the page at
   any other time, such as when the user picks a room. It changes at each `onConnected`, so read it for each call. `client.key`
