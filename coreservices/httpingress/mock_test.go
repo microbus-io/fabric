@@ -98,17 +98,17 @@ func TestHttpingress_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("relabel_socket", func(t *testing.T) { // MARKER: RelabelSocket
+	t.Run("relabel_sockets", func(t *testing.T) { // MARKER: RelabelSockets
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     httpingressapi.RelabelSocketIn
+			in     httpingressapi.RelabelSocketsIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockRelabelSocket(func(ctx context.Context, address string, change string, labels httpingressapi.SocketLabels) (err error) {
+		_local.mock.MockRelabelSockets(func(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) {
 			return
 		})
-		err := _local.mock.RelabelSocket(ctx, _sublocal.in.Address, _sublocal.in.Change, _sublocal.in.Labels)
+		err := _local.mock.RelabelSockets(ctx, _sublocal.in.Selector, _sublocal.in.Change, _sublocal.in.Labels)
 		_sublocal.assert.NoError(err)
 	})
 

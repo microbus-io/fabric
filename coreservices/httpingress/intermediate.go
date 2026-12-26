@@ -48,7 +48,7 @@ type ToDo interface {
 	AllocateSocket(ctx context.Context, hostname string, clientKey string) (socketKey string, err error)                                                     // MARKER: AllocateSocket
 	ClaimSocket(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error)                                                       // MARKER: ClaimSocket
 	HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (labels httpingressapi.SocketLabels, err error) // MARKER: HandOverSocket
-	RelabelSocket(ctx context.Context, address string, change string, labels httpingressapi.SocketLabels) (err error)                                        // MARKER: RelabelSocket
+	RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error)               // MARKER: RelabelSockets
 	LabelSocket(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                                         // MARKER: LabelSocket
 	FindSockets(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error)                                    // MARKER: FindSockets
 	AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                             // MARKER: AddSocketLabels
@@ -111,7 +111,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 			httpingressapi.AllocateSocketIn{},     // MARKER: AllocateSocket
 			httpingressapi.ClaimSocketIn{},        // MARKER: ClaimSocket
 			httpingressapi.HandOverSocketIn{},     // MARKER: HandOverSocket
-			httpingressapi.RelabelSocketIn{},      // MARKER: RelabelSocket
+			httpingressapi.RelabelSocketsIn{},     // MARKER: RelabelSockets
 			httpingressapi.LabelSocketIn{},        // MARKER: LabelSocket
 			httpingressapi.FindSocketsIn{},        // MARKER: FindSockets
 			httpingressapi.AddSocketLabelsIn{},    // MARKER: AddSocketLabels
@@ -149,13 +149,14 @@ connection. The replica to which a client connects calls it. The connection goes
 		sub.Manual(),
 		sub.Function(httpingressapi.HandOverSocketIn{}, httpingressapi.HandOverSocketOut{}),
 	)
-	svc.Subscribe( // MARKER: RelabelSocket
-		httpingressapi.RelabelSocket.Name, svc.doRelabelSocket,
-		sub.At(httpingressapi.RelabelSocket.Method, httpingressapi.RelabelSocket.Route),
-		sub.Description(`RelabelSocket makes a change of labels to the WebSocket connection at the address, which took over from the one that the change was
-for. The change is add, set or remove. The replica that holds the earlier connection calls it.`),
+	svc.Subscribe( // MARKER: RelabelSockets
+		httpingressapi.RelabelSockets.Name, svc.doRelabelSockets,
+		sub.At(httpingressapi.RelabelSockets.Method, httpingressapi.RelabelSockets.Route),
+		sub.Description(`RelabelSockets changes labels of the WebSocket connections of this replica whose labels match the selector. The change is add, set or
+remove. A replica that gets such a change calls it at those that hold the connections which are taking the place of its own, since the
+change may have reached them before these had their labels.`),
 		sub.Manual(),
-		sub.Function(httpingressapi.RelabelSocketIn{}, httpingressapi.RelabelSocketOut{}),
+		sub.Function(httpingressapi.RelabelSocketsIn{}, httpingressapi.RelabelSocketsOut{}),
 	)
 	svc.Subscribe( // MARKER: LabelSocket
 		httpingressapi.LabelSocket.Name, svc.doLabelSocket,
@@ -502,12 +503,12 @@ func (svc *Intermediate) doHandOverSocket(w http.ResponseWriter, r *http.Request
 	return err // No trace
 }
 
-// doRelabelSocket handles marshaling for RelabelSocket.
-func (svc *Intermediate) doRelabelSocket(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: RelabelSocket
-	var in httpingressapi.RelabelSocketIn
-	var out httpingressapi.RelabelSocketOut
-	err = marshalFunction(w, r, httpingressapi.RelabelSocket.Route, &in, &out, func(_ any, _ any) error {
-		err = svc.RelabelSocket(r.Context(), in.Address, in.Change, in.Labels)
+// doRelabelSockets handles marshaling for RelabelSockets.
+func (svc *Intermediate) doRelabelSockets(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: RelabelSockets
+	var in httpingressapi.RelabelSocketsIn
+	var out httpingressapi.RelabelSocketsOut
+	err = marshalFunction(w, r, httpingressapi.RelabelSockets.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.RelabelSockets(r.Context(), in.Selector, in.Change, in.Labels)
 		return err // No trace
 	})
 	return err // No trace

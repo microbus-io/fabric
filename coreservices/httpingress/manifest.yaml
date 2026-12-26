@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-25T23:28:26Z"
+  modifiedAt: "2026-12-26T00:01:44Z"
 
 configs:
   TimeBudget:
@@ -224,13 +224,14 @@ functions:
       connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
     method: POST
     route: :444/hand-over-socket
-  RelabelSocket:
-    signature: RelabelSocket(address string, change string, labels SocketLabels)
+  RelabelSockets:
+    signature: RelabelSockets(selector SocketSelector, change string, labels SocketLabels)
     description: |-
-      RelabelSocket makes a change of labels to the WebSocket connection at the address, which took over from the one that the change was
-      for. The change is add, set or remove. The replica that holds the earlier connection calls it.
+      RelabelSockets changes labels of the WebSocket connections of this replica whose labels match the selector. The change is add, set or
+      remove. A replica that gets such a change calls it at those that hold the connections which are taking the place of its own, since the
+      change may have reached them before these had their labels.
     method: POST
-    route: :444/relabel-socket
+    route: :444/relabel-sockets
   LabelSocket:
     signature: LabelSocket(address string, labels SocketLabels)
     description: |-

@@ -385,6 +385,62 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		page.expectNothing()
 	})
 
+	t.Run("closes_as_it_cannot_have_the_labels", func(t *testing.T) {
+		page := newTestPage(t, f.ctx, f.base)
+		page.run(`
+			const client = connect("https://socket.fixture/connect", {
+				functions: { "/hold": () => { record("held"); return new Promise(() => {}) } },
+				onConnected: async ({ address }) => { await joinTab("other", address); record("connected") },
+				onDisconnected: () => { record("disconnected from [" + client.address + "]"); client.close() },
+				onClosed: () => record("closed"),
+			})`)
+		page.expect("connected")
+		id, _ := socketOfHost(page.run("client.address").(string))
+		old, err := f.svc.socketPeer(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.startCallPage(f.ctx, "other", "/hold")
+		page.expect("held")
+		old.drain()
+		old.retire()
+		page.expect("disconnected from []")
+		f.waitListed("other", 0)
+		page.settle()
+		page.expectNothing() // Not even that it is connected
+		testarossa.For(t).Equal("", page.run("client.address"))
+		f.waitLabeled("hostname", chatroomHost, 1)
+	})
+
+	t.Run("closes_as_it_hears_of_its_labels", func(t *testing.T) {
+		page := newTestPage(t, f.ctx, f.base)
+		page.run(`
+			const client = connect("https://socket.fixture/connect", {
+				onConnected: ({ address }) => { record("connected"); return joinTab("other", address) },
+				onDisconnected: () => record("disconnected"),
+				onLabelsChanged: (old, now) => { record("labels"); if (globalThis.isClosing) client.close() },
+			})`)
+		page.expect("connected", "labels")
+		page.settle()
+		id, _ := socketOfHost(page.run("client.address").(string))
+		old, err := f.svc.socketPeer(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
+		f.svc.seams.Break(checkpointSocketAccepted)
+		old.drain()
+		receiveSocketFixture(t, f.ctx, accepted)
+		old.terminate("dropped by the test")
+		page.expect("disconnected")
+		page.run("isClosing = true")
+		f.svc.seams.Resume(checkpointSocketAccepted)
+		page.expect("labels") // The new connection has them
+		f.waitListed("other", 0)
+		page.settle()
+		page.expectNothing()
+	})
+
 	t.Run("told_to_leave_while_the_old_one_is_open", func(t *testing.T) {
 		assert := testarossa.For(t)
 		old := replace(t)

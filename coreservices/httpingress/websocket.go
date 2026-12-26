@@ -72,7 +72,7 @@ var reservedLabels = []string{labelHostname, labelClientKey, labelSub}
 var socketSubscriptions = []string{
 	httpingressapi.ClaimSocket.Name,
 	httpingressapi.HandOverSocket.Name,
-	httpingressapi.RelabelSocket.Name,
+	httpingressapi.RelabelSockets.Name,
 	httpingressapi.LabelSocket.Name,
 	httpingressapi.RelayToSocket.Name,
 	httpingressapi.FindSockets.Name,
@@ -371,11 +371,12 @@ func checkReservedLabels(labels httpingressapi.SocketLabels) error {
 	return nil
 }
 
-// relabelSockets changes labels of the connections that match the selector, and of those that are taking their place.
+// relabelSockets changes labels of the connections of this replica that match the selector. It has the replicas that hold the
+// connections which are taking the place of some of its own do so too. They judge by the labels that those have by then.
 func (svc *Service) relabelSockets(
 	ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels, change string,
 ) error {
-	err := checkReservedLabels(labels)
+	err := svc.RelabelSockets(ctx, selector, change, labels)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -383,15 +384,22 @@ func (svc *Service) relabelSockets(
 	if catalog == nil {
 		return nil
 	}
-	successors, err := catalog.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	jobs := make([]func(ctx context.Context) error, len(successors))
-	for i, successor := range successors {
-		jobs[i] = func(ctx context.Context) error {
-			return svc.passOn(ctx, successor, change, labels)
+	replicaIDs := map[string]bool{}
+	for _, successor := range catalog.successors() {
+		_, replicaID, _ := svc.parseSocketAddress(successor)
+		if replicaID != svc.ID() {
+			replicaIDs[replicaID] = true
 		}
+	}
+	var jobs []func(ctx context.Context) error
+	for replicaID := range replicaIDs {
+		jobs = append(jobs, func(ctx context.Context) error {
+			err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).RelabelSockets(ctx, selector, change, labels)
+			if err != nil {
+				return errors.New("connections that take the place of others may not be labeled", http.StatusServiceUnavailable, err)
+			}
+			return nil
+		})
 	}
 	return errors.Trace(svc.Parallel(ctx, jobs...))
 }
@@ -412,17 +420,6 @@ func (svc *Service) takeOver(s *socket, replaced string) {
 	}
 	svc.seams.Checkpoint(s.ctx, checkpointSocketInherit)
 	s.catalog.inherit(s, socketLabelsOf(labels), err == nil)
-}
-
-// passOn makes a change of labels to the connection at the address, which is taking the place of the one that the change was for. It
-// may be gone, as an attempt to replace a connection can fail.
-func (svc *Service) passOn(ctx context.Context, successor string, change string, labels httpingressapi.SocketLabels) error {
-	_, replicaID, _ := svc.parseSocketAddress(successor)
-	err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).RelabelSocket(ctx, successor, change, labels)
-	if isSocketGone(err) || errors.FaultCode(err) == "undelivered" {
-		return nil
-	}
-	return errors.Trace(err)
 }
 
 // socketOfHost returns the WebSocket connection that the ext- segment of a host names. Like routing, it reads only

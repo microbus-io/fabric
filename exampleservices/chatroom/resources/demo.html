@@ -187,9 +187,9 @@
 				return
 			}
 			element("text").value = ""
+			showNotice("")
 			try {
 				await call("send", { room: room.name, user: element("user").value, text })
-				showNotice("")
 			} catch (err) {
 				element("text").value ||= text // Unless the user went on to the next one
 				showNotice(`Not sent: ${err.message}`)

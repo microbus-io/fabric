@@ -352,6 +352,33 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		quiet(t)
 	})
 
+	t.Run("moved_as_the_connection_drops", func(t *testing.T) {
+		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
+		f.svc.seams.Break(checkpointSocketAccepted)
+		old := onlySocket(t, f.svc)
+		old.drain()
+		receiveSocketFixture(t, f.ctx, accepted)
+		// The new connection has the labels already, and the page hears of a move from that one only
+		for _, s := range f.svc.sockets.Load().all() {
+			if s != old {
+				_, err := f.svc.sockets.Load().label(s.id, "", map[string][]string{"room!": {"random"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		old.terminate("dropped by the test")
+		page.expect("Offline")
+		f.svc.seams.Resume(checkpointSocketAccepted)
+		page.expect("clear", noNotice, "Online")
+		page.expect(random...)
+		quiet(t)
+		f.waitLabeled("room!", "random", 1) // It asked to join that one
+		page.run(`pickRoom("general")`)
+		page.expect("clear", noNotice)
+		page.expect(general...)
+	})
+
 	t.Run("rejoin_is_refused", func(t *testing.T) {
 		release := hold("/join-room")
 		reconnect(t)

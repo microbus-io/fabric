@@ -35,10 +35,11 @@ import (
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
-// passedChange is a change of labels that was passed on to a connection from the one that it replaces.
-type passedChange struct {
-	labels map[string][]string
-	change string
+// deferredChange is a change of labels that came before a connection had the labels of the one that it replaces.
+type deferredChange struct {
+	selector map[string][]string // None if it was for the connection itself
+	labels   map[string][]string
+	change   string
 }
 
 // socket is an upgraded WebSocket connection held by this ingress replica.
@@ -59,11 +60,10 @@ type socket struct {
 
 	// Guarded by the catalog's lock
 	labels       map[string][]string
-	isIntroduced bool           // The client was told of its labels, and is told of each change
-	successor    string         // The address of the connection that is taking its place, or that failed to
-	isInheriting bool           // It is about to get the labels of the connection that it replaces
-	hasInherited bool           // It got them
-	passedOn     []passedChange // The changes that came from there before
+	isIntroduced bool             // The client was told of its labels, and is told of each change
+	successor    string           // The address of the connection that is taking its place, or that failed to
+	hasInherited bool             // It has the labels of the connection that it replaces
+	deferred     []deferredChange // The changes that came before it had them
 
 	closeStatus websocket.StatusCode // The status of a deliberate close, set with reason under mu
 
@@ -198,7 +198,10 @@ func (s *socket) drain() {
 
 // giveUp drops a draining connection, unless its client replied to go-away.
 func (s *socket) giveUp() {
-	if !s.isReplaced() {
+	s.mu.Lock()
+	isReplaced := s.retireTimer != nil
+	s.mu.Unlock()
+	if !isReplaced {
 		s.terminate("not_replaced")
 	}
 }
@@ -212,13 +215,6 @@ func (s *socket) replaced() {
 	}
 	s.drainTimer.Stop()
 	s.retireTimer = time.AfterFunc(socketOverlap, s.retire)
-}
-
-// isReplaced reports whether the client of a draining connection has another one.
-func (s *socket) isReplaced() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.retireTimer != nil
 }
 
 // isRetired reports whether the connection takes no new calls, since its client has another one.

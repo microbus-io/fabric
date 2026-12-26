@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 441
+const Version = 442
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -352,22 +352,23 @@ type HandOverSocketOut struct { // MARKER: HandOverSocket
 }
 
 /*
-RelabelSocket makes a change of labels to the WebSocket connection at the address, which took over from the one that the change was
-for. The change is add, set or remove. The replica that holds the earlier connection calls it.
+RelabelSockets changes labels of the WebSocket connections of this replica whose labels match the selector. The change is add, set or
+remove. A replica that gets such a change calls it at those that hold the connections which are taking the place of its own, since the
+change may have reached them before these had their labels.
 */
-var RelabelSocket = define.Function{ // MARKER: RelabelSocket
-	Name: "RelabelSocket",
-	Host: Hostname, Method: "POST", Route: ":444/relabel-socket", Manual: true,
-	In: RelabelSocketIn{}, Out: RelabelSocketOut{},
+var RelabelSockets = define.Function{ // MARKER: RelabelSockets
+	Name: "RelabelSockets",
+	Host: Hostname, Method: "POST", Route: ":444/relabel-sockets", Manual: true,
+	In: RelabelSocketsIn{}, Out: RelabelSocketsOut{},
 }
 
-type RelabelSocketIn struct { // MARKER: RelabelSocket
-	Address string       `json:"address,omitzero" jsonschema_description:"Address of the connection"`
-	Change  string       `json:"change,omitzero" jsonschema_description:"How to change the labels: add, set or remove" dv8:"notzero,oneof add|set|remove"`
-	Labels  SocketLabels `json:"labels,omitzero" jsonschema_description:"Labels to change"`
+type RelabelSocketsIn struct { // MARKER: RelabelSockets
+	Selector SocketSelector `json:"selector,omitzero" jsonschema_description:"Labels that a connection must have, with the values that each may have"`
+	Change   string         `json:"change,omitzero" jsonschema_description:"How to change the labels: add, set or remove" dv8:"notzero,oneof add|set|remove"`
+	Labels   SocketLabels   `json:"labels,omitzero" jsonschema_description:"Labels to change"`
 }
 
-type RelabelSocketOut struct { // MARKER: RelabelSocket
+type RelabelSocketsOut struct { // MARKER: RelabelSockets
 }
 
 /*

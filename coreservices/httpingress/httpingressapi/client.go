@@ -283,37 +283,39 @@ func (_c MulticastClient) HandOverSocket(ctx context.Context, address string, su
 }
 
 /*
-RelabelSocket makes a change of labels to the WebSocket connection at the address, which took over from the one that the change was
-for. The change is add, set or remove. The replica that holds the earlier connection calls it.
+RelabelSockets changes labels of the WebSocket connections of this replica whose labels match the selector. The change is add, set or
+remove. A replica that gets such a change calls it at those that hold the connections which are taking the place of its own, since the
+change may have reached them before these had their labels.
 */
-func (_c Client) RelabelSocket(ctx context.Context, address string, change string, labels SocketLabels) (err error) { // MARKER: RelabelSocket
-	_in := RelabelSocketIn{Address: address, Change: change, Labels: labels}
-	_out := RelabelSocketOut{}
-	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, RelabelSocket.Method, RelabelSocket.Route, &_in, &_out)
+func (_c Client) RelabelSockets(ctx context.Context, selector SocketSelector, change string, labels SocketLabels) (err error) { // MARKER: RelabelSockets
+	_in := RelabelSocketsIn{Selector: selector, Change: change, Labels: labels}
+	_out := RelabelSocketsOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, RelabelSockets.Method, RelabelSockets.Route, &_in, &_out)
 	return err // No trace
 }
 
-// RelabelSocketResponse packs the response of RelabelSocket.
-type RelabelSocketResponse multicastResponse // MARKER: RelabelSocket
+// RelabelSocketsResponse packs the response of RelabelSockets.
+type RelabelSocketsResponse multicastResponse // MARKER: RelabelSockets
 
-// Get unpacks the return arguments of RelabelSocket.
-func (_res *RelabelSocketResponse) Get() (err error) { // MARKER: RelabelSocket
+// Get unpacks the return arguments of RelabelSockets.
+func (_res *RelabelSocketsResponse) Get() (err error) { // MARKER: RelabelSockets
 	return _res.err
 }
 
 /*
-RelabelSocket makes a change of labels to the WebSocket connection at the address, which took over from the one that the change was
-for. The change is add, set or remove. The replica that holds the earlier connection calls it.
+RelabelSockets changes labels of the WebSocket connections of this replica whose labels match the selector. The change is add, set or
+remove. A replica that gets such a change calls it at those that hold the connections which are taking the place of its own, since the
+change may have reached them before these had their labels.
 */
-func (_c MulticastClient) RelabelSocket(ctx context.Context, address string, change string, labels SocketLabels) iter.Seq[*RelabelSocketResponse] { // MARKER: RelabelSocket
-	_in := RelabelSocketIn{Address: address, Change: change, Labels: labels}
-	_out := RelabelSocketOut{}
-	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, RelabelSocket.Method, RelabelSocket.Route, &_in, &_out)
-	return func(yield func(*RelabelSocketResponse) bool) {
+func (_c MulticastClient) RelabelSockets(ctx context.Context, selector SocketSelector, change string, labels SocketLabels) iter.Seq[*RelabelSocketsResponse] { // MARKER: RelabelSockets
+	_in := RelabelSocketsIn{Selector: selector, Change: change, Labels: labels}
+	_out := RelabelSocketsOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, RelabelSockets.Method, RelabelSockets.Route, &_in, &_out)
+	return func(yield func(*RelabelSocketsResponse) bool) {
 		for _r := range _queue {
 			_clone := _out
 			_r.data = &_clone
-			if !yield((*RelabelSocketResponse)(_r)) {
+			if !yield((*RelabelSocketsResponse)(_r)) {
 				return
 			}
 		}

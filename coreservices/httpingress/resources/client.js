@@ -80,8 +80,8 @@ export class HTTPError extends Error {
  * @param {function(Object<string, string|string[]>, Object<string, string|string[]>): (void|Promise<void>)} [options.onLabelsChanged]
  * The server changed the labels of the page's connection that it lets the page know of, from the first argument to the second. It
  * has the value of each label by its name, or a list of them if there are several. A page that was disconnected starts without labels,
- * so this is called once it is labeled, also if it has the same labels again, and maybe before onConnected completes. The page may have
- * missed events by then, so load what is new.
+ * so this is called once it is labeled, also if it has the same labels again, and maybe before onConnected completes, or runs. The page
+ * may have missed events by then, so load what is new.
  * @param {function(): void} [options.onDisconnected] The page has no connection, and gets no events until onConnected. The client goes
  * on trying to connect.
  * @param {function({status: number|undefined, message: string}): void} [options.onClosed] The client no longer tries. The
@@ -205,6 +205,10 @@ class Client {
 		const replaced = this.#current
 		if (replaced && !socket.isSuccessor) {
 			this.#disconnect(socket)
+			await null // Until the page was told
+			if (!this.#sockets.has(socket)) {
+				return // It closed the client
+			}
 		}
 		this.#current = socket
 		this.#wasMissing = false
@@ -216,9 +220,8 @@ class Client {
 			return
 		}
 		this.#isUp = true
-		const connected = this.#tell("onConnected", { address: socket.address }).then(() => true, () => false)
-		this.labeled(socket) // It can have labels, if the one that it was to replace dropped meanwhile
-		const isDone = await connected
+		this.labeled(socket) // It can have labels, if the one that it was to replace dropped meanwhile. The page is to ask for the same
+		const isDone = await this.#tell("onConnected", { address: socket.address }).then(() => true, () => false)
 		if (this.#current !== socket) {
 			return // It dropped meanwhile
 		}
@@ -322,11 +325,13 @@ class Client {
 		this.#tell("onClosed", reason).catch(() => {})
 	}
 
-	// tell calls the page, and returns the promise of it. It logs an error of the page.
+	// tell calls the page, unless the page closed the client, and returns the promise of it. It logs an error of the page.
 	async #tell(event, ...args) {
 		try {
 			await null // Not within the code of the page that caused it
-			await this.#options[event]?.(...args)
+			if (!this.#isClosed || event === "onClosed") {
+				await this.#options[event]?.(...args)
+			}
 		} catch (err) {
 			console.error(err)
 			throw err
