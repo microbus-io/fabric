@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 448
+const Version = 449
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -389,24 +389,6 @@ type RelabelSocketsOut struct { // MARKER: RelabelSockets
 }
 
 /*
-CloseSuccessors closes the WebSocket connections whose labels match the selector, of those of this replica that have the labels of a
-connection to the replica that calls, or are about to. A replica that is to close connections calls it at those that hold the
-connections which are taking the place of its own, since these may not have been there yet as their replica closed its own.
-*/
-var CloseSuccessors = define.Function{ // MARKER: CloseSuccessors
-	Name: "CloseSuccessors",
-	Host: Hostname, Method: "POST", Route: ":444/close-successors", Manual: true,
-	In: CloseSuccessorsIn{}, Out: CloseSuccessorsOut{},
-}
-
-type CloseSuccessorsIn struct { // MARKER: CloseSuccessors
-	Selector SocketSelector `json:"selector,omitzero" jsonschema_description:"Labels that a connection must have, with the values that each may have"`
-}
-
-type CloseSuccessorsOut struct { // MARKER: CloseSuccessors
-}
-
-/*
 LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
 a page joins a room. Its other labels stay. The ingress tells a client the address of its connection when it opens, and the
 client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
@@ -529,8 +511,8 @@ type RemoveSocketLabelsOut struct { // MARKER: RemoveSocketLabels
 
 /*
 CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
-reconnect. A client that was accepted, and is yet to open its connection, has to be accepted again. Call it with the multicast client
-to wait for every replica.
+reconnect. It misses a connection that is just being opened, such as that of a client that replaces its own. To end the connections
+of a user, call the clients with an event, and have them close. Call it with the multicast client to wait for every replica.
 */
 var CloseSockets = define.Function{ // MARKER: CloseSockets
 	Name: "CloseSockets",

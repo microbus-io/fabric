@@ -349,7 +349,11 @@ func (page *testPage) fetch(url string, options *goja.Object) *goja.Promise {
 		}
 	}
 	method, reqBody := option("method"), option("body")
-	contentType := options.Get("headers").ToObject(page.vm).Get("Content-Type").String()
+	contentType := ""
+	headers, ok := options.Get("headers").(*goja.Object)
+	if ok {
+		contentType = headers.Get("Content-Type").String()
+	}
 	withCookie := option("credentials") == "include"
 	isManual := option("redirect") == "manual"
 	client := http.Client{}
@@ -362,7 +366,9 @@ func (page *testPage) fetch(url string, options *goja.Object) *goja.Promise {
 		req, err := http.NewRequestWithContext(ctx, method, page.target(url), strings.NewReader(reqBody))
 		var res *http.Response
 		if err == nil {
-			req.Header.Set("Content-Type", contentType)
+			if contentType != "" {
+				req.Header.Set("Content-Type", contentType)
+			}
 			if withCookie {
 				req.Header.Set("Cookie", pageCookie)
 			}

@@ -24,7 +24,6 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -72,7 +71,6 @@ var socketSubscriptions = []string{
 	httpingressapi.HandOverSocket.Name,
 	httpingressapi.InheritSocketLabels.Name,
 	httpingressapi.RelabelSockets.Name,
-	httpingressapi.CloseSuccessors.Name,
 	httpingressapi.LabelSocket.Name,
 	httpingressapi.RelayToSocket.Name,
 	httpingressapi.FindSockets.Name,
@@ -109,9 +107,6 @@ type socketCall struct {
 func socketGone(conn string) error {
 	return errors.New("the WebSocket connection is gone", http.StatusGone, "[socket_gone]", "conn", conn)
 }
-
-// faultCodeSocketClosed tells the replica of a successor that the application closed the connection, which is not to be replaced.
-const faultCodeSocketClosed = "socket_closed"
 
 // isSocketGone reports whether a call did not reach the client, because its connection is closed or closing.
 func isSocketGone(err error) bool {
@@ -375,31 +370,22 @@ func (svc *Service) relabelSockets(
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return errors.Trace(svc.atReplicasOf(ctx, catalog.successors(), func(ctx context.Context, replica string) error {
-		return httpingressapi.NewClient(svc).ForHost(replica).RelabelSockets(ctx, selector, change, labels)
-	}))
-}
-
-// atReplicasOf makes a call to the host of each other replica that holds a successor of a connection of this one.
-func (svc *Service) atReplicasOf(
-	ctx context.Context, successors []string, call func(ctx context.Context, replica string) error,
-) error {
-	var replicaIDs []string
-	for _, successor := range successors {
+	replicaIDs := map[string]bool{}
+	for _, successor := range catalog.successors() {
 		_, replicaID, _ := svc.parseSocketAddress(successor)
-		if replicaID != svc.ID() && !slices.Contains(replicaIDs, replicaID) {
-			replicaIDs = append(replicaIDs, replicaID)
+		if replicaID != svc.ID() {
+			replicaIDs[replicaID] = true
 		}
 	}
-	jobs := make([]func(ctx context.Context) error, len(replicaIDs))
-	for i, replicaID := range replicaIDs {
-		jobs[i] = func(ctx context.Context) error {
-			err := call(ctx, replicaID+"."+svc.Hostname())
+	var jobs []func(ctx context.Context) error
+	for replicaID := range replicaIDs {
+		jobs = append(jobs, func(ctx context.Context) error {
+			err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).RelabelSockets(ctx, selector, change, labels)
 			if err != nil {
-				return errors.New("a replica did not answer for the connections that take the place of others", http.StatusServiceUnavailable, err)
+				return errors.New("connections that take the place of others may not be labeled", http.StatusServiceUnavailable, err)
 			}
 			return nil
-		}
+		})
 	}
 	return errors.Trace(svc.Parallel(ctx, jobs...))
 }
@@ -418,9 +404,6 @@ func (svc *Service) takeOver(s *socket, replaced string) (ok bool) {
 	err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).HandOverSocket(ctx, replaced, s.host, owner)
 	if err != nil {
 		svc.LogInfo(s.ctx, "Replacing a WebSocket connection without its labels", "conn", s.id, "error", err)
-	}
-	if errors.FaultCode(err) == faultCodeSocketClosed {
-		s.closeWith("closed_by_gateway", websocket.StatusNormalClosure) // As the client may not know yet
 	}
 	svc.seams.Checkpoint(s.ctx, checkpointSocketTookOver)
 	if svc.seams.IsFault(faultPanicTookOver) {

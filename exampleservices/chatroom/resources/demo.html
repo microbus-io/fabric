@@ -83,15 +83,18 @@
 		// at a time, for the room that the page shows by then, since calls that overlap can take effect in any order.
 		function joinRoom() {
 			const current = session
-			current.joining = current.joining.catch(() => {}).then(() => current === session && callJoinRoom())
+			current.joining = current.joining.catch(() => {}).then(() => callJoinRoom(current))
 			return current.joining
 		}
 
-		async function callJoinRoom() {
+		async function callJoinRoom(current) {
+			if (current !== session) {
+				return // The page was connected anew, and joined then
+			}
 			const joined = room
 			const { messages = [] } = await call("join-room", { address: client.address, room: joined.name, sinceID: joined.loadedID })
-			if (joined !== room) {
-				return // The page shows another one by now, and joins it next
+			if (joined !== room || current !== session) {
+				return // The page shows another one by now, or was connected anew, and has a later call for it
 			}
 			for (const message of messages) {
 				showMessage(message)

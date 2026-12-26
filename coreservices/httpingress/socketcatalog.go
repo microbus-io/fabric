@@ -294,10 +294,6 @@ func (c *socketCatalog) relabel(selector, labels map[string][]string, change str
 func (c *socketCatalog) successors() (addresses []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.successorsLocked()
-}
-
-func (c *socketCatalog) successorsLocked() (addresses []string) {
 	for s := range c.replaced {
 		if !s.closing.Load() && !s.isRetired() {
 			addresses = append(addresses, s.successors...)
@@ -364,16 +360,6 @@ func (c *socketCatalog) takingCallsLocked(id string) (*socket, error) {
 	return s, nil
 }
 
-// replaceableLocked returns a connection that another one can take the place of. If the application closed it, the error has the fault
-// code socket_closed. The caller holds c.mu.
-func (c *socketCatalog) replaceableLocked(id string) (*socket, error) {
-	s := c.entries[id]
-	if s != nil && s.isClosedOnPurpose() {
-		return nil, errors.New("the WebSocket connection was closed", http.StatusGone, "["+faultCodeSocketClosed+"]")
-	}
-	return c.takingCallsLocked(id)
-}
-
 // splitLabels returns the labels that the ingress sets itself, and those that the application gave.
 func splitLabels(labels map[string][]string) (reserved, given httpingressapi.SocketLabels) {
 	reserved, given = httpingressapi.SocketLabels{}, httpingressapi.SocketLabels{}
@@ -392,7 +378,7 @@ func splitLabels(labels map[string][]string) (reserved, given httpingressapi.Soc
 func (c *socketCatalog) labelsFor(id string, owner map[string][]string) (labels httpingressapi.SocketLabels, version int, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s, err := c.replaceableLocked(id)
+	s, err := c.takingCallsLocked(id)
 	if err != nil {
 		return nil, 0, errors.Trace(err)
 	}
@@ -411,7 +397,7 @@ func (c *socketCatalog) labelsFor(id string, owner map[string][]string) (labels 
 func (c *socketCatalog) handOver(id string, successor string, version int) (ok bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s, err := c.replaceableLocked(id)
+	s, err := c.takingCallsLocked(id)
 	if err != nil {
 		return false, errors.Trace(err)
 	}
@@ -454,37 +440,18 @@ func (c *socketCatalog) clearLocked(s *socket) {
 	c.relabelLocked(s, socketLabelsOf(given), changeRemove)
 }
 
-// close closes the connections whose labels match the selector, with a normal closure, and cancels their reservations. If it is for
-// another replica, it closes those alone that have the labels of a connection to that one, or are about to. It judges those that are
-// yet to be cataloged by the labels that the ingress set, since they have those of another connection, which can change. It returns the
-// addresses of the connections that are taking the place of others, as they were before it closed any.
-func (c *socketCatalog) close(selector map[string][]string, replicaID string) (successors []string, err error) {
+// close closes the connections whose labels match the selector, with a normal closure.
+func (c *socketCatalog) close(selector map[string][]string) error {
 	c.mu.Lock()
-	defer c.mu.Unlock() // Until all are marked, so that none is handed over meanwhile
 	matched, err := c.matchLocked(selector)
+	c.mu.Unlock()
 	if err != nil {
-		return nil, errors.Trace(err)
-	}
-	successors = c.successorsLocked()
-	for _, s := range c.awaiting {
-		reserved, _ := splitLabels(s.labels)
-		if matchesSelector(socketLabelsOf(reserved), selector) {
-			matched = append(matched, s)
-		}
+		return errors.Trace(err)
 	}
 	for _, s := range matched {
-		if replicaID == "" || s.labelsFrom == replicaID {
-			s.closeWith("closed_by_gateway", websocket.StatusNormalClosure)
-		}
+		s.closeWith("closed_by_gateway", websocket.StatusNormalClosure)
 	}
-	if replicaID == "" {
-		for key, labels := range c.reserved.ToMap() {
-			if matchesSelector(labels, selector) {
-				c.reserved.Delete(key)
-			}
-		}
-	}
-	return successors, nil
+	return nil
 }
 
 // all returns the cataloged connections.

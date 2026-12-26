@@ -126,20 +126,6 @@ func TestHttpingress_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("close_successors", func(t *testing.T) { // MARKER: CloseSuccessors
-		_sublocal := struct {
-			assert *testarossa.Asserter
-			in     httpingressapi.CloseSuccessorsIn
-		}{}
-		_sublocal.assert = testarossa.For(t)
-
-		_local.mock.MockCloseSuccessors(func(ctx context.Context, selector httpingressapi.SocketSelector) (err error) {
-			return
-		})
-		err := _local.mock.CloseSuccessors(ctx, _sublocal.in.Selector)
-		_sublocal.assert.NoError(err)
-	})
-
 	t.Run("label_socket", func(t *testing.T) { // MARKER: LabelSocket
 		_sublocal := struct {
 			assert *testarossa.Asserter

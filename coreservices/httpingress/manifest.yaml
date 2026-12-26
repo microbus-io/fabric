@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-26T01:52:41Z"
+  modifiedAt: "2026-12-26T03:03:03Z"
 
 configs:
   TimeBudget:
@@ -239,14 +239,6 @@ functions:
       that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
     method: POST
     route: :444/relabel-sockets
-  CloseSuccessors:
-    signature: CloseSuccessors(selector SocketSelector)
-    description: |-
-      CloseSuccessors closes the WebSocket connections whose labels match the selector, of those of this replica that have the labels of a
-      connection to the replica that calls, or are about to. A replica that is to close connections calls it at those that hold the
-      connections which are taking the place of its own, since these may not have been there yet as their replica closed its own.
-    method: POST
-    route: :444/close-successors
   LabelSocket:
     signature: LabelSocket(address string, labels SocketLabels)
     description: |-
@@ -299,8 +291,8 @@ functions:
     signature: CloseSockets(selector SocketSelector)
     description: |-
       CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
-      reconnect. A client that was accepted, and is yet to open its connection, has to be accepted again. Call it with the multicast client
-      to wait for every replica.
+      reconnect. It misses a connection that is just being opened, such as that of a client that replaces its own. To end the connections
+      of a user, call the clients with an event, and have them close. Call it with the multicast client to wait for every replica.
     method: POST
     route: :444/close-sockets
     loadBalancing: none

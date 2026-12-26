@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
@@ -104,6 +105,15 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		return json.NewEncoder(w).Encode(map[string]any{"messages": found})
 	}, sub.At("POST", "//"+chatroomHost+"/join-room"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	loggedOut := make(chan bool, 9)
+	err = f.gateway.Subscribe("RulesLogout", func(w http.ResponseWriter, r *http.Request) error {
+		loggedOut <- true
+		return nil
+	}, sub.At("POST", "//auth.example/logout"), sub.Web())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,12 +312,12 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 
 	t.Run("connection_drops_during_a_pick", func(t *testing.T) {
 		assert := testarossa.For(t)
-		for _, picks := range []int{1, 2} {
+		for i, status := range []int{http.StatusInternalServerError, http.StatusForbidden, http.StatusInternalServerError} {
 			release := hold()
 			page.run(`pickRoom("general")`)
 			page.expect("clear", noNotice)
 			pick := next(t, "general")
-			if picks == 2 {
+			if i == 2 { // Another one waits
 				page.run(`pickRoom("general")`)
 				page.expect("clear", noNotice)
 			}
@@ -316,7 +326,7 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 			rejoin.answer <- 0
 			page.expect(general...)
 			page.expect(noNotice)
-			pick.answer <- http.StatusInternalServerError
+			pick.answer <- status
 			quiet(t)             // It does not matter any more
 			assert.Len(calls, 0) // Nor is the one after it made
 			release()
@@ -373,5 +383,34 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		page.expect(noNotice)
 		quiet(t)
 		f.waitLabeled("room", "random", 1)
+	})
+	t.Run("signed_out_while_the_connection_is_replaced", func(t *testing.T) {
+		assert := testarossa.For(t)
+		old := onlySocket(t, f.svc)
+		reached := f.svc.seams.Waiter(checkpointSocketTakeOver)
+		f.svc.seams.Break(checkpointSocketTakeOver)
+		old.drain()
+		receiveSocketFixture(t, f.ctx, reached) // The new one is being opened
+		answers := 0
+		for r := range f.gateway.Publish(f.ctx, pub.POST("https://"+chatroomHost+":435/sign-out"),
+			httpingressapi.Select("clientKey", page.run("client.key"))) {
+			_, err := r.Get()
+			assert.NoError(err)
+			answers++
+		}
+		assert.Equal(1, answers)
+		page.run("advance(0)")
+		page.expect("Signed out")
+		receiveSocketFixture(t, f.ctx, loggedOut)
+		f.svc.seams.Resume(checkpointSocketTakeOver)
+		receiveSocketFixture(t, f.ctx, old.done)
+		for len(f.svc.sockets.Load().all()) > 0 { // The new one ends too
+			if f.ctx.Err() != nil {
+				t.Fatal("a connection is left")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		page.run("advance(60_000)")
+		quiet(t) // It does not connect again
 	})
 }

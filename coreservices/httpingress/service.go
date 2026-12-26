@@ -1230,21 +1230,15 @@ func (svc *Service) RemoveSocketLabels(ctx context.Context, selector httpingress
 
 /*
 CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
-reconnect. A client that was accepted, and is yet to open its connection, has to be accepted again. Call it with the multicast client
-to wait for every replica.
+reconnect. It misses a connection that is just being opened, such as that of a client that replaces its own. To end the connections
+of a user, call the clients with an event, and have them close. Call it with the multicast client to wait for every replica.
 */
 func (svc *Service) CloseSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error) { // MARKER: CloseSockets
 	catalog := svc.sockets.Load()
 	if catalog == nil {
 		return nil
 	}
-	successors, err := catalog.close(socketLabelsOf(selector), "")
-	if err != nil {
-		return errors.Trace(err)
-	}
-	return errors.Trace(svc.atReplicasOf(ctx, successors, func(ctx context.Context, replica string) error {
-		return httpingressapi.NewClient(svc).ForHost(replica).CloseSuccessors(ctx, selector)
-	}))
+	return errors.Trace(catalog.close(socketLabelsOf(selector)))
 }
 
 /*
@@ -1408,20 +1402,6 @@ func (svc *Service) RelabelSockets(ctx context.Context, selector httpingressapi.
 		return nil
 	}
 	err = catalog.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, frame.Of(ctx).FromID(), true)
-	return errors.Trace(err)
-}
-
-/*
-CloseSuccessors closes the WebSocket connections whose labels match the selector, of those of this replica that have the labels of a
-connection to the replica that calls, or are about to. A replica that is to close connections calls it at those that hold the
-connections which are taking the place of its own, since these may not have been there yet as their replica closed its own.
-*/
-func (svc *Service) CloseSuccessors(ctx context.Context, selector httpingressapi.SocketSelector) (err error) { // MARKER: CloseSuccessors
-	catalog := svc.sockets.Load()
-	if catalog == nil {
-		return nil
-	}
-	_, err = catalog.close(socketLabelsOf(selector), frame.Of(ctx).FromID())
 	return errors.Trace(err)
 }
 

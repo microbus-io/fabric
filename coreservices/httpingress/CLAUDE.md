@@ -874,15 +874,12 @@ not ask the application for them again. The client names the old one as it opens
   it before: a label that the application sets on it would be replaced by those of the old one. Nothing is missed, as the old
   one has every change in the labels or passes it on, and gets the events. It is cataloged under the lock under which it ceases
   to be awaiting, also if it could not have the labels.
-- **`CloseSockets` closes it nonetheless,** by its `hostname`, `clientKey` and `sub`, or a user who is signed out at this moment
-  would stay connected. It does not go by the other labels, which are those of the old connection at some moment, and can name a
-  room that the client has left.
-- **`CloseSockets` is passed on as changes of labels are** (`CloseSuccessors`), for the same reason: the replica of the new
-  connection can have closed its own before that one was there. The client ignores how the old one closes once it has the new
-  one. A connection that is closed is not replaced either. Its successor is closed too, by the fault code `socket_closed`
-  (`replaceableLocked`), since its client may not have read of the close yet.
-- **`CloseSockets` cancels reservations,** which are good for 30 seconds, or a client could open a connection after its user was
-  signed out.
+- **`CloseSockets` misses it.** Do not have it look among the connections that are being opened, or among the reservations, or
+  have the replicas pass a close on. A reservation has no labels of the application, and a connection that waits for its labels
+  has them only in part, so this would work for some selectors and not for others, and each of these lists adds an order of
+  events in which it fails. An application that is to end the connections of a user calls the clients with an event, and they
+  close. An event also reaches a client on its old connection, for the 2 seconds after it moved. A connection grants nothing by
+  itself: a client makes its calls over HTTP, and is accepted anew each time that it connects.
 - **The new connection has the labels before the old one passes a change on.** So no change arrives ahead of them. Do not return
   the labels as the answer to a request for them instead. The old one then does not know when the new one has them, and a change
   that it passes on can arrive first. To make those changes later, the new one has to tell which of them the labels include, and

@@ -155,6 +155,21 @@ select by it, and by the `sub` of the actor if the user is signed in:
 httpingressapi.Select("clientKey", clientKey, "sub", actor.Sub)
 ```
 
+### Signing a User Out
+
+Have the pages of the user do it, as they move to another room when asked. First end the session, so that calls over HTTP and the
+function that accepts clients refuse the user. Then fire an event of the wrapper, such as `SignOut`, to all the user's pages:
+
+```go
+httpingressapi.Select("sub", userID)
+```
+
+The page closes its connection, and calls the endpoint that clears the cookie. That endpoint is not to fire the event again.
+
+A page that is offline misses the event, and is refused as it connects again. If the event is lost, the page goes on getting events
+until its connection is replaced, within an hour or so, and is refused then. Its calls over HTTP fail all the same, so do not send
+it anything that only a user with access may see. Send a signal, and have the page fetch the content.
+
 ### Calling One of Many
 
 Find the workers on every replica, then call one connection at a time. `ForHost` picks the connection. Use `pub.Unicast()`
@@ -215,6 +230,9 @@ client replaced it. Make the call again, as you may after an error of `LabelSock
 
 A selector matches the connections that have all the labels that it names, those of other wrappers included. Add the `hostname`
 to it if another wrapper may use the same label, such as `room`.
+
+`CloseSockets` closes the connections that are open, and their clients do not connect again by themselves. It misses one that is just
+being opened, such as while a page replaces its own. To sign a user out, call the pages instead.
 
 ## Long Calls and Deployments
 
@@ -279,6 +297,7 @@ const client = connect("https://chatroom.example/connect", {
 		},
 		"/introduce": (asked) => asked.room === room.name ? { user: userName() } : {},
 		"/switch-room": (asked) => { pickRoom(asked.room) }, // The backend moves the page
+		"/sign-out": () => { setTimeout(signOut) }, // Once it answered
 	},
 	onConnected: () => {
 		showStatus("Online")
@@ -293,11 +312,14 @@ const client = connect("https://chatroom.example/connect", {
 // time, for the room that the page shows by then, since calls that overlap can take effect in any order.
 function joinRoom() {
 	const current = session
-	current.joining = current.joining.catch(() => {}).then(() => current === session && callJoinRoom())
+	current.joining = current.joining.catch(() => {}).then(() => callJoinRoom(current))
 	return current.joining
 }
 
-async function callJoinRoom() {
+async function callJoinRoom(current) {
+	if (current !== session) {
+		return // The page was connected anew, and joined then
+	}
 	const joined = room
 	const res = await fetch("/chatroom.example/join-room", {
 		method: "POST",
@@ -306,8 +328,8 @@ async function callJoinRoom() {
 		signal: AbortSignal.timeout(30_000), // The network may be stuck
 	})
 	const { messages = [] } = res.ok ? await res.json() : {} // An empty list is left out
-	if (joined !== room) {
-		return // The page shows another one by now, and joins it next
+	if (joined !== room || current !== session) {
+		return // The page shows another one by now, or was connected anew, and has a later call for it
 	}
 	if (res.status === 403) {
 		showNotice(`No access to ${room.name}. Pick another room`)
@@ -338,6 +360,12 @@ async function pickRoom(name) {
 			showNotice(`Not in ${name}. Pick it again`)
 		}
 	}
+}
+
+async function signOut() {
+	client.close()
+	showStatus("Signed out")
+	await fetch("/auth.example/logout", { method: "POST" }) // It clears the cookie, which the page cannot
 }
 
 function showMessage({ id, user, text }) {
