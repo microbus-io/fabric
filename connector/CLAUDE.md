@@ -413,10 +413,12 @@ index of the answer, and its headers have the limit of any reply. There is no li
 what a caller holds of them, as there is none on the fragments of a reply.
 
 An error is an answer too, with `AnswerError`, and one that a handler returns differs from it only in that it is the
-last. `errorReply` prepares both, so that they have the same status, log and trace, and that neither has the fault code
-`undelivered`: left on, it would have the caller send the whole request again, though the handler took it
-(`TestConnector_AnswerPassesOnUndelivered`). The error of an answer keeps the headers that the handler set, by which a
-proxy tells the caller which of the many it is from. One that is returned has none, since it is about the request.
+last, and in the metrics. These count requests, so one that a handler answers with an error among others is not a failed
+one, such as an event to many clients of which one does not reply. `errorReply` prepares both, so that they have the
+same status, log and trace, and that neither has the fault code `undelivered`: left on, it would have the caller send
+the whole request again, though the handler took it (`TestConnector_AnswerPassesOnUndelivered`). The error of an answer
+keeps the headers that the handler set, by which a proxy tells the caller which of the many it is from. One that is
+returned has none, since it is about the request.
 
 Each answer that fails gives the caller an error of its own, since a handler can ignore the error that `Answer` returns.
 One that cannot be sent, because its headers are too large, is an `Err` in its place, as an only reply that cannot be
@@ -431,6 +433,12 @@ have its last reply overtake an answer. When the last reply is lost, or never co
 one error for the responder, when the heartbeats stop or the time budget runs out.
 
 An answer is recorded before it is yielded, since from then on its consumer may change it.
+
+An answer that comes before the ack of its responder tells who took the request, and is recorded as an ack is
+(`recordAck`), so that a cancelled unicast waits for no other. It stands for the ack in that alone (`ackOf`). Do not
+take its other headers, which are about one of the many that a proxy answers for: an error for an answer that is missing
+would then name a client that did answer. The ack still counts when it arrives, since it alone tells that the responder
+sends heartbeats (`TestConnector_AnswerBeforeAck`).
 
 ### A caller that stops waiting gets an error for each outstanding responder
 
@@ -459,6 +467,10 @@ collector's loop yet counts too. The context does not tell when it was cancelled
 budget ran out, but before a collector that was late reading its timer decided, counts as having come first. Do not
 record the time of the cancellation to tell the two apart: the loop records only what it has read, which a late
 collector has not, and a cancellation at about the moment the budget runs out may end the request either way.
+
+A request whose responders all replied is complete, and ends as such also when it is cancelled or its time budget runs
+out. While it waits, it ends only with an empty inbox, since a message in it can be from one more responder. At the end
+that does not matter: what is left in the inbox is handled as a late reply (`TestConnector_NopInBusyInbox`).
 
 A request on a context that is already cancelled is not sent, a multicast included. `Publish` returns before it applies
 the options, so the body is not read either.
