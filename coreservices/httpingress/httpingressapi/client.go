@@ -361,17 +361,18 @@ func (_c MulticastClient) RelabelSockets(ctx context.Context, selector SocketSel
 
 /*
 LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
-a page joins a room. Its other labels stay. The ingress tells a client the address of its connection when it opens, and the
+a page joins a room. A label that is given an empty list is removed. The other labels stay. The ingress tells a client the address of its connection when it opens, and the
 client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
 connection label it.
 
 The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
-with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the client
+with none, fails with a 403. So does one with another hostname than that which the client acts as, so that an application labels
+the clients of another one only if it means to. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the client
 is replacing the connection, the call labels the new one too. If the connection is closed, or was replaced a while ago, the call
 fails with a 410 and the fault code socket_gone.
 */
-func (_c Client) LabelSocket(ctx context.Context, address string, labels SocketLabels) (err error) { // MARKER: LabelSocket
-	_in := LabelSocketIn{Address: address, Labels: labels}
+func (_c Client) LabelSocket(ctx context.Context, hostname string, address string, labels SocketLabels) (err error) { // MARKER: LabelSocket
+	_in := LabelSocketIn{Hostname: hostname, Address: address, Labels: labels}
 	_out := LabelSocketOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, LabelSocket.Method, LabelSocket.Route, &_in, &_out)
 	return err // No trace
@@ -387,17 +388,18 @@ func (_res *LabelSocketResponse) Get() (err error) { // MARKER: LabelSocket
 
 /*
 LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
-a page joins a room. Its other labels stay. The ingress tells a client the address of its connection when it opens, and the
+a page joins a room. A label that is given an empty list is removed. The other labels stay. The ingress tells a client the address of its connection when it opens, and the
 client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
 connection label it.
 
 The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
-with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the client
+with none, fails with a 403. So does one with another hostname than that which the client acts as, so that an application labels
+the clients of another one only if it means to. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the client
 is replacing the connection, the call labels the new one too. If the connection is closed, or was replaced a while ago, the call
 fails with a 410 and the fault code socket_gone.
 */
-func (_c MulticastClient) LabelSocket(ctx context.Context, address string, labels SocketLabels) iter.Seq[*LabelSocketResponse] { // MARKER: LabelSocket
-	_in := LabelSocketIn{Address: address, Labels: labels}
+func (_c MulticastClient) LabelSocket(ctx context.Context, hostname string, address string, labels SocketLabels) iter.Seq[*LabelSocketResponse] { // MARKER: LabelSocket
+	_in := LabelSocketIn{Hostname: hostname, Address: address, Labels: labels}
 	_out := LabelSocketOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, LabelSocket.Method, LabelSocket.Route, &_in, &_out)
 	return func(yield func(*LabelSocketResponse) bool) {
@@ -492,7 +494,8 @@ func (_c MulticastClient) AddSocketLabels(ctx context.Context, selector SocketSe
 
 /*
 SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
-they have for these labels, such as to move a page from one room to another. Their other labels stay. The ingress sets the
+they have for these labels, such as to move a page from one room to another. A label that is given an empty list is removed. Their
+other labels stay. The ingress sets the
 labels hostname, clientKey and sub itself, so they cannot be set. Call it with the multicast client to wait for every replica.
 */
 func (_c Client) SetSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) (err error) { // MARKER: SetSocketLabels
@@ -512,7 +515,8 @@ func (_res *SetSocketLabelsResponse) Get() (err error) { // MARKER: SetSocketLab
 
 /*
 SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
-they have for these labels, such as to move a page from one room to another. Their other labels stay. The ingress sets the
+they have for these labels, such as to move a page from one room to another. A label that is given an empty list is removed. Their
+other labels stay. The ingress sets the
 labels hostname, clientKey and sub itself, so they cannot be set. Call it with the multicast client to wait for every replica.
 */
 func (_c MulticastClient) SetSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) iter.Seq[*SetSocketLabelsResponse] { // MARKER: SetSocketLabels
@@ -657,7 +661,7 @@ come back, so find the client's new connection, or another client.
 - a 504: the client did not reply in time.
 A request with more than 32KB of headers fails with a 431.
 If the replica of the ingress that holds the connection is gone, the call fails with the fault code undelivered of any
-request that no microservice takes, which means the same as socket_gone.
+request that no microservice takes. As with any, an ack that is lost can hide that the request reached the client.
 */
 func (_c Client) RelayToSocket(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: RelayToSocket
 	if method == "" {
@@ -692,7 +696,7 @@ come back, so find the client's new connection, or another client.
 - a 504: the client did not reply in time.
 A request with more than 32KB of headers fails with a 431.
 If the replica of the ingress that holds the connection is gone, the call fails with the fault code undelivered of any
-request that no microservice takes, which means the same as socket_gone.
+request that no microservice takes. As with any, an ack that is lost can hide that the request reached the client.
 */
 func (_c MulticastClient) RelayToSocket(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: RelayToSocket
 	if method == "" {

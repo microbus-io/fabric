@@ -118,7 +118,7 @@ func (svc *Service) JoinRoom(ctx context.Context, address string, room string, s
 	// An application whose rooms are not open to all checks here whether the user may enter this one
 
 	// The page gets what is sent from now on. Label it before loading the messages, so that none falls between the two
-	err = httpingressapi.NewClient(svc).LabelSocket(ctx, address, httpingressapi.SocketLabels{"room": room})
+	err = httpingressapi.NewClient(svc).LabelSocket(ctx, chatroomapi.Hostname, address, httpingressapi.SocketLabels{"room": room})
 	if err != nil {
 		return nil, errors.Trace(err) // The page is not in the room, and tries again
 	}

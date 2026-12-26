@@ -44,6 +44,7 @@ const (
 	socketMessageLimit     = socketChunkBytes + socketHeaderLimit // Bytes of a WebSocket message that a client sends, at most
 	socketPingInterval     = 30 * time.Second
 	socketPongTimeout      = 10 * time.Second
+	socketUnpingedMax      = 2 // Pings in a row that are left out for what was written to the client
 	socketHandshakeTimeout = 10 * time.Second
 	socketConnectPath      = "/sockets/connect" // Where a client opens the connection that its key reserves
 	socketReserveTimeout   = 30 * time.Second   // How long a connection is reserved for
@@ -317,20 +318,21 @@ func validClientKey(key string) bool {
 	return true
 }
 
-// actorSubject returns the sub claim of the actor of the call, or "" if there is none, or it cannot be a label's value.
-func actorSubject(ctx context.Context) string {
+// actorSubject returns the sub claim of the actor of the call, or "" if there is none, or if it is not usable, since it cannot be the
+// value of a label.
+func actorSubject(ctx context.Context) (sub string, isUsable bool) {
 	var actor struct {
 		Sub any `json:"sub"`
 	}
 	ok, err := frame.Of(ctx).ParseActor(&actor)
-	if !ok || err != nil {
-		return ""
+	if !ok || err != nil || actor.Sub == nil {
+		return "", true
 	}
-	sub, _ := actor.Sub.(string)
+	sub, _ = actor.Sub.(string)
 	if len(httpingressapi.SocketLabels{labelSub: sub}.Values(labelSub)) == 0 {
-		return ""
+		return "", false
 	}
-	return sub
+	return sub, true
 }
 
 // socketLabelsOf returns the values of each label as text, as validated input has them. An invalid value has none, so

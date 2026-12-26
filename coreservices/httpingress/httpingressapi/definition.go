@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 451
+const Version = 452
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -390,12 +390,13 @@ type RelabelSocketsOut struct { // MARKER: RelabelSockets
 
 /*
 LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
-a page joins a room. Its other labels stay. The ingress tells a client the address of its connection when it opens, and the
+a page joins a room. A label that is given an empty list is removed. The other labels stay. The ingress tells a client the address of its connection when it opens, and the
 client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
 connection label it.
 
 The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
-with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the client
+with none, fails with a 403. So does one with another hostname than that which the client acts as, so that an application labels
+the clients of another one only if it means to. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the client
 is replacing the connection, the call labels the new one too. If the connection is closed, or was replaced a while ago, the call
 fails with a 410 and the fault code socket_gone.
 */
@@ -406,8 +407,9 @@ var LabelSocket = define.Function{ // MARKER: LabelSocket
 }
 
 type LabelSocketIn struct { // MARKER: LabelSocket
-	Address string       `json:"address,omitzero" jsonschema_description:"Address of the connection, as the ingress told its client"`
-	Labels  SocketLabels `json:"labels,omitzero" jsonschema_description:"Labels to set"`
+	Hostname string       `json:"hostname,omitzero" jsonschema_description:"Hostname that the client acts as, as given to AllocateSocket"`
+	Address  string       `json:"address,omitzero" jsonschema_description:"Address of the connection, as the ingress told its client"`
+	Labels   SocketLabels `json:"labels,omitzero" jsonschema_description:"Labels to set, of which one without values is removed"`
 }
 
 type LabelSocketOut struct { // MARKER: LabelSocket
@@ -428,7 +430,7 @@ come back, so find the client's new connection, or another client.
 - a 504: the client did not reply in time.
 A request with more than 32KB of headers fails with a 431.
 If the replica of the ingress that holds the connection is gone, the call fails with the fault code undelivered of any
-request that no microservice takes, which means the same as socket_gone.
+request that no microservice takes. As with any, an ack that is lost can hide that the request reached the client.
 */
 var RelayToSocket = define.Web{ // MARKER: RelayToSocket
 	Name: "RelayToSocket",
@@ -474,7 +476,8 @@ type AddSocketLabelsOut struct { // MARKER: AddSocketLabels
 
 /*
 SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
-they have for these labels, such as to move a page from one room to another. Their other labels stay. The ingress sets the
+they have for these labels, such as to move a page from one room to another. A label that is given an empty list is removed. Their
+other labels stay. The ingress sets the
 labels hostname, clientKey and sub itself, so they cannot be set. Call it with the multicast client to wait for every replica.
 */
 var SetSocketLabels = define.Function{ // MARKER: SetSocketLabels

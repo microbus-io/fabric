@@ -82,6 +82,9 @@ func Select(labels ...any) pub.Option {
 			if err != nil {
 				return errors.New("invalid value of WebSocket label '%s'", name, err)
 			}
+			if len(values) == 0 {
+				return errors.New("no values of WebSocket label '%s'", name)
+			}
 			selector[name] = values
 		}
 		req.Header.Set(headerSocketSelect, selector.Encode())

@@ -51,6 +51,9 @@ type socket struct {
 	closing     atomic.Bool   // A close has begun, so the catalog no longer reports the connection
 	closed      chan struct{} // Closed when a close begins, ending the calls pending on the connection
 	lastWrite   atomic.Int64  // When a chunk was last written to the client, in Unix nanoseconds
+	lastRead    atomic.Int64  // When something was last read from the client, in Unix nanoseconds
+	writing     atomic.Bool   // There is more to write to the client
+	unpinged    int           // Pings in a row that were left out for a chunk that was written. Only pingLoop uses it
 	expiry      time.Duration // How long the connection stays open before it drains
 
 	// Guarded by the catalog's lock
@@ -254,13 +257,25 @@ func (s *socket) pingLoop() {
 	}
 }
 
-// ping closes the connection unless a chunk was written to it since the given time, or the client answers a ping within the
-// timeout. A chunk written is a sign of life, and it is not pinged then: a pong waits behind the data already on its way, and the
-// library closes the connection when the write of a ping times out behind a full buffer.
+// ping closes the connection unless something was read from the client since the given time, or the client answers a ping within the
+// timeout. It leaves the ping out if a chunk was written since then, for as long as there is more to write, and otherwise twice in a
+// row at most: a pong waits behind the data already on its way, and the library closes the connection when the write of a ping times
+// out behind a full buffer. A chunk that was written does not prove that the client is there.
 func (s *socket) ping(timeout time.Duration, since time.Time) bool {
-	if s.lastWrite.Load() > since.UnixNano() {
+	if s.lastRead.Load() > since.UnixNano() {
+		s.unpinged = 0
 		return true
 	}
+	if s.lastWrite.Load() > since.UnixNano() {
+		if s.writing.Load() {
+			return true
+		}
+		if s.unpinged < socketUnpingedMax {
+			s.unpinged++
+			return true
+		}
+	}
+	s.unpinged = 0
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
 	err := s.conn.Ping(ctx)
@@ -305,6 +320,7 @@ func (s *socket) writeLoop() {
 		s.mu.Lock()
 		head := s.queue.Front()
 		if head == nil {
+			s.writing.Store(false)
 			drained := s.retired && len(s.pending) == 0
 			s.mu.Unlock()
 			if drained {
@@ -317,6 +333,7 @@ func (s *socket) writeLoop() {
 			}
 			continue
 		}
+		s.writing.Store(true)
 		job := s.queue.Remove(head).(*socketWrite)
 		if job.ctx.Err() != nil {
 			s.mu.Unlock()
@@ -521,6 +538,7 @@ func (s *socket) readLoop() {
 		if err != nil {
 			return
 		}
+		s.lastRead.Store(time.Now().UnixNano())
 		data, err := io.ReadAll(io.LimitReader(reader, socketMessageLimit+1))
 		if err != nil {
 			return

@@ -240,7 +240,7 @@ func TestChatroom_JoinRoom(t *testing.T) { // MARKER: JoinRoom
 		return httpx.WriteOutputPayload(w, chatroomapi.MessageOut{})
 	})
 	var room string // Of the last page that was labeled
-	ingress.MockLabelSocket(func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) {
+	ingress.MockLabelSocket(func(ctx context.Context, hostname string, address string, labels httpingressapi.SocketLabels) (err error) {
 		if address != "here" {
 			return errors.New("not at '%s'", address, http.StatusGone)
 		}
@@ -678,7 +678,7 @@ func TestChatroom_ShowUsers(t *testing.T) { // MARKER: ShowUsers
 
 	names := []string{"Larry M", " Bob W ", "", strings.Repeat("x", 33)}
 	shown := make(chan chatroomapi.ShowUsersIn, 9)
-	ingress.MockLabelSocket(func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) {
+	ingress.MockLabelSocket(func(ctx context.Context, hostname string, address string, labels httpingressapi.SocketLabels) (err error) {
 		return nil
 	})
 	ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {

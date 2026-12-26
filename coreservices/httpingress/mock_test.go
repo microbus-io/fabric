@@ -133,10 +133,10 @@ func TestHttpingress_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockLabelSocket(func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) {
+		_local.mock.MockLabelSocket(func(ctx context.Context, hostname string, address string, labels httpingressapi.SocketLabels) (err error) {
 			return
 		})
-		err := _local.mock.LabelSocket(ctx, _sublocal.in.Address, _sublocal.in.Labels)
+		err := _local.mock.LabelSocket(ctx, _sublocal.in.Hostname, _sublocal.in.Address, _sublocal.in.Labels)
 		_sublocal.assert.NoError(err)
 	})
 

@@ -153,6 +153,8 @@ func TestHTTPIngress_PageServes(t *testing.T) {
 			"/broken": () => { throw new Error("oops") },
 			"/odd": () => { throw Object.assign(new Error("odd"), { statusCode: 409 }) },
 			"/list": () => [1, 2],
+			"/body": () => ({ httpResponseBody: [1, 2], httpStatusCode: 201 }),
+			"/no-body": () => ({ httpResponseBody: undefined }),
 			"/cyclic": () => { const a = {}; a.a = a; return a },
 			"/echo": ({ text }) => ({ text }),
 			"/called": () => record("called"),
@@ -184,6 +186,9 @@ func TestHTTPIngress_PageServes(t *testing.T) {
 		{"/odd", `500 odd`},
 		{"/missing", `404 the page serves nothing at /missing`},
 		{"/list", `500 the function at /list must return an object of results`},
+		{"/body", `201 [1,2]`},
+		{"/no-body", `200 null`},
+		{"/echo?text=hi", `400 a page takes its arguments in the body only: define the event with POST`},
 	} {
 		t.Run(tc.path[1:], func(t *testing.T) {
 			assert := testarossa.For(t)
@@ -434,20 +439,46 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		ends(t, old)
 	})
 
-	t.Run("told_to_leave_while_the_old_one_is_open", func(t *testing.T) {
+	// The page is replying to a call on the first connection, as the one that replaced it is replaced too, or drops
+	t.Run("replies_on_a_connection_from_before", func(t *testing.T) {
 		assert := testarossa.For(t)
-		old := replace(t)
-		second := newest(old)
-		received := page.received.Load()
-		second.drain()
-		for page.received.Load() == received {
-			time.Sleep(time.Millisecond)
+		for _, drops := range []bool{false, true} {
+			held := f.startCallPage(f.ctx, "a", "/hold")
+			page.expect("held")
+			first := replace(t)
+			f.endOverlap(first)
+			second := newest(first)
+			if drops {
+				second.terminate("dropped by the test")
+				page.expect("disconnected")
+				page.expectRetrying("connected")
+			} else {
+				second.drain()
+				f.waitReplaced(second)
+				f.endOverlap(second)
+			}
+			receiveSocketFixture(t, f.ctx, second.done)
+			assert.Equal(newest(first).host, page.run("client.address"))
+			assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil))
+			page.run("release()")
+			assert.Equal([]string{`200 {"held":true}`}, receiveSocketFixture(t, f.ctx, held))
+			ends(t, first)
 		}
-		page.settle()
-		assert.Equal(int64(2), page.run("sockets.filter((ws) => ws.readyState < 2).length")) // It has no third one
-		f.endOverlap(old)
-		f.waitReplaced(second)
-		ends(t, second)
+	})
+
+	// The one that the page left still takes calls, and the page has no other
+	t.Run("disconnected_gets_no_events", func(t *testing.T) {
+		assert := testarossa.For(t)
+		held := f.startCallPage(f.ctx, "a", "/hold")
+		page.expect("held")
+		first := replace(t)
+		newest(first).terminate("dropped by the test")
+		page.expect("disconnected")
+		assert.Len(f.callPage(f.ctx, "a", "/ping", nil), 0)
+		page.run("release()")
+		assert.Equal([]string{`200 {"held":true}`}, receiveSocketFixture(t, f.ctx, held))
+		page.expectRetrying("connected")
+		ends(t, first)
 	})
 
 	t.Run("the_old_one_drops_before", func(t *testing.T) {
@@ -633,8 +664,7 @@ func TestHTTPIngress_PageRefused(t *testing.T) {
 		{[]int{503}, []string{"disconnected", "connected"}},
 		{[]int{429}, []string{"disconnected", "connected"}},
 		{[]int{404}, []string{"disconnected", "connected"}},
-		{[]int{404, 404}, []string{"disconnected", "closed 404 not now"}},
-		{[]int{404, 503, 404}, []string{"disconnected", "connected"}},
+		{[]int{404, 404, 503, 404}, []string{"disconnected", "connected"}}, // Its microservice is down for a while
 		{[]int{401}, []string{"closed 401 not now"}},
 		{[]int{307}, []string{"closed undefined the server redirected"}},
 	} {
@@ -820,6 +850,37 @@ func TestHTTPIngress_PageArguments(t *testing.T) {
 	assert.Equal(`{"text":"a&b=c d","count":3,"tags":["x","y"],"at":"1970-01-01T00:00:00.000Z","nested":{"ok":true},"clientKey":"`+key+`"}`,
 		receiveSocketFixture(t, f.ctx, got))
 	assert.True(validClientKey(key))
+}
+
+// The microservice that accepts a page is down as the page is to replace its connection, which goes on working meanwhile.
+func TestHTTPIngress_PageOutlastsItsMicroservice(t *testing.T) {
+	assert := testarossa.For(t)
+	f := newSocketFixture(t, true)
+	var missing atomic.Int32 // How many times more there is no microservice
+	f.steerConnect(func() int {
+		if missing.Add(-1) >= 0 {
+			return http.StatusNotFound
+		}
+		return 0
+	})
+	page := newTestPage(t, f.ctx, f.base)
+	page.run(connectScript("/steered", `functions: { "/ping": () => ({ pong: true }) },`))
+	page.expect("connected")
+	missing.Store(3)
+	old := onlySocket(t, f.svc)
+	old.drain()
+	for missing.Load() > 0 {
+		page.run("advanceToFetch()")
+		time.Sleep(time.Millisecond)
+	}
+	assert.Equal([]string{`200 {"pong":true}`}, f.callPage(f.ctx, "a", "/ping", nil))
+	for f.svc.sockets.Load().countByHostname()[chatroomHost] < 2 {
+		page.run("advanceToFetch()")
+		time.Sleep(time.Millisecond)
+	}
+	f.endOverlap(old)
+	receiveSocketFixture(t, f.ctx, old.done)
+	page.expectNothing() // It was not told
 }
 
 // A page gives headers for the call that asks for its connection, such as a token that it holds in script.

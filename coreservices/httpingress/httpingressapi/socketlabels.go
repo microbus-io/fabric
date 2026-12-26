@@ -34,6 +34,7 @@ values. A value is a string, a number or a bool, or a slice of them for several 
 
 	httpingressapi.SocketLabels{"room": room, "user": userID}
 	httpingressapi.SocketLabels{"room": []string{"lobby", "annex"}} // In both rooms
+	httpingressapi.SocketLabels{"room": []string{}}                 // In no room any more, where labels are set
 
 A name is made of letters, digits, hyphens, underscores and periods. A value is text in UTF-8, not empty, without control
 characters. Values match byte for byte, so normalize text that users type, which can write an accented letter in more than
@@ -96,8 +97,16 @@ func (s SocketSelector) Validate() error {
 	if len(s) == 0 {
 		return errors.New("a WebSocket selector must name at least one label")
 	}
-	_, err := normalizeLabels(s)
-	return errors.Trace(err)
+	normalized, err := normalizeLabels(s)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	for name, values := range normalized {
+		if len(values) == 0 {
+			return errors.New("no values of WebSocket label '%s'", name)
+		}
+	}
+	return nil
 }
 
 // MarshalJSON writes each label as a list of its values.
@@ -173,9 +182,6 @@ func labelValues(value any) ([]string, error) {
 		}
 		return []string{s}, nil
 	case []string:
-		if len(v) == 0 {
-			return nil, errors.New("no values")
-		}
 		values := make([]string, len(v))
 		for i := range v {
 			s, err := labelValue(v[i])
@@ -188,9 +194,6 @@ func labelValues(value any) ([]string, error) {
 	}
 	ref := reflect.ValueOf(value)
 	if ref.Kind() == reflect.Slice || ref.Kind() == reflect.Array {
-		if ref.Len() == 0 {
-			return nil, errors.New("no values")
-		}
 		values := make([]string, ref.Len())
 		for i := range ref.Len() {
 			s, err := labelValue(ref.Index(i).Interface())

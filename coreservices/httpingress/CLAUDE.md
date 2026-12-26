@@ -817,6 +817,9 @@ replica in the address, which labels the connection or fails.
   actor of the call, so an address that leaks is of no use to another user. A connection without a `sub` is protected by its
   address alone, which has the 100 random bits of the connection ID. The functions that take a selector have no such check, since
   they are for the backend, which acts on the connections of others.
+- **The call names the hostname that the client acts as,** as `AllocateSocket` does. A client can be connected to several wrappers, and
+  could pass the address of one connection to the function of another wrapper, which would then label it by its own rules. A wrapper
+  that means to label the client of another one names that one.
 - **A connection that its client replaced is gone** for `LabelSocket` 2 seconds later, as for any new call (`socket_gone`).
   Until then, the call labels the new one too.
 
@@ -888,12 +891,15 @@ not ask the application for them again. The client names the old one as it opens
   the same selector (`RelabelSockets`). They judge by the labels that the new connections have by then, and not by those of the old
   ones, which can name a room that the client has left. It is one call to each such replica, and not one for each connection, of
   which a replica that shuts down has many. It is only for connections that took over from the replica that calls.
+- **Whom to pass a change on to is remembered for 12 seconds after the handover** (`socketCatalog.handed`), whatever becomes of the old
+  connection, which can drop at any time. This covers the handshake of the new one and a replica that lags by the overlap. A change
+  that is passed on without need does no harm.
 - **The old connection goes on to change its own labels as well.** The new one can fail to reach the client, which then stays on the
   old one.
 - **Changes of which each is made once the one before it was answered by every replica take effect in this order,** also while a
   connection is being replaced (`TestHTTPIngress_HandOverSocket`, `changes_in_order`). Changes that overlap can take effect in any
   order, and one that a connection gets both ways can be made again after another one, so that each label has the value of one of
-  them. A change is lost only if one replica lags the other by more than the overlap.
+  them. A change is lost only if one replica lags the other by more than the time that a handover is remembered.
 - **A change that cannot be passed on is an error,** other than by `socket_gone`, which tells that the attempt to replace the
   connection failed. A replica that does not take the call may hold the new connection all the same, and the caller can make the
   change again. This is about what a replica passes on. Of the replicas that a multicast is to reach, the caller does not learn
@@ -1009,7 +1015,7 @@ the socket, one capital to a word, as `FindSockets` and `SocketSelector`, rather
 `WS`, and so is the fault code `socket_gone`. The configs, which operators read, keep "WebSocket" in full.
 
 `LabelSocket` and `SetSocketLabels` replace the values of the labels that they name, so that a page moves to another room in one
-step, and the caller need not know the room that it leaves. Do not offer one call that takes labels to add and labels to
+step, and the caller need not know the room that it leaves. An empty list removes the label. Do not offer one call that takes labels to add and labels to
 remove instead: the caller would have to know the old room, and the two arguments are of one type, so the compiler would not
 catch one passed for the other.
 
@@ -1129,16 +1135,20 @@ The ingress does not limit the load a connection brings. Nothing caps the connec
 connection, or the bytes it queues and reassembles, and socket messages do not count against `RequestMemoryLimit`
 as REST request bodies do.
 
-The heartbeat tells a client that is gone from one that is slow. A client reads its socket in order, so the pong to a
-ping waits behind the data already on its way, and a client that reads steadily on a slow link answers late while a
-large transfer drains: one at about 90 KB/s with a megabyte in the buffers takes more than the pong timeout. So a
-connection that took a chunk since the previous ping is not pinged, and one that took none is closed unless it answers
-the ping (`socket.ping`), which a client that takes less than a chunk in the ping interval and the pong timeout, 40
-seconds, fails. The ping is skipped rather than its failure forgiven: the library closes the connection itself when the
-write of a ping times out behind a full buffer, so a ping on a slow link would close it regardless. A writer that is
-stuck holds the library's lock for writes, so the ping then waits for the lock, which times out without closing
-anything, and the heartbeat closes the connection. A client that stops reading makes no progress once the buffers are
-full, so the heartbeat still closes it. Whether a call is too slow is its time budget's to say, not the heartbeat's.
+The heartbeat tells a client that is gone from one that is slow. A client is there if something was read from it since
+the previous ping. Do not take a chunk that was written for such a sign: it only reached a buffer of the kernel or of a
+proxy, so a client that lost power would stay connected for as long as it gets an event now and then, and `FindSockets`
+would offer it for work.
+
+A ping can do harm, though. A client reads its socket in order, so the pong waits behind the data already on its way,
+and a client that reads steadily on a slow link answers late while a large transfer drains: one at about 90 KB/s with a
+megabyte in the buffers takes more than the pong timeout. And the library closes the connection itself when the write of
+a ping times out behind a full buffer. So the ping is left out if a chunk was written since the previous one
+(`socket.ping`), for as long as there is more to write, and after that twice in a row, which gives the buffers a minute
+to drain. A client that is gone is found after about 100 seconds, whatever it is sent. While there is more to write, a
+client that stops reading takes no chunk once the buffers are full, and is pinged. A writer that is stuck holds the
+library's lock for writes, so the ping then waits for the lock, which times out without closing anything, and the
+heartbeat closes the connection. Whether a call is too slow is its time budget's to say, not the heartbeat's.
 
 The chunk size (64 KiB), the ping interval (30 seconds), the pong timeout (10 seconds) and the handshake timeout (10
 seconds) are constants rather than configs, because no deployment is expected to tune them.
@@ -1213,7 +1223,7 @@ every deploy and every connection that reaches its maximum lifetime would. Nor `
 a handler, and the connector clears that code from the error a handler returns.
 
 When the ingress replica that holds the connection is gone, no relay is there to answer, and the caller gets
-`undelivered` from its own connector, which means the same as `socket_gone`.
+`undelivered` from its own connector, which almost always means the same as `socket_gone`.
 
 The foreman does not read `socket_gone`, so whether a client that is gone fails a step is up to its task
 (`coreservices/foreman/CLAUDE.md`).
@@ -1258,8 +1268,8 @@ above:
 - Connect in two steps: call the function of the application that accepts the client, authenticating as it requires, and open
   a WebSocket at `/sockets/connect?key=` of the ingress with the `socketKey` that it returns, and the subprotocol
   `microbus.v1`. A key opens one connection, so start over at every attempt. Stop when the function refuses the client
-  with a `4xx`, other than a `408` or a `429`, but try once more after a `404`, which a microservice that is down for a moment
-  gives too. If the WebSocket fails, or anything else, try again after a while.
+  with a `4xx`, other than a `404`, a `408` or a `429`. The ingress answers a `404` while the microservice is down, so do not take it
+  for final, or a page is lost for good over a restart. If the WebSocket fails, or anything else, try again after a while.
 - Wait for the `POST /connected` of the new connection, and take its address from it. The connection is the client's from then
   on. Pass the address with each call of the application that is to label the client.
 - Reconnect when the connection drops, whatever the status. The function that accepts the client decides whether it may
@@ -1275,11 +1285,14 @@ above:
 - Serve requests on two ports: the default one, which `Host` names with the bare connection ID, for the application's
   requests, and `:888`, which `Host` names as `<conn>:888`, for the ingress's control requests: `POST /connected`,
   above, which needs no reply, and `POST /go-away`. A control request has no time budget. On a `go-away`, replace the
-  connection, once the client is done asking for its labels, and the one that it replaced has closed, so that two at
-  most serve the client. Keep reading and serving the old one, including requests that first arrive after the `go-away`,
-  and reply to the `go-away` on the old one, with the op code `Res`, once `/connected` arrived on the new one. The
-  ingress sends requests to the old one until shortly after, and closes it once every request on it is answered. It
-  drops one that has no reply to its `go-away` within a minute, or by the deadline of a shutdown if that is sooner.
+  connection, once the client is done asking for its labels. Keep reading and serving the old one, including requests
+  that first arrive after the `go-away`, and reply to the `go-away` on the old one, with the op code `Res`, once
+  `/connected` arrived on the new one. The ingress sends requests to the old one until shortly after, and closes it once
+  every request on it is answered. It drops one that has no reply to its `go-away` within a minute, or by the deadline
+  of a shutdown if that is sooner.
+- Leave a connection that was replaced open until the ingress closes it, also if the one that replaced it drops, or is
+  replaced in turn: the client may have to reply on it to a long call. So a client can have more than two for a while,
+  as many as it has calls from before. While it is disconnected, it answers new requests on these with a `Nop`.
 - Reassemble a request sent in chunks (`Microbus-Fragment: index/count`), whose chunks may interleave with other
   requests' chunks. Do so for each connection apart, since another connection can bring the chunks of the same request.
 - Claim the `Microbus-Msg-Id` of each request once its last chunk is in, before handling it, in a cache that the sockets

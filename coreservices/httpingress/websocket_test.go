@@ -40,6 +40,7 @@ import (
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/seamster"
+	"github.com/microbus-io/testarossa"
 )
 
 // TestHTTPIngress_WebSocketKey checks that the key of a reserved connection opens it, once and in time, and that nothing else does.
@@ -617,46 +618,62 @@ func TestHTTPIngress_WebSocketOversizedReply(t *testing.T) {
 	f.requireResult(after, http.StatusOK, "after")
 }
 
-// TestHTTPIngress_WebSocketHeartbeatProgress checks that the heartbeat takes a chunk written since the last ping for a sign of
-// life, as of a client on a slow link whose pong waits behind the data on its way, and closes a connection that shows neither.
+// TestHTTPIngress_WebSocketHeartbeatProgress checks that a connection is not pinged while there is more to write to it, nor for a
+// while after, since a ping behind a full buffer would close it, and that chunks alone do not keep a client that is gone connected.
 func TestHTTPIngress_WebSocketHeartbeatProgress(t *testing.T) {
+	assert := testarossa.For(t)
 	f := newSocketFixture(t, true)
-	// The client does not read any more, so it answers no ping
 	conn, host, id := f.dial()
 	f.readAddress(conn)
 	s, err := f.svc.socketPeer(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	since := time.Now()
-	call := f.send(f.ctx, host, "/progress", nil)
-	for s.lastWrite.Load() <= since.UnixNano() {
-		select {
-		case <-time.After(5 * time.Millisecond):
-		case <-f.ctx.Done():
-			t.Fatal("no chunk was written")
+	// event sends a request to the client, and returns the time before
+	event := func() (since time.Time, call <-chan socketCallResult) {
+		since = time.Now()
+		call = f.send(f.ctx, host, "/progress", nil)
+		for s.lastWrite.Load() <= since.UnixNano() || s.writing.Load() {
+			if f.ctx.Err() != nil {
+				t.Fatal("no chunk was written")
+			}
+			time.Sleep(time.Millisecond)
 		}
+		return since, call
 	}
-	// It is not pinged at all, since the write of a ping behind a full buffer would have the library close it
-	pinged := time.Now()
-	if !s.ping(time.Second, since) {
-		t.Fatal("closed a connection that took a chunk since the last ping")
+
+	// The client does not read, so it would answer no ping
+	since, call := event()
+	s.writing.Store(true)
+	for range 5 {
+		assert.True(s.ping(100*time.Millisecond, since))
 	}
-	if time.Since(pinged) > 500*time.Millisecond {
-		t.Fatal("pinged a connection that took a chunk since the last ping")
+	s.writing.Store(false)
+	for range socketUnpingedMax {
+		since, _ = event()
+		pinged := time.Now()
+		assert.True(s.ping(time.Second, since))
+		assert.True(time.Since(pinged) < 500*time.Millisecond) // It was not pinged
 	}
-	if s.ping(100*time.Millisecond, time.Now()) {
-		t.Fatal("kept a connection that took no chunk and answered no ping")
+
+	// What comes from the client is a sign of life
+	since = time.Now()
+	m := f.read(conn)
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	f.requireResult(call, 200, "ok")
+	assert.True(s.ping(100*time.Millisecond, since))
+
+	// It is gone, and gets an event in each interval
+	last := call
+	for range socketUnpingedMax {
+		since, last = event()
+		assert.True(s.ping(100*time.Millisecond, since))
 	}
-	select {
-	case <-s.done:
-	case <-f.ctx.Done():
-		t.Fatal("the connection outlived the heartbeat")
-	}
-	result := receiveSocketFixture(t, f.ctx, call)
-	if errors.FaultCode(result.err) != "severed" {
-		t.Fatalf("call on the connection that the heartbeat closed: %v", result.err)
-	}
+	since, _ = event()
+	assert.False(s.ping(100*time.Millisecond, since))
+	receiveSocketFixture(t, f.ctx, s.done)
+	result := receiveSocketFixture(t, f.ctx, last)
+	assert.Equal("severed", errors.FaultCode(result.err))
 }
 
 func TestHTTPIngress_WebSocketForcedCloseDuringHandshake(t *testing.T) {

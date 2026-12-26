@@ -214,7 +214,7 @@ func joinSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return errors.Trace(err)
 	}
-	err = httpingressapi.NewClient(gateway).LabelSocket(r.Context(), in.Address, httpingressapi.SocketLabels{"tab": in.Tab})
+	err = httpingressapi.NewClient(gateway).LabelSocket(r.Context(), chatroomHost, in.Address, httpingressapi.SocketLabels{"tab": in.Tab})
 	return errors.Trace(err)
 }
 

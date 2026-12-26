@@ -95,7 +95,7 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		if in.Room == "secret" {
 			return errors.New("no access", http.StatusForbidden)
 		}
-		err = httpingressapi.NewClient(f.gateway).LabelSocket(r.Context(), in.Address, httpingressapi.SocketLabels{"room": in.Room})
+		err = httpingressapi.NewClient(f.gateway).LabelSocket(r.Context(), chatroomHost, in.Address, httpingressapi.SocketLabels{"room": in.Room})
 		if err != nil {
 			return errors.Trace(err)
 		}

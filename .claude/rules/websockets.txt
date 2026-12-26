@@ -63,7 +63,7 @@ as when it joins a room:
 ```go
 func (svc *Service) JoinRoom(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) { // MARKER: JoinRoom
 	// Check that the user may enter the room
-	err = httpingressapi.NewClient(svc).LabelSocket(ctx, address, httpingressapi.SocketLabels{"room": room})
+	err = httpingressapi.NewClient(svc).LabelSocket(ctx, chatroomapi.Hostname, address, httpingressapi.SocketLabels{"room": room})
 	if err != nil {
 		return nil, errors.Trace(err) // The client is not in the room, and tries again
 	}
@@ -140,6 +140,12 @@ err = svc.Go(ctx, func(ctx context.Context) (err error) {
   of the ingress does not ack the event in time.
 - `Select` takes the names and values of labels in pairs, all of which a client has to match. A value can be a slice, of which
   the client has any.
+- Events that are sent without waiting for the replies can arrive in another order, such as the parts of a text that an LLM writes. Number
+  what depends on the order, or wait for the replies of one before you send the next.
+- `Select` fails the event before it is sent if a value is empty or not valid. If no one iterates over the replies, nothing tells. Check
+  a value that can be empty, such as the `sub` of a user.
+- Define the event with `POST`, and without an `httpRequestBody` beside other arguments. `client.js` takes arguments in the body only.
+- JavaScript rounds an integer above 2^53. Send such an ID as a `string`.
 - Set a short `pub.Timeout`, since a page may be frozen or on a slow network. A client that does not reply in time is a `504`.
 - Name what the clients were selected by in the call, such as the room, and have the client check it. A call can be on its way
   while the client moves to another room.
@@ -183,11 +189,21 @@ func (svc *Service) renderOne(ctx context.Context, job string) (string, error) {
 	for r := range httpingressapi.NewMulticastClient(svc).FindSockets(ctx, selector) {
 		found, err := r.Get()
 		if err != nil {
-			return "", errors.Trace(err)
+			svc.LogWarn(ctx, "Finding workers", "error", err) // The other replicas may have some
+			continue
 		}
 		sockets = append(sockets, found...)
 	}
 	rand.Shuffle(len(sockets), func(i, j int) { sockets[i], sockets[j] = sockets[j], sockets[i] })
+	slices.SortStableFunc(sockets, func(a, b httpingressapi.Socket) int {
+		switch { // Those that are about to close come last
+		case a.Draining == b.Draining:
+			return 0
+		case a.Draining:
+			return 1
+		}
+		return -1
+	})
 workers:
 	for _, socket := range sockets {
 		for r := range workerapi.NewMulticastTrigger(svc).ForHost(socket.Host).
@@ -202,6 +218,11 @@ workers:
 	return "", errors.New("no worker available", http.StatusServiceUnavailable)
 }
 ```
+
+- Nothing keeps two callers from picking the same worker. Have a worker that is busy say so, such as with a result `busy`, and try the
+  next one then too.
+- `ForHost` has no effect on an event with a hostname in its route, such as `//chatroom.remote:435/render`. Without `Select` it fails,
+  and with it every worker does the job. Call `RelayToSocket` of `httpingressapi.NewClient(svc).ForHost(socket.Host)` in its place.
 
 ### What Can Go Wrong
 
@@ -223,7 +244,8 @@ finds none, arms `flow.Retry`.
 
 ## Changing Labels, and Dropping Connections
 
-A client labels its own connection, with `LabelSocket`. To act on the connections of others, such as to take a user out of a room
+A client labels its own connection, with `LabelSocket`, which takes the hostname that was given to `AllocateSocket`. An empty list
+removes a label, such as `SocketLabels{"room": []string{}}` for a page that is in no room any more. To act on the connections of others, such as to take a user out of a room
 on all their pages, use `AddSocketLabels`, `SetSocketLabels`, `RemoveSocketLabels`, `KillSockets` and `FindSockets` of
 `httpingressapi`. They act on every connection that a `SocketSelector` matches, whoever calls them. Call them with
 `httpingressapi.NewMulticastClient(svc)`, and range over the responses, so that every replica of the ingress acts. A replica that
@@ -255,7 +277,8 @@ drain, set `MICROBUS_SHUTDOWN_TIME_BUDGET` to at least `4 * (N + 4)` seconds. Th
 for the last call on the connection of the last client to be told. Add twice the time the ingress spends on other work
 before it starts draining. If other groups shut down first, allow for the time they take too.
 
-In `LOCAL`, a shutdown gives the connections only a second, so that an open page does not hold up a restart.
+If the ingress has a single replica, the clients have no other one to go to, so each shutdown waits for its whole part of the budget
+while a client is connected. In `LOCAL`, a shutdown gives the connections only a second, so that an open page does not hold up a restart.
 
 Set Kubernetes' `terminationGracePeriodSeconds` above the application budget. A call still awaiting a reply when the ingress
 cuts the connection fails with `severed`.

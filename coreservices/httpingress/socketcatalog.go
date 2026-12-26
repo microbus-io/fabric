@@ -43,6 +43,12 @@ type socketLabel struct {
 }
 
 // socketCatalog holds the connections of this ingress replica and indexes them by label.
+// handedLabels tells of a connection that got the labels of one of this replica.
+type handedLabels struct {
+	successor string // Its address
+	at        time.Time
+}
+
 type socketCatalog struct {
 	mu       sync.Mutex
 	stopping bool
@@ -50,7 +56,7 @@ type socketCatalog struct {
 	index    map[socketLabel]map[string]bool
 	reserved *lru.Cache[string, map[string][]string] // The labels of connections yet to open, by key
 
-	replaced map[*socket]bool   // The connections that gave their labels to another one
+	handed   []handedLabels     // To whom the labels of connections were handed over lately, the oldest first
 	awaiting map[string]*socket // The connections that are about to have the labels of another one, which no one else knows of, by ID
 	counts   map[string]int     // The last result of countByHostname
 }
@@ -61,7 +67,6 @@ func newSocketCatalog() *socketCatalog {
 		index:    make(map[socketLabel]map[string]bool),
 		reserved: lru.New[string, map[string][]string](socketReservedMax, socketReserveTimeout),
 
-		replaced: make(map[*socket]bool),
 		awaiting: make(map[string]*socket),
 		counts:   make(map[string]int),
 	}
@@ -115,7 +120,6 @@ func (c *socketCatalog) remove(s *socket) {
 	defer c.mu.Unlock()
 	delete(c.awaiting, s.id)
 	delete(c.entries, s.id)
-	delete(c.replaced, s)
 	c.indexLabels(s.id, s.labels, false)
 }
 
@@ -292,14 +296,14 @@ func (c *socketCatalog) relabel(selector, labels map[string][]string, change str
 	return nil
 }
 
-// successors returns the addresses of the connections that are taking the place of those that take calls still.
+// successors returns the addresses of the connections that got the labels of one of this replica lately, whatever became of that one.
+// It forgets them once their replicas hold them, and every replica had the time to handle a change that was made before.
 func (c *socketCatalog) successors() (addresses []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for s := range c.replaced {
-		if !s.closing.Load() && !s.isRetired() {
-			addresses = append(addresses, s.successors...)
-		}
+	c.handed = slices.DeleteFunc(c.handed, func(h handedLabels) bool { return time.Since(h.at) > socketHandshakeTimeout+socketOverlap })
+	for _, h := range c.handed {
+		addresses = append(addresses, h.successor)
 	}
 	return addresses
 }
@@ -307,7 +311,7 @@ func (c *socketCatalog) successors() (addresses []string) {
 // relabelLocked changes labels of a connection. The caller holds c.mu.
 func (c *socketCatalog) relabelLocked(s *socket, labels map[string][]string, change string) {
 	for name, given := range labels {
-		if len(given) == 0 {
+		if len(given) == 0 && change != changeSet {
 			continue
 		}
 		before := s.labels[name]
@@ -336,7 +340,7 @@ func (c *socketCatalog) hasTakenOver(s *socket) bool {
 
 // label sets labels of a connection that takes calls, for the actor with the given sub, which is empty if there is none. A
 // connection that has a sub is labeled for that one only. It returns the addresses of the connections that are taking its place.
-func (c *socketCatalog) label(id string, sub string, labels map[string][]string) (successors []string, err error) {
+func (c *socketCatalog) label(id string, hostname string, sub string, labels map[string][]string) (successors []string, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.awaiting[id] // Only the one that it replaces knows its address
@@ -345,6 +349,9 @@ func (c *socketCatalog) label(id string, sub string, labels map[string][]string)
 		if err != nil {
 			return nil, errors.Trace(err)
 		}
+	}
+	if !slices.Contains(s.labels[labelHostname], hostname) {
+		return nil, errors.New("the client of the WebSocket connection does not act as '%s'", hostname, http.StatusForbidden)
 	}
 	if owner := s.labels[labelSub]; len(owner) > 0 && !slices.Contains(owner, sub) {
 		return nil, errors.New("the WebSocket connection is of another user", http.StatusForbidden)
@@ -407,7 +414,7 @@ func (c *socketCatalog) handOver(id string, successor string, version int) (ok b
 		return false, nil
 	}
 	s.successors = append(s.successors, successor)
-	c.replaced[s] = true
+	c.handed = append(c.handed, handedLabels{successor, time.Now()})
 	return true, nil
 }
 

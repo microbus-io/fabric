@@ -139,7 +139,7 @@ To send without waiting for the replies, call the trigger without iterating over
 ```go
 svc.Go(ctx, func(ctx context.Context) (err error) {
 	myserviceapi.NewMulticastTrigger(svc).
-		WithOptions(httpingressapi.Select("my.label", value)).
+		WithOptions(httpingressapi.Select("my.label", value), pub.Timeout(20*time.Second)).
 		MyFunction(ctx, input1, input2)
 	return nil
 })

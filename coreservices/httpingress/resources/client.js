@@ -74,7 +74,8 @@ export class HTTPError extends Error {
  * fails, the client tries again after a while.
  * @param {Object<string, function(object, {signal: AbortSignal}): (object|Promise<object>|void)>} [options.functions]
  * What the page serves, by path. A function gets the arguments of the call, and a signal that fires when its time budget
- * runs out. It returns the results, of which httpStatusCode sets the status, or throws, such as an {@link HTTPError}.
+ * runs out. It returns the results, of which httpStatusCode sets the status, and httpResponseBody is all of the body, or throws,
+ * such as an {@link HTTPError}.
  * @param {function({address: string}): (void|Promise<void>)} [options.onConnected] The page is connected, at first and after each
  * onDisconnected, by a connection without labels. Have the server label the connection at the address, such as by joining a room,
  * load what is new, and return the promise of it. If it fails, the page is disconnected, and the client connects again after a while.
@@ -101,7 +102,7 @@ class Client {
 	#url
 	#options
 	#current = null // The connection of the page, or null
-	#sockets = new Set() // Also the one that is opening, or the one before the current one, which brings events until it closes
+	#sockets = new Set() // Also the one that is opening, and those before the current one, which stay open for their last replies
 	#claimed = new Set() // The IDs of the last requests, which another connection may bring too
 	#dialing = null // Tells the attempt that is under way from those that were abandoned, or null if there is none
 	#isUp = null // What the page was last told, or null if nothing yet
@@ -110,7 +111,6 @@ class Client {
 	#attempts = 0 // Since onConnected last completed
 	#retry = null
 	#isWaiting = false // To try again
-	#wasMissing = false // The last attempt got a 404
 	#listeners = {
 		online: () => this.#retryNow(),
 		visibilitychange: () => globalThis.document?.visibilityState === "visible" && this.#retryNow(),
@@ -206,7 +206,6 @@ class Client {
 			}
 		}
 		this.#current = socket
-		this.#wasMissing = false
 		if (this.#isUp) {
 			socket.isReady = true
 			this.#attempts = 0
@@ -227,10 +226,15 @@ class Client {
 		this.#replace() // If it got go-away meanwhile
 	}
 
-	// replace dials if the current connection is to go away, once the page is done with onConnected for it, and the one before it has
-	// closed, so that two at most serve the page.
+	// isServing tells whether the page has a connection, and gets events.
+	get isServing() {
+		return this.#current !== null
+	}
+
+	// replace dials if the current connection is to go away, once the page is done with onConnected for it. Those before it may still be
+	// open for their last replies.
 	#replace() {
-		if (this.#current?.isLeaving && this.#current.isReady && this.#sockets.size === 1) {
+		if (this.#current?.isLeaving && this.#current.isReady) {
 			this.#dial()
 		}
 	}
@@ -243,11 +247,11 @@ class Client {
 		}
 	}
 
-	// disconnect closes the current connection, and the one before it, and tells the page. It leaves the one that is opening, or that
-	// opened just now.
+	// disconnect closes the current connection, and tells the page. It leaves the one that is opening, or that opened just now, and
+	// those that were replaced, over which the page may still have to reply.
 	#disconnect(opened) {
 		for (const socket of this.#sockets) {
-			if (socket.address && socket !== opened) {
+			if (socket.address && socket !== opened && !socket.isReleased) {
 				socket.close()
 				this.#sockets.delete(socket)
 			}
@@ -258,9 +262,7 @@ class Client {
 
 	// failed gives up the attempt that is under way, and has another one follow, unless the server refused the page.
 	#failed(socket, err) {
-		const wasMissing = this.#wasMissing
-		this.#wasMissing = err instanceof Refusal && err.status === 404
-		if (err instanceof Refusal && !(this.#wasMissing && !wasMissing)) { // A microservice may be down for a moment
+		if (err instanceof Refusal) {
 			this.#end({ status: err.status, message: err.message })
 			return
 		}
@@ -385,11 +387,14 @@ class Client {
 
 	// serve calls the function of the page for a request, and returns its reply, with a body in JSON, or null if the caller no
 	// longer waits.
-	async serve({ path, body, deadline }, signal) {
+	async serve({ path, hasQuery, body, deadline }, signal) {
 		try {
 			const serve = this.#options.functions?.[path]
 			if (!serve) {
 				throw new HTTPError(`the page serves nothing at ${path}`, 404)
+			}
+			if (hasQuery) {
+				throw new HTTPError("a page takes its arguments in the body only: define the event with POST", 400)
 			}
 			const args = body.length > 0 ? JSON.parse(decoder.decode(body)) : {}
 			if (performance.now() >= deadline) {
@@ -403,7 +408,8 @@ class Client {
 			if (!Number.isInteger(status) || status < 200 || status > 599) {
 				throw new TypeError(`the function at ${path} returned an invalid httpStatusCode`)
 			}
-			return { opCode: "Res", status, body: status === 204 || status === 304 ? "" : JSON.stringify(out) }
+			const result = "httpResponseBody" in out ? out.httpResponseBody ?? null : out
+			return { opCode: "Res", status, body: status === 204 || status === 304 ? "" : JSON.stringify(result) }
 		} catch (err) {
 			if (!(err instanceof HTTPError)) {
 				console.error(err)
@@ -420,6 +426,7 @@ class Socket {
 	address = null // Of the connection, once the ingress told it
 	isSuccessor = false // It opened with the labels of the connection that it replaces
 	isReady = false // The page need not label it, or is done with onConnected
+	isReleased = false // Another one replaced it
 	onConnected = null
 	onEnded = null
 	#ws
@@ -467,6 +474,7 @@ class Socket {
 	// release replies to go-away, by which the ingress knows that the client has another connection. It soon sends no new
 	// requests on this one, and closes it once it has the replies to those before.
 	release() {
+		this.isReleased = true
 		this.#send(this.#goAwayID, { opCode: "Res", status: 200, body: "" })
 	}
 
@@ -488,7 +496,7 @@ class Socket {
 			}
 			return
 		}
-		if (!this.#client.claim(request.id)) {
+		if (!this.#client.isServing || !this.#client.claim(request.id)) { // A page that is disconnected gets no events
 			this.#send(request.id, { opCode: "Nop", status: 200, body: "" })
 			return
 		}
@@ -558,8 +566,10 @@ function parseMessage(bytes) {
 		headers[line.slice(0, colon).toLowerCase()] = line.slice(colon + 1).trim()
 	}
 	const [index, count] = (headers["microbus-fragment"] ?? "1/1").split("/").map(Number)
+	const [path, query] = start.split(" ")[1].split("?")
 	return {
-		path: start.split(" ")[1].split("?")[0],
+		path,
+		hasQuery: Boolean(query),
 		host: headers.host ?? "",
 		id: headers["microbus-msg-id"],
 		budget: Number(headers["microbus-time-budget"]),
@@ -635,7 +645,9 @@ async function allocate(url, connHeaders, args, signal) {
 		throw new Refusal(`no socketKey from ${url}`)
 	}
 	const message = body?.err?.error ?? res.statusText
-	if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+	if (res.status === 404) { // The microservice may be down for a moment, or the URL is wrong
+		console.warn(`nothing at ${url}, trying again`)
+	} else if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
 		throw new Refusal(message, res.status)
 	}
 	throw new Error(message)

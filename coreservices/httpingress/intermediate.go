@@ -51,7 +51,7 @@ type ToDo interface {
 	HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error)                       // MARKER: HandOverSocket
 	InheritSocketLabels(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                   // MARKER: InheritSocketLabels
 	RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) // MARKER: RelabelSockets
-	LabelSocket(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                           // MARKER: LabelSocket
+	LabelSocket(ctx context.Context, hostname string, address string, labels httpingressapi.SocketLabels) (err error)                          // MARKER: LabelSocket
 	FindSockets(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error)                      // MARKER: FindSockets
 	AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)               // MARKER: AddSocketLabels
 	SetSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)               // MARKER: SetSocketLabels
@@ -174,12 +174,13 @@ that hold the connections which are taking the place of its own, since the chang
 		httpingressapi.LabelSocket.Name, svc.doLabelSocket,
 		sub.At(httpingressapi.LabelSocket.Method, httpingressapi.LabelSocket.Route),
 		sub.Description(`LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
-a page joins a room. Its other labels stay. The ingress tells a client the address of its connection when it opens, and the
+a page joins a room. A label that is given an empty list is removed. The other labels stay. The ingress tells a client the address of its connection when it opens, and the
 client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
 connection label it.
 
 The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
-with none, fails with a 403. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the client
+with none, fails with a 403. So does one with another hostname than that which the client acts as, so that an application labels
+the clients of another one only if it means to. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the client
 is replacing the connection, the call labels the new one too. If the connection is closed, or was replaced a while ago, the call
 fails with a 410 and the fault code socket_gone.`),
 		sub.Manual(),
@@ -208,7 +209,8 @@ hostname, clientKey and sub itself, so they cannot be added. Call it with the mu
 		httpingressapi.SetSocketLabels.Name, svc.doSetSocketLabels,
 		sub.At(httpingressapi.SetSocketLabels.Method, httpingressapi.SetSocketLabels.Route),
 		sub.Description(`SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
-they have for these labels, such as to move a page from one room to another. Their other labels stay. The ingress sets the
+they have for these labels, such as to move a page from one room to another. A label that is given an empty list is removed. Their
+other labels stay. The ingress sets the
 labels hostname, clientKey and sub itself, so they cannot be set. Call it with the multicast client to wait for every replica.`),
 		sub.NoQueue(),
 		sub.Manual(),
@@ -259,7 +261,7 @@ come back, so find the client's new connection, or another client.
 - a 504: the client did not reply in time.
 A request with more than 32KB of headers fails with a 431.
 If the replica of the ingress that holds the connection is gone, the call fails with the fault code undelivered of any
-request that no microservice takes, which means the same as socket_gone.`),
+request that no microservice takes. As with any, an ack that is lost can hide that the request reached the client.`),
 		sub.NoQueue(),
 		sub.Manual(),
 		sub.Web(),
@@ -550,7 +552,7 @@ func (svc *Intermediate) doLabelSocket(w http.ResponseWriter, r *http.Request) (
 	var in httpingressapi.LabelSocketIn
 	var out httpingressapi.LabelSocketOut
 	err = marshalFunction(w, r, httpingressapi.LabelSocket.Route, &in, &out, func(_ any, _ any) error {
-		err = svc.LabelSocket(r.Context(), in.Address, in.Labels)
+		err = svc.LabelSocket(r.Context(), in.Hostname, in.Address, in.Labels)
 		return err // No trace
 	})
 	return err // No trace
