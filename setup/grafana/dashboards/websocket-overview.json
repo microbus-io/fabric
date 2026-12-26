@@ -280,13 +280,13 @@
           },
           "editorMode": "code",
           "expr": "60 * sum(rate(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", port=\"435\", name=\"RelayToSocket\"}[$__range]))",
-          "legendFormat": "Calls to Clients per Minute",
+          "legendFormat": "Requests for Clients per Minute",
           "refId": "A"
         }
       ],
-      "title": "Calls to Clients per Minute",
+      "title": "Requests for Clients per Minute",
       "type": "stat",
-      "description": "Calls that the ingress relayed to clients, on port 435. Each replica counts an event once, whatever the number of its clients."
+      "description": "Requests that the ingress relayed to clients, on port 435. An event is one request on each replica, whatever the number of the clients that get it."
     },
     {
       "collapsed": false,
@@ -765,7 +765,7 @@
       },
       "id": 12,
       "panels": [],
-      "title": "Calls to Clients",
+      "title": "Requests for Clients",
       "type": "row"
     },
     {
@@ -773,7 +773,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Calls per minute that the ingress relayed to clients, on port 435. Each replica counts an event once, also if none of its clients match.",
+      "description": "Requests per minute that the ingress relayed to clients, on port 435. An event is one request on each replica, whatever the number of the clients that get it, also if there are none.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -781,7 +781,7 @@
           },
           "custom": {
             "axisCenteredZero": false,
-            "axisLabel": "calls per minute",
+            "axisLabel": "requests per minute",
             "axisPlacement": "auto",
             "barAlignment": 0,
             "drawStyle": "line",
@@ -853,7 +853,7 @@
           "refId": "A"
         }
       ],
-      "title": "Call Rate",
+      "title": "Request Rate",
       "type": "timeseries"
     },
     {
@@ -981,7 +981,7 @@
           "refId": "B"
         }
       ],
-      "title": "Call Duration",
+      "title": "Request Duration",
       "type": "timeseries"
     },
     {
@@ -989,7 +989,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Calls to one client that failed, per minute. The connection was gone or closed before the reply (410), the client did not reply in time (504), or the client replied with an error. The errors of the clients of an event are not counted here.",
+      "description": "Requests to one client that failed, per minute. The connection was gone or closed before the reply (410), the client did not reply in time (504), or the client replied with an error. The errors of the clients of an event are not counted here.",
       "fieldConfig": {
         "defaults": {
           "color": {

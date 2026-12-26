@@ -1211,3 +1211,33 @@ func TestHTTPIngress_WebSocketTwoReplicas(t *testing.T) {
 		t.Fatalf("event refused by %v", refused)
 	}
 }
+
+// TestHTTPIngress_WebSocketForReplicasOnly checks that no other microservice can call the functions by which the replicas of the ingress
+// work together.
+func TestHTTPIngress_WebSocketForReplicasOnly(t *testing.T) {
+	assert := testarossa.For(t)
+	f := newSocketFixture(t, true)
+	socketKey, err := f.api.AllocateSocket(f.ctx, chatroomHost, "")
+	assert.NoError(err)
+	conn, address, id := f.dial()
+	f.readAddress(conn)
+	lobby := httpingressapi.SocketLabels{"room": "lobby"}
+
+	_, err = f.api.ClaimSocket(f.ctx, socketKey)
+	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
+	err = f.api.HandOverSocket(f.ctx, address, address, httpingressapi.SocketLabels{"hostname": chatroomHost})
+	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
+	assert.Contains(err.Error(), "only a replica")
+	err = f.api.InheritSocketLabels(f.ctx, address, lobby)
+	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
+	err = f.api.RelabelSockets(f.ctx, httpingressapi.SocketSelector{"hostname": chatroomHost}, "set", lobby)
+	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
+	assert.Nil(f.labelsOf(id)["room"])
+
+	// The key is still good
+	conn, _, err = openSocket(f.ctx, f.base, socketKey)
+	if assert.NoError(err) {
+		f.readAddress(conn)
+		conn.CloseNow()
+	}
+}

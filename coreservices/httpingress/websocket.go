@@ -312,6 +312,15 @@ func (svc *Service) changeSocketLabels(
 	return errors.Trace(svc.Parallel(ctx, jobs...))
 }
 
+// checkFromReplica returns an error unless the call comes from a replica of the ingress.
+func (svc *Service) checkFromReplica(ctx context.Context) error {
+	from := frame.Of(ctx).FromHost()
+	if from != svc.Hostname() {
+		return errors.New("only a replica of the ingress may call this, and not '%s'", from, http.StatusForbidden)
+	}
+	return nil
+}
+
 // takeOver has a connection that is yet to be cataloged get the labels of the one that its client replaces, if any, and reports whether
 // it did. If it cannot have them, such as because that one is gone, it is to open without, and its client starts over.
 func (svc *Service) takeOver(s *socket, replaced string) (ok bool) {

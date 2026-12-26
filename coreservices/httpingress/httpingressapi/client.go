@@ -203,6 +203,8 @@ func (_c MulticastClient) AllocateSocket(ctx context.Context, hostname string, c
 /*
 ClaimSocket takes the reservation of a WebSocket connection from the replica that holds it, and returns the labels of the
 connection. The replica to which a client connects calls it.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
 func (_c Client) ClaimSocket(ctx context.Context, socketKey string) (labels SocketLabels, err error) { // MARKER: ClaimSocket
 	_in := ClaimSocketIn{SocketKey: socketKey}
@@ -223,6 +225,8 @@ func (_res *ClaimSocketResponse) Get() (labels SocketLabels, err error) { // MAR
 /*
 ClaimSocket takes the reservation of a WebSocket connection from the replica that holds it, and returns the labels of the
 connection. The replica to which a client connects calls it.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
 func (_c MulticastClient) ClaimSocket(ctx context.Context, socketKey string) iter.Seq[*ClaimSocketResponse] { // MARKER: ClaimSocket
 	_in := ClaimSocketIn{SocketKey: socketKey}
@@ -244,6 +248,8 @@ HandOverSocket has the WebSocket connection at the address give the labels that 
 successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
 too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
 connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
 func (_c Client) HandOverSocket(ctx context.Context, address string, successor string, owner SocketLabels) (err error) { // MARKER: HandOverSocket
 	_in := HandOverSocketIn{Address: address, Successor: successor, Owner: owner}
@@ -265,6 +271,8 @@ HandOverSocket has the WebSocket connection at the address give the labels that 
 successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
 too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
 connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
 func (_c MulticastClient) HandOverSocket(ctx context.Context, address string, successor string, owner SocketLabels) iter.Seq[*HandOverSocketResponse] { // MARKER: HandOverSocket
 	_in := HandOverSocketIn{Address: address, Successor: successor, Owner: owner}
@@ -284,6 +292,8 @@ func (_c MulticastClient) HandOverSocket(ctx context.Context, address string, su
 /*
 InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
 They take the place of those that it has other than hostname, clientKey and sub. The replica that holds the other one calls it.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
 func (_c Client) InheritSocketLabels(ctx context.Context, address string, labels SocketLabels) (err error) { // MARKER: InheritSocketLabels
 	_in := InheritSocketLabelsIn{Address: address, Labels: labels}
@@ -303,6 +313,8 @@ func (_res *InheritSocketLabelsResponse) Get() (err error) { // MARKER: InheritS
 /*
 InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
 They take the place of those that it has other than hostname, clientKey and sub. The replica that holds the other one calls it.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
 func (_c MulticastClient) InheritSocketLabels(ctx context.Context, address string, labels SocketLabels) iter.Seq[*InheritSocketLabelsResponse] { // MARKER: InheritSocketLabels
 	_in := InheritSocketLabelsIn{Address: address, Labels: labels}
@@ -323,6 +335,8 @@ func (_c MulticastClient) InheritSocketLabels(ctx context.Context, address strin
 RelabelSockets changes labels of the WebSocket connections whose labels match the selector, of those of this replica that have the
 labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
 that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
 func (_c Client) RelabelSockets(ctx context.Context, selector SocketSelector, change string, labels SocketLabels) (err error) { // MARKER: RelabelSockets
 	_in := RelabelSocketsIn{Selector: selector, Change: change, Labels: labels}
@@ -343,6 +357,8 @@ func (_res *RelabelSocketsResponse) Get() (err error) { // MARKER: RelabelSocket
 RelabelSockets changes labels of the WebSocket connections whose labels match the selector, of those of this replica that have the
 labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
 that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
 func (_c MulticastClient) RelabelSockets(ctx context.Context, selector SocketSelector, change string, labels SocketLabels) iter.Seq[*RelabelSocketsResponse] { // MARKER: RelabelSockets
 	_in := RelabelSocketsIn{Selector: selector, Change: change, Labels: labels}

@@ -1311,8 +1311,14 @@ func (svc *Service) AllocateSocket(ctx context.Context, hostname string, clientK
 /*
 ClaimSocket takes the reservation of a WebSocket connection from the replica that holds it, and returns the labels of the
 connection. The replica to which a client connects calls it.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
 func (svc *Service) ClaimSocket(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error) { // MARKER: ClaimSocket
+	err = svc.checkFromReplica(ctx)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
 	labels = svc.sockets.claim(socketKey)
 	if labels == nil {
 		return nil, errSocketKeyNotFound()
@@ -1325,8 +1331,14 @@ HandOverSocket has the WebSocket connection at the address give the labels that 
 successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
 too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
 connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
 func (svc *Service) HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error) { // MARKER: HandOverSocket
+	err = svc.checkFromReplica(ctx)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	conn, err := svc.ownSocket(address)
 	if err != nil {
 		return errors.Trace(err)
@@ -1360,8 +1372,14 @@ func (svc *Service) HandOverSocket(ctx context.Context, address string, successo
 /*
 InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
 They take the place of those that it has other than hostname, clientKey and sub. The replica that holds the other one calls it.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
 func (svc *Service) InheritSocketLabels(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) { // MARKER: InheritSocketLabels
+	err = svc.checkFromReplica(ctx)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	conn, err := svc.ownSocket(address)
 	if err != nil {
 		return errors.Trace(err)
@@ -1377,8 +1395,14 @@ func (svc *Service) InheritSocketLabels(ctx context.Context, address string, lab
 RelabelSockets changes labels of the WebSocket connections whose labels match the selector, of those of this replica that have the
 labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
 that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
 func (svc *Service) RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) { // MARKER: RelabelSockets
+	err = svc.checkFromReplica(ctx)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	err = checkReservedLabels(labels)
 	if err != nil {
 		return errors.Trace(err)

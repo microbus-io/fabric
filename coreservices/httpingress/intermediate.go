@@ -139,7 +139,9 @@ the client go, such as that of the microservice that defines them.`),
 		httpingressapi.ClaimSocket.Name, svc.doClaimSocket,
 		sub.At(httpingressapi.ClaimSocket.Method, httpingressapi.ClaimSocket.Route),
 		sub.Description(`ClaimSocket takes the reservation of a WebSocket connection from the replica that holds it, and returns the labels of the
-connection. The replica to which a client connects calls it.`),
+connection. The replica to which a client connects calls it.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.`),
 		sub.Manual(),
 		sub.Function(httpingressapi.ClaimSocketIn{}, httpingressapi.ClaimSocketOut{}),
 	)
@@ -149,7 +151,9 @@ connection. The replica to which a client connects calls it.`),
 		sub.Description(`HandOverSocket has the WebSocket connection at the address give the labels that the application gave it to the connection at the
 successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
 too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
-connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.`),
+connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.`),
 		sub.Manual(),
 		sub.Function(httpingressapi.HandOverSocketIn{}, httpingressapi.HandOverSocketOut{}),
 	)
@@ -157,7 +161,9 @@ connection. The replica to which a client connects calls it. The connection goes
 		httpingressapi.InheritSocketLabels.Name, svc.doInheritSocketLabels,
 		sub.At(httpingressapi.InheritSocketLabels.Method, httpingressapi.InheritSocketLabels.Route),
 		sub.Description(`InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
-They take the place of those that it has other than hostname, clientKey and sub. The replica that holds the other one calls it.`),
+They take the place of those that it has other than hostname, clientKey and sub. The replica that holds the other one calls it.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.`),
 		sub.Manual(),
 		sub.Function(httpingressapi.InheritSocketLabelsIn{}, httpingressapi.InheritSocketLabelsOut{}),
 	)
@@ -166,7 +172,9 @@ They take the place of those that it has other than hostname, clientKey and sub.
 		sub.At(httpingressapi.RelabelSockets.Method, httpingressapi.RelabelSockets.Route),
 		sub.Description(`RelabelSockets changes labels of the WebSocket connections whose labels match the selector, of those of this replica that have the
 labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
-that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.`),
+that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.`),
 		sub.Manual(),
 		sub.Function(httpingressapi.RelabelSocketsIn{}, httpingressapi.RelabelSocketsOut{}),
 	)

@@ -66,7 +66,8 @@ func testSocketReservation(t *testing.T, operation string) {
 			}
 		}
 	case "claim":
-		claimed, err := f.api.ClaimSocket(f.ctx, socketKey)
+		replica := httpingressapi.NewClient(f.svc)
+		claimed, err := replica.ClaimSocket(f.ctx, socketKey)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +75,7 @@ func testSocketReservation(t *testing.T, operation string) {
 			!slices.Equal(claimed.Values("hostname"), []string{chatroomHost}) {
 			t.Fatalf("labels: %v", claimed)
 		}
-		_, err = f.api.ClaimSocket(f.ctx, socketKey)
+		_, err = replica.ClaimSocket(f.ctx, socketKey)
 		if errors.StatusCode(err) != http.StatusNotFound {
 			t.Fatalf("claimed twice: %v", err)
 		}
