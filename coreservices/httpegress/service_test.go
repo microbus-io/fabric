@@ -427,6 +427,54 @@ func TestHTTPEgress_MakeRequest(t *testing.T) { // MARKER: MakeRequest
 		}
 	})
 
+	t.Run("responses_share_the_memory_limit", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		origLimit := svc.ResponseMemoryLimit()
+		svc.SetResponseMemoryLimit(2) // 2MB, a quarter of which holds responses
+		defer svc.SetResponseMemoryLimit(origLimit)
+
+		// One response holds 400KB until it is released, and another one declares 200KB that do not arrive
+		released := make(chan struct{})
+		release := sync.OnceFunc(func() { close(released) })
+		holding := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/declared" {
+				w.Header().Set("Content-Length", "200000")
+				w.WriteHeader(http.StatusOK)
+			} else {
+				w.Write(bytes.Repeat([]byte("x"), 400000))
+			}
+			w.(http.Flusher).Flush()
+			<-released
+		}))
+		defer holding.Close()
+		defer release()
+		held := make(chan error, 1)
+		go func() {
+			_, err := client.Get(ctx, holding.URL)
+			held <- err
+		}()
+		for deadline := time.Now().Add(8 * time.Second); svc.respMemoryUsed.Load() < 400000; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the response is not held")
+			}
+		}
+
+		// Another one has only what the first one leaves. It is refused before it is read if it declares its length
+		declaredCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		_, err := client.Get(declaredCtx, holding.URL+"/declared")
+		assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
+		_, err = client.Get(ctx, ts.URL+"/sized?n=200000&chunked=1")
+		assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
+		_, err = client.Get(ctx, ts.URL+"/sized?n=100000")
+		assert.NoError(err)
+		release()
+		assert.NoError(<-held)
+		_, err = client.Get(ctx, ts.URL+"/sized?n=200000")
+		assert.NoError(err)
+	})
+
 	t.Run("error", func(t *testing.T) {
 		assert := testarossa.For(t)
 		_, err := client.Get(ctx, "!@#$^")
