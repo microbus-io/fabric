@@ -993,8 +993,8 @@ has to be, every microservice could send to every user's browser.
 - **The ingress does not pick one of many clients,** such as a worker for a step. A caller that sends work to one finds
   them with `FindSockets`, picks one, and calls its host. Returning after the first reply of an event is not that: every
   client got the event, and does the work.
-- **An event is for the clients that act as its host.** The relay adds the `hostname` of the event to the selector, over one that
-  the sender may have given. A client serves paths and has labels that mean something to its own wrapper only, and a page can
+- **An event is for the clients that act as its host.** The relay adds the `hostname` of the event to the selector, and refuses
+  the event if the sender gave another one. A client serves paths and has labels that mean something to its own wrapper only, and a page can
   be connected to several. The catalog does not do so, since it does not know for which wrapper it is called.
 - **A selector that is not valid fails the event before it is sent,** in the caller, where a multicast that no one
   iterates would hide it if the ingress refused it.

@@ -21,6 +21,7 @@ import (
 	"encoding"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"reflect"
 	"unicode"
 	"unicode/utf8"
@@ -161,11 +162,11 @@ func normalizeLabels(labels map[string]any) (map[string][]string, error) {
 	normalized := make(map[string][]string, len(labels))
 	for name, value := range labels {
 		if !validLabelName(name) {
-			return nil, errors.New("invalid name of WebSocket label '%s'", name)
+			return nil, errors.New("invalid name of WebSocket label '%s'", name, http.StatusBadRequest)
 		}
 		values, err := labelValues(value)
 		if err != nil {
-			return nil, errors.New("invalid value of WebSocket label '%s'", name, err)
+			return nil, errors.New("invalid value of WebSocket label '%s'", name, http.StatusBadRequest, err)
 		}
 		normalized[name] = values
 	}

@@ -47,7 +47,8 @@ be a slice, of which the client has any.
 	httpingressapi.Select("room", []string{"lobby", "annex"}) // In the lobby, or in the annex
 	httpingressapi.Select("sub", userID, "clientKey", key)     // One client of the user
 
-The event is for the clients that act as the host that it is sent to only, which is that of the microservice that defines it.
+The event is for the clients that act as the host that it is sent to only, which is that of the microservice that defines it. It
+fails with a 400 if another hostname is given.
 See [SocketSelector] for the labels that the ingress sets itself.
 
 Each client that matches gets the event, and its reply is a response of its own, whose frame tells which client it is
@@ -64,26 +65,26 @@ The event fails before it is sent if a name or a value is not valid, or if there
 func Select(labels ...any) pub.Option {
 	return func(req *pub.Request) error {
 		if req.Header.Get(headerSocketSelect) != "" {
-			return errors.New("Select is given twice: name all labels in one")
+			return errors.New("Select is given twice: name all labels in one", http.StatusBadRequest)
 		}
 		if len(labels) == 0 || len(labels)%2 != 0 {
-			return errors.New("Select takes the names and the values of labels in pairs")
+			return errors.New("Select takes the names and the values of labels in pairs", http.StatusBadRequest)
 		}
 		selector := url.Values{}
 		for i := 0; i < len(labels); i += 2 {
 			name, ok := labels[i].(string)
 			if !ok || !validLabelName(name) {
-				return errors.New("invalid name of WebSocket label '%v'", labels[i])
+				return errors.New("invalid name of WebSocket label '%v'", labels[i], http.StatusBadRequest)
 			}
 			if selector.Has(name) {
-				return errors.New("WebSocket label '%s' is given twice: give its values as a slice", name)
+				return errors.New("WebSocket label '%s' is given twice: give its values as a slice", name, http.StatusBadRequest)
 			}
 			values, err := labelValues(labels[i+1])
 			if err != nil {
-				return errors.New("invalid value of WebSocket label '%s'", name, err)
+				return errors.New("invalid value of WebSocket label '%s'", name, http.StatusBadRequest, err)
 			}
 			if len(values) == 0 {
-				return errors.New("no values of WebSocket label '%s'", name)
+				return errors.New("no values of WebSocket label '%s'", name, http.StatusBadRequest)
 			}
 			selector[name] = values
 		}

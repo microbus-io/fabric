@@ -218,7 +218,7 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 		assert.Equal("undelivered", errors.FaultCode(err))
 		_, err = f.gateway.Request(f.ctx, pub.POST("https://another.example:435/x"),
 			httpingressapi.Select("team", "red", "hostname", chatroomHost))
-		assert.Equal("undelivered", errors.FaultCode(err))
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // Rather than reach the clients of that one
 	})
 
 	t.Run("no_match", func(t *testing.T) {
@@ -255,4 +255,48 @@ func TestHTTPIngress_SocketEventsDisabled(t *testing.T) {
 	if len(replies) != 0 {
 		t.Fatalf("replies with WebSockets off: %d", len(replies))
 	}
+}
+
+// TestHTTPIngress_WebSocketInvalidSelector checks that a label that is not valid, and an event for the clients of another hostname
+// than its own, are errors of the caller.
+func TestHTTPIngress_WebSocketInvalidSelector(t *testing.T) {
+	assert := testarossa.For(t)
+	f := newSocketFixture(t, true)
+	conn, address, _ := f.dial()
+	f.readAddress(conn)
+	invalid := httpingressapi.SocketLabels{"room": "a\nb"} // As a user may type
+	err := f.api.LabelSocket(f.ctx, chatroomHost, address, invalid)
+	assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+	err = f.api.SetSocketLabels(f.ctx, httpingressapi.SocketSelector{"room": "lobby"}, invalid)
+	assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+	_, err = f.api.FindSockets(f.ctx, httpingressapi.SocketSelector(invalid))
+	assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+	for _, labels := range [][]any{
+		{"room", "a\nb"},
+		{"room", ""},
+		{"room", []string{}},
+		{"room"},
+		{"hostname", "other.example"},
+	} {
+		errs := 0
+		for r := range f.gateway.Publish(f.ctx, pub.POST("https://"+chatroomHost+":435/x"), httpingressapi.Select(labels...)) {
+			_, err := r.Get()
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err), labels)
+			errs++
+		}
+		assert.Equal(1, errs, labels)
+	}
+
+	// Its own hostname may be given, also among others
+	call := make(chan error, 1)
+	go func() {
+		for r := range f.gateway.Publish(f.ctx, pub.POST("https://"+chatroomHost+":435/x"),
+			httpingressapi.Select("hostname", []string{"other.example", chatroomHost})) {
+			_, err := r.Get()
+			call <- err
+		}
+	}()
+	m := f.read(conn)
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	assert.NoError(receiveSocketFixture(t, f.ctx, call))
 }

@@ -24,6 +24,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -505,6 +506,11 @@ func (svc *Service) relayEvent(w http.ResponseWriter, r *http.Request, path stri
 	if err != nil {
 		return errors.Trace(err)
 	}
+	hostname, _, _ := strings.Cut(strings.ToLower(r.Host), ":")
+	given := selector.Values(labelHostname)
+	if len(given) > 0 && !slices.Contains(given, hostname) {
+		return errors.New("the event is for the clients of '%s', and not of another hostname", hostname, http.StatusBadRequest)
+	}
 	answerer := w.(httpx.Answerer)
 	answerer.AnswerNothing() // Unless a client replies, other than that it got the event on another connection
 	svc.seams.Checkpoint(r.Context(), checkpointSocketEvent)
@@ -513,8 +519,7 @@ func (svc *Service) relayEvent(w http.ResponseWriter, r *http.Request, path stri
 		return nil
 	}
 	selected := socketLabelsOf(selector)
-	hostname, _, _ := strings.Cut(r.Host, ":")
-	selected[labelHostname] = []string{strings.ToLower(hostname)} // Those that act as the host of the event
+	selected[labelHostname] = []string{hostname} // Those that act as the host of the event
 	sockets, err := catalog.matching(selected)
 	if err != nil {
 		return errors.Trace(err)
