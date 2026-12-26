@@ -53,11 +53,10 @@ type socket struct {
 	expiry      time.Duration // How long the connection stays open before it drains
 
 	// Guarded by the catalog's lock
-	labels       map[string][]string
-	version      int      // Counts the changes of the labels
-	isIntroduced bool     // The client was told of its labels, and is told of each change
-	successors   []string // The addresses of the connections that are taking its place, or that failed to
-	labelsFrom   string   // The ID of the replica that holds the connection whose labels it has, or is about to have
+	labels     map[string][]string
+	version    int      // Counts the changes of the labels
+	successors []string // The addresses of the connections that are taking its place, or that failed to
+	labelsFrom string   // The ID of the replica that holds the connection whose labels it has, or is about to have
 
 	closeStatus websocket.StatusCode // The status of a deliberate close, set with reason under mu
 
@@ -171,14 +170,6 @@ func (s *socket) controlRequest(id string, path string, body []byte) *socketWrit
 		},
 		ctx: s.ctx,
 	}
-}
-
-// postLabels posts the labels of the connection that the client is told of, after what is queued already.
-func (s *socket) postLabels(labels map[string][]string) {
-	body, _ := json.Marshal(map[string]any{"labels": labels})
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.enqueueLocked(s.controlRequest(utils.RandomIdentifier(22), "/labels", body))
 }
 
 // drain posts go-away to the client on its control port, :888, so that it opens another connection. The connection takes calls
@@ -298,35 +289,25 @@ func (s *socket) enqueueLocked(job *socketWrite) {
 	s.signal()
 }
 
-// writeConnected posts the address of the connection to the client, with its public labels, and with whether they are those of the
-// connection that it replaces, and reports whether it succeeded.
+// writeConnected posts the address of the connection to the client, with whether it has the labels of the connection that it replaces,
+// and reports whether it succeeded.
 func (s *socket) writeConnected() bool {
-	labels, hasTakenOver := s.catalog.introduce(s)
-	in := map[string]any{
+	body, _ := json.Marshal(map[string]any{
 		"address":      s.host,
-		"labels":       labels,
-		"hasTakenOver": hasTakenOver,
-	}
-	body, _ := json.Marshal(in)
+		"hasTakenOver": s.catalog.hasTakenOver(s),
+	})
 	job := s.controlRequest(utils.RandomIdentifier(22), "/connected", body)
 	count, err := job.msg.prepare()
 	if err != nil {
 		s.terminate("write_failed")
 		return false
 	}
-	job.count = count
-	for job.index < job.count {
-		job.index++
-		if !s.writeChunk(job) {
-			return false
-		}
-	}
-	return true
+	job.index, job.count = 1, count
+	return s.writeChunk(job)
 }
 
 // writeLoop writes the address of the connection to the client, and then the queued messages a chunk at a time, rotating among
-// them so that a large message does not hold up the others. A control request does not take turns, so that the client gets the last of
-// its labels last. It closes a retired connection once nothing remains to write or await.
+// them so that a large message does not hold up the others. It closes a retired connection once nothing remains to write or await.
 func (s *socket) writeLoop() {
 	if !s.writeConnected() { // Not queued, since a go-away goes to the front of the queue
 		return
@@ -362,15 +343,12 @@ func (s *socket) writeLoop() {
 			// A message that cannot be encoded fails its own exchange, not the socket
 			count, err := job.msg.prepare()
 			if err != nil {
-				if job.call == nil {
-					s.mu.Unlock()
-					s.terminate("write_failed") // The client cannot do without a control request
-					return
-				}
-				job.call.err = errors.Trace(err)
-				select {
-				case job.call.reply <- nil:
-				default:
+				if job.call != nil {
+					job.call.err = errors.Trace(err)
+					select {
+					case job.call.reply <- nil:
+					default:
+					}
 				}
 				s.mu.Unlock()
 				continue
@@ -382,11 +360,7 @@ func (s *socket) writeLoop() {
 		ok := s.writeChunk(job)
 		s.mu.Lock()
 		if ok && job.index < job.count {
-			if job.call == nil {
-				s.queue.PushFront(job)
-			} else {
-				s.queue.PushBack(job)
-			}
+			s.queue.PushBack(job)
 		}
 		s.mu.Unlock()
 		if !ok {

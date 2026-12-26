@@ -11,6 +11,7 @@
 		.bar label { font-size: 0.95em; color: #555; }
 		.bar input { padding: 8px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; }
 		#rooms button { padding: 8px 16px; background: #e8e8e8; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; cursor: pointer; }
+		#rooms button:disabled { cursor: default; }
 		#rooms button.current { background: #1976d2; border-color: #1976d2; color: white; }
 		#status { margin-left: auto; font-size: 0.9em; color: #666; }
 		#messages { background: white; border: 1px solid #ddd; border-radius: 8px; padding: 20px; height: 360px; overflow-y: auto; margin-bottom: 16px; }
@@ -51,9 +52,10 @@
 		const element = (id) => document.getElementById(id)
 		const roomButtons = [...element("rooms").querySelectorAll("button")]
 
-		// The room that the page is in, or joins first, and the last message that it loaded. Only the label of the page changes it, and
-		// a new object each time tells a late reply that it is late
+		// The room that the page shows, and the last message that it loaded. The page shows it first, and then has the server send its
+		// messages, so that it misses none.
 		let room = { name: roomButtons[0].dataset.room, loadedID: 0 }
+		let joins = 0 // Calls to join a room that are under way
 
 		const client = connect("https://chatroom.example/connect", {
 			functions: {
@@ -71,67 +73,55 @@
 			},
 			onConnected: ({ address }) => {
 				showStatus("Online")
-				return joinRoom(address, room.name)
+				return joinRoom(address)
 			},
-			onLabelsChanged: (old, now) => showRoom(now.room ?? ""),
 			onDisconnected: () => showStatus("Offline, connecting..."),
 			onClosed: ({ message }) => showStatus(`Disconnected: ${message}`),
 		})
 
-		// joinRoom has the server label the page with the room. The page moves once it hears of the label.
-		async function joinRoom(address, name) {
-			if (name) {
-				await call("join-room", { address, room: name })
+		// joinRoom has the server send the messages of the room to the page from now on, and shows those that are new. No other room can
+		// be picked meanwhile, since calls that overlap can take effect in any order.
+		async function joinRoom(address) {
+			roomButtons.forEach((button) => { button.disabled = true })
+			joins++
+			const joined = room
+			try {
+				const { messages = [] } = await call("join-room", { address, room: joined.name, sinceID: joined.loadedID })
+				if (joined !== room) {
+					return // The page shows another one by now
+				}
+				for (const message of messages) {
+					showMessage(message)
+					joined.loadedID = message.id
+				}
+				showNotice("")
+			} finally {
+				joins--
+				roomButtons.forEach((button) => { button.disabled = joins > 0 })
 			}
 		}
 
 		async function pickRoom(name) {
-			if (!client.address) {
-				showNotice(`Offline, pick #${name} again later`)
-				return
+			showRoom(name)
+			const address = client.address
+			if (!address) {
+				return // onConnected joins it
 			}
 			try {
-				await joinRoom(client.address, name)
+				await joinRoom(address)
 			} catch (err) {
-				if (room.name !== name) { // Or a later call got the page there
+				if (address === client.address) { // Or onConnected joined it since
 					showNotice(`Not in #${name}, pick it again: ${err.message}`)
 				}
 			}
 		}
 
-		// showRoom shows the room that the page is in by now, whoever moved it there, and loads what is new. It also runs once the page
-		// is back after it was offline, mostly with the same room. The name is empty if the server took the page out of its room.
 		function showRoom(name) {
-			if (name === room.name) {
-				room = { ...room }
-			} else {
-				room = { name, loadedID: 0 }
-				element("messages").replaceChildren()
-				element("present").textContent = ""
-			}
+			room = { name, loadedID: 0 }
+			element("messages").replaceChildren()
+			element("present").textContent = ""
+			showNotice("")
 			roomButtons.forEach((button) => button.classList.toggle("current", button.dataset.room === name))
-			showNotice(name ? "" : "Pick a room")
-			if (name) {
-				loadMessages()
-			}
-		}
-
-		async function loadMessages() {
-			const shown = room
-			try {
-				const { messages = [] } = await call("get-messages", { room: shown.name, sinceID: shown.loadedID })
-				if (shown !== room) {
-					return // The page moved on, or loads again
-				}
-				for (const message of messages) {
-					showMessage(message)
-					shown.loadedID = message.id
-				}
-			} catch (err) {
-				if (shown === room) {
-					showNotice(`Reload the page to see all messages: ${err.message}`)
-				}
-			}
 		}
 
 		// call calls an endpoint of this microservice.
@@ -203,6 +193,7 @@
 		]
 		const pick = (list) => list[Math.floor(Math.random() * list.length)]
 		element("user").value = `${pick(names)} ${pick("ABCDEFGHIJKLMNOPQRSTUVWXYZ")}`
+		showRoom(room.name)
 	</script>
 </body>
 </html>

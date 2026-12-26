@@ -61,9 +61,6 @@ const (
 	labelSub       = "sub"
 )
 
-// publicLabelSuffix ends the name of a label that the client is told of.
-const publicLabelSuffix = "!"
-
 // reservedLabels are the labels that an application cannot give.
 var reservedLabels = []string{labelHostname, labelClientKey, labelSub}
 
@@ -344,18 +341,6 @@ func socketLabelsOf[M ~map[string]any](labels M) map[string][]string {
 		result[name] = httpingressapi.SocketLabels(labels).Values(name)
 	}
 	return result
-}
-
-// publicLabels returns the labels that the client is told of, by their names without the bang.
-func publicLabels(labels map[string][]string) map[string][]string {
-	public := map[string][]string{}
-	for name, values := range labels {
-		name, ok := strings.CutSuffix(name, publicLabelSuffix)
-		if ok {
-			public[name] = values
-		}
-	}
-	return public
 }
 
 // checkReservedLabels returns an error if an application gives a label that the ingress sets itself.

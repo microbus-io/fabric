@@ -412,33 +412,24 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		f.waitLabeled("hostname", chatroomHost, 1)
 	})
 
-	t.Run("closes_as_it_hears_of_its_labels", func(t *testing.T) {
-		page := newTestPage(t, f.ctx, f.base)
-		page.run(`
-			const client = connect("https://socket.fixture/connect", {
-				onConnected: ({ address }) => { record("connected"); return joinTab("other", address) },
-				onDisconnected: () => record("disconnected"),
-				onLabelsChanged: (old, now) => { record("labels"); if (globalThis.isClosing) client.close() },
-			})`)
-		page.expect("connected", "labels")
-		page.settle()
-		id, _ := socketOfHost(page.run("client.address").(string))
-		old, err := f.svc.socketPeer(id)
-		if err != nil {
-			t.Fatal(err)
-		}
+	t.Run("moves_meanwhile", func(t *testing.T) {
+		assert := testarossa.For(t)
+		// The new connection opens at the ingress, and the page did not hear of it
 		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
 		f.svc.seams.Break(checkpointSocketAccepted)
+		old := onlySocket(t, f.svc)
 		old.drain()
 		receiveSocketFixture(t, f.ctx, accepted)
-		old.terminate("dropped by the test")
-		page.expect("disconnected")
-		page.run("isClosing = true")
+		page.run(`joinTab("b").then(() => record("moved"))`)
+		page.expect("moved")
+		f.waitListed("b", 2) // It passes for both
 		f.svc.seams.Resume(checkpointSocketAccepted)
-		page.expect("labels") // The new connection has them
-		f.waitListed("other", 0)
-		page.settle()
-		page.expectNothing()
+		f.waitReplaced(old)
+		// A call from just before the page heard of it
+		page.run(`joinTab("a", "` + old.host + `").then(() => record("moved"))`)
+		page.expect("moved")
+		assert.Equal([]string{"a"}, f.labelsOf(newest(old).id)["tab"])
+		ends(t, old)
 	})
 
 	t.Run("told_to_leave_while_the_old_one_is_open", func(t *testing.T) {
@@ -826,164 +817,6 @@ func TestHTTPIngress_PageArguments(t *testing.T) {
 	assert.Equal(`{"text":"a&b=c d","count":3,"tags":["x","y"],"at":"1970-01-01T00:00:00.000Z","nested":{"ok":true},"clientKey":"`+key+`"}`,
 		receiveSocketFixture(t, f.ctx, got))
 	assert.True(validClientKey(key))
-}
-
-// The ingress tells a page of its public labels, and the page of its code those of the connection in use.
-func TestHTTPIngress_PageLabels(t *testing.T) {
-	f := newSocketFixture(t, true)
-	page := newTestPage(t, f.ctx, f.base)
-	page.run(connectScript("/connect", `
-		functions: { "/ping": () => record("ping") },
-		onLabelsChanged: (old, now) => record(JSON.stringify(old) + " to " + JSON.stringify(now)),`))
-	page.expectAll(`{} to {"tab":"a"}`, "connected")
-	client := httpingressapi.SocketSelector{"clientKey": page.run("client.key").(string)}
-	// ping calls the page, which got what was sent to it before by the time that it replies
-	ping := func(t *testing.T) {
-		t.Helper()
-		for r := range f.gateway.Publish(f.ctx, pub.POST("https://"+chatroomHost+":435/ping"),
-			httpingressapi.Select("clientKey", client.Values("clientKey"))) {
-			_, err := r.Get()
-			testarossa.For(t).NoError(err)
-		}
-		page.expect("ping")
-		page.expectNothing()
-	}
-	join := func(tab string) { page.run(`joinTab("` + tab + `").then(() => record("joined"))`) }
-	// hold has the page hold its next connection, once it is labeled, until the page calls open
-	hold := func() {
-		page.run(`
-			var doJoinTab = joinTab
-			joinTab = async (tab, address) => {
-				joinTab = doJoinTab
-				await joinTab(tab, address)
-				record("asked")
-				await new Promise((resolve) => { globalThis.open = resolve })
-			}`)
-	}
-
-	t.Run("changed_by_the_page", func(t *testing.T) {
-		join("b")
-		page.expectAll("joined", `{"tab":"a"} to {"tab":"b"}`)
-		join("b") // Nothing changes
-		page.expect("joined")
-		ping(t)
-	})
-
-	t.Run("changed_by_the_backend", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := f.api.SetSocketLabels(f.ctx, client, httpingressapi.SocketLabels{"tab!": []string{"c", "d"}, "seat!": 5, "plan": "free"})
-		assert.NoError(err)
-		page.expect(`{"tab":"b"} to {"seat":"5","tab":["c","d"]}`) // At once
-		err = f.api.AddSocketLabels(f.ctx, client, httpingressapi.SocketLabels{"tab!": "c", "plan": "pro"})
-		assert.NoError(err)
-		ping(t) // No public label changed
-		err = f.api.RemoveSocketLabels(f.ctx, client, httpingressapi.SocketLabels{"tab!": []string{"c", "d"}, "plan": "free"})
-		assert.NoError(err)
-		page.expect(`{"seat":"5","tab":["c","d"]} to {"seat":"5"}`)
-		err = f.api.RemoveSocketLabels(f.ctx, client, httpingressapi.SocketLabels{"seat!": 5})
-		assert.NoError(err)
-		page.expect(`{"seat":"5"} to {}`)
-		ping(t)
-	})
-
-	t.Run("in_chunks", func(t *testing.T) {
-		assert := testarossa.For(t)
-		long := strings.Repeat("x", 3*socketChunkBytes)
-		s := onlySocket(t, f.svc)
-		reached := f.svc.seams.Waiter(checkpointSocketChunk)
-		f.svc.seams.Break(checkpointSocketChunk)
-		err := f.api.SetSocketLabels(f.ctx, client, httpingressapi.SocketLabels{"tab!": long})
-		assert.NoError(err)
-		receiveSocketFixture(t, f.ctx, reached)
-		err = f.api.SetSocketLabels(f.ctx, client, httpingressapi.SocketLabels{"tab!": "short"}) // While the first is being written
-		assert.NoError(err)
-		f.svc.seams.Resume(checkpointSocketChunk)
-		page.expect(`{} to {"tab":"`+long+`"}`, `{"tab":"`+long+`"} to {"tab":"short"}`)
-		assert.True(s == onlySocket(t, f.svc))
-	})
-
-	label := func(t *testing.T, s *socket, tab string) {
-		t.Helper()
-		_, err := f.svc.sockets.Load().label(s.id, "", map[string][]string{"tab!": {tab}})
-		testarossa.For(t).NoError(err)
-	}
-
-	t.Run("of_the_new_connection", func(t *testing.T) {
-		assert := testarossa.For(t)
-		join("b")
-		page.expectAll(`{"tab":"short"} to {"tab":"b"}`, "joined")
-		old := onlySocket(t, f.svc)
-		old.drain()
-		f.waitReplaced(old)
-		ping(t) // The page does not hear of the same labels again
-		label(t, old, "d")
-		ping(t) // Nor of the old one
-		for _, s := range f.svc.sockets.Load().all() {
-			if s != old {
-				label(t, s, "e")
-			}
-		}
-		for r := range f.gateway.Publish(f.ctx, pub.POST("https://"+chatroomHost+":435/ping"), httpingressapi.Select("tab!", "e")) {
-			_, err := r.Get()
-			assert.NoError(err)
-		}
-		page.expect(`{"tab":"b"} to {"tab":"e"}`, "ping") // Ahead of the events that the label brings
-		f.endOverlap(old)
-		receiveSocketFixture(t, f.ctx, old.done)
-		ping(t)
-	})
-
-	t.Run("changed_before_the_new_one_opens", func(t *testing.T) {
-		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
-		f.svc.seams.Break(checkpointSocketAccepted)
-		old := onlySocket(t, f.svc)
-		old.drain()
-		receiveSocketFixture(t, f.ctx, accepted)
-		join("b") // The new one gets it too
-		page.expectAll(`{"tab":"e"} to {"tab":"b"}`, "joined")
-		f.svc.seams.Resume(checkpointSocketAccepted)
-		f.endOverlap(old)
-		receiveSocketFixture(t, f.ctx, old.done)
-		ping(t)
-	})
-
-	t.Run("changed_after_the_new_one_opened", func(t *testing.T) {
-		old := onlySocket(t, f.svc)
-		old.drain()
-		f.waitReplaced(old)
-		page.run(`joinTab("c", "` + old.host + `").then(() => record("joined"))`) // A call from just before
-		page.expectAll(`{"tab":"b"} to {"tab":"c"}`, "joined")
-		f.endOverlap(old)
-		receiveSocketFixture(t, f.ctx, old.done)
-		join("b")
-		page.expectAll(`{"tab":"c"} to {"tab":"b"}`, "joined")
-	})
-
-	t.Run("labeled_before_the_page_hears_of_the_connection", func(t *testing.T) {
-		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
-		f.svc.seams.Break(checkpointSocketAccepted)
-		onlySocket(t, f.svc).terminate("dropped by the test")
-		page.expect("disconnected")
-		page.run("advanceToFetch()")
-		receiveSocketFixture(t, f.ctx, accepted)
-		page.run(`tab = "z"`)
-		label(t, onlySocket(t, f.svc), "z")
-		f.svc.seams.Resume(checkpointSocketAccepted)
-		page.expect(`{} to {"tab":"z"}`, "connected") // It asks for the same
-		ping(t)
-	})
-
-	t.Run("after_a_drop", func(t *testing.T) {
-		page.run(`tab = "b"`)
-		hold()
-		onlySocket(t, f.svc).terminate("dropped by the test")
-		page.expect("disconnected")
-		page.run("advanceToFetch()")
-		page.expectAll(`{} to {"tab":"b"}`, "asked") // Before it is connected, since events come already
-		page.run("open()")
-		page.expect("connected")
-		ping(t)
-	})
 }
 
 // Two replicas of the ingress handle one event at different moments, while a page moves from one to the other. The page gets the

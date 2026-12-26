@@ -28,12 +28,11 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	Connect(ctx context.Context, clientKey string) (socketKey string, err error)                               // MARKER: Connect
-	JoinRoom(ctx context.Context, address string, room string) (err error)                                     // MARKER: JoinRoom
-	GetMessages(ctx context.Context, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) // MARKER: GetMessages
-	Send(ctx context.Context, room string, user string, text string) (id int, err error)                       // MARKER: Send
-	Demo(w http.ResponseWriter, r *http.Request) (err error)                                                   // MARKER: Demo
-	RefreshUsers(ctx context.Context) (err error)                                                              // MARKER: RefreshUsers
+	Connect(ctx context.Context, clientKey string) (socketKey string, err error)                                            // MARKER: Connect
+	JoinRoom(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) // MARKER: JoinRoom
+	Send(ctx context.Context, room string, user string, text string) (id int, err error)                                    // MARKER: Send
+	Demo(w http.ResponseWriter, r *http.Request) (err error)                                                                // MARKER: Demo
+	RefreshUsers(ctx context.Context) (err error)                                                                           // MARKER: RefreshUsers
 }
 
 // NewService creates a new instance of the microservice.
@@ -74,10 +73,9 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Connector.Init(func(_ *connector.Connector) (err error) {
 		// Fail startup on a malformed validation directive in an endpoint input type
 		return dv8.Compile(
-			chatroomapi.ConnectIn{},     // MARKER: Connect
-			chatroomapi.JoinRoomIn{},    // MARKER: JoinRoom
-			chatroomapi.GetMessagesIn{}, // MARKER: GetMessages
-			chatroomapi.SendIn{},        // MARKER: Send
+			chatroomapi.ConnectIn{},  // MARKER: Connect
+			chatroomapi.JoinRoomIn{}, // MARKER: JoinRoom
+			chatroomapi.SendIn{},     // MARKER: Send
 		)
 	})
 
@@ -90,15 +88,9 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: JoinRoom
 		chatroomapi.JoinRoom.Name, svc.doJoinRoom,
 		sub.At(chatroomapi.JoinRoom.Method, chatroomapi.JoinRoom.Route),
-		sub.Description(`JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. The page learns of it
-from the label of its connection, which names the room.`),
+		sub.Description(`JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. It returns the
+latest messages of the room, 100 at most, in the order in which they were sent.`),
 		sub.Function(chatroomapi.JoinRoomIn{}, chatroomapi.JoinRoomOut{}),
-	)
-	svc.Subscribe( // MARKER: GetMessages
-		chatroomapi.GetMessages.Name, svc.doGetMessages,
-		sub.At(chatroomapi.GetMessages.Method, chatroomapi.GetMessages.Route),
-		sub.Description(`GetMessages returns the latest messages of a room, 100 at most, in the order in which they were sent.`),
-		sub.Function(chatroomapi.GetMessagesIn{}, chatroomapi.GetMessagesOut{}),
 	)
 	svc.Subscribe( // MARKER: Send
 		chatroomapi.Send.Name, svc.doSend,
@@ -187,18 +179,7 @@ func (svc *Intermediate) doJoinRoom(w http.ResponseWriter, r *http.Request) (err
 	var in chatroomapi.JoinRoomIn
 	var out chatroomapi.JoinRoomOut
 	err = marshalFunction(w, r, chatroomapi.JoinRoom.Route, &in, &out, func(_ any, _ any) error {
-		err = svc.JoinRoom(r.Context(), in.Address, in.Room)
-		return err // No trace
-	})
-	return err // No trace
-}
-
-// doGetMessages handles marshaling for GetMessages.
-func (svc *Intermediate) doGetMessages(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: GetMessages
-	var in chatroomapi.GetMessagesIn
-	var out chatroomapi.GetMessagesOut
-	err = marshalFunction(w, r, chatroomapi.GetMessages.Route, &in, &out, func(_ any, _ any) error {
-		out.Messages, err = svc.GetMessages(r.Context(), in.Room, in.SinceID)
+		out.Messages, err = svc.JoinRoom(r.Context(), in.Address, in.Room, in.SinceID)
 		return err // No trace
 	})
 	return err // No trace

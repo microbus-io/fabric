@@ -4324,59 +4324,6 @@ func TestHTTPIngress_LabelSocket(t *testing.T) { // MARKER: LabelSocket
 		}
 	})
 
-	t.Run("tells_the_client", func(t *testing.T) {
-		assert := testarossa.For(t)
-
-		conn, address := connect(t, "alice")
-		for _, tc := range []struct {
-			labels httpingressapi.SocketLabels
-			want   string // The body of what the client gets, or nothing
-		}{
-			{httpingressapi.SocketLabels{"plan": "free"}, ``},
-			{httpingressapi.SocketLabels{"room!": "lobby", "plan": "pro"}, `{"labels":{"room":["lobby"]}}`},
-			{httpingressapi.SocketLabels{"room!": "lobby"}, ``}, // No change
-			{httpingressapi.SocketLabels{"room": "hall"}, ``},   // Another label
-			{httpingressapi.SocketLabels{"seat!": []int{2, 1}}, `{"labels":{"room":["lobby"],"seat":["1","2"]}}`},
-		} {
-			err := f.api.WithOptions(as("alice")).LabelSocket(f.ctx, address, tc.labels)
-			assert.NoError(err)
-			f.send(f.ctx, address, "/next", nil)
-			if tc.want != "" {
-				m := f.read(conn)
-				assert.Equal("POST /labels", m.method+" "+m.path)
-				assert.True(strings.HasSuffix(m.host, ":888"))
-				assert.Equal(tc.want, string(m.body))
-			}
-			m := f.read(conn)
-			assert.Equal("/next", m.path)
-			f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, nil)
-		}
-	})
-
-	t.Run("before_the_client_is_told", func(t *testing.T) {
-		assert := testarossa.For(t)
-
-		// The application can find a connection before its client heard of it
-		accepted := replicas[0].seams.Waiter(checkpointSocketAccepted)
-		replicas[0].seams.Break(checkpointSocketAccepted)
-		const clientKey = "Client0123456789"
-		socketKey, err := f.api.AllocateSocket(f.ctx, chatroomHost, clientKey)
-		assert.NoError(err)
-		conn, _, err := openSocket(f.ctx, bases[0], socketKey)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.CloseNow()
-		receiveSocketFixture(t, f.ctx, accepted)
-		address := labeled(t, "clientKey", clientKey)[0]
-		err = f.api.LabelSocket(f.ctx, address, httpingressapi.SocketLabels{"room!": "lobby", "plan": "free"})
-		assert.NoError(err)
-		replicas[0].seams.Resume(checkpointSocketAccepted)
-		m := f.readAny(conn)
-		assert.Equal("/connected", m.path)
-		assert.Equal(`{"address":"`+address+`","hasTakenOver":false,"labels":{"room":["lobby"]}}`, string(m.body))
-	})
-
 	t.Run("reserved_labels", func(t *testing.T) {
 		assert := testarossa.For(t)
 
@@ -4458,12 +4405,10 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 
 	// tab is a connection of a client, as its first message tells the client of it
 	type tab struct {
-		conn    *websocket.Conn
-		s       *socket
-		Address string              `json:"address"`
-		Labels  map[string][]string `json:"labels"`
-
-		HasTakenOver bool `json:"hasTakenOver"`
+		conn         *websocket.Conn
+		s            *socket
+		Address      string `json:"address"`
+		HasTakenOver bool   `json:"hasTakenOver"`
 	}
 	// start starts to open a connection of a client to a replica, in place of the one at an address, if any
 	start := func(t *testing.T, replica int, clientKey string, subject string, replaced string) <-chan *tab {
@@ -4557,14 +4502,12 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 			assert := testarossa.For(t)
 			old := open(t, 0, key, "", "")
 			assert.False(old.HasTakenOver)
-			assert.Len(old.Labels, 0)
-			label(t, old, httpingressapi.SocketLabels{"room!": []string{"lobby", "annex"}, "plan": "free"})
+			label(t, old, httpingressapi.SocketLabels{"room": []string{"lobby", "annex"}, "plan": "free"})
 			successor := open(t, replica, key, "", old.Address)
 			assert.True(successor.HasTakenOver)
-			assert.Equal(map[string][]string{"room": {"annex", "lobby"}}, successor.Labels) // Those that are public
-			assert.Equal(map[string][]string{"room!": {"annex", "lobby"}, "plan": {"free"}}, labelsOf(successor))
+			assert.Equal(map[string][]string{"room": {"annex", "lobby"}, "plan": {"free"}}, labelsOf(successor))
 			assert.Equal(labelsOf(successor), labelsOf(old)) // It goes on as before
-			found, err := f.findWebSockets(httpingressapi.SocketSelector{"room!": "lobby"})
+			found, err := f.findWebSockets(httpingressapi.SocketSelector{"room": "lobby"})
 			assert.NoError(err)
 			assert.Len(found, 2)
 			old.conn.CloseNow()
@@ -4579,14 +4522,14 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		old := open(t, 0, key, "", "")
 		successor := open(t, 1, key, "", old.Address)
 		assert.True(successor.HasTakenOver) // Though there are none
-		assert.Len(successor.Labels, 0)
+		assert.Len(labelsOf(successor), 0)
 	})
 
 	t.Run("to_its_client_only", func(t *testing.T) {
 		assert := testarossa.For(t)
 		old := open(t, 0, key, "alice", "")
 		err := f.api.WithOptions(pub.Actor(map[string]any{"sub": "alice"})).
-			LabelSocket(f.ctx, old.Address, httpingressapi.SocketLabels{"room!": "lobby"})
+			LabelSocket(f.ctx, old.Address, httpingressapi.SocketLabels{"room": "lobby"})
 		assert.NoError(err)
 		for _, tc := range [][2]string{{key, "mallory"}, {key, ""}, {"Another012345678", "alice"}, {"", "alice"}} {
 			other := open(t, 1, tc[0], tc[1], old.Address)
@@ -4600,7 +4543,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 	t.Run("not_if_it_is_gone", func(t *testing.T) {
 		assert := testarossa.For(t)
 		old := open(t, 0, key, "", "")
-		label(t, old, httpingressapi.SocketLabels{"room!": "lobby"})
+		label(t, old, httpingressapi.SocketLabels{"room": "lobby"})
 		f.send(f.ctx, old.Address, "/pending", nil)
 		f.read(old.conn)
 		old.s.retire() // It is open for the call
@@ -4617,53 +4560,45 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 	t.Run("passes_on_later_changes", func(t *testing.T) {
 		assert := testarossa.For(t)
 		old := open(t, 0, key, "", "")
-		label(t, old, httpingressapi.SocketLabels{"room!": "lobby", "plan": "free"})
+		label(t, old, httpingressapi.SocketLabels{"room": "lobby", "plan": "free"})
 		successor := open(t, 1, key, "", old.Address)
-		next := func(want string) {
-			t.Helper()
-			m := f.read(successor.conn)
-			assert.Equal("/labels", m.path)
-			assert.Equal(want, string(m.body))
-		}
 		// The client made the call before it heard of the successor
-		label(t, old, httpingressapi.SocketLabels{"room!": "hall"})
-		next(`{"labels":{"room":["hall"]}}`)
+		label(t, old, httpingressapi.SocketLabels{"room": "hall"})
+		assert.Equal([]string{"hall"}, labelsOf(successor)["room"])
 		// The replica of the successor got these before it had the labels
-		here := httpingressapi.SocketSelector{"room!": "hall"}
-		err := at(0).AddSocketLabels(f.ctx, here, httpingressapi.SocketLabels{"room!": "attic"})
+		here := httpingressapi.SocketSelector{"room": "hall"}
+		err := at(0).AddSocketLabels(f.ctx, here, httpingressapi.SocketLabels{"room": "attic"})
 		assert.NoError(err)
-		next(`{"labels":{"room":["attic","hall"]}}`)
+		assert.Equal([]string{"attic", "hall"}, labelsOf(successor)["room"])
 		err = at(0).SetSocketLabels(f.ctx, here, httpingressapi.SocketLabels{"plan": "pro"})
 		assert.NoError(err)
-		err = at(0).RemoveSocketLabels(f.ctx, here, httpingressapi.SocketLabels{"room!": "hall"})
+		err = at(0).RemoveSocketLabels(f.ctx, here, httpingressapi.SocketLabels{"room": "hall"})
 		assert.NoError(err)
-		next(`{"labels":{"room":["attic"]}}`)
-		assert.Equal(map[string][]string{"room!": {"attic"}, "plan": {"pro"}}, labelsOf(successor))
+		assert.Equal(map[string][]string{"room": {"attic"}, "plan": {"pro"}}, labelsOf(successor))
 
 		// A selector that matches the old one only is not for the client, which has left that room
-		label(t, successor, httpingressapi.SocketLabels{"room!": "cellar"})
-		next(`{"labels":{"room":["cellar"]}}`)
-		err = at(0).SetSocketLabels(f.ctx, httpingressapi.SocketSelector{"room!": "attic"}, httpingressapi.SocketLabels{"room!": "lobby"})
+		label(t, successor, httpingressapi.SocketLabels{"room": "cellar"})
+		err = at(0).SetSocketLabels(f.ctx, httpingressapi.SocketSelector{"room": "attic"}, httpingressapi.SocketLabels{"room": "lobby"})
 		assert.NoError(err)
-		assert.Equal([]string{"lobby"}, labelsOf(old)["room!"])
-		assert.Equal([]string{"cellar"}, labelsOf(successor)["room!"])
+		assert.Equal([]string{"lobby"}, labelsOf(old)["room"])
+		assert.Equal([]string{"cellar"}, labelsOf(successor)["room"])
 		// But a call of the client is, also once it gave up the old one
 		giveUp(old)
-		label(t, old, httpingressapi.SocketLabels{"room!": "roof"})
-		assert.Equal([]string{"roof"}, labelsOf(successor)["room!"])
+		label(t, old, httpingressapi.SocketLabels{"room": "roof"})
+		assert.Equal([]string{"roof"}, labelsOf(successor)["room"])
 	})
 
 	// The replicas get a multicast at different moments
 	t.Run("a_selector_reaches_the_old_one_late", func(t *testing.T) {
 		assert := testarossa.For(t)
-		inLobby, move := httpingressapi.SocketSelector{"room!": "lobby"}, httpingressapi.SocketLabels{"room!": "hall"}
+		inLobby, move := httpingressapi.SocketSelector{"room": "lobby"}, httpingressapi.SocketLabels{"room": "hall"}
 		for _, checkpoint := range []string{
 			"",                       // The replica of the new one gets it before that is there
 			checkpointSocketTakeOver, // Or before it has the labels
 			checkpointSocketHandOver, // Or as it has them, and gets changes from the old one only
 		} {
 			old := open(t, 0, key, "", "")
-			label(t, old, httpingressapi.SocketLabels{"room!": "lobby"})
+			label(t, old, httpingressapi.SocketLabels{"room": "lobby"})
 			resume := func() {}
 			var opening <-chan *tab
 			if checkpoint != "" {
@@ -4676,11 +4611,11 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 			}
 			resume()
 			successor := receiveSocketFixture(t, f.ctx, opening)
-			assert.Equal(map[string][]string{"room": {"lobby"}}, successor.Labels, checkpoint)
+			assert.Equal(map[string][]string{"room": {"lobby"}}, labelsOf(successor), checkpoint)
 			giveUp(old)
 			err = at(0).SetSocketLabels(f.ctx, inLobby, move)
 			assert.NoError(err)
-			assert.Equal([]string{"hall"}, labelsOf(successor)["room!"])
+			assert.Equal([]string{"hall"}, labelsOf(successor)["room"])
 			old.conn.CloseNow()
 			successor.conn.CloseNow()
 			receiveSocketFixture(t, f.ctx, old.s.done)
@@ -4690,7 +4625,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 
 	// Changes of which each is made once the one before it was answered take effect in this order, whenever the labels are given
 	t.Run("changes_in_order", func(t *testing.T) {
-		inRoom := func(room string) httpingressapi.SocketSelector { return httpingressapi.SocketSelector{"room!": room} }
+		inRoom := func(room string) httpingressapi.SocketSelector { return httpingressapi.SocketSelector{"room": room} }
 		ofClient := httpingressapi.SocketSelector{"clientKey": key}
 		// every makes a change by a selector at each replica, the one that does not hold the old connection first
 		every := func(change string, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) error {
@@ -4720,20 +4655,20 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 					every(changeSet, ofClient, httpingressapi.SocketLabels{"plan": "standard"}),
 					f.api.LabelSocket(f.ctx, old.Address, httpingressapi.SocketLabels{"plan": "premium"}),
 				)
-			}, map[string][]string{"room!": {"lobby"}, "plan": {"premium"}}},
+			}, map[string][]string{"room": {"lobby"}, "plan": {"premium"}}},
 			{"a_selector_and_then_a_match", func(old *tab) error {
 				return errors.Join(
 					every(changeAdd, inRoom("hall"), httpingressapi.SocketLabels{"badge": "early"}),
-					f.api.LabelSocket(f.ctx, old.Address, httpingressapi.SocketLabels{"room!": "hall"}),
+					f.api.LabelSocket(f.ctx, old.Address, httpingressapi.SocketLabels{"room": "hall"}),
 				)
-			}, map[string][]string{"room!": {"hall"}}},
+			}, map[string][]string{"room": {"hall"}}},
 			{"a_marker", func(old *tab) error {
 				return errors.Join(
 					every(changeSet, ofClient, httpingressapi.SocketLabels{"marker": "x"}),
 					every(changeRemove, inRoom("lobby"), httpingressapi.SocketLabels{"marker": "x"}),
 					every(changeSet, httpingressapi.SocketSelector{"marker": "x"}, httpingressapi.SocketLabels{"badge": "x"}),
 				)
-			}, map[string][]string{"room!": {"lobby"}}},
+			}, map[string][]string{"room": {"lobby"}}},
 		} {
 			for _, replica := range []int{0, 1} { // The new one is held by the same replica, or by another
 				for _, checkpoint := range []string{checkpointSocketTakeOver, checkpointSocketHandOver, checkpointSocketTookOver} {
@@ -4743,7 +4678,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 						other := open(t, 0, "Another012345678", "", "")
 						open(t, 1, "Another012345678", "", other.Address)
 						old := open(t, 0, key, "", "")
-						label(t, old, httpingressapi.SocketLabels{"room!": "lobby"})
+						label(t, old, httpingressapi.SocketLabels{"room": "lobby"})
 						opening, resume := startAndHold(t, replica, old, checkpoint)
 						assert.NoError(tc.change(old))
 						resume()
@@ -4763,7 +4698,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		assert := testarossa.For(t)
 		old := open(t, 0, key, "", "")
 		successor := open(t, 1, key, "", old.Address)
-		hall := httpingressapi.SocketLabels{"room!": "hall"}
+		hall := httpingressapi.SocketLabels{"room": "hall"}
 		names := []string{httpingressapi.LabelSocket.Name, httpingressapi.RelabelSockets.Name}
 		err := replicas[1].DeactivateSubscription(f.ctx, names...)
 		assert.NoError(err)
@@ -4775,13 +4710,13 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		err = replicas[1].ActivateSubscription(names...)
 		assert.NoError(err)
 		label(t, old, hall)
-		assert.Equal([]string{"hall"}, labelsOf(successor)["room!"])
+		assert.Equal([]string{"hall"}, labelsOf(successor)["room"])
 	})
 
 	t.Run("while_it_gives_its_labels", func(t *testing.T) {
 		assert := testarossa.For(t)
 		old := open(t, 0, key, "", "")
-		label(t, old, httpingressapi.SocketLabels{"room!": "lobby", "plan": "free", "team": "red"})
+		label(t, old, httpingressapi.SocketLabels{"room": "lobby", "plan": "free", "team": "red"})
 		opening, resume := startAndHold(t, 1, old, checkpointSocketHandOver)
 		here := httpingressapi.SocketSelector{"clientKey": key}
 		for _, call := range []httpingressapi.Client{at(1), at(0)} {
@@ -4792,26 +4727,25 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 				assert.NoError(err)
 			}
 		}
-		label(t, old, httpingressapi.SocketLabels{"room!": "hall"})
+		label(t, old, httpingressapi.SocketLabels{"room": "hall"})
 		resume()
 		successor := receiveSocketFixture(t, f.ctx, opening)
 		defer successor.conn.CloseNow()
-		assert.Equal(map[string][]string{"room": {"hall"}}, successor.Labels)
-		assert.Equal(map[string][]string{"room!": {"hall"}, "team": {"blue", "red"}}, labelsOf(successor))
+		assert.Equal(map[string][]string{"room": {"hall"}, "team": {"blue", "red"}}, labelsOf(successor))
 	})
 
 	t.Run("after_an_attempt_that_failed", func(t *testing.T) {
 		assert := testarossa.For(t)
 		old := open(t, 0, key, "", "")
-		label(t, old, httpingressapi.SocketLabels{"room!": "lobby"})
+		label(t, old, httpingressapi.SocketLabels{"room": "lobby"})
 		failed := open(t, 1, key, "", old.Address)
 		failed.conn.CloseNow()
 		receiveSocketFixture(t, f.ctx, failed.s.done)
-		label(t, old, httpingressapi.SocketLabels{"room!": "hall"}) // Passed on to the one that is gone
+		label(t, old, httpingressapi.SocketLabels{"room": "hall"}) // Passed on to the one that is gone
 		successor := open(t, 1, key, "", old.Address)
-		assert.Equal(map[string][]string{"room": {"hall"}}, successor.Labels)
-		label(t, old, httpingressapi.SocketLabels{"room!": "attic"})
-		assert.Equal([]string{"attic"}, labelsOf(successor)["room!"])
+		assert.Equal(map[string][]string{"room": {"hall"}}, labelsOf(successor))
+		label(t, old, httpingressapi.SocketLabels{"room": "attic"})
+		assert.Equal([]string{"attic"}, labelsOf(successor)["room"])
 	})
 
 	t.Run("no_one_else_knows_the_new_one_before", func(t *testing.T) {
@@ -4819,7 +4753,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 			for _, checkpoint := range []string{checkpointSocketTakeOver, checkpointSocketHandOver} {
 				assert := testarossa.For(t)
 				old := open(t, 0, key, "", "")
-				label(t, old, httpingressapi.SocketLabels{"room!": "lobby"})
+				label(t, old, httpingressapi.SocketLabels{"room": "lobby"})
 				opening, resume := startAndHold(t, replica, old, checkpoint)
 				found, err := f.findWebSockets(httpingressapi.SocketSelector{"clientKey": key})
 				assert.NoError(err)
@@ -4835,7 +4769,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 				assert.Equal(map[string]string{old.Address: "old"}, repliesOf(t, responses))
 				resume()
 				successor := receiveSocketFixture(t, f.ctx, opening)
-				found, err = f.findWebSockets(httpingressapi.SocketSelector{"clientKey": key, "room!": "lobby"})
+				found, err = f.findWebSockets(httpingressapi.SocketSelector{"clientKey": key, "room": "lobby"})
 				assert.NoError(err)
 				assert.Len(found, 2)
 				old.conn.CloseNow()
@@ -4850,17 +4784,16 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		for _, replica := range []int{0, 1} {
 			assert := testarossa.For(t)
 			old := open(t, 0, key, "", "")
-			label(t, old, httpingressapi.SocketLabels{"room!": "lobby"})
+			label(t, old, httpingressapi.SocketLabels{"room": "lobby"})
 			opening, resume := startAndHold(t, replica, old, checkpointSocketTookOver)
 			// The old one handed over, and has the new one get these too
-			err := at(0).SetSocketLabels(f.ctx, httpingressapi.SocketSelector{"room!": "lobby"}, httpingressapi.SocketLabels{"plan": "pro"})
+			err := at(0).SetSocketLabels(f.ctx, httpingressapi.SocketSelector{"room": "lobby"}, httpingressapi.SocketLabels{"plan": "pro"})
 			assert.NoError(err)
-			label(t, old, httpingressapi.SocketLabels{"room!": "hall"})
+			label(t, old, httpingressapi.SocketLabels{"room": "hall"})
 			resume()
 			successor := receiveSocketFixture(t, f.ctx, opening)
-			assert.Equal(map[string][]string{"room": {"hall"}}, successor.Labels)
-			assert.Equal(map[string][]string{"room!": {"hall"}, "plan": {"pro"}}, labelsOf(successor))
-			found, err := f.findWebSockets(httpingressapi.SocketSelector{"room!": "hall"})
+			assert.Equal(map[string][]string{"room": {"hall"}, "plan": {"pro"}}, labelsOf(successor))
+			found, err := f.findWebSockets(httpingressapi.SocketSelector{"room": "hall"})
 			assert.NoError(err)
 			assert.Len(found, 2)
 			old.conn.CloseNow()
@@ -4932,11 +4865,11 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		for _, first := range []int{0, 1} {
 			assert := testarossa.For(t)
 			old := open(t, 0, key, "", "")
-			label(t, old, httpingressapi.SocketLabels{"room!": "lobby"})
+			label(t, old, httpingressapi.SocketLabels{"room": "lobby"})
 			opening, resume := startAndHold(t, 1, old, checkpointSocketHandOver) // The new one has the label
-			inLobby := httpingressapi.SocketSelector{"room!": "lobby"}
+			inLobby := httpingressapi.SocketSelector{"room": "lobby"}
 			for _, replica := range []int{first, 1 - first} {
-				err := at(replica).SetSocketLabels(f.ctx, inLobby, httpingressapi.SocketLabels{"room!": "hall"})
+				err := at(replica).SetSocketLabels(f.ctx, inLobby, httpingressapi.SocketLabels{"room": "hall"})
 				assert.NoError(err)
 			}
 			for _, replica := range []int{first, 1 - first} {
@@ -4945,7 +4878,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 			}
 			resume()
 			successor := receiveSocketFixture(t, f.ctx, opening)
-			assert.Equal(map[string][]string{"room": {"hall"}}, successor.Labels)
+			assert.Equal(map[string][]string{"room": {"hall"}}, labelsOf(successor))
 			f.send(f.ctx, successor.Address, "/next", nil)
 			assert.Equal("/next", f.read(successor.conn).path) // It is open
 			old.conn.CloseNow()
@@ -4973,7 +4906,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 	t.Run("the_answer_is_lost", func(t *testing.T) {
 		assert := testarossa.For(t)
 		old := open(t, 0, key, "", "")
-		label(t, old, httpingressapi.SocketLabels{"room!": "lobby"})
+		label(t, old, httpingressapi.SocketLabels{"room": "lobby"})
 		trips := replicas[0].seams.Trips(faultHandOverAnswer)
 		replicas[0].seams.InjectN(faultHandOverAnswer, 1)
 		accepted := replicas[1].seams.Waiter(checkpointSocketAccepted)
@@ -4981,23 +4914,20 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		opening := start(t, 1, key, "", old.Address)
 		receiveSocketFixture(t, f.ctx, accepted)
 		assert.Equal(trips+1, replicas[0].seams.Trips(faultHandOverAnswer))
-		// The old one passes on a change before the client hears of the new one
 		assert.Len(old.s.catalog.successors(), 1)
-		label(t, old, httpingressapi.SocketLabels{"room!": "hall"})
+		label(t, old, httpingressapi.SocketLabels{"room": "hall"}) // The old one passes it on
 		replicas[1].seams.Resume(checkpointSocketAccepted)
 		other := receiveSocketFixture(t, f.ctx, opening)
 		defer other.conn.CloseNow()
 		assert.False(other.HasTakenOver)
-		assert.Len(labelsOf(other), 0) // As its client was told
+		assert.Len(labelsOf(other), 0) // Its client starts over
 		assert.NotEqual(old.s.catalog.successors()[0], other.Address)
-		label(t, other, httpingressapi.SocketLabels{"room!": "hall"})
-		assert.Equal("/labels", f.read(other.conn).path)
 	})
 
 	t.Run("the_old_one_ends_halfway", func(t *testing.T) {
 		assert := testarossa.For(t)
 		old := open(t, 0, key, "", "")
-		label(t, old, httpingressapi.SocketLabels{"room!": "lobby"})
+		label(t, old, httpingressapi.SocketLabels{"room": "lobby"})
 		opening, resume := startAndHold(t, 1, old, checkpointSocketHandOver) // The new one has the labels
 		old.conn.CloseNow()
 		receiveSocketFixture(t, f.ctx, old.s.done)
@@ -5011,7 +4941,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 	t.Run("an_attempt_that_goes_on_after_the_next", func(t *testing.T) {
 		assert := testarossa.For(t)
 		old := open(t, 0, key, "", "")
-		label(t, old, httpingressapi.SocketLabels{"room!": "lobby"})
+		label(t, old, httpingressapi.SocketLabels{"room": "lobby"})
 		// The client gives up an attempt that waits at the other replica, which does not know yet
 		reached := replicas[1].seams.Waiter(checkpointSocketTakeOver)
 		replicas[1].seams.Break(checkpointSocketTakeOver)
@@ -5034,8 +4964,8 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 				t.Fatal("the attempt did not go on")
 			}
 		}
-		label(t, old, httpingressapi.SocketLabels{"room!": "hall"})
-		assert.Equal([]string{"hall"}, labelsOf(successor)["room!"])
+		label(t, old, httpingressapi.SocketLabels{"room": "hall"})
+		assert.Equal([]string{"hall"}, labelsOf(successor)["room"])
 	})
 
 	t.Run("invalid", func(t *testing.T) {

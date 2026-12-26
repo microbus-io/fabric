@@ -23,7 +23,6 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -222,20 +221,6 @@ func (page *testPage) expect(events ...string) {
 		if got != want {
 			page.t.Fatalf("the page recorded %q, want %q", got, want)
 		}
-	}
-}
-
-// expectAll waits for the next events that the page records, in any order, such as those of an answer and of a WebSocket message.
-func (page *testPage) expectAll(events ...string) {
-	page.t.Helper()
-	got := make([]string, len(events))
-	for i := range got {
-		got[i] = receiveSocketFixture(page.t, page.ctx, page.events)
-	}
-	slices.Sort(got)
-	slices.Sort(events)
-	if !slices.Equal(got, events) {
-		page.t.Fatalf("the page recorded %q, want %q", got, events)
 	}
 }
 

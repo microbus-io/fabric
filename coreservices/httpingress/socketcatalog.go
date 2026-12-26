@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -86,7 +85,7 @@ func (c *socketCatalog) isStopping() bool {
 // clientKey is a client of its own.
 //
 // One that was to take over the labels of another, and could not, has none, and has another ID from then on. That one may pass
-// changes on to it all the same, of which its client would not hear.
+// changes on to it all the same, which its client did not ask for.
 func (c *socketCatalog) add(s *socket, hasTakenOver bool) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -303,9 +302,8 @@ func (c *socketCatalog) successors() (addresses []string) {
 	return addresses
 }
 
-// relabelLocked changes labels of a connection, and tells its client if a public one changed. The caller holds c.mu.
+// relabelLocked changes labels of a connection. The caller holds c.mu.
 func (c *socketCatalog) relabelLocked(s *socket, labels map[string][]string, change string) {
-	isPublic := false
 	for name, given := range labels {
 		if len(given) == 0 {
 			continue
@@ -324,20 +322,14 @@ func (c *socketCatalog) relabelLocked(s *socket, labels map[string][]string, cha
 		if len(after) == 0 {
 			delete(s.labels, name)
 		}
-		isPublic = isPublic || strings.HasSuffix(name, publicLabelSuffix)
-	}
-	if isPublic && s.isIntroduced {
-		s.postLabels(publicLabels(s.labels)) // Before any event that the new labels match
 	}
 }
 
-// introduce returns the labels that the client is told of as its connection opens, and whether they are those of the connection that it
-// replaces. It is told of each change from then on.
-func (c *socketCatalog) introduce(s *socket) (labels map[string][]string, hasTakenOver bool) {
+// hasTakenOver reports whether a connection has the labels of the one that it replaces.
+func (c *socketCatalog) hasTakenOver(s *socket) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s.isIntroduced = true
-	return publicLabels(s.labels), s.labelsFrom != ""
+	return s.labelsFrom != ""
 }
 
 // label sets labels of a connection that takes calls, for the actor with the given sub, which is empty if there is none. A

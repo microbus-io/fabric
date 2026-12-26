@@ -5,11 +5,9 @@ that shows how a microservice calls the pages of browsers over the WebSockets of
 
 - Keep the messages in a SQL database, as `.claude/rules/sequel.txt` describes, with an index by room and ID.
 - `Connect(clientKey) (socketKey)` lets a page open a WebSocket, with `AllocateSocket` of the HTTP ingress.
-- `JoinRoom(address, room)` labels the connection of the page at the address with the room, with `LabelSocket` of the HTTP
-  ingress. The label is `room!`, of which the ingress tells the page. An unknown room is a 404. An error of `LabelSocket` is
-  returned, for the page to try again.
-- `GetMessages(room, sinceID) (messages)` returns the messages of the room after `sinceID`, the latest 100 at most, in order.
-  An unknown room is a 404.
+- `JoinRoom(address, room, sinceID) (messages)` labels the connection of the page at the address with the room, with
+  `LabelSocket` of the HTTP ingress, and then returns the messages of the room after `sinceID`, the latest 100 at most,
+  in order. An unknown room is a 404. An error of `LabelSocket` is returned, for the page to try again.
 - `Send(room, user, text) (id)` stores a message, then fires `Message` at the pages of the room, without waiting for
   them.
 - `Message(id, room, user, text)` is served by the page on port `:435`.
@@ -20,9 +18,8 @@ that shows how a microservice calls the pages of browsers over the WebSockets of
   nothing changed. `JoinRoom` runs it too, in the background.
 - `Demo` serves the page at `/demo`: a name, by default a common first name and an initial, such as "Bob W", a button
   for each room, such as "#general", who is in the room, the messages, and a form to send one. It uses
-  `/sockets/client.js`. It joins the room that it is in when it is connected, at first the first one, and another room
-  when the user picks it. Only `onLabelsChanged` moves it: it shows the room of its label and loads the messages that
-  are new, or asks the user to pick a room if it has none. If a pick fails, or the page is offline, it asks the user to
-  pick again. It shows whether it is connected apart from errors of calls. It ignores a message of another room, and
-  shows the latest 100 messages at most.
+  `/sockets/client.js`. It joins the room that it shows when it is connected, at first the first one. When the user
+  picks another room, it shows that one, and then joins it. The buttons are disabled while it joins a room. If it fails,
+  it asks the user to pick the room again. It shows whether it is connected apart from errors of calls. It ignores a
+  message of another room, and shows the latest 100 messages at most.
 - Do not require a login. Say in comments where an application checks who the user is.

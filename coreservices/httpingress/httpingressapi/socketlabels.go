@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -36,12 +35,7 @@ values. A value is a string, a number or a bool, or a slice of them for several 
 	httpingressapi.SocketLabels{"room": room, "user": userID}
 	httpingressapi.SocketLabels{"room": []string{"lobby", "annex"}} // In both rooms
 
-A client does not see its labels, other than those whose name ends with a bang, such as "room!". The ingress tells it of these each
-time that one changes, without the bang. The bang is part of the name in code, so a selector that looks for the label has it too.
-
-	httpingressapi.SocketLabels{"room!": room, "plan": plan} // The client is told of its room, and not of its plan
-
-A name is made of letters, digits, hyphens, underscores and periods, before the bang if it has one. A value is text in UTF-8, not empty, without control
+A name is made of letters, digits, hyphens, underscores and periods. A value is text in UTF-8, not empty, without control
 characters. Values match byte for byte, so normalize text that users type, which can write an accented letter in more than
 one way. The ingress sets the labels hostname, clientKey and sub itself, so an application
 cannot.
@@ -249,10 +243,8 @@ func labelValue(value any) (string, error) {
 	return s, nil
 }
 
-// validLabelName reports whether a name of a label is made of letters, digits, hyphens, underscores and periods, before the bang
-// that makes the label public, if it has one.
+// validLabelName reports whether a name of a label is made of letters, digits, hyphens, underscores and periods.
 func validLabelName(name string) bool {
-	name = strings.TrimSuffix(name, "!")
 	if name == "" {
 		return false
 	}

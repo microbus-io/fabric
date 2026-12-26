@@ -27,7 +27,6 @@ Lets the microservices of a Microbus application call a page over a WebSocket.
 			},
 		},
 		onConnected: ({ address }) => joinRoom(address, room),
-		onLabelsChanged: (old, now) => showRoom(now.room),
 		onDisconnected: () => showOffline(),
 		onClosed: ({ status, message }) => location.assign("/login"),
 	})
@@ -74,14 +73,9 @@ export class HTTPError extends Error {
  * What the page serves, by path. A function gets the arguments of the call, and a signal that fires when its time budget
  * runs out. It returns the results, of which httpStatusCode sets the status, or throws, such as an {@link HTTPError}.
  * @param {function({address: string}): (void|Promise<void>)} [options.onConnected] The page is connected, at first and after each
- * onDisconnected, by a connection without labels. Have the server label the connection at the address, such as by joining a room, and
- * return the promise of it. If it fails, the page is disconnected, and the client connects again after a while. If the connection
- * drops meanwhile, onDisconnected runs, then this again for the next one, and how the first call ends does not matter.
- * @param {function(Object<string, string|string[]>, Object<string, string|string[]>): (void|Promise<void>)} [options.onLabelsChanged]
- * The server changed the labels of the page's connection that it lets the page know of, from the first argument to the second. It
- * has the value of each label by its name, or a list of them if there are several. A page that was disconnected starts without labels,
- * so this is called once it is labeled, also if it has the same labels again, and maybe before onConnected completes, or runs. The page
- * may have missed events by then, so load what is new.
+ * onDisconnected, by a connection without labels. Have the server label the connection at the address, such as by joining a room,
+ * load what is new, and return the promise of it. If it fails, the page is disconnected, and the client connects again after a while.
+ * If the connection drops meanwhile, onDisconnected runs, then this again for the next one, and how the first call ends does not matter.
  * @param {function(): void} [options.onDisconnected] The page has no connection, and gets no events until onConnected. The client goes
  * on trying to connect.
  * @param {function({status: number|undefined, message: string}): void} [options.onClosed] The client no longer tries. The
@@ -107,7 +101,6 @@ class Client {
 	#sockets = new Set() // Also the one that is opening, or the one before the current one, which brings events until it closes
 	#claimed = new Set() // The IDs of the last requests, which another connection may bring too
 	#dialing = null // Tells the attempt that is under way from those that were abandoned, or null if there is none
-	#labels = {} // Of the page, as it was told last
 	#isUp = null // What the page was last told, or null if nothing yet
 	#isClosed = false
 	#isAway = false // The page is in the back/forward cache
@@ -158,7 +151,6 @@ class Client {
 		}
 		this.#sockets.clear()
 		this.#current = null
-		this.#labels = {}
 		const abandoned = this.#dialing
 		this.#dialing = null
 		abandoned?.abort()
@@ -216,15 +208,9 @@ class Client {
 			socket.isReady = true
 			this.#attempts = 0
 			replaced.release()
-			this.labeled(socket)
 			return
 		}
 		this.#isUp = true
-		if (socket.isSuccessor || Object.keys(socket.labels).length > 0) {
-			// The one that it was to replace dropped meanwhile, or the server was quick. The page is to ask for the same, or for none
-			this.#labels = socket.labels
-			this.#tell("onLabelsChanged", {}, socket.labels).catch(() => {})
-		}
 		const isDone = await this.#tell("onConnected", { address: socket.address }).then(() => true, () => false)
 		if (this.#current !== socket) {
 			return // It dropped meanwhile
@@ -264,7 +250,6 @@ class Client {
 			}
 		}
 		this.#current = null
-		this.#labels = {}
 		this.#down()
 	}
 
@@ -384,15 +369,6 @@ class Client {
 		this.#replace()
 	}
 
-	// labeled is called when the ingress told the labels of a connection. Those of the one before the current one do not count.
-	labeled(socket) {
-		const old = this.#labels
-		if (socket === this.#current && JSON.stringify(socket.labels) !== JSON.stringify(old)) {
-			this.#labels = socket.labels
-			this.#tell("onLabelsChanged", old, socket.labels).catch(() => {})
-		}
-	}
-
 	// claim reports whether a request is new, and not one that the page got on another connection already.
 	claim(id) {
 		if (this.#claimed.has(id)) {
@@ -441,7 +417,6 @@ class Client {
 // Socket is one WebSocket, which carries requests of the ingress and the replies of the page, as HTTP/1.1 messages.
 class Socket {
 	address = null // Of the connection, once the ingress told it
-	labels = {} // Those that the ingress tells
 	isSuccessor = false // It opened with the labels of the connection that it replaces
 	isReady = false // The page need not label it, or is done with onConnected
 	onConnected = null
@@ -502,14 +477,10 @@ class Socket {
 		if (request.host.endsWith(":888")) {
 			// The control requests of the ingress
 			if (request.path === "/connected") {
-				const { address, labels, hasTakenOver } = JSON.parse(decoder.decode(request.body))
+				const { address, hasTakenOver } = JSON.parse(decoder.decode(request.body))
 				this.address = address
-				this.labels = readLabels(labels)
 				this.isSuccessor = hasTakenOver
 				this.onConnected()
-			} else if (request.path === "/labels") {
-				this.labels = readLabels(JSON.parse(decoder.decode(request.body)).labels)
-				this.#client.labeled(this)
 			} else if (request.path === "/go-away") {
 				this.#goAwayID = request.id
 				this.#client.goAway()
@@ -573,11 +544,6 @@ class Socket {
 	}
 }
 
-// readLabels returns the value of each label by its name, or a list of them if there are several.
-function readLabels(labels) {
-	return Object.fromEntries(Object.entries(labels).map(([name, values]) => [name, values.length === 1 ? values[0] : values]))
-}
-
 // parseMessage reads an HTTP/1.1 request, of which this may be one chunk.
 function parseMessage(bytes) {
 	let end = 0
@@ -595,7 +561,7 @@ function parseMessage(bytes) {
 		path: start.split(" ")[1].split("?")[0],
 		host: headers.host ?? "",
 		id: headers["microbus-msg-id"],
-		budget: Number(headers["microbus-time-budget"] ?? 60_000), // A control request has none
+		budget: Number(headers["microbus-time-budget"]),
 		body: bytes.subarray(end + 4),
 		index,
 		count,
