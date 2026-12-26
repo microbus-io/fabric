@@ -99,12 +99,12 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-Connect lets a page open a WebSocket to the HTTP ingress, and returns the key with which it does.
+Connect lets a page open a WebSocket to the HTTP ingress, and returns the allocation with which it does.
 */
-func (svc *Service) Connect(ctx context.Context, clientKey string) (socketKey string, err error) { // MARKER: Connect
+func (svc *Service) Connect(ctx context.Context, clientKey string) (allocation string, err error) { // MARKER: Connect
 	// An application whose users sign in checks here whether this one may use the chat, and returns an error if not
-	socketKey, err = httpingressapi.NewClient(svc).AllocateSocket(ctx, chatroomapi.Hostname, clientKey)
-	return socketKey, errors.Trace(err)
+	allocation, err = httpingressapi.NewClient(svc).AllocateSocket(ctx, chatroomapi.Hostname, clientKey)
+	return allocation, errors.Trace(err)
 }
 
 /*

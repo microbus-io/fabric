@@ -39,7 +39,7 @@ const protocol = "microbus.v1"
 const chunkBytes = 64 * 1024 // Body bytes per message
 const retryMin = 1_000
 const retryMax = 30_000
-const dialTimeout = 10_000 // To reserve a connection, and again to open it
+const dialTimeout = 10_000 // To have a connection allocated, and again to open it
 const claimedMax = 1_000 // IDs of requests, about 100 KB
 
 // The ingress that served this file, with the prefix of its path, if it has one
@@ -69,7 +69,7 @@ export class HTTPError extends Error {
  * Connects the page to a microservice, and stays connected until it is refused or closed. It returns at once.
  *
  * @param {string} url The function that accepts the page, as https://<hostname>/<path>, on the ingress that served this file.
- * It takes the clientKey of the page beside connArgs, and returns the socketKey that it gets from the ingress.
+ * It takes the clientKey of the page beside connArgs, and returns the allocation that it gets from the ingress.
  * @param {object} [options]
  * @param {object|function(): object} [options.connArgs] What else the function at the URL needs to tell whether the page may
  * connect. A function is called for every new connection, also the one that replaces another about once an hour.
@@ -162,7 +162,7 @@ class Client {
 		abandoned?.abort()
 	}
 
-	// dial opens a connection, in place of the current one if there is one, unless an attempt to is under way. It has the server reserve
+	// dial opens a connection, in place of the current one if there is one, unless an attempt to is under way. It has the server allocate
 	// one, and opens it. It is the current one from the moment that the server tells its address.
 	async #dial() {
 		if (this.#isClosed || this.#isAway || this.#dialing) {
@@ -177,11 +177,11 @@ class Client {
 		this.#dialing = attempt
 		let socket = null
 		try {
-			const socketKey = await within(attempt, allocate(this.#url, this.#options.connHeaders, args, attempt.signal))
+			const allocation = await within(attempt, allocate(this.#url, this.#options.connHeaders, args, attempt.signal))
 			if (this.#dialing !== attempt) {
 				return
 			}
-			socket = new Socket(socketKey, this, this.address)
+			socket = new Socket(allocation, this, this.address)
 			this.#sockets.add(socket)
 			await within(attempt, new Promise((resolve, reject) => {
 				socket.onConnected = resolve
@@ -424,9 +424,9 @@ class Socket {
 	#goAwayID = null
 
 	// The socket replaces the connection at an address, if any.
-	constructor(key, client, replaced) {
+	constructor(allocation, client, replaced) {
 		this.#client = client
-		const query = `key=${key}` + (replaced && `&replaces=${replaced}`)
+		const query = `alloc=${allocation}` + (replaced && `&replaces=${replaced}`)
 		this.#ws = new WebSocket(`${ingress.replace(/^http/, "ws")}sockets/connect?${query}`, protocol)
 		this.#ws.binaryType = "arraybuffer"
 		this.#ws.onmessage = (event) => {
@@ -610,7 +610,7 @@ async function within(attempt, step) {
 	}
 }
 
-// allocate has the function at the URL accept the page, and returns the key of the connection that it reserves. It throws a Refusal
+// allocate has the function at the URL accept the page, and returns the allocation that it gets. It throws a Refusal
 // if there is no point in trying again.
 async function allocate(url, connHeaders, args, signal) {
 	const headers = typeof connHeaders === "function" ? await connHeaders() : connHeaders
@@ -627,10 +627,10 @@ async function allocate(url, connHeaders, args, signal) {
 	}
 	const body = await res.json().catch(() => null)
 	if (res.ok && body) {
-		if (typeof body.socketKey === "string" && /^[\w-]+$/.test(body.socketKey)) {
-			return body.socketKey
+		if (typeof body.allocation === "string" && /^[\w-]+$/.test(body.allocation)) {
+			return body.allocation
 		}
-		throw new Refusal(`no socketKey from ${url}`)
+		throw new Refusal(`no allocation from ${url}`)
 	}
 	const message = body?.err?.error ?? res.statusText
 	if (res.status === 404) { // The microservice may be down for a moment, or the URL is wrong

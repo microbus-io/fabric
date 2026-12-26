@@ -429,12 +429,12 @@ what a middleware is responsible for. A project that removes or replaces a middl
 defensive copies would make each job harder to find and to change, and still would not cover every way a chain can be
 edited.
 
-WebSocket upgrades need no origin check of their own, beyond what `Cors` does for any request. A browser applies no CORS to a
-handshake, and sends the user's cookies with it whatever page opened it, so an ingress that authenticated the handshake by
-its cookies would let any page open a socket as the user (cross-site WebSocket hijacking). The handshake is not
-authenticated by them, but by a key that reserves the connection ("WebSocket upgrades and connection identity"). The key is
-in the response to an ordinary request, which a page of another origin cannot read. Do not have an upgrade read the actor,
-or anything else that the browser attaches by itself.
+WebSocket upgrades need no origin check of their own, beyond what `Cors` does for any request. A browser applies no CORS
+to a handshake, and sends the user's cookies with it whatever page opened it, so an ingress that authenticated the
+handshake by its cookies would let any page open a socket as the user (cross-site WebSocket hijacking). The handshake is
+not authenticated by them, but by the allocation of a connection ("WebSocket upgrades and connection identity"). The
+allocation is in the response to an ordinary request, which a page of another origin cannot read. Do not have an upgrade
+read the actor, or anything else that the browser attaches by itself.
 
 ### `ServeHTTP` recovers panics and forces traces on server errors
 
@@ -722,48 +722,48 @@ proxy.
 ### WebSocket upgrades and connection identity
 
 A client connects in two steps. It calls a function of the application over HTTP, e.g. `Connect(ctx, clientKey string)
-(socketKey string, err error)`, which checks who the client is, and has the ingress reserve a connection (`AllocateSocket`).
-Then it opens the connection at `/sockets/connect?key=`, with the key that it got.
+(allocation string, err error)`, which checks who the client is, and has the ingress allocate a connection
+(`AllocateSocket`). Then it opens the connection at `/sockets/connect?alloc=`, with the allocation that it got.
 
 - **A refusal is the answer of an ordinary function,** with its status and message. A browser does not tell a page why a
   WebSocket failed. If the handshake itself asked the application, the page would have to ask again with a plain request to
   learn that it is signed out, and the function would run twice.
-- **Only a function that reserves a connection can open one.** If an answer of the application accepted the upgrade, the
+- **Only a function that allocates a connection can open one.** If an answer of the application accepted the upgrade, the
   ingress would have to tell it from that of any other endpoint that a client names, such as a file that the client uploaded.
-- **The key is a bearer secret.** It is random, is claimed once, and lasts for 30 seconds (`socketReserveTimeout`). It travels
-  in a query, so a proxy may log it, by which time it was used.
-- **A reservation has no labels of the application.** The client asks for them once it is connected, with a call that
-  labels its connection in the catalog, or has those of the connection that it replaces. Labels in the reservation would
+- **The allocation is a bearer secret.** It is random, is claimed once, and lasts for 30 seconds
+  (`socketAllocationTimeout`). It travels in a query, so a proxy may log it, by which time it was used.
+- **An allocation has no labels of the application.** The client asks for them once it is connected, with a call that
+  labels its connection in the catalog, or has those of the connection that it replaces. Labels in the allocation would
   be out of reach of the functions that change labels, both while it waits and while a replica claims it from another,
   so a user who lost access in between would keep them.
 - **The hostname is an argument** rather than that of the microservice that calls `AllocateSocket`, which a wrapper may do
   through another microservice.
-- **A replica keeps 65,536 reservations at most** (`socketReservedMax`), and drops the oldest, since anyone may be able to call
-  a function that reserves one, and need not open it. A client whose reservation was dropped starts over.
-- **Any replica can take the connection,** so the load balancer need not be sticky. The reservation stays on the replica that
-  made it, whose ID is in the key, and the replica that the client connects to claims it from there over the bus
-  (`ClaimSocket`), also when it is itself. When that replica is gone, so is the reservation, with a `404`, and the client starts
-  over. `ClaimSocket` is a manual subscription, so that the reservations of a replica that shuts down can be claimed until it
-  has drained.
+- **A replica keeps 65,536 allocations at most** (`socketAllocationsMax`), and drops the oldest, since anyone may be
+  able to call a function that allocates one, and need not open it. A client whose allocation was dropped starts over.
+- **Any replica can take the connection,** so the load balancer need not be sticky. The allocation stays on the replica
+  that made it, whose ID is in it, and the replica that the client connects to claims it from there over the bus
+  (`ClaimSocket`), also when it is itself. When that replica is gone, so is the allocation, with a `404`, and the client
+  starts over. `ClaimSocket` is a manual subscription, so that the allocations of a replica that shuts down can be
+  claimed until it has drained.
 
 `WebSocketsEnabled` turns this on, on the same listeners that serve REST. An upgrade goes through the middleware chain
 as any request, so that the logs, `Hosts` and what a project adds, such as a rate limit, see it. The chain says only
 whether it may go on. `WebSocketConnect` ends it there with a `101`, and is the one place that tells an upgrade from
 other requests. On a `101`, `serveRequest` leaves the rest to `serveSocketUpgrade`, which checks the handshake, claims
-the key and opens the connection, since only the edge holds the client's connection: the chain writes into a recorder.
+the allocation and opens the connection, since only the edge holds the client's connection: the chain writes into a recorder.
 Any other answer goes to the client. With `WebSocketsEnabled` off, an upgrade is served as an ordinary request, so the
-client's handshake fails on the answer. Do not claim the key in the chain, which has no way to hand the labels to the
+client's handshake fails on the answer. Do not claim the allocation in the chain, which has no way to hand the labels to the
 edge other than a value in the context, against the rules of the middleware package.
 
-The ingress takes an upgrade on any path, since it is the key that lets a client connect. Clients use
+The ingress takes an upgrade on any path, since it is the allocation that lets a client connect. Clients use
 `/sockets/connect`, by which a proxy or a log can tell them. A microservice that answers with a `101` opens nothing, as
-its client gets a `400` for having made no handshake, or sent no key.
+its client gets a `400` for having made no handshake, or sent no allocation.
 
 `WebSocketConnect` comes right after `CORS`, since nothing after it is of use to an upgrade, which has no body and gets
 no response of a microservice. `Authorization` in particular would exchange the user's cookie for a token that no one
 reads. So middleware that a project adds at `Enter` sees upgrades, while middleware at `Ready`, or appended to the
-chain, does not. One that is to see them goes before `WebSocketConnect`. It sees a `101` also if the key then turns out
-not to be good.
+chain, does not. One that is to see them goes before `WebSocketConnect`. It sees a `101` also if the allocation then
+turns out not to be good.
 
 The connection and its labels belong to the replica that took it. Turning `WebSocketsEnabled` off drains the open
 connections, as a shutdown does, but leaves the catalog open, so that upgrades work again when it is turned back on. A client
@@ -786,7 +786,7 @@ on the calling goroutine's stack, and `OnStartup` runs on the application's goro
 holds the startup itself sets one before, since `NewService` is generated.
 
 `ServeHTTP` traces and meters an upgrade like any other request, with the status the client gets. `serveRequest` puts
-back the `Connection` header, which `InternalHeaders` strips, for the handshake. The call that claims the key has a
+back the `Connection` header, which `InternalHeaders` strips, for the handshake. The call that claims the allocation has a
 frame of its own, without the headers of the client.
 
 The connection ID is 20 random lowercase letters and digits, about 100 bits. It identifies nothing but the connection:
@@ -869,7 +869,7 @@ with an error.
 
 The new connection has the labels of the old one by the time that it opens, so its client goes on as if nothing
 happened, and does not ask the application for them again. The client names the old one as it opens the new one, at
-`/sockets/connect?key=<key>&replaces=<address>`. Before the replica that it connects to accepts the upgrade
+`/sockets/connect?alloc=<allocation>&replaces=<address>`. Before the replica that it connects to accepts the upgrade
 (`takeOverSocketLabels`):
 
 1. It asks the replica that holds the old connection to hand it over (`HandOverSocketLabels`).
@@ -886,12 +886,13 @@ happened, and does not ask the application for them again. The client names the 
   it before: a label that the application sets on it would be replaced by those of the old one. Nothing is missed, as the old
   one has every change in the labels or passes it on, and gets the events. It is cataloged under the lock under which it ceases
   to be awaiting, also if it could not have the labels.
-- **`KillSockets` misses it.** Do not have it look among the connections that are being opened, or among the reservations, or
-  have the replicas pass it on. A reservation has no labels of the application, and a connection that waits for its labels has
-  them only in part, so this would work for some selectors and not for others, and each of these lists adds an order of events
-  in which it fails. An application that is to end the connections of a user calls the clients with an event, and they close. An
-  event also reaches a client on its old connection, for the 2 seconds after it moved. A connection grants nothing by itself: a
-  client makes its calls over HTTP, and is accepted anew each time that it connects.
+- **`KillSockets` misses it.** Do not have it look among the connections that are being opened, or among the
+  allocations, or have the replicas pass it on. An allocation has no labels of the application, and a connection that
+  waits for its labels has them only in part, so this would work for some selectors and not for others, and each of
+  these lists adds an order of events in which it fails. An application that is to end the connections of a user calls
+  the clients with an event, and they close. An event also reaches a client on its old connection, for the 2 seconds
+  after it moved. A connection grants nothing by itself: a client makes its calls over HTTP, and is accepted anew each
+  time that it connects.
 - **The new connection has the labels before the old one passes a change on.** So no change arrives ahead of them. Do not return
   the labels as the answer to a request for them instead. The old one then does not know when the new one has them, and a change
   that it passes on can arrive first. To make those changes later, the new one has to tell which of them the labels include, and
@@ -1186,16 +1187,16 @@ starts another that drops the connection if its client does not replace it. The 
 `TESTING` (`socketLifetime`), since a lifetime of seconds is only for trying out reconnects, and in production it would
 have every client reconnect all the time. The rule of a config is the same in every deployment, so the minute is applied
 rather than validated. There is no setting for "no limit". Without a limit, a connection could outlive what authorized it: the application checks
-the user when it reserves the connection only, and the labels that it assigned would keep
+the user when it allocates the connection only, and the labels that it assigned would keep
 delivering pushes to a user whose access was revoked. They are a means to find a connection, and not a
 security boundary, as the rules tell an application. Long connections also stay on the replicas they opened on, so new replicas after a scale-out or a
 deploy get no share of them until they reconnect. Each connection's lifetime is shortened by up to a tenth at random,
 or the connections opened together, say during a deploy, would expire and reconnect together. A connection takes the
 value in effect when it opens.
 
-During the drain of a shutdown the ingress refuses new upgrades with a `503`. It checks before it claims the key, and again
-when it adds the connection to the catalog, since the drain may start in between, and accepting the upgrade then would only
-close it again.
+During the drain of a shutdown the ingress refuses new upgrades with a `503`. It checks before it claims the allocation,
+and again when it adds the connection to the catalog, since the drain may start in between, and accepting the upgrade
+then would only close it again.
 
 The connections drain beside the HTTP servers, to the same deadline (`drainContext`): the shutdown budget less
 `shutdownReserve`, or `drainTimeoutNoDeadline` when the shutdown context has no deadline. In `LOCAL` they have only a
@@ -1278,11 +1279,12 @@ above:
 - Make up a random `clientKey` of 16 to 64 letters and digits when it starts, and keep it in memory only, since tabs can share
   storage. Pass it each time that it connects, the same across reconnects, and with the calls of the application that are to
   push to it later.
-- Connect in two steps: call the function of the application that accepts the client, authenticating as it requires, and open
-  a WebSocket at `/sockets/connect?key=` of the ingress with the `socketKey` that it returns, and the subprotocol
-  `microbus.v1`. A key opens one connection, so start over at every attempt. Stop when the function refuses the client
-  with a `4xx`, other than a `404`, a `408` or a `429`. The ingress answers a `404` while the microservice is down, so do not take it
-  for final, or a page is lost for good over a restart. If the WebSocket fails, or anything else, try again after a while.
+- Connect in two steps: call the function of the application that accepts the client, authenticating as it requires, and
+  open a WebSocket at `/sockets/connect?alloc=` of the ingress with the `allocation` that it returns, and the
+  subprotocol `microbus.v1`. An allocation opens one connection, so start over at every attempt. Stop when the function
+  refuses the client with a `4xx`, other than a `404`, a `408` or a `429`. The ingress answers a `404` while the
+  microservice is down, so do not take it for final, or a page is lost for good over a restart. If the WebSocket fails,
+  or anything else, try again after a while.
 - Wait for the `POST /connected` of the new connection, and take its address from it. The connection is the client's from then
   on. Pass the address with each call of the application that is to label the client.
 - Reconnect when the connection drops, whatever the status. The function that accepts the client decides whether it may

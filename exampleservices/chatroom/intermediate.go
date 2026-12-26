@@ -28,7 +28,7 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	Connect(ctx context.Context, clientKey string) (socketKey string, err error)                                            // MARKER: Connect
+	Connect(ctx context.Context, clientKey string) (allocation string, err error)                                           // MARKER: Connect
 	JoinRoom(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) // MARKER: JoinRoom
 	Send(ctx context.Context, room string, user string, text string) (id int, err error)                                    // MARKER: Send
 	Demo(w http.ResponseWriter, r *http.Request) (err error)                                                                // MARKER: Demo
@@ -82,7 +82,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Connect
 		chatroomapi.Connect.Name, svc.doConnect,
 		sub.At(chatroomapi.Connect.Method, chatroomapi.Connect.Route),
-		sub.Description(`Connect lets a page open a WebSocket to the HTTP ingress, and returns the key with which it does.`),
+		sub.Description(`Connect lets a page open a WebSocket to the HTTP ingress, and returns the allocation with which it does.`),
 		sub.Function(chatroomapi.ConnectIn{}, chatroomapi.ConnectOut{}),
 	)
 	svc.Subscribe( // MARKER: JoinRoom
@@ -168,7 +168,7 @@ func (svc *Intermediate) doConnect(w http.ResponseWriter, r *http.Request) (err 
 	var in chatroomapi.ConnectIn
 	var out chatroomapi.ConnectOut
 	err = marshalFunction(w, r, chatroomapi.Connect.Route, &in, &out, func(_ any, _ any) error {
-		out.SocketKey, err = svc.Connect(r.Context(), in.ClientKey)
+		out.Allocation, err = svc.Connect(r.Context(), in.ClientKey)
 		return err // No trace
 	})
 	return err // No trace

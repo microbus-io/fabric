@@ -713,7 +713,7 @@ func TestHTTPIngress_PageRefused(t *testing.T) {
 	t.Run("no_key", func(t *testing.T) {
 		page := newTestPage(t, f.ctx, f.base)
 		page.run(connectScript("/echo", ""))
-		page.expect("closed undefined no socketKey from " + f.base + "/socket.fixture/echo")
+		page.expect("closed undefined no allocation from " + f.base + "/socket.fixture/echo")
 	})
 	t.Run("key_that_is_malformed", func(t *testing.T) {
 		var answer atomic.Value
@@ -725,11 +725,11 @@ func TestHTTPIngress_PageRefused(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, socketKey := range []string{`"a#b"`, `""`, `null`, `5`, `{"toString":null}`, `"\ud800"`} {
-			answer.Store(`{"socketKey":` + socketKey + `}`)
+		for _, allocation := range []string{`"a#b"`, `""`, `null`, `5`, `{"toString":null}`, `"\ud800"`} {
+			answer.Store(`{"allocation":` + allocation + `}`)
 			page := newTestPage(t, f.ctx, f.base)
 			page.run(connectScript("/malformed", ""))
-			page.expect("closed undefined no socketKey from " + f.base + "/socket.fixture/malformed")
+			page.expect("closed undefined no allocation from " + f.base + "/socket.fixture/malformed")
 		}
 	})
 	t.Run("key_that_opens_nothing", func(t *testing.T) {

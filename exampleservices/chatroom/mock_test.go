@@ -47,7 +47,7 @@ func TestChatroom_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockConnect(func(ctx context.Context, clientKey string) (socketKey string, err error) {
+		_local.mock.MockConnect(func(ctx context.Context, clientKey string) (allocation string, err error) {
 			return
 		})
 		_, err := _local.mock.Connect(ctx, _sublocal.in.ClientKey)

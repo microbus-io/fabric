@@ -33,21 +33,21 @@ type ConnectIn struct { // MARKER: Connect
 
 // ConnectOut are the output arguments of Connect.
 type ConnectOut struct { // MARKER: Connect
-	SocketKey string `json:"socketKey,omitzero"`
+	Allocation string `json:"allocation,omitzero"`
 }
 ```
 
 ```go
-func (svc *Service) Connect(ctx context.Context, clientKey string) (socketKey string, err error) { // MARKER: Connect
+func (svc *Service) Connect(ctx context.Context, clientKey string) (allocation string, err error) { // MARKER: Connect
 	// Return an error to refuse the client
-	socketKey, err = httpingressapi.NewClient(svc).AllocateSocket(ctx, chatroomapi.Hostname, clientKey)
-	return socketKey, errors.Trace(err)
+	allocation, err = httpingressapi.NewClient(svc).AllocateSocket(ctx, chatroomapi.Hostname, clientKey)
+	return allocation, errors.Trace(err)
 }
 ```
 
-- `AllocateSocket` reserves a connection. Whoever has the key that it returns can open the connection, once and within 30
-  seconds, so return it to the client only. The names `clientKey` and `socketKey` are fixed. Take other arguments if the
-  claims of the actor do not tell whether the client may connect, such as an invite code.
+- `AllocateSocket` allocates a connection. Whoever has the allocation that it returns can open the connection, once and
+  within 30 seconds, so return it to the client only. The names `clientKey` and `allocation` are fixed. Take other
+  arguments if the claims of the actor do not tell whether the client may connect, such as an invite code.
 - Set `requiredClaims`, or check the actor, to say who may connect. The client calls the function again about once an hour, by
   `WebSocketMaxLifetime`, so a user who may no longer connect is cut off by then.
 - Pass the `Hostname` of the wrapper, which is that of the events that it defines. To use another name, such as

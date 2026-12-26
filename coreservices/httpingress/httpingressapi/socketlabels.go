@@ -81,7 +81,7 @@ one of the values that are given for it.
 	httpingressapi.SocketSelector{"sub": userID, "clientKey": key}    // One client of the user
 
 Besides the labels that the application gave it, a connection has hostname, the host that its client acts as; clientKey, the
-random key that the client passes when it connects; and sub, the subject of the actor for which it was reserved, if any. A page
+random key that the client passes when it connects; and sub, the subject of the actor to which it was allocated, if any. A page
 that is to be reached later sends its clientKey with a request, and selecting by sub too keeps a page that sends the
 clientKey of another user from reaching that user. Labels are a means to find a connection, and not a security boundary.
 */

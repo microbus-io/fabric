@@ -180,12 +180,12 @@ func acceptSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.R
 	if err != nil {
 		return errors.Trace(err)
 	}
-	socketKey, err := httpingressapi.NewClient(gateway).AllocateSocket(r.Context(), chatroomHost, in.ClientKey)
+	allocation, err := httpingressapi.NewClient(gateway).AllocateSocket(r.Context(), chatroomHost, in.ClientKey)
 	if err != nil {
 		return errors.Trace(err)
 	}
 	w.Header().Set("Content-Type", "application/json")
-	return json.NewEncoder(w).Encode(map[string]string{"socketKey": socketKey})
+	return json.NewEncoder(w).Encode(map[string]string{"allocation": allocation})
 }
 
 // invalidSocketIDs cannot be the ID of a connection or of a replica, less its prefix, some of which would change the URL that they
@@ -194,8 +194,8 @@ var invalidSocketIDs = []string{
 	"", "@victim:666/admin?x=", "@victim/admin?x=", ":p@victim:666/a#", "x/y", "x?y", "x:666/y?", "\\@victim/", "{a}", "\n", "A_b",
 }
 
-// allocateSocket has the fixture at the base URL accept a client, and returns the key of its connection, or the status of a refusal.
-func allocateSocket(ctx context.Context, base string, clientKey string, header http.Header) (socketKey string, status int, err error) {
+// allocateSocket has the fixture at the base URL accept a client, and returns the allocation of its connection, or the status of a refusal.
+func allocateSocket(ctx context.Context, base string, clientKey string, header http.Header) (allocation string, status int, err error) {
 	body, err := json.Marshal(map[string]string{"clientKey": clientKey})
 	if err != nil {
 		return "", 0, errors.Trace(err)
@@ -211,10 +211,10 @@ func allocateSocket(ctx context.Context, base string, clientKey string, header h
 	}
 	defer res.Body.Close()
 	var out struct {
-		SocketKey string `json:"socketKey"`
+		Allocation string `json:"allocation"`
 	}
 	err = json.NewDecoder(res.Body).Decode(&out)
-	return out.SocketKey, res.StatusCode, errors.Trace(err)
+	return out.Allocation, res.StatusCode, errors.Trace(err)
 }
 
 // joinSocket serves the function that labels a connection with the tab that its client names.
@@ -234,9 +234,9 @@ func joinSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.Req
 // socketConnectPath is where clients open their connections, though the ingress takes any path.
 const socketConnectPath = "/sockets/connect"
 
-// openSocket opens the connection that a key reserves, at the ingress at the base URL.
-func openSocket(ctx context.Context, base string, socketKey string) (*websocket.Conn, *http.Response, error) {
-	conn, res, err := websocket.Dial(ctx, base+socketConnectPath+"?key="+socketKey, &websocket.DialOptions{
+// openSocket opens the connection of an allocation, at the ingress at the base URL.
+func openSocket(ctx context.Context, base string, allocation string) (*websocket.Conn, *http.Response, error) {
+	conn, res, err := websocket.Dial(ctx, base+socketConnectPath+"?alloc="+allocation, &websocket.DialOptions{
 		Subprotocols: []string{webSocketProtocol},
 	})
 	if err == nil {
@@ -248,11 +248,11 @@ func openSocket(ctx context.Context, base string, socketKey string) (*websocket.
 // connect opens a connection of a client, and labels it as the application does.
 func (f *socketFixture) connect(clientKey string, labels httpingressapi.SocketLabels) *websocket.Conn {
 	f.t.Helper()
-	socketKey, status, err := allocateSocket(f.ctx, f.base, clientKey, nil)
-	if err != nil || socketKey == "" {
+	allocation, status, err := allocateSocket(f.ctx, f.base, clientKey, nil)
+	if err != nil || allocation == "" {
 		f.t.Fatalf("allocate: %d, %v", status, err)
 	}
-	conn, res, err := openSocket(f.ctx, f.base, socketKey)
+	conn, res, err := openSocket(f.ctx, f.base, allocation)
 	if err != nil {
 		f.t.Fatalf("upgrade: %v, response %v", err, res)
 	}

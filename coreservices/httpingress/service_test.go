@@ -4206,14 +4206,14 @@ func TestHTTPIngress_AllocateSocket(t *testing.T) { // MARKER: AllocateSocket
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			socketKey, err := client.AllocateSocket(ctx, clientKey, labels)
+			allocation, err := client.AllocateSocket(ctx, clientKey, labels)
 			assert.Expect(
-				socketKey, expectedSocketKey,
+				allocation, expectedAllocation,
 				err, nil,
 			)
 		})
 	*/
-	testSocketReservation(t, "allocate")
+	testSocketAllocation(t, "allocate")
 }
 
 func TestHTTPIngress_ClaimSocket(t *testing.T) { // MARKER: ClaimSocket
@@ -4223,14 +4223,14 @@ func TestHTTPIngress_ClaimSocket(t *testing.T) { // MARKER: ClaimSocket
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			labels, err := client.ClaimSocket(ctx, socketKey)
+			labels, err := client.ClaimSocket(ctx, allocation)
 			assert.Expect(
 				labels, expectedLabels,
 				err, nil,
 			)
 		})
 	*/
-	testSocketReservation(t, "claim")
+	testSocketAllocation(t, "claim")
 }
 
 func TestHTTPIngress_LabelSocket(t *testing.T) { // MARKER: LabelSocket
@@ -4256,11 +4256,11 @@ func TestHTTPIngress_LabelSocket(t *testing.T) { // MARKER: LabelSocket
 	// connect opens a connection of the user to the first replica, and returns its address
 	connect := func(t *testing.T, subject string) (conn *websocket.Conn, address string) {
 		t.Helper()
-		socketKey, err := f.api.WithOptions(as(subject)).AllocateSocket(f.ctx, chatroomHost, "")
+		allocation, err := f.api.WithOptions(as(subject)).AllocateSocket(f.ctx, chatroomHost, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		conn, _, err = openSocket(f.ctx, bases[0], socketKey)
+		conn, _, err = openSocket(f.ctx, bases[0], allocation)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -4456,16 +4456,16 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 		if subject != "" {
 			api = api.WithOptions(pub.Actor(map[string]any{"sub": subject}))
 		}
-		socketKey, err := api.AllocateSocket(f.ctx, chatroomHost, clientKey)
+		allocation, err := api.AllocateSocket(f.ctx, chatroomHost, clientKey)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if replaced != "" {
-			socketKey += "&replaces=" + replaced
+			allocation += "&replaces=" + replaced
 		}
 		opened := make(chan *tab, 1)
 		go func() {
-			conn, _, err := openSocket(f.ctx, bases[replica], socketKey)
+			conn, _, err := openSocket(f.ctx, bases[replica], allocation)
 			if err != nil {
 				t.Error(err)
 				return
@@ -4877,9 +4877,9 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 		assert := testarossa.For(t)
 		old := open(t, 0, key, "", "")
 		replicas[1].seams.InjectN(faultPanicTookOver, 1)
-		socketKey, err := f.api.AllocateSocket(f.ctx, chatroomHost, key)
+		allocation, err := f.api.AllocateSocket(f.ctx, chatroomHost, key)
 		assert.NoError(err)
-		_, _, err = openSocket(f.ctx, bases[1], socketKey+"&replaces="+old.Address)
+		_, _, err = openSocket(f.ctx, bases[1], allocation+"&replaces="+old.Address)
 		assert.Error(err)
 		assert.Equal(1, replicas[1].seams.Trips(faultPanicTookOver))
 		catalog := &replicas[1].sockets
@@ -4930,12 +4930,12 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 		label(t, old, httpingressapi.SocketLabels{"room": "lobby"})
 		// The client gives up an attempt that waits at the other replica, which does not know yet
 		reached, resume := holdAt(replicas[1], checkpointSocketTakeOver)
-		socketKey, err := f.api.AllocateSocket(f.ctx, chatroomHost, key)
+		allocation, err := f.api.AllocateSocket(f.ctx, chatroomHost, key)
 		assert.NoError(err)
 		ctx, cancel := context.WithCancel(f.ctx)
 		abandoned := make(chan error, 1)
 		go func() {
-			_, _, err := openSocket(ctx, bases[1], socketKey+"&replaces="+old.Address)
+			_, _, err := openSocket(ctx, bases[1], allocation+"&replaces="+old.Address)
 			abandoned <- err
 		}()
 		receiveSocketFixture(t, f.ctx, reached)
@@ -4983,14 +4983,14 @@ func TestHTTPIngress_RelabelSockets(t *testing.T) { // MARKER: RelabelSockets
 
 	// open opens a connection to a replica, in place of the one at an address, if any
 	open := func(replica int, replaced string) (address string) {
-		socketKey, err := f.api.AllocateSocket(f.ctx, chatroomHost, "Client0123456789")
+		allocation, err := f.api.AllocateSocket(f.ctx, chatroomHost, "Client0123456789")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if replaced != "" {
-			socketKey += "&replaces=" + replaced
+			allocation += "&replaces=" + replaced
 		}
-		conn, _, err := openSocket(f.ctx, bases[replica], socketKey)
+		conn, _, err := openSocket(f.ctx, bases[replica], allocation)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -5056,9 +5056,9 @@ func TestHTTPIngress_InheritSocketLabels(t *testing.T) { // MARKER: InheritSocke
 	// The replicas give labels in TestHTTPIngress_HandOverSocketLabels
 	t.Run("only_to_one_that_awaits_them", func(t *testing.T) {
 		assert := testarossa.For(t)
-		socketKey, err := f.api.AllocateSocket(f.ctx, chatroomHost, "")
+		allocation, err := f.api.AllocateSocket(f.ctx, chatroomHost, "")
 		assert.NoError(err)
-		conn, _, err := openSocket(f.ctx, bases[0], socketKey)
+		conn, _, err := openSocket(f.ctx, bases[0], allocation)
 		if err != nil {
 			t.Fatal(err)
 		}

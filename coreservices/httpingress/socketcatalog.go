@@ -79,35 +79,35 @@ type socketLabel struct {
 
 // socketCatalog holds the connections of this ingress replica and indexes them by label. It is empty until it is opened.
 type socketCatalog struct {
-	mu       sync.Mutex
-	stopping bool
-	entries  map[string]*socket
-	index    map[socketLabel]map[string]bool
-	reserved *lru.Cache[string, httpingressapi.SocketLabels] // The labels of connections yet to open, by key
+	mu        sync.Mutex
+	stopping  bool
+	entries   map[string]*socket
+	index     map[socketLabel]map[string]bool
+	allocated *lru.Cache[string, httpingressapi.SocketLabels] // The labels of connections yet to open, by allocation
 
 	handedTo map[string]time.Time // When a replica, by ID, last got a connection with the labels of one of this replica
 	awaiting map[string]*socket   // The connections that are about to have the labels of another one, which no one else knows of, by ID
 	counts   map[string]int       // The last result of countByHostname
 }
 
-// open readies the catalog for connections and reservations. It is called once, as the microservice starts up.
+// open readies the catalog for connections and allocations. It is called once, as the microservice starts up.
 func (c *socketCatalog) open() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.entries = make(map[string]*socket)
 	c.index = make(map[socketLabel]map[string]bool)
-	c.reserved = lru.New[string, httpingressapi.SocketLabels](socketReservedMax, socketReserveTimeout)
+	c.allocated = lru.New[string, httpingressapi.SocketLabels](socketAllocationsMax, socketAllocationTimeout)
 	c.handedTo = make(map[string]time.Time)
 	c.awaiting = make(map[string]*socket)
 	c.counts = make(map[string]int)
 }
 
-// claim returns the labels of the connection that a key reserves, which are nil if there is none, and forgets them.
-func (c *socketCatalog) claim(key string) (labels httpingressapi.SocketLabels) {
+// claim returns the labels of the connection of an allocation, which are nil if there is none, and forgets them.
+func (c *socketCatalog) claim(allocation string) (labels httpingressapi.SocketLabels) {
 	c.mu.Lock() // So that two claims do not both load it
 	defer c.mu.Unlock()
-	labels, _ = c.reserved.Load(key)
-	c.reserved.Delete(key)
+	labels, _ = c.allocated.Load(allocation)
+	c.allocated.Delete(allocation)
 	return labels
 }
 

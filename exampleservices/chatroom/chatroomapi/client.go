@@ -210,26 +210,26 @@ func marshalFunction(w http.ResponseWriter, r *http.Request, route string, in an
 }
 
 /*
-Connect lets a page open a WebSocket to the HTTP ingress, and returns the key with which it does.
+Connect lets a page open a WebSocket to the HTTP ingress, and returns the allocation with which it does.
 */
-func (_c Client) Connect(ctx context.Context, clientKey string) (socketKey string, err error) { // MARKER: Connect
+func (_c Client) Connect(ctx context.Context, clientKey string) (allocation string, err error) { // MARKER: Connect
 	_in := ConnectIn{ClientKey: clientKey}
 	_out := ConnectOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, Connect.Method, Connect.Route, &_in, &_out)
-	return _out.SocketKey, err // No trace
+	return _out.Allocation, err // No trace
 }
 
 // ConnectResponse packs the response of Connect.
 type ConnectResponse multicastResponse // MARKER: Connect
 
 // Get unpacks the return arguments of Connect.
-func (_res *ConnectResponse) Get() (socketKey string, err error) { // MARKER: Connect
+func (_res *ConnectResponse) Get() (allocation string, err error) { // MARKER: Connect
 	_d := _res.data.(*ConnectOut)
-	return _d.SocketKey, _res.err
+	return _d.Allocation, _res.err
 }
 
 /*
-Connect lets a page open a WebSocket to the HTTP ingress, and returns the key with which it does.
+Connect lets a page open a WebSocket to the HTTP ingress, and returns the allocation with which it does.
 */
 func (_c MulticastClient) Connect(ctx context.Context, clientKey string) iter.Seq[*ConnectResponse] { // MARKER: Connect
 	_in := ConnectIn{ClientKey: clientKey}

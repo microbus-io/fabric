@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 457
+const Version = 458
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -290,9 +290,9 @@ var ClientJS = define.Web{ // MARKER: ClientJS
 }
 
 /*
-AllocateSocket reserves a WebSocket connection for a client that acts as a microservice at the hostname, and returns the key
-with which the client opens it at /sockets/connect?key=. The key opens the connection once, and within 30 seconds, for whoever
-has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
+AllocateSocket allocates a WebSocket connection to a client that acts as a microservice at the hostname, and returns the allocation,
+with which the client opens it at /sockets/connect?alloc=. The allocation opens the connection once, and within 30 seconds, for
+whoever has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
 if the client passes one; and sub, the subject of the actor of the call, if any. The hostname is where the events that are for
 the client go, such as that of the microservice that defines them.
 */
@@ -308,11 +308,11 @@ type AllocateSocketIn struct { // MARKER: AllocateSocket
 }
 
 type AllocateSocketOut struct { // MARKER: AllocateSocket
-	SocketKey string `json:"socketKey,omitzero" jsonschema_description:"Key with which the client opens the connection"`
+	Allocation string `json:"allocation,omitzero" jsonschema_description:"Secret with which the client opens the connection, once"`
 }
 
 /*
-ClaimSocket takes the reservation of a WebSocket connection from the replica that holds it, and returns the labels of the
+ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the labels of the
 connection. The replica to which a client connects calls it.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
@@ -324,7 +324,7 @@ var ClaimSocket = define.Function{ // MARKER: ClaimSocket
 }
 
 type ClaimSocketIn struct { // MARKER: ClaimSocket
-	SocketKey string `json:"socketKey,omitzero" jsonschema_description:"Key of the reservation"`
+	Allocation string `json:"allocation,omitzero" jsonschema_description:"Allocation of the connection, as AllocateSocket returned it"`
 }
 
 type ClaimSocketOut struct { // MARKER: ClaimSocket

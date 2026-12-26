@@ -63,7 +63,7 @@ func TestHttpingress_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockAllocateSocket(func(ctx context.Context, hostname string, clientKey string) (socketKey string, err error) {
+		_local.mock.MockAllocateSocket(func(ctx context.Context, hostname string, clientKey string) (allocation string, err error) {
 			return
 		})
 		_, err := _local.mock.AllocateSocket(ctx, _sublocal.in.Hostname, _sublocal.in.ClientKey)
@@ -77,10 +77,10 @@ func TestHttpingress_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockClaimSocket(func(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error) {
+		_local.mock.MockClaimSocket(func(ctx context.Context, allocation string) (labels httpingressapi.SocketLabels, err error) {
 			return
 		})
-		_, err := _local.mock.ClaimSocket(ctx, _sublocal.in.SocketKey)
+		_, err := _local.mock.ClaimSocket(ctx, _sublocal.in.Allocation)
 		_sublocal.assert.NoError(err)
 	})
 

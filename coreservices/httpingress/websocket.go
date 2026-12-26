@@ -35,27 +35,26 @@ import (
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
-	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 	"golang.org/x/net/http/httpguts"
 )
 
 const (
-	webSocketProtocol      = "microbus.v1"                        // Versioned subprotocol for HTTP messages over WebSocket
-	socketChunkBytes       = 64 * 1024                            // Body bytes per WebSocket message that the ingress sends
-	socketMessageLimit     = socketChunkBytes + socketHeaderLimit // Bytes of a WebSocket message that a client sends, at most
-	socketPingInterval     = 30 * time.Second
-	socketPongTimeout      = 10 * time.Second
-	socketUnpingedMax      = 2 // Pings in a row that are left out for what was written to the client
-	socketHandshakeTimeout = 10 * time.Second
-	socketReserveTimeout   = 30 * time.Second // How long a connection is reserved for
-	socketReservedMax      = 64 << 10         // Connections that a replica reserves at a time, at most
-	socketReplaceTimeout   = time.Minute      // How long a client has to replace a draining connection
-	socketOverlap          = 2 * time.Second  // How long a connection takes calls once its client has replaced it
-	socketLifetimeMin      = time.Minute      // The least lifetime of a connection outside LOCAL and TESTING
+	webSocketProtocol       = "microbus.v1"                        // Versioned subprotocol for HTTP messages over WebSocket
+	socketChunkBytes        = 64 * 1024                            // Body bytes per WebSocket message that the ingress sends
+	socketMessageLimit      = socketChunkBytes + socketHeaderLimit // Bytes of a WebSocket message that a client sends, at most
+	socketPingInterval      = 30 * time.Second
+	socketPongTimeout       = 10 * time.Second
+	socketUnpingedMax       = 2 // Pings in a row that are left out for what was written to the client
+	socketHandshakeTimeout  = 10 * time.Second
+	socketAllocationTimeout = 30 * time.Second // How long an allocation is good for
+	socketAllocationsMax    = 64 << 10         // Allocations that a replica holds at a time, at most
+	socketReplaceTimeout    = time.Minute      // How long a client has to replace a draining connection
+	socketOverlap           = 2 * time.Second  // How long a connection takes calls once its client has replaced it
+	socketLifetimeMin       = time.Minute      // The least lifetime of a connection outside LOCAL and TESTING
 )
 
-// socketSubscriptions are the relay, the catalog and the reservations. They are live from OnStartup until the connections have drained in
+// socketSubscriptions are the relay, the catalog and the allocations. They are live from OnStartup until the connections have drained in
 // OnShutdown, since a connection is to be found and reached for as long as it takes calls.
 var socketSubscriptions = []string{
 	httpingressapi.ClaimSocket.Name,
@@ -101,18 +100,16 @@ func isReplicaID(id string) bool {
 	return ok && !strings.Contains(name, ".") && httpx.ValidateHostname(name) == nil
 }
 
-// newSocketKey returns a key that reserves a connection on the replica with the ID. It encodes a random part, and the ID.
-func newSocketKey(replicaID string) (socketKey string) {
-	return base64.RawURLEncoding.EncodeToString([]byte(strings.ToLower(utils.RandomIdentifier(32)) + "." + replicaID))
-}
-
-// replicaOfSocketKey returns the ID of the replica that made the key.
-func replicaOfSocketKey(socketKey string) (replicaID string, ok bool) {
-	decoded, err := base64.RawURLEncoding.DecodeString(socketKey)
+// replicaOfAllocation returns the ID of the replica that made the allocation.
+func replicaOfAllocation(allocation string) (replicaID string, ok bool) {
+	if allocation == "" {
+		return "", false
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(allocation)
 	if err != nil {
 		return "", false
 	}
-	_, replicaID, _ = strings.Cut(string(decoded), ".")
+	_, replicaID, _ = strings.Cut(string(decoded), "@")
 	if !isReplicaID(replicaID) {
 		return "", false
 	}
@@ -146,8 +143,8 @@ func (svc *Service) ownSocket(address string) (conn string, err error) {
 	return conn, nil
 }
 
-// serveSocketUpgrade claims the connection that the key of the client reserves, and upgrades the client's connection to it. It returns
-// the status code and the size of the body it wrote.
+// serveSocketUpgrade claims the client's allocation, and upgrades the client's connection to a WebSocket. It returns the status code
+// and the size of the body it wrote.
 func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (statusCode int, bodyBytes int, err error) {
 	refuse := func(statusCode int, message string) (int, int, error) {
 		http.Error(w, message, statusCode)
@@ -168,7 +165,7 @@ func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (
 		return refuse(http.StatusServiceUnavailable, "WebSocket connection unavailable")
 	}
 
-	labels, err := svc.claimSocket(r.Context(), r.URL.Query().Get("key"))
+	labels, err := svc.claimSocket(r.Context(), r.URL.Query().Get("alloc"))
 	if err != nil {
 		log := svc.LogInfo
 		if errors.StatusCode(err) >= 500 {
@@ -203,7 +200,7 @@ func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(socketHandshakeTimeout))
 	conn, err = websocket.Accept(w, r, &websocket.AcceptOptions{
 		Subprotocols:       []string{webSocketProtocol},
-		InsecureSkipVerify: true, // The key authorizes the client, whatever its origin
+		InsecureSkipVerify: true, // The allocation authorizes the client, whatever its origin
 	})
 	if err != nil {
 		// Accept has answered the client itself, which usually means the client left mid-handshake
@@ -219,19 +216,19 @@ func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (
 	return http.StatusSwitchingProtocols, 0, nil
 }
 
-// claimSocket claims the connection that the key reserves, from the replica that holds the reservation.
-func (svc *Service) claimSocket(ctx context.Context, socketKey string) (labels map[string][]string, err error) {
-	replicaID, ok := replicaOfSocketKey(socketKey)
+// claimSocket claims an allocation from the replica that holds it, and returns the labels of the connection.
+func (svc *Service) claimSocket(ctx context.Context, allocation string) (labels map[string][]string, err error) {
+	replicaID, ok := replicaOfAllocation(allocation)
 	if !ok {
-		return nil, errors.New("invalid socket key", http.StatusBadRequest)
+		return nil, errors.New("invalid socket allocation", http.StatusBadRequest)
 	}
 	ctx = frame.ContextWithFrameOf(ctx, http.Header{}) // Not the frame of the request, which has headers of the client
 	claimed, err := httpingressapi.NewClient(svc).
 		ForHost(svc.replicaHost(replicaID)).
 		WithOptions(pub.Timeout(socketHandshakeTimeout)).
-		ClaimSocket(ctx, socketKey)
+		ClaimSocket(ctx, allocation)
 	if errors.FaultCode(err) == "undelivered" {
-		return nil, errSocketKeyNotFound() // The replica is gone, and the reservation with it
+		return nil, errAllocationNotFound() // The replica is gone, and the allocation with it
 	}
 	if err != nil {
 		return nil, errors.Trace(err)
@@ -239,9 +236,9 @@ func (svc *Service) claimSocket(ctx context.Context, socketKey string) (labels m
 	return socketLabelsOf(claimed), nil
 }
 
-// errSocketKeyNotFound is the error of a key that reserves no connection, such as one that was used or is too old.
-func errSocketKeyNotFound() error {
-	return errors.New("socket key not found", http.StatusNotFound)
+// errAllocationNotFound is the error of an allocation that no replica holds, such as one that was used or is too old.
+func errAllocationNotFound() error {
+	return errors.New("socket allocation not found", http.StatusNotFound)
 }
 
 // clientKeyPattern is the form of the key that a client gives.

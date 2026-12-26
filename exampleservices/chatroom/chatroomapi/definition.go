@@ -31,7 +31,7 @@ const Hostname = "chatroom.example"
 const Name = "Chatroom"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 7
+const Version = 8
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Chatroom is a chat with rooms, whose page gets the messages of its room over a WebSocket.`
@@ -103,7 +103,7 @@ type ShowUsersOut struct { // MARKER: ShowUsers
 }
 
 /*
-Connect lets a page open a WebSocket to the HTTP ingress, and returns the key with which it does.
+Connect lets a page open a WebSocket to the HTTP ingress, and returns the allocation with which it does.
 */
 var Connect = define.Function{ // MARKER: Connect
 	Name: "Connect",
@@ -118,7 +118,7 @@ type ConnectIn struct { // MARKER: Connect
 
 // ConnectOut are the output arguments of Connect.
 type ConnectOut struct { // MARKER: Connect
-	SocketKey string `json:"socketKey,omitzero" jsonschema_description:"SocketKey opens the WebSocket, once"`
+	Allocation string `json:"allocation,omitzero" jsonschema_description:"Allocation is the secret that opens the WebSocket, once"`
 }
 
 /*

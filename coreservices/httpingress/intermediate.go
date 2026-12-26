@@ -46,8 +46,8 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	AllocateSocket(ctx context.Context, hostname string, clientKey string) (socketKey string, err error)                                       // MARKER: AllocateSocket
-	ClaimSocket(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error)                                         // MARKER: ClaimSocket
+	AllocateSocket(ctx context.Context, hostname string, clientKey string) (allocation string, err error)                                      // MARKER: AllocateSocket
+	ClaimSocket(ctx context.Context, allocation string) (labels httpingressapi.SocketLabels, err error)                                        // MARKER: ClaimSocket
 	HandOverSocketLabels(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error)                 // MARKER: HandOverSocketLabels
 	InheritSocketLabels(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                   // MARKER: InheritSocketLabels
 	RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) // MARKER: RelabelSockets
@@ -128,9 +128,9 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: AllocateSocket
 		httpingressapi.AllocateSocket.Name, svc.doAllocateSocket,
 		sub.At(httpingressapi.AllocateSocket.Method, httpingressapi.AllocateSocket.Route),
-		sub.Description(`AllocateSocket reserves a WebSocket connection for a client that acts as a microservice at the hostname, and returns the key
-with which the client opens it at /sockets/connect?key=. The key opens the connection once, and within 30 seconds, for whoever
-has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
+		sub.Description(`AllocateSocket allocates a WebSocket connection to a client that acts as a microservice at the hostname, and returns the allocation,
+with which the client opens it at /sockets/connect?alloc=. The allocation opens the connection once, and within 30 seconds, for
+whoever has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
 if the client passes one; and sub, the subject of the actor of the call, if any. The hostname is where the events that are for
 the client go, such as that of the microservice that defines them.`),
 		sub.Function(httpingressapi.AllocateSocketIn{}, httpingressapi.AllocateSocketOut{}),
@@ -138,7 +138,7 @@ the client go, such as that of the microservice that defines them.`),
 	svc.Subscribe( // MARKER: ClaimSocket
 		httpingressapi.ClaimSocket.Name, svc.doClaimSocket,
 		sub.At(httpingressapi.ClaimSocket.Method, httpingressapi.ClaimSocket.Route),
-		sub.Description(`ClaimSocket takes the reservation of a WebSocket connection from the replica that holds it, and returns the labels of the
+		sub.Description(`ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the labels of the
 connection. The replica to which a client connects calls it.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.`),
@@ -505,7 +505,7 @@ func (svc *Intermediate) doAllocateSocket(w http.ResponseWriter, r *http.Request
 	var in httpingressapi.AllocateSocketIn
 	var out httpingressapi.AllocateSocketOut
 	err = marshalFunction(w, r, httpingressapi.AllocateSocket.Route, &in, &out, func(_ any, _ any) error {
-		out.SocketKey, err = svc.AllocateSocket(r.Context(), in.Hostname, in.ClientKey)
+		out.Allocation, err = svc.AllocateSocket(r.Context(), in.Hostname, in.ClientKey)
 		return err // No trace
 	})
 	return err // No trace
@@ -516,7 +516,7 @@ func (svc *Intermediate) doClaimSocket(w http.ResponseWriter, r *http.Request) (
 	var in httpingressapi.ClaimSocketIn
 	var out httpingressapi.ClaimSocketOut
 	err = marshalFunction(w, r, httpingressapi.ClaimSocket.Route, &in, &out, func(_ any, _ any) error {
-		out.Labels, err = svc.ClaimSocket(r.Context(), in.SocketKey)
+		out.Labels, err = svc.ClaimSocket(r.Context(), in.Allocation)
 		return err // No trace
 	})
 	return err // No trace

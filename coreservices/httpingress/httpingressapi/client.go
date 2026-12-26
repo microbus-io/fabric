@@ -156,32 +156,32 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 /*
-AllocateSocket reserves a WebSocket connection for a client that acts as a microservice at the hostname, and returns the key
-with which the client opens it at /sockets/connect?key=. The key opens the connection once, and within 30 seconds, for whoever
-has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
+AllocateSocket allocates a WebSocket connection to a client that acts as a microservice at the hostname, and returns the allocation,
+with which the client opens it at /sockets/connect?alloc=. The allocation opens the connection once, and within 30 seconds, for
+whoever has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
 if the client passes one; and sub, the subject of the actor of the call, if any. The hostname is where the events that are for
 the client go, such as that of the microservice that defines them.
 */
-func (_c Client) AllocateSocket(ctx context.Context, hostname string, clientKey string) (socketKey string, err error) { // MARKER: AllocateSocket
+func (_c Client) AllocateSocket(ctx context.Context, hostname string, clientKey string) (allocation string, err error) { // MARKER: AllocateSocket
 	_in := AllocateSocketIn{Hostname: hostname, ClientKey: clientKey}
 	_out := AllocateSocketOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, AllocateSocket.Method, AllocateSocket.Route, &_in, &_out)
-	return _out.SocketKey, err // No trace
+	return _out.Allocation, err // No trace
 }
 
 // AllocateSocketResponse packs the response of AllocateSocket.
 type AllocateSocketResponse multicastResponse // MARKER: AllocateSocket
 
 // Get unpacks the return arguments of AllocateSocket.
-func (_res *AllocateSocketResponse) Get() (socketKey string, err error) { // MARKER: AllocateSocket
+func (_res *AllocateSocketResponse) Get() (allocation string, err error) { // MARKER: AllocateSocket
 	_d := _res.data.(*AllocateSocketOut)
-	return _d.SocketKey, _res.err
+	return _d.Allocation, _res.err
 }
 
 /*
-AllocateSocket reserves a WebSocket connection for a client that acts as a microservice at the hostname, and returns the key
-with which the client opens it at /sockets/connect?key=. The key opens the connection once, and within 30 seconds, for whoever
-has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
+AllocateSocket allocates a WebSocket connection to a client that acts as a microservice at the hostname, and returns the allocation,
+with which the client opens it at /sockets/connect?alloc=. The allocation opens the connection once, and within 30 seconds, for
+whoever has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
 if the client passes one; and sub, the subject of the actor of the call, if any. The hostname is where the events that are for
 the client go, such as that of the microservice that defines them.
 */
@@ -201,13 +201,13 @@ func (_c MulticastClient) AllocateSocket(ctx context.Context, hostname string, c
 }
 
 /*
-ClaimSocket takes the reservation of a WebSocket connection from the replica that holds it, and returns the labels of the
+ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the labels of the
 connection. The replica to which a client connects calls it.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
-func (_c Client) ClaimSocket(ctx context.Context, socketKey string) (labels SocketLabels, err error) { // MARKER: ClaimSocket
-	_in := ClaimSocketIn{SocketKey: socketKey}
+func (_c Client) ClaimSocket(ctx context.Context, allocation string) (labels SocketLabels, err error) { // MARKER: ClaimSocket
+	_in := ClaimSocketIn{Allocation: allocation}
 	_out := ClaimSocketOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, ClaimSocket.Method, ClaimSocket.Route, &_in, &_out)
 	return _out.Labels, err // No trace
@@ -223,13 +223,13 @@ func (_res *ClaimSocketResponse) Get() (labels SocketLabels, err error) { // MAR
 }
 
 /*
-ClaimSocket takes the reservation of a WebSocket connection from the replica that holds it, and returns the labels of the
+ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the labels of the
 connection. The replica to which a client connects calls it.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
-func (_c MulticastClient) ClaimSocket(ctx context.Context, socketKey string) iter.Seq[*ClaimSocketResponse] { // MARKER: ClaimSocket
-	_in := ClaimSocketIn{SocketKey: socketKey}
+func (_c MulticastClient) ClaimSocket(ctx context.Context, allocation string) iter.Seq[*ClaimSocketResponse] { // MARKER: ClaimSocket
+	_in := ClaimSocketIn{Allocation: allocation}
 	_out := ClaimSocketOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, ClaimSocket.Method, ClaimSocket.Route, &_in, &_out)
 	return func(yield func(*ClaimSocketResponse) bool) {

@@ -162,24 +162,24 @@ func TestChatroom_Connect(t *testing.T) { // MARKER: Connect
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			socketKey, err := client.Connect(ctx, clientKey)
+			allocation, err := client.Connect(ctx, clientKey)
 			assert.Expect(
-				socketKey, expectedSocketKey,
+				allocation, expectedAllocation,
 				err, nil,
 			)
 		})
 	*/
 
-	t.Run("reserves_a_connection", func(t *testing.T) {
+	t.Run("allocates_a_connection", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		ingress.MockAllocateSocket(func(ctx context.Context, hostname string, clientKey string) (socketKey string, err error) {
+		ingress.MockAllocateSocket(func(ctx context.Context, hostname string, clientKey string) (allocation string, err error) {
 			assert.Equal(chatroomapi.Hostname, hostname)
 			assert.Equal("Client0123456789", clientKey)
-			return "key", nil
+			return "allocation", nil
 		})
-		socketKey, err := client.Connect(ctx, "Client0123456789")
-		assert.Expect(socketKey, "key", err, nil)
+		allocation, err := client.Connect(ctx, "Client0123456789")
+		assert.Expect(allocation, "allocation", err, nil)
 	})
 
 	t.Run("without_a_client_key", func(t *testing.T) {
@@ -444,9 +444,9 @@ func TestChatroom_EndToEnd(t *testing.T) {
 		users    chan []string
 	}
 	open := func(replica int, clientKey, room, user string) *page {
-		socketKey, err := client.Connect(ctx, clientKey)
+		allocation, err := client.Connect(ctx, clientKey)
 		assert.NoError(err)
-		url := fmt.Sprintf("ws://127.0.0.1:%d/sockets/connect?key=%s", 23000+replica, socketKey)
+		url := fmt.Sprintf("ws://127.0.0.1:%d/sockets/connect?alloc=%s", 23000+replica, allocation)
 		conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{Subprotocols: []string{"microbus.v1"}})
 		if err != nil {
 			t.Fatal(err)

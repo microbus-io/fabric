@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-26T17:23:51Z"
+  modifiedAt: "2026-12-26T18:25:38Z"
 
 configs:
   TimeBudget:
@@ -218,19 +218,19 @@ metrics:
 
 functions:
   AllocateSocket:
-    signature: AllocateSocket(hostname string, clientKey string) (socketKey string)
+    signature: AllocateSocket(hostname string, clientKey string) (allocation string)
     description: |-
-      AllocateSocket reserves a WebSocket connection for a client that acts as a microservice at the hostname, and returns the key
-      with which the client opens it at /sockets/connect?key=. The key opens the connection once, and within 30 seconds, for whoever
-      has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
+      AllocateSocket allocates a WebSocket connection to a client that acts as a microservice at the hostname, and returns the allocation,
+      with which the client opens it at /sockets/connect?alloc=. The allocation opens the connection once, and within 30 seconds, for
+      whoever has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
       if the client passes one; and sub, the subject of the actor of the call, if any. The hostname is where the events that are for
       the client go, such as that of the microservice that defines them.
     method: POST
     route: :444/allocate-socket
   ClaimSocket:
-    signature: ClaimSocket(socketKey string) (labels SocketLabels)
+    signature: ClaimSocket(allocation string) (labels SocketLabels)
     description: |-
-      ClaimSocket takes the reservation of a WebSocket connection from the replica that holds it, and returns the labels of the
+      ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the labels of the
       connection. The replica to which a client connects calls it.
 
       It is for the replicas of the ingress alone, and fails with a 403 for any other caller.

@@ -30,8 +30,8 @@ import (
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
 type Mock struct {
 	*Intermediate
-	mockAllocateSocket                        func(ctx context.Context, hostname string, clientKey string) (socketKey string, err error)                                       // MARKER: AllocateSocket
-	mockClaimSocket                           func(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error)                                      // MARKER: ClaimSocket
+	mockAllocateSocket                        func(ctx context.Context, hostname string, clientKey string) (allocation string, err error)                                      // MARKER: AllocateSocket
+	mockClaimSocket                           func(ctx context.Context, allocation string) (labels httpingressapi.SocketLabels, err error)                                     // MARKER: ClaimSocket
 	mockHandOverSocketLabels                  func(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error)                       // MARKER: HandOverSocketLabels
 	mockInheritSocketLabels                   func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                        // MARKER: InheritSocketLabels
 	mockRelabelSockets                        func(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) // MARKER: RelabelSockets
@@ -112,29 +112,29 @@ func (svc *Mock) OnShutdown(ctx context.Context) (err error) {
 }
 
 // MockAllocateSocket sets up a mock handler for AllocateSocket.
-func (svc *Mock) MockAllocateSocket(handler func(ctx context.Context, hostname string, clientKey string) (socketKey string, err error)) *Mock { // MARKER: AllocateSocket
+func (svc *Mock) MockAllocateSocket(handler func(ctx context.Context, hostname string, clientKey string) (allocation string, err error)) *Mock { // MARKER: AllocateSocket
 	svc.mockAllocateSocket = handler
 	return svc
 }
 
 // AllocateSocket executes the mock handler.
-func (svc *Mock) AllocateSocket(ctx context.Context, hostname string, clientKey string) (socketKey string, err error) { // MARKER: AllocateSocket
+func (svc *Mock) AllocateSocket(ctx context.Context, hostname string, clientKey string) (allocation string, err error) { // MARKER: AllocateSocket
 	if svc.mockAllocateSocket != nil {
-		socketKey, err = svc.mockAllocateSocket(ctx, hostname, clientKey)
+		allocation, err = svc.mockAllocateSocket(ctx, hostname, clientKey)
 	}
-	return socketKey, errors.Trace(err)
+	return allocation, errors.Trace(err)
 }
 
 // MockClaimSocket sets up a mock handler for ClaimSocket.
-func (svc *Mock) MockClaimSocket(handler func(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error)) *Mock { // MARKER: ClaimSocket
+func (svc *Mock) MockClaimSocket(handler func(ctx context.Context, allocation string) (labels httpingressapi.SocketLabels, err error)) *Mock { // MARKER: ClaimSocket
 	svc.mockClaimSocket = handler
 	return svc
 }
 
 // ClaimSocket executes the mock handler.
-func (svc *Mock) ClaimSocket(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error) { // MARKER: ClaimSocket
+func (svc *Mock) ClaimSocket(ctx context.Context, allocation string) (labels httpingressapi.SocketLabels, err error) { // MARKER: ClaimSocket
 	if svc.mockClaimSocket != nil {
-		labels, err = svc.mockClaimSocket(ctx, socketKey)
+		labels, err = svc.mockClaimSocket(ctx, allocation)
 	}
 	return labels, errors.Trace(err)
 }

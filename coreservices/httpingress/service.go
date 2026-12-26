@@ -1269,13 +1269,13 @@ func (svc *Service) SetSocketLabels(ctx context.Context, selector httpingressapi
 }
 
 /*
-AllocateSocket reserves a WebSocket connection for a client that acts as a microservice at the hostname, and returns the key
-with which the client opens it at /sockets/connect?key=. The key opens the connection once, and within 30 seconds, for whoever
-has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
+AllocateSocket allocates a WebSocket connection to a client that acts as a microservice at the hostname, and returns the allocation,
+with which the client opens it at /sockets/connect?alloc=. The allocation opens the connection once, and within 30 seconds, for
+whoever has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
 if the client passes one; and sub, the subject of the actor of the call, if any. The hostname is where the events that are for
 the client go, such as that of the microservice that defines them.
 */
-func (svc *Service) AllocateSocket(ctx context.Context, hostname string, clientKey string) (socketKey string, err error) { // MARKER: AllocateSocket
+func (svc *Service) AllocateSocket(ctx context.Context, hostname string, clientKey string) (allocation string, err error) { // MARKER: AllocateSocket
 	if !svc.WebSocketsEnabled() {
 		return "", errors.New("WebSocket connection unavailable", http.StatusServiceUnavailable)
 	}
@@ -1296,27 +1296,29 @@ func (svc *Service) AllocateSocket(ctx context.Context, hostname string, clientK
 		labels[labelSub] = sub
 	}
 	if !isUsable {
-		svc.LogWarn(ctx, "Reserving a WebSocket connection without the sub of its actor, which cannot be a label")
+		svc.LogWarn(ctx, "Allocating a WebSocket connection without the sub of its actor, which cannot be a label")
 	}
-	socketKey = newSocketKey(svc.ID())
-	svc.sockets.reserved.Store(socketKey, labels)
-	return socketKey, nil
+	// A random part, and the ID of this replica, which holds the allocation
+	random := strings.ToLower(utils.RandomIdentifier(32))
+	allocation = base64.RawURLEncoding.EncodeToString([]byte(random + "@" + svc.ID()))
+	svc.sockets.allocated.Store(allocation, labels)
+	return allocation, nil
 }
 
 /*
-ClaimSocket takes the reservation of a WebSocket connection from the replica that holds it, and returns the labels of the
+ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the labels of the
 connection. The replica to which a client connects calls it.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
-func (svc *Service) ClaimSocket(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error) { // MARKER: ClaimSocket
+func (svc *Service) ClaimSocket(ctx context.Context, allocation string) (labels httpingressapi.SocketLabels, err error) { // MARKER: ClaimSocket
 	err = svc.checkFromReplica(ctx)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	labels = svc.sockets.claim(socketKey)
+	labels = svc.sockets.claim(allocation)
 	if labels == nil {
-		return nil, errSocketKeyNotFound()
+		return nil, errAllocationNotFound()
 	}
 	return labels, nil
 }

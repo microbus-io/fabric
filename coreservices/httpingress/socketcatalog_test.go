@@ -27,26 +27,26 @@ import (
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 )
 
-// testSocketReservation checks that a connection is reserved under a key of its own on the replica that the key names, with the
+// testSocketAllocation checks that each allocation is one of its own on the replica that it names, with the
 // labels that the ingress gives, and that it can be claimed once.
-func testSocketReservation(t *testing.T, operation string) {
+func testSocketAllocation(t *testing.T, operation string) {
 	f := newSocketFixture(t, true)
 	const clientKey = "Client0123456789"
-	socketKey, err := f.api.AllocateSocket(f.ctx, "Chatroom.example", clientKey)
+	allocation, err := f.api.AllocateSocket(f.ctx, "Chatroom.example", clientKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	switch operation {
 	case "allocate":
-		id, ok := replicaOfSocketKey(socketKey)
+		id, ok := replicaOfAllocation(allocation)
 		if !ok || id != f.svc.ID() {
-			t.Fatalf("key: %s", socketKey)
+			t.Fatalf("allocation: %s", allocation)
 		}
 		another, err := f.api.AllocateSocket(f.ctx, chatroomHost, clientKey)
-		if err != nil || another == socketKey {
-			t.Fatalf("another key: %s, %v", another, err)
+		if err != nil || another == allocation {
+			t.Fatalf("another allocation: %s, %v", another, err)
 		}
-		// A reserved connection is not one yet
+		// An allocated connection is not one yet
 		found, err := f.findWebSockets(httpingressapi.SocketSelector{"clientKey": clientKey})
 		if err != nil || len(found) != 0 {
 			t.Fatalf("connections: %+v, %v", found, err)
@@ -67,7 +67,7 @@ func testSocketReservation(t *testing.T, operation string) {
 		}
 	case "claim":
 		replica := httpingressapi.NewClient(f.svc)
-		claimed, err := replica.ClaimSocket(f.ctx, socketKey)
+		claimed, err := replica.ClaimSocket(f.ctx, allocation)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -75,7 +75,7 @@ func testSocketReservation(t *testing.T, operation string) {
 			!slices.Equal(claimed.Values("hostname"), []string{chatroomHost}) {
 			t.Fatalf("labels: %v", claimed)
 		}
-		_, err = replica.ClaimSocket(f.ctx, socketKey)
+		_, err = replica.ClaimSocket(f.ctx, allocation)
 		if errors.StatusCode(err) != http.StatusNotFound {
 			t.Fatalf("claimed twice: %v", err)
 		}
