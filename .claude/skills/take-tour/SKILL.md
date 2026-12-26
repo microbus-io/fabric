@@ -113,13 +113,6 @@ httpingress.NewService().Init(func(svc *httpingress.Service) (err error) {
 }),
 ```
 
-Turn on WebSockets in the HTTP ingress proxy, for the chatroom. Add the following to `config.yaml`, or set the property if the file already configures `http.ingress.core`.
-
-```yaml
-http.ingress.core:
-  WebSocketsEnabled: true
-```
-
 #### Step 3: Docker Compose
 
 Ask the user if they'd like to install NATS and the LGTM stack using Docker Compose.

@@ -444,8 +444,6 @@ func TestChatroom_EndToEnd(t *testing.T) {
 	for i, svc := range ingress {
 		err := svc.SetPorts(httpingressapi.PortsStr(strconv.Itoa(23000 + i)))
 		assert.NoError(err)
-		err = svc.SetWebSocketsEnabled(true)
-		assert.NoError(err)
 	}
 	tester := connector.New("tester.client")
 	client := chatroomapi.NewClient(tester)

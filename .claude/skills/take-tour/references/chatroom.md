@@ -14,7 +14,7 @@ Suggest that the user:
 - Change the name in one window, or close it, and see the list in the other follow within 10 seconds.
 - Stop the example app and start it again, with the pages open. They connect again on their own, and load what they missed.
 
-If the page stays at "Connecting...", check that `WebSocketsEnabled` is `true` for `http.ingress.core` in `config.yaml`, and restart the app.
+If the page stays at "Connecting...", check that `config.yaml` does not turn off `WebSocketsEnabled` of `http.ingress.core`, and restart the app.
 
 **Explore more** (offer, optional): prepare and show an overview of the microservice's features; the user may ask to see the full implementation code of any feature (show the full code, not just signatures).
 

@@ -33,16 +33,19 @@ func TestWebSocketConnect(t *testing.T) {
 		w.WriteHeader(http.StatusTeapot)
 		return nil
 	})
-	status := func(upgrade string) int {
+	status := func(upgrade string, key string) int {
 		w := httpx.NewResponseRecorder()
 		r, _ := http.NewRequest("GET", "/", nil)
 		r.Header.Set("Upgrade", upgrade)
+		r.Header.Set("Sec-WebSocket-Key", key)
 		err := handler(w, r)
 		assert.NoError(err)
 		return w.StatusCode()
 	}
-	assert.Equal(http.StatusSwitchingProtocols, status("websocket"))
-	assert.Equal(http.StatusTeapot, status("h2c"))
+	const key = "dGhlIHNhbXBsZSBub25jZQ=="
+	assert.Equal(http.StatusSwitchingProtocols, status("websocket", key))
+	assert.Equal(http.StatusTeapot, status("websocket", "")) // Of a proxy, and not of a client
+	assert.Equal(http.StatusTeapot, status("h2c", key))
 	enabled = false
-	assert.Equal(http.StatusTeapot, status("websocket"))
+	assert.Equal(http.StatusTeapot, status("websocket", key))
 }

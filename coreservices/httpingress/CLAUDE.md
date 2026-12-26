@@ -746,14 +746,18 @@ A client connects in two steps. It calls a function of the application over HTTP
   starts over. `ClaimSocket` is a manual subscription, so that the allocations of a replica that shuts down can be
   claimed until it has drained.
 
-`WebSocketsEnabled` turns this on, on the same listeners that serve REST. An upgrade goes through the middleware chain
-as any request, so that the logs, `Hosts` and what a project adds, such as a rate limit, see it. The chain says only
-whether it may go on. `WebSocketConnect` ends it there with a `101`, and is the one place that tells an upgrade from
-other requests. On a `101`, `serveRequest` leaves the rest to `serveSocketUpgrade`, which checks the handshake, claims
-the allocation and opens the connection, since only the edge holds the client's connection: the chain writes into a recorder.
-Any other answer goes to the client. With `WebSocketsEnabled` off, an upgrade is served as an ordinary request, so the
-client's handshake fails on the answer. Do not claim the allocation in the chain, which has no way to hand the labels to the
-edge other than a value in the context, against the rules of the middleware package.
+An upgrade comes to the same listeners that serve REST, and goes through the middleware chain as any request, so that
+the logs, `Hosts` and what a project adds, such as a rate limit, see it. The chain says only whether it may go on.
+`WebSocketConnect` ends it there with a `101`, and is the one place that tells an upgrade from other requests. It looks
+for the key of the handshake too, since a proxy can add the `Upgrade` header to every request. On a `101`,
+`serveRequest` leaves the rest to `serveSocketUpgrade`, which checks the handshake, claims the allocation and opens the
+connection, since only the edge holds the client's connection: the chain writes into a recorder. Any other answer goes
+to the client. Do not claim the allocation in the chain, which has no way to hand the labels to the edge other than a
+value in the context, against the rules of the middleware package.
+
+`WebSocketsEnabled` is on by default, as only an application that calls `AllocateSocket` lets anyone connect. It is for
+an operator to turn WebSockets off. An upgrade is then served as an ordinary request, so the client's handshake fails on
+the answer.
 
 The ingress takes an upgrade on any path, since it is the allocation that lets a client connect. Clients use
 `/sockets/connect`, by which a proxy or a log can tell them. A microservice that answers with a `101` opens nothing, as

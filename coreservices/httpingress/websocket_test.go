@@ -1060,13 +1060,9 @@ func newReplicasFixture(t *testing.T) (f *socketFixture, replicas []*Service, ba
 	for i := range 2 {
 		replica := NewService()
 		port := 22051 + i
-		for _, err := range []error{
-			replica.SetPorts(httpingressapi.PortsStr(strconv.Itoa(port))),
-			replica.SetWebSocketsEnabled(true),
-		} {
-			if err != nil {
-				t.Fatal(err)
-			}
+		err := replica.SetPorts(httpingressapi.PortsStr(strconv.Itoa(port)))
+		if err != nil {
+			t.Fatal(err)
 		}
 		replicas = append(replicas, replica)
 		bases = append(bases, fmt.Sprintf("http://127.0.0.1:%d", port))

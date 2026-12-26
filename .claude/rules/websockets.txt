@@ -15,11 +15,11 @@ application over ordinary HTTP, and not over the WebSocket.
   not see. Send a signal instead, such as "message 12345 is new", and have the client load the message over HTTP, which
   checks access.
 
-## Turning It On
+## Pages of Another Origin
 
-Set `WebSocketsEnabled: true` for `http.ingress.core` in `config.yaml`. A page of the ingress's own origin may connect. List
-any other origin in `AllowedCredentialedOrigins`. `AllowedUncredentialedOrigins` is not enough, since the page's request to
-connect carries the user's cookie.
+A page of the ingress's own origin may connect. List any other origin in `AllowedCredentialedOrigins` of
+`http.ingress.core`. `AllowedUncredentialedOrigins` is not enough, since the page's request to connect carries the
+user's cookie.
 
 ## Accepting a Client
 

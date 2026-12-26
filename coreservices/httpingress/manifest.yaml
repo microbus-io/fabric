@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-26T18:25:38Z"
+  modifiedAt: "2026-12-26T21:20:50Z"
 
 configs:
   TimeBudget:
@@ -183,9 +183,11 @@ configs:
     callback: true
   WebSocketsEnabled:
     signature: WebSocketsEnabled() (value bool)
-    description: WebSocketsEnabled enables WebSocket upgrades on the HTTP listeners. Turning it off drains the open connections.
+    description: |-
+      WebSocketsEnabled lets clients open WebSockets to the HTTP listeners. Each takes an allocation, which only a microservice that calls
+      AllocateSocket gives. Turning it off drains the open connections.
     validation: bool
-    default: "false"
+    default: "true"
     callback: true
   WebSocketMaxLifetime:
     signature: WebSocketMaxLifetime() (value time.Duration)

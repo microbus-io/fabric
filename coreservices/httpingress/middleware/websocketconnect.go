@@ -24,11 +24,13 @@ import (
 )
 
 // WebSocketConnect returns a middleware that ends the chain for requests to open a WebSocket, while WebSockets are enabled.
-// It responds to them with a 101 status, on which the ingress goes on to open the connection.
+// It responds to them with a 101 status, on which the ingress goes on to open the connection. A request without the key that a client
+// of a WebSocket sends is an ordinary one, such as one to which a proxy adds the Upgrade header.
 func WebSocketConnect(isEnabled func() bool) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) error {
-			if isEnabled() && httpguts.HeaderValuesContainsToken(r.Header.Values("Upgrade"), "websocket") {
+			if isEnabled() && r.Header.Get("Sec-WebSocket-Key") != "" &&
+				httpguts.HeaderValuesContainsToken(r.Header.Values("Upgrade"), "websocket") {
 				w.WriteHeader(http.StatusSwitchingProtocols)
 				return nil
 			}

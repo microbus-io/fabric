@@ -4153,18 +4153,9 @@ func TestHTTPIngress_ClientJS(t *testing.T) { // MARKER: ClientJS
 		})
 	*/
 
-	t.Run("web_sockets_disabled", func(t *testing.T) {
-		assert := testarossa.For(t)
-
-		_, err := client.ClientJS(ctx, "")
-		assert.Equal(http.StatusNotFound, errors.StatusCode(err))
-	})
-
 	t.Run("checked_on_every_load", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		err := svc.SetWebSocketsEnabled(true)
-		assert.NoError(err)
 		load := func(eTag string) *http.Response {
 			req, err := http.NewRequest("GET", "http://localhost:22036/sockets/client.js", nil)
 			assert.NoError(err)
@@ -4182,6 +4173,15 @@ func TestHTTPIngress_ClientJS(t *testing.T) { // MARKER: ClientJS
 		assert.True(strings.HasPrefix(res.Header.Get("Content-Type"), "text/javascript"))
 		assert.Equal("no-cache", res.Header.Get("Cache-Control"))
 		assert.Equal(http.StatusNotModified, load(res.Header.Get("Etag")).StatusCode)
+	})
+
+	t.Run("web_sockets_disabled", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetWebSocketsEnabled(false)
+		assert.NoError(err)
+		_, err = client.ClientJS(ctx, "")
+		assert.Equal(http.StatusNotFound, errors.StatusCode(err))
 	})
 }
 

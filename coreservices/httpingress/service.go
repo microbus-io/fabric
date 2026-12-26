@@ -1252,7 +1252,8 @@ func (svc *Service) KillSockets(ctx context.Context, selector httpingressapi.Soc
 /*
 OnChangedWebSocketsEnabled is called when the WebSocketsEnabled config property changes.
 
-WebSocketsEnabled enables WebSocket upgrades on the HTTP listeners. Turning it off drains the open connections.
+WebSocketsEnabled lets clients open WebSockets to the HTTP listeners. Each takes an allocation, which only a microservice that calls
+AllocateSocket gives. Turning it off drains the open connections.
 */
 func (svc *Service) OnChangedWebSocketsEnabled(ctx context.Context) (err error) { // MARKER: WebSocketsEnabled
 	if svc.WebSocketsEnabled() {

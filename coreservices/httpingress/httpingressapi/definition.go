@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 458
+const Version = 459
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -256,12 +256,13 @@ var BlockedPaths = define.Config{ // MARKER: BlockedPaths
 }
 
 /*
-WebSocketsEnabled enables WebSocket upgrades on the HTTP listeners. Turning it off drains the open connections.
+WebSocketsEnabled lets clients open WebSockets to the HTTP listeners. Each takes an allocation, which only a microservice that calls
+AllocateSocket gives. Turning it off drains the open connections.
 */
 var WebSocketsEnabled = define.Config{ // MARKER: WebSocketsEnabled
 	Name:       "WebSocketsEnabled",
-	Value:      bool(false),
-	Default:    "false",
+	Value:      bool(true),
+	Default:    "true",
 	Validation: "bool",
 	Callback:   true,
 }

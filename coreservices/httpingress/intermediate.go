@@ -433,7 +433,8 @@ still be reached in other ways, such as a function that is a tool of the MCP por
 	)
 	svc.DefineConfig( // MARKER: WebSocketsEnabled
 		httpingressapi.WebSocketsEnabled.Name,
-		cfg.Description(`WebSocketsEnabled enables WebSocket upgrades on the HTTP listeners. Turning it off drains the open connections.`),
+		cfg.Description(`WebSocketsEnabled lets clients open WebSockets to the HTTP listeners. Each takes an allocation, which only a microservice that calls
+AllocateSocket gives. Turning it off drains the open connections.`),
 		cfg.DefaultValue(httpingressapi.WebSocketsEnabled.Default),
 		cfg.Validation(httpingressapi.WebSocketsEnabled.Validation),
 		cfg.OnChanged(svc.OnChangedWebSocketsEnabled),
@@ -872,7 +873,8 @@ func (svc *Intermediate) SetBlockedPaths(value string) (err error) { // MARKER: 
 }
 
 /*
-WebSocketsEnabled enables WebSocket upgrades on the HTTP listeners. Turning it off drains the open connections.
+WebSocketsEnabled lets clients open WebSockets to the HTTP listeners. Each takes an allocation, which only a microservice that calls
+AllocateSocket gives. Turning it off drains the open connections.
 */
 func (svc *Intermediate) WebSocketsEnabled() (value bool) { // MARKER: WebSocketsEnabled
 	_val := svc.Config(httpingressapi.WebSocketsEnabled.Name)
