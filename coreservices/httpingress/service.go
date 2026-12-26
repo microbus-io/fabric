@@ -94,6 +94,7 @@ type Service struct {
 	trustedProxies        atomic.Pointer[[]netip.Prefix]
 	allowedInternalPorts  atomic.Pointer[map[int]bool]
 	sockets               socketCatalog
+	pingInterval          time.Duration // socketPingInterval, unless a test shortens it
 	secure443             atomic.Bool
 	blockedPaths          atomic.Pointer[map[string]bool]
 	middleware            *middleware.Chain
@@ -106,6 +107,9 @@ type Service struct {
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	if svc.seams == nil { // A test may have set its own, to hold the startup
 		svc.seams = seamster.New(testing.Testing())
+	}
+	if svc.pingInterval == 0 {
+		svc.pingInterval = socketPingInterval
 	}
 	err = svc.OnChangedAllowedCredentialedOrigins(ctx)
 	if err != nil {

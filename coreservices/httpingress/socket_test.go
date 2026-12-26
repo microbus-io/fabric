@@ -31,6 +31,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/internal/mem"
 	"github.com/microbus-io/fabric/pub"
@@ -395,6 +396,9 @@ func TestHTTPIngress_WebSocketCallerHeaders(t *testing.T) {
 		"authorization": {"Bearer secret"},
 		"cookie":        {"session=1"},
 		"x-custom":      {"kept"},
+
+		"proxy-authorization": {"Basic secret"},
+		"x-forwarded-for":     {"6.6.6.6"},
 	})
 	call := make(chan socketCallResult, 1)
 	go func() {
@@ -402,8 +406,13 @@ func TestHTTPIngress_WebSocketCallerHeaders(t *testing.T) {
 		call <- socketCallResult{res, err}
 	}()
 	m := f.read(conn)
-	if m.host != id || m.h.Get("Authorization") != "" || m.h.Get("Cookie") != "" || m.h.Get("X-Custom") != "kept" {
+	if m.host != id || m.h.Get("X-Custom") != "kept" {
 		t.Fatalf("request to the client: %+v", m)
+	}
+	for _, name := range []string{"Authorization", "Cookie", "Proxy-Authorization", "X-Forwarded-For", "Traceparent", frame.HeaderFromHost} {
+		if m.h.Get(name) != "" {
+			t.Errorf("the client got %s: %s", name, m.h.Get(name))
+		}
 	}
 	f.reply(conn, m, "ok")
 	f.requireResult(call, 200, "ok")
@@ -419,6 +428,61 @@ func TestHTTPIngress_WebSocketCallerHeaders(t *testing.T) {
 	}
 	f.reply(conn, m, "ok")
 	f.requireResult(call, 200, "ok")
+}
+
+// TestHTTPIngress_WebSocketReplyHeaders checks that the headers that a client is not to set do not get to the caller with its reply.
+func TestHTTPIngress_WebSocketReplyHeaders(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host, _ := f.dial()
+	call := f.send(f.ctx, host, "/forge", nil)
+	forged := http.Header{}
+	for _, name := range []string{
+		"Microbus-On-Behalf-Of", "Microbus-Baggage-Role", "Microbus-Actor", "Microbus-Client-Ip", "X-Forwarded-For", "Traceparent", "Upgrade",
+	} {
+		forged.Set(name, "forged")
+	}
+	sent := forged.Clone()
+	sent.Set("X-Custom", "kept")
+	f.write(conn, "HTTP/1.1 200 OK", f.read(conn).h.Get(frame.HeaderMsgId), sent, nil)
+	result := receiveSocketFixture(t, f.ctx, call)
+	if result.err != nil || result.res.Header.Get("X-Custom") != "kept" {
+		t.Fatalf("reply: %+v", result)
+	}
+	for name := range forged {
+		if slices.Contains(result.res.Header.Values(name), "forged") {
+			t.Errorf("the caller got %s of the client", name)
+		}
+	}
+}
+
+// TestHTTPIngress_WebSocketPings checks that a connection is pinged for as long as nothing else tells that its client is there.
+func TestHTTPIngress_WebSocketPings(t *testing.T) {
+	f := newDeployedSocketFixture(t, true, connector.TESTING, func(svc *Service) {
+		svc.pingInterval = 50 * time.Millisecond
+	})
+	allocation, _, err := allocateSocket(f.ctx, f.base, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pings := make(chan bool, 99)
+	conn, _, err := websocket.Dial(f.ctx, f.base+socketConnectPath+"?alloc="+allocation, &websocket.DialOptions{
+		Subprotocols: []string{webSocketProtocol},
+		OnPingReceived: func(ctx context.Context, payload []byte) bool {
+			pings <- true
+			return true
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	go func() {
+		for err := error(nil); err == nil; {
+			_, _, err = conn.Read(f.ctx) // The library gets the pings while the client reads
+		}
+	}()
+	receiveSocketFixture(t, f.ctx, pings)
+	receiveSocketFixture(t, f.ctx, pings)
 }
 
 // TestHTTPIngress_WebSocketNopReply checks that a client that got a request already has no answer to it.

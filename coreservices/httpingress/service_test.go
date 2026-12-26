@@ -4873,6 +4873,25 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 		}
 	})
 
+	t.Run("a_replica_that_is_gone_is_forgotten", func(t *testing.T) {
+		assert := testarossa.For(t)
+		old := open(t, 0, key, "", "")
+		drop(t, open(t, 1, key, "", old.Address))
+		err := replicas[1].DeactivateSubscription(f.ctx, httpingressapi.RelabelSockets.Name)
+		assert.NoError(err)
+		defer replicas[1].ActivateSubscription(httpingressapi.RelabelSockets.Name)
+		change := func() error {
+			return at(0).SetSocketLabels(f.ctx, httpingressapi.SocketSelector{"hostname": chatroomHost}, httpingressapi.SocketLabels{"room": "hall"})
+		}
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(change())) // It may hold the connection that the client moved to
+		catalog := &replicas[0].sockets
+		catalog.mu.Lock()
+		catalog.handedTo[replicas[1].ID()] = time.Now().Add(-socketHandshakeTimeout - socketOverlap - time.Second)
+		catalog.mu.Unlock()
+		assert.NoError(change())
+		drop(t, old)
+	})
+
 	t.Run("panics_before_it_is_known", func(t *testing.T) {
 		assert := testarossa.For(t)
 		old := open(t, 0, key, "", "")

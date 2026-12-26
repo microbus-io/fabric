@@ -230,7 +230,7 @@ func (s *socket) beginClosingLocked(reason string) bool {
 
 // pingLoop pings the client periodically until the connection closes or the client shows no sign of life.
 func (s *socket) pingLoop() {
-	periodic := time.NewTicker(socketPingInterval)
+	periodic := time.NewTicker(s.svc.pingInterval)
 	defer periodic.Stop()
 	since := time.Now()
 	for {

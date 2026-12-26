@@ -373,7 +373,7 @@ func (c *socketCatalog) label(id string, hostname string, sub string, labels map
 	return slices.Clone(s.successors), nil
 }
 
-// takingCallsLocked returns a connection that takes calls, other than one that its client replaced. The caller holds c.mu.
+// takingCallsLocked returns a connection that takes calls, as one does for a while after its client replaced it. The caller holds c.mu.
 func (c *socketCatalog) takingCallsLocked(id string) (*socket, error) {
 	s := c.entries[id]
 	if s == nil || s.phase.Load() >= phaseRetired {

@@ -508,7 +508,7 @@ func (f *socketFixture) kill(id string) error {
 	return f.api.KillSockets(f.ctx, httpingressapi.SocketSelector{"clientKey": f.labelsOf(id)["clientKey"]})
 }
 
-// isListed reports whether the catalog lists the connection, which it does not once the connection drains or closes.
+// isListed reports whether the catalog lists the connection, which it does until the connection takes no more calls.
 func (f *socketFixture) isListed(id string) bool {
 	f.t.Helper()
 	listed, err := f.findWebSockets(httpingressapi.SocketSelector{"audience": "fixture"})
