@@ -18,10 +18,8 @@ package httpingress
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"io"
-	"math/rand/v2"
 	"net/http"
 	"regexp"
 	"slices"
@@ -287,7 +285,8 @@ func (svc *Service) changeSocketLabels(
 			return nil
 		})
 	}
-	return errors.Trace(svc.Parallel(ctx, jobs...))
+	err = svc.Parallel(ctx, jobs...)
+	return errors.Trace(err)
 }
 
 // checkFromReplica returns an error unless the call comes from a replica of the ingress.
@@ -339,12 +338,6 @@ func socketOfHost(host string) (conn string, ok bool) {
 	return "", false
 }
 
-// socketExpiry returns how long a new connection stays open: the maximum lifetime, shortened by up to a tenth at random
-// so that connections opened together do not expire together.
-func socketExpiry(maxLifetime time.Duration) time.Duration {
-	return maxLifetime - time.Duration(rand.Int64N(int64(maxLifetime)/10+1))
-}
-
 // socketLifetime returns the maximum lifetime of a new connection, at least a minute outside LOCAL and TESTING, where a
 // shorter one is for trying out reconnects.
 func (svc *Service) socketLifetime() time.Duration {
@@ -378,14 +371,6 @@ func (svc *Service) relayWebSocket(w http.ResponseWriter, r *http.Request) error
 		return errors.Trace(err)
 	}
 	return httpx.Copy(w, res)
-}
-
-// socketRequestID returns the ID of a request to a client, derived from the microservice that sent it and its message ID.
-// Every replica gives an event the same ID, by which a client with connections to two of them knows the event again.
-func socketRequestID(r *http.Request) string {
-	frm := frame.Of(r)
-	hash := sha256.Sum256([]byte(frm.FromHost() + "\n" + frm.FromID() + "\n" + frm.MessageID()))
-	return base64.RawURLEncoding.EncodeToString(hash[:16])
 }
 
 // relayEvent relays a request to each connection to this replica, for the host of the request, that its selector matches, and

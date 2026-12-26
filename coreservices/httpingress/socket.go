@@ -19,8 +19,11 @@ package httpingress
 import (
 	"container/list"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"strings"
 	"sync"
@@ -117,7 +120,9 @@ func (s *socket) attach(conn *websocket.Conn) {
 // run serves the connection until it closes, then removes it from the catalog. It reads on the calling goroutine,
 // and writes and pings on goroutines of its own.
 func (s *socket) run() {
-	expire := time.AfterFunc(socketExpiry(s.svc.socketLifetime()), s.drain)
+	lifetime := s.svc.socketLifetime()
+	lifetime -= rand.N(lifetime/10 + 1) // So that connections opened together do not expire together
+	expire := time.AfterFunc(lifetime, s.drain)
 	defer expire.Stop()
 	s.conn.SetReadLimit(-1) // The read loop holds a message to socketMessageLimit itself, and fails only the call of one over it
 	var tasks sync.WaitGroup
@@ -355,7 +360,11 @@ func (c *socketCall) endLocked(res *http.Response, err error) {
 // relay sends a request that came over the bus to the client, with the given path and body, and returns the reply as the
 // caller is to get it.
 func (s *socket) relay(ctx context.Context, r *http.Request, path string, body []byte) (*http.Response, error) {
-	res, err := s.request(ctx, socketRequestID(r), r.Method, path, r.Header, body)
+	// Every replica gives an event the same ID, by which a client with connections to two of them knows the event again
+	sender := frame.Of(r)
+	hash := sha256.Sum256([]byte(sender.FromHost() + "\n" + sender.FromID() + "\n" + sender.MessageID()))
+	id := base64.RawURLEncoding.EncodeToString(hash[:16])
+	res, err := s.request(ctx, id, r.Method, path, r.Header, body)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}

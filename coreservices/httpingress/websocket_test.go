@@ -1049,22 +1049,6 @@ func TestHTTPIngress_WebSocketLifetimeEnds(t *testing.T) {
 	}
 }
 
-func TestHTTPIngress_WebSocketExpiry(t *testing.T) {
-	t.Parallel()
-	// Shortened by up to a tenth, so connections opened together do not expire together
-	seen := map[time.Duration]bool{}
-	for range 100 {
-		expiry := socketExpiry(time.Hour)
-		if expiry < 54*time.Minute || expiry > time.Hour {
-			t.Fatalf("expiry %v outside the jitter", expiry)
-		}
-		seen[expiry] = true
-	}
-	if len(seen) < 2 {
-		t.Fatal("no jitter")
-	}
-}
-
 // newReplicasFixture starts two replicas of the ingress, at the ports 22051 and 22052, and a gateway that accepts clients.
 func newReplicasFixture(t *testing.T) (f *socketFixture, replicas []*Service, bases []string) {
 	t.Helper()

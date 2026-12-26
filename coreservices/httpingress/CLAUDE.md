@@ -996,7 +996,7 @@ has to be, every microservice could send to every user's browser.
   the event on both, on one replica or on two. Do not have a replica pick the newer of the two that it holds. It does
   not see those of the other replicas, so the client has to tell repeats apart anyway, and the newer one may have opened
   at the ingress and not at the client, which would then miss events until it gives up on it. The copies have the same
-  `Microbus-Msg-Id` (`socketRequestID`), and the client answers the second copy with a `Nop`, which the caller skips.
+  `Microbus-Msg-Id` (`socket.relay`), and the client answers the second copy with a `Nop`, which the caller skips.
   The ID is a hash of the sender's host, instance ID and message ID, which are the same in every replica's copy, while
   one that each replica made up would tell the client of two events. The message ID alone would not do, since it is
   short and unique only among the requests in flight of the instance that sent it, and the hash keeps hostnames of the
