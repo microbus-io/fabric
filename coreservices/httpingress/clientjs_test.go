@@ -959,6 +959,20 @@ func TestHTTPIngress_PageLabels(t *testing.T) {
 		page.expectAll(`{"tab":"c"} to {"tab":"b"}`, "joined")
 	})
 
+	t.Run("labeled_before_the_page_hears_of_the_connection", func(t *testing.T) {
+		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
+		f.svc.seams.Break(checkpointSocketAccepted)
+		onlySocket(t, f.svc).terminate("dropped by the test")
+		page.expect("disconnected")
+		page.run("advanceToFetch()")
+		receiveSocketFixture(t, f.ctx, accepted)
+		page.run(`tab = "z"`)
+		label(t, onlySocket(t, f.svc), "z")
+		f.svc.seams.Resume(checkpointSocketAccepted)
+		page.expect(`{} to {"tab":"z"}`, "connected") // It asks for the same
+		ping(t)
+	})
+
 	t.Run("after_a_drop", func(t *testing.T) {
 		page.run(`tab = "b"`)
 		hold()

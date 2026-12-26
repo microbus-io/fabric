@@ -88,12 +88,13 @@ const (
 	checkpointListening        = "listening"        // OnStartup, once the listeners are open
 	checkpointSocketTakeOver   = "socketTakeOver"   // takeOver, before it asks for the labels of the connection to replace
 	checkpointSocketHandOver   = "socketHandOver"   // HandOverSocket, once the successor has the labels, before it checks that they did not change
-	checkpointSocketTookOver   = "socketTookOver"   // takeOver, once the connection gets later changes, before it is cataloged
+	checkpointSocketTookOver   = "socketTookOver"   // takeOver, once the handover succeeded or failed, before the connection is cataloged
 	checkpointSocketAccepted   = "socketAccepted"   // serveWebSocket, after Accept sent the 101, before the connection is attached
 	checkpointSocketEvent      = "socketEvent"      // relayEvent, before it picks the clients of the event
 	checkpointSocketChunk      = "socketChunk"      // writeChunk, before a chunk is marked sent and written
 	checkpointSocketCloseFrame = "socketCloseFrame" // closeGracefully, before the close frame is sent
 	faultPanicAfterAccept      = "panicAfterAccept"
+	faultPanicTookOver         = "panicTookOver"  // takeOver, before the connection is cataloged
 	faultHandOverAnswer        = "handOverAnswer" // HandOverSocket fails at the end
 )
 
@@ -225,30 +226,19 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 		statusCode, bodyBytes = svc.writeRecorded(w, r, answer)
 		return statusCode, bodyBytes, err // No trace
 	}
-	ctx, stop := context.WithCancel(svc.Lifetime())
+	ctx, cancel := context.WithCancel(svc.Lifetime())
 	socket := &socket{
 		svc:         svc,
 		catalog:     catalog,
 		connectedAt: time.Now().UTC(),
 		labels:      upgrade.labels,
 		ctx:         ctx,
-		cancel:      stop,
+		cancel:      cancel,
 		done:        make(chan struct{}),
 		closed:      make(chan struct{}),
 		wake:        make(chan struct{}, 1),
 		pending:     make(map[string]*socketCall),
 		expiry:      socketExpiry(svc.socketLifetime()),
-	}
-	socket.name()
-	replaced := r.URL.Query().Get("replaces")
-	if replaced != "" && socket.labels[labelClientKey] != nil {
-		svc.takeOver(socket, replaced)
-	}
-	// Cataloged before the client learns that the connection is open, so it can be found as soon as the client acts
-	if !catalog.add(socket) {
-		stop()
-		// The drain may have started since
-		return refuseUpgrade(w, http.StatusServiceUnavailable, "WebSocket connection unavailable")
 	}
 	// Until run owns the connection, a handshake that fails or panics takes it out of the catalog
 	var conn *websocket.Conn
@@ -264,6 +254,14 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 			_ = conn.CloseNow()
 		}
 	}()
+	socket.name()
+	replaced := r.URL.Query().Get("replaces")
+	hasTakenOver := replaced != "" && socket.labels[labelClientKey] != nil && svc.takeOver(socket, replaced)
+	// Cataloged before the client learns that the connection is open, so it can be found as soon as the client acts
+	if !catalog.add(socket, hasTakenOver) {
+		// The drain may have started since
+		return refuseUpgrade(w, http.StatusServiceUnavailable, "WebSocket connection unavailable")
+	}
 	// WebSockets may have been turned off since, after the disable drained the catalog
 	if !svc.WebSocketsEnabled() {
 		return refuseUpgrade(w, http.StatusServiceUnavailable, "WebSocket connection unavailable")
@@ -407,30 +405,26 @@ func (svc *Service) relabelSockets(
 	return errors.Trace(svc.Parallel(ctx, jobs...))
 }
 
-// takeOver has a connection that is yet to be cataloged get the labels of the one that its client replaces. If it cannot have them,
-// such as because that one is gone, it opens without, and its client starts over.
-func (svc *Service) takeOver(s *socket, replaced string) {
+// takeOver has a connection that is yet to be cataloged get the labels of the one that its client replaces, and reports whether it did.
+// If it cannot have them, such as because that one is gone, it is to open without, and its client starts over.
+func (svc *Service) takeOver(s *socket, replaced string) (ok bool) {
 	_, replicaID, ok := svc.parseSocketAddress(replaced)
 	if !ok {
-		return
+		return false
 	}
 	owner := s.catalog.awaitLabels(s, replicaID)
-	hasLabels := false
-	defer func() {
-		if !hasLabels {
-			s.catalog.startOver(s)
-		}
-	}()
 	svc.seams.Checkpoint(s.ctx, checkpointSocketTakeOver)
 	ctx, cancel := context.WithTimeout(s.ctx, socketHandshakeTimeout) // Not that of the request, which has headers of the client
 	defer cancel()
 	err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).HandOverSocket(ctx, replaced, s.host, owner)
 	if err != nil {
 		svc.LogInfo(s.ctx, "Replacing a WebSocket connection without its labels", "conn", s.id, "error", err)
-		return
 	}
-	hasLabels = true
 	svc.seams.Checkpoint(s.ctx, checkpointSocketTookOver)
+	if svc.seams.IsFault(faultPanicTookOver) {
+		panic("injected before the connection is cataloged")
+	}
+	return err == nil
 }
 
 // socketOfHost returns the WebSocket connection that the ext- segment of a host names. Like routing, it reads only

@@ -84,10 +84,20 @@ func (c *socketCatalog) isStopping() bool {
 
 // add catalogs a connection, from which on it can be found, and returns false if the catalog takes no more. One that gives no
 // clientKey is a client of its own.
-func (c *socketCatalog) add(s *socket) bool {
+//
+// One that was to take over the labels of another, and could not, has none, and has another ID from then on. That one may pass
+// changes on to it all the same, of which its client would not hear.
+func (c *socketCatalog) add(s *socket, hasTakenOver bool) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.awaiting, s.id)
+	if c.awaiting[s.id] == s {
+		delete(c.awaiting, s.id)
+		if !hasTakenOver {
+			c.clearLocked(s)
+			s.labelsFrom = ""
+			s.name()
+		}
+	}
 	if c.stopping {
 		return false
 	}
@@ -102,6 +112,7 @@ func (c *socketCatalog) add(s *socket) bool {
 func (c *socketCatalog) remove(s *socket) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	delete(c.awaiting, s.id)
 	delete(c.entries, s.id)
 	delete(c.replaced, s)
 	c.indexLabels(s.id, s.labels, false)
@@ -320,8 +331,9 @@ func (c *socketCatalog) relabelLocked(s *socket, labels map[string][]string, cha
 	}
 }
 
-// introduce returns the labels that the client is told of as its connection opens. It is told of each change from then on.
-func (c *socketCatalog) introduce(s *socket) (labels map[string][]string, isSuccessor bool) {
+// introduce returns the labels that the client is told of as its connection opens, and whether they are those of the connection that it
+// replaces. It is told of each change from then on.
+func (c *socketCatalog) introduce(s *socket) (labels map[string][]string, hasTakenOver bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s.isIntroduced = true
@@ -430,30 +442,20 @@ func (c *socketCatalog) inherit(id string, labels map[string][]string, replicaID
 	return nil
 }
 
-// startOver ends the wait of a connection for the labels of the one that it replaces, which it cannot have. It has another ID from then
-// on, since that one may pass changes on to it all the same, of which its client would not hear.
-func (c *socketCatalog) startOver(s *socket) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.awaiting, s.id)
-	c.clearLocked(s)
-	s.labelsFrom = ""
-	s.name()
-}
-
 // clearLocked removes the labels that the application gave to a connection. The caller holds c.mu.
 func (c *socketCatalog) clearLocked(s *socket) {
 	_, given := splitLabels(s.labels)
 	c.relabelLocked(s, socketLabelsOf(given), changeRemove)
 }
 
-// close closes the connections whose labels match the selector, with a normal closure, also those that are yet to be cataloged, so
-// that a user who is signed out does not stay connected.
+// close closes the connections whose labels match the selector, with a normal closure. It judges those that are yet to be cataloged by
+// the labels that the ingress set, since they have those of another connection, which can change.
 func (c *socketCatalog) close(selector map[string][]string) error {
 	c.mu.Lock()
 	matched, err := c.matchLocked(selector)
 	for _, s := range c.awaiting {
-		if matchesSelector(s.labels, selector) {
+		reserved, _ := splitLabels(s.labels)
+		if matchesSelector(socketLabelsOf(reserved), selector) {
 			matched = append(matched, s)
 		}
 	}

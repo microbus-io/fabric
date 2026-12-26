@@ -298,13 +298,14 @@ func (s *socket) enqueueLocked(job *socketWrite) {
 	s.signal()
 }
 
-// writeConnected posts the address of the connection to the client, with its labels if it has those of the connection that it
-// replaces, and reports whether it succeeded.
+// writeConnected posts the address of the connection to the client, with its public labels, and with whether they are those of the
+// connection that it replaces, and reports whether it succeeded.
 func (s *socket) writeConnected() bool {
-	in := map[string]any{"address": s.host}
-	labels, isSuccessor := s.catalog.introduce(s)
-	if isSuccessor {
-		in["labels"] = labels
+	labels, hasTakenOver := s.catalog.introduce(s)
+	in := map[string]any{
+		"address":      s.host,
+		"labels":       labels,
+		"hasTakenOver": hasTakenOver,
 	}
 	body, _ := json.Marshal(in)
 	job := s.controlRequest(utils.RandomIdentifier(22), "/connected", body)

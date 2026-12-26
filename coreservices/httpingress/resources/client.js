@@ -220,7 +220,8 @@ class Client {
 			return
 		}
 		this.#isUp = true
-		if (socket.isSuccessor) { // The one that it was to replace dropped meanwhile. The page is to ask for the same, or for none
+		if (socket.isSuccessor || Object.keys(socket.labels).length > 0) {
+			// The one that it was to replace dropped meanwhile, or the server was quick. The page is to ask for the same, or for none
 			this.#labels = socket.labels
 			this.#tell("onLabelsChanged", {}, socket.labels).catch(() => {})
 		}
@@ -501,10 +502,10 @@ class Socket {
 		if (request.host.endsWith(":888")) {
 			// The control requests of the ingress
 			if (request.path === "/connected") {
-				const { address, labels } = JSON.parse(decoder.decode(request.body))
+				const { address, labels, hasTakenOver } = JSON.parse(decoder.decode(request.body))
 				this.address = address
-				this.isSuccessor = !!labels
-				this.labels = readLabels(labels ?? {})
+				this.labels = readLabels(labels)
+				this.isSuccessor = hasTakenOver
 				this.onConnected()
 			} else if (request.path === "/labels") {
 				this.labels = readLabels(JSON.parse(decoder.decode(request.body)).labels)

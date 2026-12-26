@@ -882,8 +882,11 @@ not ask the application for them again. The client names the old one as it opens
 - **No one else knows the new connection until it has the labels** (`socketCatalog.awaiting`). `FindSockets` does not list it,
   and events and changes of labels do not reach it, other than those that the replica of the old one passes on. Do not catalog
   it before: a label that the application sets on it would be replaced by those of the old one. Nothing is missed, as the old
-  one has every change in the labels or passes it on, and gets the events. `CloseSockets` is the exception. It closes such a
-  connection too, or a user who is signed out at this moment would stay connected.
+  one has every change in the labels or passes it on, and gets the events. It is cataloged under the lock under which it ceases
+  to be awaiting, also if it could not have the labels.
+- **`CloseSockets` closes it nonetheless,** by its `hostname`, `clientKey` and `sub`, or a user who is signed out at this moment
+  would stay connected. It does not go by the other labels, which are those of the old connection at some moment, and can name a
+  room that the client has left.
 - **The new connection has the labels before the old one passes a change on.** So no change arrives ahead of them. Do not return
   the labels as the answer to a request for them instead. The old one then does not know when the new one has them, and a change
   that it passes on can arrive first. To make those changes later, the new one has to tell which of them the labels include, and
@@ -910,11 +913,11 @@ not ask the application for them again. The client names the old one as it opens
   attempt gets the labels anew. An attempt that the client gave up can go on after the next one, so the old connection keeps the
   addresses of all of them and passes changes on to each. The client gives up the old connection only once it heard of the new
   one.
-- **A connection that cannot have the labels opens without them,** such as when the old one is gone, and `/connected` says so by
-  leaving them out. Its client then takes itself for disconnected, and starts over. Do not refuse the upgrade instead: a browser does
-  not tell a page why a WebSocket failed, so a client whose old connection is dead, but that did not notice, would try for as long as
-  it does not.
-- **It has another address then** (`startOver`). The old one can have it as a successor all the same, if only the answer was lost, and
+- **A connection that cannot have the labels opens without them,** such as when the old one is gone, and `/connected` says so
+  (`hasTakenOver`). Its client then takes itself for disconnected, and starts over. Do not refuse the upgrade instead: a browser
+  does not tell a page why a WebSocket failed, so a client whose old connection is dead, but that did not notice, would try for
+  as long as it does not.
+- **It has another address then** (`socketCatalog.add`). The old one can have it as a successor all the same, if only the answer was lost, and
   would pass changes on to it, of which its client does not hear, since it was told that there are no labels.
 
 Events are not passed on. The new connection has the labels before it opens, so it gets its own.
@@ -1096,9 +1099,10 @@ nothing marks when the last reader is done, so a freed block could be overwritte
   The worker applies the budget locally. Ingress uses RFC WebSocket ping and pong frames for liveness.
 - A request's `Host` is the connection ID. An application request names no port, meaning the default, as HTTP
   leaves out a default port. A control request names port 888, as `Host: <conn>:888`, where Microbus keeps its control endpoints.
-- `POST /connected` is the first message on every connection, ahead of a `go-away` too. Its body is `{"address":"..."}`,
-  the address of the connection, and, if it has the labels of the connection that it replaces, `"labels"` as in `POST
-  /labels`, also if there are none. It needs no reply.
+- `POST /connected` is the first message on every connection, ahead of a `go-away` too. Its body is
+  `{"address":"...","labels":{"room":["lobby"]},"hasTakenOver":true}`: the address of the connection, its public labels,
+  and whether they are those of the connection that it replaces. A new connection can have labels too, as the
+  application can find it before its client hears of it. It needs no reply.
 - `POST /labels` tells the client of its public labels, all of them, each time that one changes. Its body is
   `{"labels":{"room":["lobby"]}}`. It needs no reply.
 - `POST /go-away` means the connection is draining. The client opens another connection, as below, keeps reading and
@@ -1265,11 +1269,11 @@ above:
 - Reconnect when the connection drops, but not after `1000` normal closure, which a gateway sends to end the connection
   on purpose. How a connection closes that was replaced does not matter. A gateway can close it by a label that the
   client has left.
-- To replace a connection, add `&replaces=<address>` with its address to the URL of the WebSocket. If `/connected` has
-  `labels`, the new connection has those of the old one, and the client goes on. If it has none, or after a drop, the
-  connection has no labels: close the old one if it is still open, have the application label the new one, and load what
-  is new. If that fails, close the connection and connect again after a while, which grows until the client is labeled.
-  If a new connection cannot be opened, stay on the one that it was to replace.
+- To replace a connection, add `&replaces=<address>` with its address to the URL of the WebSocket. If `/connected` says
+  `hasTakenOver`, the new connection has the labels of the old one, and the client goes on. If not, or after a drop,
+  close the old one if it is still open, have the application label the new one, and load what is new. If that fails,
+  close the connection and connect again after a while, which grows until the client is labeled. If a new connection
+  cannot be opened, stay on the one that it was to replace.
 - Read continuously. The WebSocket stack answers the ingress's pings only while the client reads, and a client that
   stops is closed by the heartbeat.
 - Serve requests on two ports: the default one, which `Host` names with the bare connection ID, for the application's
