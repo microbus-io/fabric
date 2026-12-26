@@ -286,6 +286,28 @@ func (c *Connector) observeMetricsJustInTime(ctx context.Context) error {
 	if !c.isPhase(startedUp) {
 		return nil
 	}
+	return errors.Trace(c.observeMetrics(ctx))
+}
+
+// observeLastMetrics calls the observers of the metrics during the shutdown, for the last export. It returns by the deadline, and
+// an observer that still runs then is cancelled along with the runtime context.
+func (c *Connector) observeLastMetrics(ctx context.Context, deadline time.Time) {
+	done := make(chan struct{})
+	c.runtimeOps.Add(1)
+	go func() {
+		defer close(done)
+		defer c.runtimeOps.Add(-1)
+		_ = c.observeMetrics(c.runtime())
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-time.After(time.Until(deadline)):
+	}
+}
+
+// observeMetrics calls the observers of the metrics, if metrics are collected.
+func (c *Connector) observeMetrics(ctx context.Context) error {
 	c.metricLock.RLock()
 	meter := c.meter
 	c.metricLock.RUnlock()

@@ -181,7 +181,7 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 			// Clean up with a budget of its own, not what remains of the startup budget
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failedStartupCleanupBudget)
 			c.phase.Store(shuttingDown)
-			c.shutdown(cleanupCtx)
+			c.shutdown(cleanupCtx, false)
 			cancel()
 		}
 	}()
@@ -323,11 +323,11 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 		}
 		return errors.New("not started")
 	}
-	return c.shutdown(ctx)
+	return c.shutdown(ctx, true)
 }
 
-// shutdown shuts the microservice down, once its phase is shuttingDown.
-func (c *Connector) shutdown(ctx context.Context) (err error) {
+// shutdown shuts the microservice down, once its phase is shuttingDown, whether it was started up or failed to.
+func (c *Connector) shutdown(ctx context.Context, wasStartedUp bool) (err error) {
 	// OpenTelemetry: create a span using the caller's ctx so its deadline propagates.
 	ctx, span := c.StartSpan(ctx, "shutdown", trc.Internal())
 
@@ -355,7 +355,11 @@ func (c *Connector) shutdown(ctx context.Context) (err error) {
 	// and the goroutines launched with Go. Then cancel it, and give what still runs a moment to observe the
 	// cancellation, so that none of it overlaps OnShutdown unless it ignores the cancellation.
 	runtimeSoftDrain, runtimeHardDrain := c.requestDrainBudgets(ctx)
-	drainOps(ctx, time.Now().Add(runtimeSoftDrain), c.runtimeOps.Load)
+	softDeadline := time.Now().Add(runtimeSoftDrain)
+	drainOps(ctx, softDeadline, c.runtimeOps.Load)
+	if wasStartedUp {
+		c.observeLastMetrics(ctx, softDeadline)
+	}
 	c.runtimeCancel()
 	// Even when the first drain found nothing, a launch counted just before the cancellation may still be running
 	undrained := drainOps(ctx, time.Now().Add(runtimeHardDrain), c.runtimeOps.Load)
