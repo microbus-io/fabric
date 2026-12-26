@@ -120,18 +120,10 @@ func (c *socketCatalog) isStopping() bool {
 
 // add catalogs a connection, from which on it can be found, and returns false if the catalog takes no more. One that gives no
 // clientKey is a client of its own.
-//
-// One that was to take over the labels of another, and could not, has none, and has another ID from then on. That one may pass
-// changes on to it all the same, which its client did not ask for.
-func (c *socketCatalog) add(s *socket, hasTakenOver bool) bool {
+func (c *socketCatalog) add(s *socket) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.awaiting, s.id)
-	if s.labelsFrom != "" && !hasTakenOver {
-		c.clearLocked(s)
-		s.labelsFrom = ""
-		s.name()
-	}
 	if c.stopping {
 		return false
 	}
@@ -435,6 +427,17 @@ func (c *socketCatalog) awaitLabels(s *socket, replicaID string) (owner httpingr
 	c.awaiting[s.id] = s
 	s.labelsFrom = replicaID
 	return apiLabelsOf(s.labels)
+}
+
+// giveUpLabels has a connection that could not take the labels of another go without them. It has another ID from then on, since that
+// one may pass changes on to it all the same, which its client did not ask for.
+func (c *socketCatalog) giveUpLabels(s *socket) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.awaiting, s.id)
+	c.clearLocked(s)
+	s.labelsFrom = ""
+	s.name()
 }
 
 // inherit gives a connection that awaits them the labels of the one that it replaces, which the replica holds, in place of those that

@@ -881,11 +881,11 @@ happened, and does not ask the application for them again. The client names the 
 
 - **They go to the same client only.** `hostname`, `clientKey` and `sub` have to be those of the old connection. An address alone
   gives no one the labels of another, and a page whose user signed in since starts over.
-- **No one else knows the new connection until it has the labels** (`socketCatalog.awaiting`). `FindSockets` does not list it,
-  and events and changes of labels do not reach it, other than those that the replica of the old one passes on. Do not catalog
-  it before: a label that the application sets on it would be replaced by those of the old one. Nothing is missed, as the old
-  one has every change in the labels or passes it on, and gets the events. It is cataloged under the lock under which it ceases
-  to be awaiting, also if it could not have the labels.
+- **No one else knows the new connection until it has the labels** (`socketCatalog.awaiting`). `FindSockets` does not
+  list it, and events and changes of labels do not reach it, other than those that the replica of the old one passes on.
+  Do not catalog it before: a label that the application sets on it would be replaced by those of the old one. Nothing
+  is missed, as the old one has every change in the labels or passes it on, and gets the events. With the labels, it is
+  cataloged under the lock under which it ceases to be awaiting, so that no change that is passed on misses it.
 - **`KillSockets` misses it.** Do not have it look among the connections that are being opened, or among the
   allocations, or have the replicas pass it on. An allocation has no labels of the application, and a connection that
   waits for its labels has them only in part, so this would work for some selectors and not for others, and each of
@@ -926,8 +926,8 @@ happened, and does not ask the application for them again. The client names the 
   (`hasTakenOver`). Its client then takes itself for disconnected, and starts over. Do not refuse the upgrade instead: a browser
   does not tell a page why a WebSocket failed, so a client whose old connection is dead, but that did not notice, would try for
   as long as it does not.
-- **It has another address then** (`socketCatalog.add`). The old one can have it as a successor all the same, if only the answer
-  was lost, and would pass changes on to it, whose client starts over and does not know of them.
+- **It has another address then** (`socketCatalog.giveUpLabels`). The old one can have it as a successor all the same,
+  if only the answer was lost, and would pass changes on to it, whose client starts over and does not know of them.
 
 Events are not passed on. The new connection has the labels before it opens, so it gets its own.
 

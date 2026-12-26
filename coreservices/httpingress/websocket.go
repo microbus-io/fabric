@@ -188,10 +188,10 @@ func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (
 			_ = conn.CloseNow()
 		}
 	}()
-	hasTakenOver := svc.takeOverSocketLabels(socket, r.URL.Query().Get("replaces"))
+	svc.takeOverSocketLabels(socket, r.URL.Query().Get("replaces"))
 	// Cataloged before the client learns that the connection is open, so that it can be found as soon as the client acts.
 	// Check WebSocketsEnabled only after that: turning it off drains the connections in the catalog, and would miss this one
-	if !svc.sockets.add(socket, hasTakenOver) || !svc.WebSocketsEnabled() {
+	if !svc.sockets.add(socket) || !svc.WebSocketsEnabled() {
 		return refuse(http.StatusServiceUnavailable, "WebSocket connection unavailable")
 	}
 	// Bounds the sending of the 101 only, since Accept clears it
@@ -299,12 +299,11 @@ func (svc *Service) checkFromReplica(ctx context.Context) error {
 }
 
 // takeOverSocketLabels has a connection that is yet to be cataloged get the labels of the one that its client replaces, if
-// any, and reports whether it did. If it cannot have them, such as because that one is gone, it is to open without, and its
-// client starts over.
-func (svc *Service) takeOverSocketLabels(s *socket, replaced string) (ok bool) {
+// any. If it cannot have them, such as because that one is gone, it is to open without, and its client starts over.
+func (svc *Service) takeOverSocketLabels(s *socket, replaced string) {
 	_, replicaID, ok := svc.parseSocketAddress(replaced)
 	if !ok || s.labels[labelClientKey] == nil { // Without a clientKey, each connection is a client of its own
-		return false
+		return
 	}
 	owner := svc.sockets.awaitLabels(s, replicaID)
 	svc.seams.Checkpoint(s.ctx, checkpointSocketTakeOver)
@@ -314,12 +313,12 @@ func (svc *Service) takeOverSocketLabels(s *socket, replaced string) (ok bool) {
 		HandOverSocketLabels(s.ctx, replaced, s.address, owner) // Not the ctx of the request, which has headers of the client
 	if err != nil {
 		svc.LogInfo(s.ctx, "Replacing a WebSocket connection without its labels", "conn", s.id, "error", err)
+		svc.sockets.giveUpLabels(s)
 	}
 	svc.seams.Checkpoint(s.ctx, checkpointSocketTookOver)
 	if svc.seams.IsFault(faultPanicTookOver) {
 		panic("injected before the connection is cataloged")
 	}
-	return err == nil
 }
 
 // socketOfHost returns the WebSocket connection that the ext- segment of a host names. Like routing, it reads only
