@@ -356,13 +356,13 @@ func (c *Connector) shutdown(ctx context.Context, wasStartedUp bool) (err error)
 	// cancellation, so that none of it overlaps OnShutdown unless it ignores the cancellation.
 	runtimeSoftDrain, runtimeHardDrain := c.requestDrainBudgets(ctx)
 	softDeadline := time.Now().Add(runtimeSoftDrain)
-	drainOps(ctx, softDeadline, c.runtimeOps.Load)
-	if wasStartedUp {
+	undrained := drainOps(ctx, softDeadline, c.runtimeOps.Load)
+	if undrained == 0 && wasStartedUp { // An observer may be among those that still run
 		c.observeLastMetrics(ctx, softDeadline)
 	}
 	c.runtimeCancel()
 	// Even when the first drain found nothing, a launch counted just before the cancellation may still be running
-	undrained := drainOps(ctx, time.Now().Add(runtimeHardDrain), c.runtimeOps.Load)
+	undrained = drainOps(ctx, time.Now().Add(runtimeHardDrain), c.runtimeOps.Load)
 	if undrained > 0 {
 		c.LogWarn(ctx, "Unable to drain runtime operations",
 			"ops", int(undrained),

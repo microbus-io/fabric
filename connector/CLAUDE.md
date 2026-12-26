@@ -1360,7 +1360,7 @@ keep between collections.
 The observers are called one last time during the shutdown (`observeLastMetrics`), or the last export would miss what they
 have to tell since the one before, up to a minute earlier. This is once the requests in flight are drained, and before
 `OnShutdown`, which releases what the observers read, such as a database. It takes only what the drain left of its share
-of the budget. A microservice that failed to start is not asked, since its observers may rely on what `OnStartup` did not
+of the budget, and is left out if something still runs, which can be an observer itself. A microservice that failed to start is not asked, since its observers may rely on what `OnStartup` did not
 get to set. A gauge of something that `OnShutdown` itself brings down, such as open connections, is to be recorded there
 again: the last value stays with the collector for some minutes after the microservice is gone.
 

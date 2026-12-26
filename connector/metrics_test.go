@@ -443,6 +443,35 @@ func TestConnector_ObserversRunAtShutdown(t *testing.T) {
 		assert.Equal(7.0, exported["last_depth"])
 	})
 
+	t.Run("still_running", func(t *testing.T) {
+		assert := testarossa.For(t)
+		con := New("observers.still.running.connector")
+		var observations atomic.Int32
+		entered, release := make(chan bool, 9), make(chan bool)
+		con.DescribeGauge("last_depth", "Depth", mtr.OnObserve(func(ctx context.Context) error {
+			observations.Add(1)
+			entered <- true
+			<-release // It ignores its context
+			return nil
+		}))
+		err := con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		con.runtimeOps.Add(1)
+		go func() {
+			defer con.runtimeOps.Add(-1)
+			con.observeMetricsJustInTime(con.runtime())
+		}()
+		<-entered
+		shutdownCtx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		err = con.Shutdown(shutdownCtx)
+		assert.NoError(err)
+		assert.Equal(int32(1), observations.Load())
+		close(release)
+	})
+
 	t.Run("failed_to_start", func(t *testing.T) {
 		assert := testarossa.For(t)
 		con := New("observers.failed.to.start.connector")
