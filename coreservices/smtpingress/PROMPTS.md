@@ -10,7 +10,7 @@ The session records the sender and recipients. `Mail` refuses every message with
 
 When a line exceeds `MaxLineLength`, `Data` first discards what the client is still sending from the raw connection, until a second of silence, so that the client gets the reply, then refuses with the same `554`.
 
-The structure check runs before the parser, whose cost grows with the square of the parts and of their nesting. It measures the header section up to the first empty line against `MaxHeaderSize`, and walks the parts with `mime/multipart`, recursing into every `multipart/*` part, stopping at the first part past `MaxParts` or multipart past `MaxNesting`.
+The structure check runs before the parser, to which many parts and deep nesting are costly. It measures the header section up to the first empty line against `MaxHeaderSize`, and walks the parts with `mime/multipart`, recursing into every `multipart/*` part, stopping at the first part past `MaxParts` or multipart past `MaxNesting`.
 
 An address header that `letters` cannot parse is split at the commas outside quotes, comments and angle brackets, and each entry parsed on its own: one that ends with a valid address in angle brackets keeps it, with the rest as its name, and any other malformed one becomes a name with an empty address.
 

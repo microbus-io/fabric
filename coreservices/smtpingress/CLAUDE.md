@@ -105,11 +105,10 @@ reads the TLS stream after.
 
 ### The structure of a message is checked before it is parsed
 
-The cost of `letters` grows with the square of the parts of a message and of how deep they nest: 1 MB of one-letter
-parts takes it 5.5 seconds, and 0.3 MB of 5,000 nested multiparts 2.4. Nesting also recurses, and a stack that passes
-Go's limit of 1 GB ends the process, which no `recover` catches, so `MaxNesting` is capped at 1,000. `exceededLimit`
-walks the parts first, and stops at the first one past a limit. `MaxHeaderSize` bounds the header section, of which 10
-MB takes some 175 MB to parse.
+Many parts cost memory: a message of 8.4 MB with 200,000 empty attachments holds 141 MB once `letters` parsed it, and
+takes 358 MB on the way. Deep nesting is costly to parse, so `MaxNesting` is capped at 1,000. `exceededLimit` walks the
+parts first, and stops at the first one past a limit. `MaxHeaderSize` bounds the header section, of which 10 MB takes
+some 175 MB to parse.
 
 The walk must see a message as `letters` does, or a message can pass it and still be costly. It uses the same
 `mime/multipart` reader, and descends into at least the parts that `letters` does.
