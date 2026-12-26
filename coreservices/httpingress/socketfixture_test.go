@@ -69,7 +69,7 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 		ctx:     ctx,
 		base:    fmt.Sprintf("http://127.0.0.1:%d", port),
 		svc:     NewService(),
-		gateway: connector.New("socket.fixture"),
+		gateway: newSocketGateway(t),
 	}
 	f.api = httpingressapi.NewClient(f.gateway)
 	if deployment == connector.TESTING { // The other deployments get their configs from the fixture's configurator
@@ -85,19 +85,7 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 	for _, c := range customize {
 		c(f.svc)
 	}
-	err := f.gateway.Subscribe("Connect", func(w http.ResponseWriter, r *http.Request) error {
-		return acceptSocket(f.gateway, w, r)
-	}, sub.At("POST", "/connect"), sub.Web())
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = f.gateway.Subscribe("Join", func(w http.ResponseWriter, r *http.Request) error {
-		return joinSocket(f.gateway, w, r)
-	}, sub.At("POST", "/join"), sub.Web())
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = f.gateway.Subscribe("Echo", func(w http.ResponseWriter, r *http.Request) error {
+	err := f.gateway.Subscribe("Echo", func(w http.ResponseWriter, r *http.Request) error {
 		_, err := io.Copy(w, r.Body)
 		return err
 	}, sub.At("ANY", "/echo"), sub.Web())
@@ -163,6 +151,25 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 
 // chatroomHost is the host that the clients of the fixture act as.
 const chatroomHost = "chatroom.example"
+
+// newSocketGateway returns the microservice of the application, which accepts clients and labels their connections.
+func newSocketGateway(t *testing.T) *connector.Connector {
+	t.Helper()
+	gateway := connector.New("socket.fixture")
+	err := gateway.Subscribe("Connect", func(w http.ResponseWriter, r *http.Request) error {
+		return acceptSocket(gateway, w, r)
+	}, sub.At("POST", "/connect"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = gateway.Subscribe("Join", func(w http.ResponseWriter, r *http.Request) error {
+		return joinSocket(gateway, w, r)
+	}, sub.At("POST", "/join"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gateway
+}
 
 // acceptSocket serves the function that accepts a client.
 func acceptSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.Request) error {
@@ -263,24 +270,43 @@ func (f *socketFixture) label(clientKey string, labels httpingressapi.SocketLabe
 	}
 }
 
+// waitUntil waits until a condition holds, or fails the test, saying that it did not.
+func (f *socketFixture) waitUntil(condition string, holds func() bool) {
+	f.t.Helper()
+	for !holds() {
+		if f.ctx.Err() != nil {
+			f.t.Fatalf("waited in vain until %s", condition)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// socket returns an open connection to the ingress by its ID.
+func (f *socketFixture) socket(id string) *socket {
+	f.t.Helper()
+	s, err := f.svc.sockets.find(id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return s
+}
+
 // waitReplaced waits until the client of a draining connection has replied to go-away.
 func (f *socketFixture) waitReplaced(s *socket) {
 	f.t.Helper()
-	for isRetiring := false; !isRetiring; time.Sleep(time.Millisecond) {
+	f.waitUntil("the connection was replaced", func() bool {
 		s.mu.Lock()
-		isRetiring = s.retireTimer != nil
-		s.mu.Unlock()
-		if f.ctx.Err() != nil {
-			f.t.Fatal("the connection was not replaced")
-		}
-	}
+		defer s.mu.Unlock()
+		phase := s.phase.Load()
+		return phase == phaseReplaced || phase == phaseRetired || s.reason == "replaced"
+	})
 }
 
 // endOverlap waits until a draining connection is replaced, and ends the time that it still takes calls.
 func (f *socketFixture) endOverlap(s *socket) {
 	f.t.Helper()
 	f.waitReplaced(s)
-	s.retireTimer.Reset(0)
+	s.timer.Reset(0)
 }
 
 func receiveSocketFixture[T any](t *testing.T, ctx context.Context, ch <-chan T) T {
@@ -296,25 +322,27 @@ func receiveSocketFixture[T any](t *testing.T, ctx context.Context, ch <-chan T)
 }
 
 // waitPending waits until the connection has the given number of calls pending.
-func (f *socketFixture) waitPending(id string, count int) {
+func (f *socketFixture) waitPending(s *socket, count int) {
 	f.t.Helper()
-	for {
-		s, err := f.svc.socketPeer(id)
-		if err != nil {
-			f.t.Fatal(err)
-		}
+	f.waitUntil(fmt.Sprintf("%d calls were pending", count), func() bool {
 		s.mu.Lock()
-		pending := len(s.pending)
-		s.mu.Unlock()
-		if pending == count {
-			return
-		}
-		select {
-		case <-time.After(5 * time.Millisecond):
-		case <-f.ctx.Done():
-			f.t.Fatalf("pending calls = %d, want %d", pending, count)
-		}
-	}
+		defer s.mu.Unlock()
+		return len(s.pending) == count
+	})
+}
+
+// holdAt has an ingress wait at a checkpoint, from when it reaches it until it is resumed.
+func holdAt(svc *Service, checkpoint string) (reached <-chan struct{}, resume func()) {
+	reached = svc.seams.Waiter(checkpoint)
+	svc.seams.Break(checkpoint)
+	return reached, func() { svc.seams.Resume(checkpoint) }
+}
+
+// startShutdown shuts the application down in the background.
+func (f *socketFixture) startShutdown() (done <-chan error) {
+	result := make(chan error, 1)
+	go func() { result <- f.shutdown(f.ctx) }()
+	return result
 }
 
 // dial opens a connection and returns its host and ID, which it finds by a clientKey of its own, as a client that must be
@@ -428,15 +456,15 @@ func (f *socketFixture) write(conn *websocket.Conn, start, id string, h http.Hea
 	}
 }
 
+// reply replies to a request that a client got, such as to go-away once it has another connection.
+func (f *socketFixture) reply(conn *websocket.Conn, request fixtureFrame, body string) {
+	f.t.Helper()
+	f.write(conn, "HTTP/1.1 200 OK", request.h.Get(frame.HeaderMsgId), nil, []byte(body))
+}
+
 type socketCallResult struct {
 	res *http.Response
 	err error
-}
-
-// replyGoAway replies to go-away, as a client does once it has another connection.
-func (f *socketFixture) replyGoAway(conn *websocket.Conn, goAway fixtureFrame) {
-	f.t.Helper()
-	f.write(conn, "HTTP/1.1 200 OK", goAway.h.Get(frame.HeaderMsgId), nil, nil)
 }
 
 func (f *socketFixture) send(ctx context.Context, host, path string, data []byte) <-chan socketCallResult {

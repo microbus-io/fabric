@@ -102,15 +102,14 @@ class Client {
 	#url
 	#options
 	#current = null // The connection of the page, or null
-	#sockets = new Set() // Also the one that is opening, and those before the current one, which stay open for their last replies
+	#sockets = new Set() // The current one, the one that is opening, and those that were replaced, which stay open for their last replies
 	#claimed = new Set() // The IDs of the last requests, which another connection may bring too
 	#dialing = null // Tells the attempt that is under way from those that were abandoned, or null if there is none
 	#isUp = null // What the page was last told, or null if nothing yet
 	#isClosed = false
 	#isAway = false // The page is in the back/forward cache
 	#attempts = 0 // Since onConnected last completed
-	#retry = null
-	#isWaiting = false // To try again
+	#retry = null // The timer of the next attempt
 	#listeners = {
 		online: () => this.#retryNow(),
 		visibilitychange: () => globalThis.document?.visibilityState === "visible" && this.#retryNow(),
@@ -148,7 +147,7 @@ class Client {
 
 	// hangUp closes all connections, and abandons the attempt to make one.
 	#hangUp() {
-		this.#stopWaiting()
+		clearTimeout(this.#retry)
 		for (const socket of this.#sockets) {
 			socket.close()
 		}
@@ -165,7 +164,7 @@ class Client {
 		if (this.#isClosed || this.#isAway || this.#dialing) {
 			return
 		}
-		this.#stopWaiting()
+		clearTimeout(this.#retry)
 		const args = this.#args()
 		if (this.#isClosed) {
 			return // By the page, or since it failed to give its arguments
@@ -180,8 +179,11 @@ class Client {
 			}
 			socket = new Socket(socketKey, this, this.address)
 			this.#sockets.add(socket)
-			socket.onEnded = () => this.#ended(socket, attempt)
-			await within(attempt, new Promise((resolve) => { socket.onConnected = resolve }))
+			await within(attempt, new Promise((resolve, reject) => {
+				socket.onConnected = resolve
+				socket.onEnded = () => reject(new Error("the connection dropped"))
+			}))
+			socket.onEnded = () => this.#ended(socket)
 		} catch (err) {
 			if (this.#dialing === attempt) {
 				this.#failed(socket, err)
@@ -198,20 +200,21 @@ class Client {
 	// page is connected anew, and has the connection labeled. If the page fails to, it is disconnected.
 	async #use(socket) {
 		const replaced = this.#current
-		if (replaced && !socket.isSuccessor) {
-			this.#disconnect(socket)
+		if (replaced && socket.hasTakenOver) {
+			this.#current = socket
+			socket.isReady = true
+			this.#attempts = 0
+			replaced.release()
+			return
+		}
+		if (replaced) {
+			this.#disconnect()
 			await null // Until the page was told
 			if (!this.#sockets.has(socket)) {
 				return // It closed the client
 			}
 		}
 		this.#current = socket
-		if (this.#isUp) {
-			socket.isReady = true
-			this.#attempts = 0
-			replaced.release()
-			return
-		}
 		this.#isUp = true
 		const isDone = await this.#tell("onConnected", { address: socket.address }).then(() => true, () => false)
 		if (this.#current !== socket) {
@@ -223,17 +226,12 @@ class Client {
 		}
 		socket.isReady = true
 		this.#attempts = 0
-		this.#replace() // If it got go-away meanwhile
-	}
-
-	// isServing tells whether the page has a connection, and gets events.
-	get isServing() {
-		return this.#current !== null
+		this.replace() // If it got go-away meanwhile
 	}
 
 	// replace dials if the current connection is to go away, once the page is done with onConnected for it. Those before it may still be
 	// open for their last replies.
-	#replace() {
+	replace() {
 		if (this.#current?.isLeaving && this.#current.isReady) {
 			this.#dial()
 		}
@@ -247,15 +245,11 @@ class Client {
 		}
 	}
 
-	// disconnect closes the current connection, and tells the page. It leaves the one that is opening, or that opened just now, and
-	// those that were replaced, over which the page may still have to reply.
-	#disconnect(opened) {
-		for (const socket of this.#sockets) {
-			if (socket.address && socket !== opened && !socket.isReleased) {
-				socket.close()
-				this.#sockets.delete(socket)
-			}
-		}
+	// disconnect closes the current connection, and tells the page. It leaves those that were replaced, over which the page may still
+	// have to reply.
+	#disconnect() {
+		this.#current.close()
+		this.#sockets.delete(this.#current)
 		this.#current = null
 		this.#down()
 	}
@@ -277,16 +271,13 @@ class Client {
 		this.#retryLater()
 	}
 
-	// ended is called when a connection closes, other than by the client.
-	#ended(socket, attempt) {
-		this.#sockets.delete(socket)
-		const isOpening = this.#dialing === attempt
-		if (!isOpening && this.#current !== socket) { // It was replaced, so how it closes does not matter
-			this.#replace()
-		} else if (isOpening) {
-			this.#failed(socket, new Error("the connection dropped"))
-		} else {
+	// ended is called when a connection that had opened closes, other than by the client.
+	#ended(socket) {
+		if (this.#current === socket) {
 			this.#drop()
+		} else { // It was replaced, so how it closes does not matter
+			this.#sockets.delete(socket)
+			this.replace()
 		}
 	}
 
@@ -333,8 +324,7 @@ class Client {
 	// retryLater dials after a random part of an interval that doubles, so that the clients of a replica that went away do
 	// not all come back at once. A machine that is offline waits for the network instead.
 	#retryLater() {
-		this.#stopWaiting()
-		this.#isWaiting = true
+		clearTimeout(this.#retry)
 		const interval = Math.min(retryMax, retryMin * 2 ** this.#attempts++)
 		if (globalThis.navigator?.onLine === false) {
 			return
@@ -342,15 +332,13 @@ class Client {
 		this.#retry = setTimeout(() => this.#dial(), interval * Math.random())
 	}
 
+	// retryNow dials if the page has no connection, or is to replace it, rather than wait any longer.
 	#retryNow() {
-		if (this.#isWaiting) {
+		if (this.#current) {
+			this.replace()
+		} else {
 			this.#dial()
 		}
-	}
-
-	#stopWaiting() {
-		clearTimeout(this.#retry)
-		this.#isWaiting = false
 	}
 
 	#leave() {
@@ -367,14 +355,10 @@ class Client {
 		this.#dial()
 	}
 
-	// goAway is called when the ingress asks to replace a connection.
-	goAway() {
-		this.#replace()
-	}
-
-	// claim reports whether a request is new, and not one that the page got on another connection already.
+	// claim reports whether the page is to handle a request. It is not if it got the request on another connection already, or if it is
+	// disconnected, when it gets no events.
 	claim(id) {
-		if (this.#claimed.has(id)) {
+		if (!this.#current || this.#claimed.has(id)) {
 			return false
 		}
 		this.#claimed.add(id)
@@ -424,9 +408,8 @@ class Client {
 // Socket is one WebSocket, which carries requests of the ingress and the replies of the page, as HTTP/1.1 messages.
 class Socket {
 	address = null // Of the connection, once the ingress told it
-	isSuccessor = false // It opened with the labels of the connection that it replaces
+	hasTakenOver = false // It opened with the labels of the connection that it replaces
 	isReady = false // The page need not label it, or is done with onConnected
-	isReleased = false // Another one replaced it
 	onConnected = null
 	onEnded = null
 	#ws
@@ -474,7 +457,6 @@ class Socket {
 	// release replies to go-away, by which the ingress knows that the client has another connection. It soon sends no new
 	// requests on this one, and closes it once it has the replies to those before.
 	release() {
-		this.isReleased = true
 		this.#send(this.#goAwayID, { opCode: "Res", status: 200, body: "" })
 	}
 
@@ -488,15 +470,15 @@ class Socket {
 			if (request.path === "/connected") {
 				const { address, hasTakenOver } = JSON.parse(decoder.decode(request.body))
 				this.address = address
-				this.isSuccessor = hasTakenOver
+				this.hasTakenOver = hasTakenOver
 				this.onConnected()
 			} else if (request.path === "/go-away") {
 				this.#goAwayID = request.id
-				this.#client.goAway()
+				this.#client.replace()
 			}
 			return
 		}
-		if (!this.#client.isServing || !this.#client.claim(request.id)) { // A page that is disconnected gets no events
+		if (!this.#client.claim(request.id)) {
 			this.#send(request.id, { opCode: "Nop", status: 200, body: "" })
 			return
 		}

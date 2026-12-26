@@ -206,11 +206,8 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 // labelsOf returns the labels of a connection that takes calls, by its ID.
 func (f *socketFixture) labelsOf(id string) map[string][]string {
 	f.t.Helper()
-	s, err := f.svc.socketPeer(id)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	catalog := f.svc.sockets.Load()
+	s := f.socket(id)
+	catalog := &f.svc.sockets
 	catalog.mu.Lock()
 	defer catalog.mu.Unlock()
 	labels := map[string][]string{}

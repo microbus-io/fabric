@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,25 +35,35 @@ import (
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
+// The phases of a connection, in order. It can skip some, such as when it drops, and never goes back.
+const (
+	phaseOpen     = iota
+	phaseDraining // Its client was told to open another one, and has socketReplaceTimeout to do so. It still takes calls
+	phaseReplaced // Its client has another one. It still takes calls, for socketOverlap
+	phaseRetired  // It takes no new calls, and closes once none is pending
+	phaseClosing  // It is closed, or about to be, and the calls that were pending have ended
+)
+
+// socketCloseReasons are the reasons for which a connection that was open can end, as ClosedSockets counts them.
+var socketCloseReasons = []string{"closed", "heartbeat", "killed", "not_replaced", "replaced", "shutdown", "write_failed"}
+
 // socket is an upgraded WebSocket connection held by this ingress replica.
 type socket struct {
 	svc         *Service
 	conn        *websocket.Conn // Set by attach once the handshake completes
-	catalog     *socketCatalog
-	id          string // Set by name
+	id          string
 	host        string // ext-<id>.id-<ingress>.http.ingress.core, which addresses the connection on the bus
 	hostname    string // That the client acts as
 	connectedAt time.Time
 	ctx         context.Context
 	cancel      context.CancelFunc
 	done        chan struct{}
-	closing     atomic.Bool   // A close has begun, so the catalog no longer reports the connection
-	closed      chan struct{} // Closed when a close begins, ending the calls pending on the connection
+	phase       atomic.Int32  // One of the phases. Changes under mu
+	closed      chan struct{} // Closed when the phase is phaseClosing, ending the calls pending on the connection
 	lastWrite   atomic.Int64  // When a chunk was last written to the client, in Unix nanoseconds
 	lastRead    atomic.Int64  // When something was last read from the client, in Unix nanoseconds
 	writing     atomic.Bool   // There is more to write to the client
 	unpinged    int           // Pings in a row that were left out for a chunk that was written. Only pingLoop uses it
-	expiry      time.Duration // How long the connection stays open before it drains
 
 	// Guarded by the catalog's lock
 	labels     map[string][]string
@@ -62,66 +71,36 @@ type socket struct {
 	successors []string // The addresses of the connections that are taking its place, or that failed to
 	labelsFrom string   // The ID of the replica that holds the connection whose labels it has, or is about to have
 
-	mu          sync.Mutex
-	reason      string
-	goAwayID    string      // The ID of the go-away request, once the connection drains
-	drainTimer  *time.Timer // Drops a draining connection that its client does not replace
-	retireTimer *time.Timer // Retires one that its client replaced, or nil until it does
-	retired     bool        // The connection takes no new calls, and closes once none is pending
-	wake        chan struct{}
-	queue       list.List
-	pending     map[string]*socketCall
+	mu       sync.Mutex
+	reason   string      // Why it is closing
+	goAwayID string      // The ID of the go-away request, once the connection drains
+	timer    *time.Timer // Ends phaseDraining with giveUp, and phaseReplaced with retire
+	wake     chan struct{}
+	queue    list.List
+	pending  map[string]*socketCall
 }
 
-// socketCloseReasons are the reasons for which a connection that was open can end, as ClosedSockets counts them.
-var socketCloseReasons = []string{"closed", "heartbeat", "killed", "not_replaced", "replaced", "shutdown", "write_failed"}
+// newSocket returns a connection with the labels that the ingress gives it, which is yet to be cataloged and accepted.
+func newSocket(svc *Service, labels map[string][]string) *socket {
+	s := &socket{
+		svc:         svc,
+		hostname:    strings.Join(labels[labelHostname], ""),
+		connectedAt: time.Now().UTC(),
+		done:        make(chan struct{}),
+		closed:      make(chan struct{}),
+		labels:      labels,
+		wake:        make(chan struct{}, 1),
+		pending:     make(map[string]*socketCall),
+	}
+	s.ctx, s.cancel = context.WithCancel(svc.Lifetime())
+	s.name()
+	return s
+}
 
 // name gives the connection an ID of its own, by which it is addressed, before anyone knows of it.
 func (s *socket) name() {
 	s.id = strings.ToLower(utils.RandomIdentifier(20))
 	s.host = "ext-" + s.id + "." + s.svc.ID() + "." + s.svc.Hostname()
-}
-
-// terminate closes the connection at once, and records the reason it ended unless one was recorded already. It also
-// cuts short the close that closeDrained began, as when the drain's deadline arrives.
-func (s *socket) terminate(reason string) {
-	s.mu.Lock()
-	if s.reason == "" {
-		s.reason = reason
-	}
-	s.beginClosingLocked()
-	s.cancel()
-	conn := s.conn
-	s.mu.Unlock()
-	if conn != nil {
-		_ = conn.CloseNow()
-	}
-}
-
-// closeDrained closes the connection, which its client has replaced, with a close frame. It cancels the connection's context once the
-// client answers with its own, or after the WebSocket library's timeout if it does not.
-func (s *socket) closeDrained() {
-	s.mu.Lock()
-	if s.reason != "" {
-		s.mu.Unlock()
-		return
-	}
-	s.reason = "replaced"
-	s.beginClosingLocked()
-	s.mu.Unlock()
-	go func() {
-		// The context is canceled only after the close frame is sent, as a canceled read would close the connection
-		_ = s.conn.Close(websocket.StatusGoingAway, "replaced")
-		s.cancel()
-	}()
-}
-
-// beginClosingLocked marks the connection as closing, which ends its pending calls and takes it out of the catalog's
-// answers. The caller holds s.mu.
-func (s *socket) beginClosingLocked() {
-	if !s.closing.Swap(true) {
-		close(s.closed)
-	}
 }
 
 // attach gives the socket the connection that the handshake accepted. One that was dropped during the handshake is closed at once.
@@ -135,87 +114,10 @@ func (s *socket) attach(conn *websocket.Conn) {
 	}
 }
 
-// signal wakes the writer, without blocking.
-func (s *socket) signal() {
-	select {
-	case s.wake <- struct{}{}:
-	default:
-	}
-}
-
-// controlRequest returns a request to the control port of the client, :888, with a body in JSON, if any.
-func (s *socket) controlRequest(id string, path string, body []byte) *socketWrite {
-	h := make(http.Header)
-	h.Set("Host", s.id+":888")
-	if len(body) > 0 {
-		h.Set("Content-Type", "application/json")
-	}
-	frame.Of(h).SetMessageID(id)
-	return &socketWrite{
-		msg: &socketMessage{
-			start:  "POST " + path + " HTTP/1.1",
-			header: h,
-			body:   body,
-		},
-		ctx: s.ctx,
-	}
-}
-
-// drain posts go-away to the client on its control port, :888, so that it opens another connection. The connection takes calls
-// until the client replies, which it does once it has the other one, and is dropped if it does not reply in time.
-func (s *socket) drain() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.goAwayID != "" || s.reason != "" {
-		return
-	}
-	s.goAwayID = utils.RandomIdentifier(22)
-	// Written before the next chunk of any other message
-	s.queue.PushFront(s.controlRequest(s.goAwayID, "/go-away", nil))
-	s.signal()
-	s.drainTimer = time.AfterFunc(socketReplaceTimeout, s.giveUp)
-}
-
-// giveUp drops a draining connection, unless its client replied to go-away.
-func (s *socket) giveUp() {
-	s.mu.Lock()
-	isReplaced := s.retireTimer != nil
-	s.mu.Unlock()
-	if !isReplaced {
-		s.terminate("not_replaced")
-	}
-}
-
-// replaced is called when the client replies to go-away. The connection takes calls for a while longer.
-func (s *socket) replaced() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.retireTimer != nil {
-		return
-	}
-	s.drainTimer.Stop()
-	s.retireTimer = time.AfterFunc(socketOverlap, s.retire)
-}
-
-// isRetired reports whether the connection takes no new calls, since its client has another one.
-func (s *socket) isRetired() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.retired
-}
-
-// retire has the connection take no new calls, and the writer close it once none is pending.
-func (s *socket) retire() {
-	s.mu.Lock()
-	s.retired = true
-	s.mu.Unlock()
-	s.signal()
-}
-
 // run serves the connection until it closes, then removes it from the catalog. It reads on the calling goroutine,
 // and writes and pings on goroutines of its own.
 func (s *socket) run() {
-	expire := time.AfterFunc(s.expiry, s.drain)
+	expire := time.AfterFunc(socketExpiry(s.svc.socketLifetime()), s.drain)
 	defer expire.Stop()
 	s.conn.SetReadLimit(-1) // The read loop holds a message to socketMessageLimit itself, and fails only the call of one over it
 	var tasks sync.WaitGroup
@@ -224,18 +126,101 @@ func (s *socket) run() {
 	s.readLoop()
 	s.terminate("closed")
 	tasks.Wait()
-	s.catalog.remove(s)
+	s.svc.sockets.remove(s)
 	s.mu.Lock()
 	reason := s.reason
 	s.queue.Init()
-	for _, timer := range []*time.Timer{s.drainTimer, s.retireTimer} {
-		if timer != nil {
-			timer.Stop()
-		}
+	if s.timer != nil {
+		s.timer.Stop()
 	}
 	s.mu.Unlock()
 	_ = s.svc.IncrementClosedSockets(s.svc.Lifetime(), 1, s.hostname, reason)
 	close(s.done)
+}
+
+// drain posts go-away to the client on its control port, :888, so that it opens another connection. The connection takes calls
+// until the client replies, which it does once it has the other one, and is dropped if it does not reply in time.
+func (s *socket) drain() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.phase.Load() != phaseOpen {
+		return
+	}
+	s.phase.Store(phaseDraining)
+	s.goAwayID = utils.RandomIdentifier(22)
+	// Written before the next chunk of any other message
+	s.queue.PushFront(s.controlCall(s.goAwayID, "/go-away", nil))
+	s.signal()
+	s.timer = time.AfterFunc(socketReplaceTimeout, s.giveUp)
+}
+
+// giveUp drops a draining connection, unless its client replied to go-away.
+func (s *socket) giveUp() {
+	if s.phase.Load() == phaseDraining {
+		s.terminate("not_replaced")
+	}
+}
+
+// replaced is called when the client replies to go-away. The connection takes calls for a while longer.
+func (s *socket) replaced() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.phase.Load() != phaseDraining {
+		return
+	}
+	s.phase.Store(phaseReplaced)
+	s.timer.Stop()
+	s.timer = time.AfterFunc(socketOverlap, s.retire)
+}
+
+// retire has the connection take no new calls, and the writer close it once none is pending.
+func (s *socket) retire() {
+	s.mu.Lock()
+	if s.phase.Load() < phaseRetired {
+		s.phase.Store(phaseRetired)
+	}
+	s.mu.Unlock()
+	s.signal()
+}
+
+// closeDrained closes the connection, which its client has replaced, with a close frame. It cancels the connection's context once the
+// client answers with its own, or after the WebSocket library's timeout if it does not.
+func (s *socket) closeDrained() {
+	s.mu.Lock()
+	ok := s.beginClosingLocked("replaced")
+	s.mu.Unlock()
+	if !ok {
+		return
+	}
+	go func() {
+		// The context is canceled only after the close frame is sent, as a canceled read would close the connection
+		_ = s.conn.Close(websocket.StatusGoingAway, "replaced")
+		s.cancel()
+	}()
+}
+
+// terminate closes the connection at once, and records the reason it ended unless one was recorded already. It also
+// cuts short the close that closeDrained began, as when the drain's deadline arrives.
+func (s *socket) terminate(reason string) {
+	s.mu.Lock()
+	s.beginClosingLocked(reason)
+	s.cancel()
+	conn := s.conn
+	s.mu.Unlock()
+	if conn != nil {
+		_ = conn.CloseNow()
+	}
+}
+
+// beginClosingLocked marks the connection as closing, which ends its pending calls and takes it out of the catalog's
+// answers. It returns false if it was marked before, for the reason given then. The caller holds s.mu.
+func (s *socket) beginClosingLocked(reason string) bool {
+	if s.phase.Swap(phaseClosing) == phaseClosing {
+		return false
+	}
+	s.reason = reason
+	close(s.closed)
+	return true
 }
 
 // pingLoop pings the client periodically until the connection closes or the client shows no sign of life.
@@ -286,192 +271,85 @@ func (s *socket) ping(timeout time.Duration, since time.Time) bool {
 	return false
 }
 
-// enqueueLocked queues a message for the writer. The caller holds s.mu.
-func (s *socket) enqueueLocked(job *socketWrite) {
-	s.queue.PushBack(job)
-	s.signal()
+// socketCall is a request to the client, which is written one chunk at a time, and then awaits its reply. No one awaits that of a
+// control request.
+type socketCall struct {
+	ctx     context.Context
+	request *socketRequest
+
+	// Used by the writer only
+	written int // Chunks written, or being written
+	count   int // Chunks in all, set before the first is written
+
+	// Guarded by the lock of the connection
+	sent   bool                  // The last chunk was written, or is being written
+	defrag *httpx.DefragResponse // The reply being reassembled, if it comes in chunks
+	res    *http.Response        // The reply
+	err    error                 // Why there is none, or the error that the client replied with
+	done   chan struct{}         // Closed once there is either
 }
 
-// writeConnected posts the address of the connection to the client, with whether it has the labels of the connection that it replaces,
-// and reports whether it succeeded.
-func (s *socket) writeConnected() bool {
-	body, _ := json.Marshal(map[string]any{
-		"address":      s.host,
-		"hasTakenOver": s.catalog.hasTakenOver(s),
-	})
-	job := s.controlRequest(utils.RandomIdentifier(22), "/connected", body)
-	count, err := job.msg.prepare()
-	if err != nil {
-		s.terminate("write_failed")
-		return false
+// newSocketCall returns a call that is yet to be queued.
+func newSocketCall(ctx context.Context, id string, start string, header http.Header, body []byte) *socketCall {
+	frame.Of(header).SetMessageID(id)
+	return &socketCall{
+		ctx: ctx,
+		request: &socketRequest{
+			start:  start,
+			header: header,
+			body:   body,
+		},
+		done: make(chan struct{}),
 	}
-	job.index, job.count = 1, count
-	return s.writeChunk(job)
 }
 
-// writeLoop writes the address of the connection to the client, and then the queued messages a chunk at a time, rotating among
-// them so that a large message does not hold up the others. It closes a retired connection once nothing remains to write or await.
-func (s *socket) writeLoop() {
-	if !s.writeConnected() { // Not queued, since a go-away goes to the front of the queue
+// prepareChunk readies the call for its next chunk to be written. It fails if the request cannot be encoded.
+func (c *socketCall) prepareChunk() (err error) {
+	if c.written == 0 {
+		deadline, ok := c.ctx.Deadline()
+		if ok {
+			frame.Of(c.request.header).SetTimeBudget(max(time.Until(deadline), time.Millisecond))
+		}
+		c.count, err = c.request.prepare()
+		if err != nil {
+			return errors.Trace(err)
+		}
+	}
+	c.written++
+	return nil
+}
+
+// assembleLocked collects the chunks of the reply to the call, and returns the reply once complete, or nil until then. The caller holds
+// the lock of the connection.
+func (c *socketCall) assembleLocked(reply *socketReply) (*http.Response, error) {
+	if reply.index == 1 && c.defrag != nil {
+		return nil, errors.New("repeated first chunk")
+	}
+	if reply.count == 1 {
+		return reply.response, nil
+	}
+	if reply.index == 1 {
+		c.defrag = httpx.NewDefragResponse()
+	}
+	if c.defrag == nil {
+		return nil, errors.New("chunk %d of %d without the first", reply.index, reply.count)
+	}
+	isComplete, err := c.defrag.Add(reply.response)
+	if err != nil || !isComplete {
+		return nil, errors.Trace(err)
+	}
+	res, err := c.defrag.Integrated()
+	c.defrag = nil
+	return res, errors.Trace(err)
+}
+
+// endLocked ends the call with a reply or an error, unless it has one already. The caller holds the lock of the connection.
+func (c *socketCall) endLocked(res *http.Response, err error) {
+	if c.res != nil || c.err != nil {
 		return
 	}
-	// A closing connection writes nothing more, not even a queued chunk after its close frame
-	for s.ctx.Err() == nil && !s.closing.Load() {
-		s.mu.Lock()
-		head := s.queue.Front()
-		if head == nil {
-			s.writing.Store(false)
-			drained := s.retired && len(s.pending) == 0
-			s.mu.Unlock()
-			if drained {
-				s.closeDrained()
-				return
-			}
-			select {
-			case <-s.wake:
-			case <-s.ctx.Done():
-			}
-			continue
-		}
-		s.writing.Store(true)
-		job := s.queue.Remove(head).(*socketWrite)
-		if job.ctx.Err() != nil {
-			s.mu.Unlock()
-			continue
-		}
-		if job.index == 0 {
-			if job.call != nil {
-				if deadline, ok := job.ctx.Deadline(); ok {
-					frame.Of(job.msg.header).SetTimeBudget(max(time.Until(deadline), time.Millisecond))
-				}
-			}
-			// A message that cannot be encoded fails its own exchange, not the socket
-			count, err := job.msg.prepare()
-			if err != nil {
-				if job.call != nil {
-					job.call.err = errors.Trace(err)
-					select {
-					case job.call.reply <- nil:
-					default:
-					}
-				}
-				s.mu.Unlock()
-				continue
-			}
-			job.count = count
-		}
-		job.index++
-		s.mu.Unlock()
-		ok := s.writeChunk(job)
-		s.mu.Lock()
-		if ok && job.index < job.count {
-			s.queue.PushBack(job)
-		}
-		s.mu.Unlock()
-		if !ok {
-			return
-		}
-	}
-}
-
-// writeChunk encodes and writes the next chunk of a queued message, and reports whether it succeeded, closing the
-// connection if not. A call counts as sent from the attempt to write its last chunk on.
-func (s *socket) writeChunk(job *socketWrite) bool {
-	block, err := job.msg.encode(job.index)
-	if err != nil {
-		s.terminate("write_failed")
-		return false
-	}
-	defer mem.Free(block)
-	s.svc.seams.Checkpoint(s.ctx, checkpointSocketChunk)
-	last := job.call != nil && job.index == job.count
-	// Under the lock that marks the connection closing, so a call that its close reported as gone is never written
-	s.mu.Lock()
-	closing := s.closing.Load()
-	if last && !closing {
-		// Before the write, since the client may reply before the write returns
-		job.call.sent = true
-	}
-	s.mu.Unlock()
-	if closing {
-		return false
-	}
-	err = s.conn.Write(s.ctx, websocket.MessageBinary, *block)
-	if err != nil {
-		s.terminate("write_failed")
-		return false
-	}
-	s.lastWrite.Store(time.Now().UnixNano())
-	return true
-}
-
-// request sends a request to the client and waits for its reply. A call that did not reach the client, because the
-// connection is closed or retired, fails with socket_gone, one whose connection closes before the reply with severed,
-// one whose context ends with a 504, and one that the client answers with an error with that error. The reply has the op
-// code Nop if the client got a request with the same ID on another connection.
-func (s *socket) request(
-	ctx context.Context, id string, method string, path string, h http.Header, body []byte,
-) (*http.Response, error) {
-	call := &socketCall{reply: make(chan *http.Response, 1)}
-	headers := socketPublicHeaders(h)
-	headers.Del("Authorization")
-	headers.Del("Cookie")
-	headers.Set("Host", s.id)
-	frame.Of(headers).SetMessageID(id)
-	m := &socketMessage{
-		start:  method + " " + path + " HTTP/1.1",
-		header: headers,
-		body:   body,
-	}
-	s.mu.Lock()
-	if s.reason != "" || s.retired {
-		s.mu.Unlock()
-		return nil, socketGone(s.id)
-	}
-	s.enqueueLocked(&socketWrite{
-		msg:  m,
-		ctx:  ctx,
-		call: call,
-	})
-	s.pending[id] = call
-	s.mu.Unlock()
-
-	var res *http.Response
-	select {
-	case res = <-call.reply:
-	case <-s.closed:
-	case <-ctx.Done():
-	}
-	s.mu.Lock()
-	if res == nil {
-		select {
-		case res = <-call.reply:
-		default:
-		}
-	}
-	callErr := call.err
-	sent := call.sent
-	delete(s.pending, id)
-	s.mu.Unlock()
-	s.signal()
-	if res != nil {
-		return res, nil
-	}
-	if callErr != nil {
-		return nil, callErr
-	}
-	if !s.closing.Load() || ctx.Err() != nil {
-		return nil, errors.New("timeout", http.StatusGatewayTimeout, "conn", s.id)
-	}
-	if sent {
-		// The whole request was written, so the client may have run it
-		return nil, errors.New("the WebSocket connection closed before the client replied",
-			http.StatusGone,
-			"[severed]",
-			"conn", s.id,
-		)
-	}
-	return nil, socketGone(s.id)
+	c.res, c.err = res, err
+	close(c.done)
 }
 
 // relay sends a request that came over the bus to the client, with the given path and body, and returns the reply as the
@@ -488,46 +366,168 @@ func (s *socket) relay(ctx context.Context, r *http.Request, path string, body [
 	return res, nil
 }
 
-// assembleReply collects the chunks of a client's reply to a pending call, and returns the reply once complete, or nil
-// until then. A chunk that no sent call awaits, or that does not fit its reply, is an error.
-func (s *socket) assembleReply(m *socketMessage) (*socketMessage, error) {
+// request sends a request to the client and waits for its reply. A call that did not reach the client, because the
+// connection is closed or retired, fails with socket_gone, one whose connection closes before the reply with severed,
+// one whose context ends with a 504, and one that the client answers with an error with that error. The reply has the op
+// code Nop if the client got a request with the same ID on another connection.
+func (s *socket) request(
+	ctx context.Context, id string, method string, path string, h http.Header, body []byte,
+) (*http.Response, error) {
+	headers := socketPublicHeaders(h)
+	headers.Del("Authorization")
+	headers.Del("Cookie")
+	headers.Set("Host", s.id)
+	call := newSocketCall(ctx, id, method+" "+path+" HTTP/1.1", headers, body)
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	call := s.pending[m.id]
-	if s.reason != "" || call == nil || !call.sent {
-		return nil, errors.New("no call awaits the reply")
+	if s.phase.Load() >= phaseRetired {
+		s.mu.Unlock()
+		return nil, socketGone(s.id)
 	}
-	if m.index == 1 {
-		if call.defrag != nil {
-			return nil, errors.New("repeated first chunk")
+	s.queue.PushBack(call)
+	s.pending[id] = call
+	s.mu.Unlock()
+	s.signal()
+
+	select {
+	case <-call.done:
+	case <-s.closed:
+	case <-ctx.Done():
+	}
+	s.mu.Lock()
+	delete(s.pending, id)
+	res, err, sent := call.res, call.err, call.sent
+	s.mu.Unlock()
+	s.signal()
+	switch {
+	case res != nil || err != nil:
+		return res, err // No trace
+	case ctx.Err() != nil:
+		return nil, errors.New("timeout", http.StatusGatewayTimeout, "conn", s.id)
+	case sent:
+		// The whole request was written, so the client may have run it
+		return nil, errors.New("the WebSocket connection closed before the client replied",
+			http.StatusGone,
+			"[severed]",
+			"conn", s.id,
+		)
+	default:
+		return nil, socketGone(s.id)
+	}
+}
+
+// controlCall returns a request to the control port of the client, :888, with a body in JSON, if any.
+func (s *socket) controlCall(id string, path string, body []byte) *socketCall {
+	h := make(http.Header)
+	h.Set("Host", s.id+":888")
+	if len(body) > 0 {
+		h.Set("Content-Type", "application/json")
+	}
+	return newSocketCall(s.ctx, id, "POST "+path+" HTTP/1.1", h, body)
+}
+
+// signal wakes the writer, without blocking.
+func (s *socket) signal() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// writeLoop writes the address of the connection to the client, and then the queued calls a chunk at a time, rotating among
+// them so that a large one does not hold up the others. It closes a retired connection once nothing remains to write or await.
+func (s *socket) writeLoop() {
+	if !s.writeConnected() { // Not queued, since a go-away goes to the front of the queue
+		return
+	}
+	for s.ctx.Err() == nil {
+		s.mu.Lock()
+		call := s.nextCallLocked()
+		s.writing.Store(call != nil)
+		isDrained := call == nil && s.phase.Load() == phaseRetired && len(s.pending) == 0
+		s.mu.Unlock()
+		if isDrained {
+			s.closeDrained()
+			return
 		}
-		if m.count == 1 {
-			return m, nil
+		if call == nil {
+			select {
+			case <-s.wake:
+			case <-s.ctx.Done():
+			}
+			continue
 		}
-		call.defrag = httpx.NewDefragResponse()
-	} else if call.defrag == nil {
-		return nil, errors.New("chunk %d of %d without the first", m.index, m.count)
+		if !s.writeChunk(call) {
+			return
+		}
+		if call.written < call.count {
+			s.mu.Lock()
+			s.queue.PushBack(call)
+			s.mu.Unlock()
+		}
 	}
-	final, err := call.defrag.Add(m.response)
+}
+
+// writeConnected posts the address of the connection to the client, with whether it has the labels of the connection that it replaces,
+// and reports whether it succeeded.
+func (s *socket) writeConnected() bool {
+	body, _ := json.Marshal(map[string]any{
+		"address":      s.host,
+		"hasTakenOver": s.svc.sockets.hasTakenOver(s),
+	})
+	call := s.controlCall(utils.RandomIdentifier(22), "/connected", body)
+	err := call.prepareChunk()
 	if err != nil {
-		return nil, errors.Trace(err)
+		s.terminate("write_failed")
+		return false
 	}
-	if !final {
-		return nil, nil
+	return s.writeChunk(call)
+}
+
+// nextCallLocked takes the call whose next chunk is to be written off the queue, or returns nil if there is none. It drops those
+// that no one awaits any more, and fails those that cannot be encoded. The caller holds s.mu.
+func (s *socket) nextCallLocked() *socketCall {
+	for s.queue.Len() > 0 {
+		call := s.queue.Remove(s.queue.Front()).(*socketCall)
+		if call.ctx.Err() != nil {
+			continue
+		}
+		err := call.prepareChunk()
+		if err != nil {
+			call.endLocked(nil, errors.Trace(err))
+			continue
+		}
+		return call
 	}
-	defrag := call.defrag
-	call.defrag = nil
-	res, err := defrag.Integrated()
+	return nil
+}
+
+// writeChunk encodes and writes a chunk of a call that is ready for it, and reports whether it succeeded, closing the
+// connection if not. A call counts as sent from the attempt to write its last chunk on.
+func (s *socket) writeChunk(call *socketCall) bool {
+	block, err := call.request.encode(call.written)
 	if err != nil {
-		return nil, errors.Trace(err)
+		s.terminate("write_failed")
+		return false
 	}
-	return &socketMessage{
-		id:       m.id,
-		header:   res.Header,
-		response: res,
-		index:    1,
-		count:    1,
-	}, nil
+	defer mem.Free(block)
+	s.svc.seams.Checkpoint(s.ctx, checkpointSocketChunk)
+	// Under the lock that marks the connection closing, so a call that its close reported as gone is never written
+	s.mu.Lock()
+	closing := s.phase.Load() == phaseClosing
+	if !closing && call.written == call.count {
+		call.sent = true // Before the write, since the client may reply before the write returns
+	}
+	s.mu.Unlock()
+	if closing {
+		return false
+	}
+	err = s.conn.Write(s.ctx, websocket.MessageBinary, *block)
+	if err != nil {
+		s.terminate("write_failed")
+		return false
+	}
+	s.lastWrite.Store(time.Now().UnixNano())
+	return true
 }
 
 // readLoop reads the client's replies until the connection closes. It drops any message that is not a reply to a
@@ -543,104 +543,67 @@ func (s *socket) readLoop() {
 		if err != nil {
 			return
 		}
+		err = s.receive(kind, data)
+		if err != nil {
+			s.svc.LogDebug(s.ctx, "Dropped a message of a WebSocket client",
+				"conn", s.id,
+				"error", err,
+			)
+		}
 		if len(data) > socketMessageLimit {
-			// The call fails at once, whenever the message ends, and the rest is discarded rather than held, so that the limit
-			// bounds the memory of a message
-			s.logDropped(s.refuseOversized(kind, data))
+			// The rest is discarded rather than held, so that the limit bounds the memory of a message
 			_, err = io.Copy(io.Discard, reader)
 			if err != nil {
 				return
 			}
-			continue
 		}
-		s.logDropped(s.receive(kind, data))
 	}
 }
 
-// logDropped logs the error of a message of the client that was dropped, if any.
-func (s *socket) logDropped(err error) {
-	if err != nil {
-		s.svc.LogDebug(s.ctx, "Dropped a message of a WebSocket client",
-			"conn", s.id,
-			"error", err,
-		)
-	}
-}
-
-// receive handles a message from the client, or returns an error if it is not a reply to a pending call or to go-away.
+// receive handles a message of the client, of which it is given the start alone if it is over socketMessageLimit. It returns an error
+// if it is not a reply to go-away, or to a pending call that was sent in full.
 func (s *socket) receive(kind websocket.MessageType, data []byte) error {
 	if kind != websocket.MessageBinary {
 		return errors.New("not a binary message")
 	}
-	m, err := parseSocketMessage(data)
+	reply, err := parseSocketReply(data)
 	if err != nil {
 		return errors.Trace(err)
 	}
 	s.mu.Lock()
-	isGoAwayReply := m.id == s.goAwayID && frame.Of(m.header).OpCode() == frame.OpCodeResponse
+	isGoAwayReply := reply.id == s.goAwayID && frame.Of(reply.response).OpCode() == frame.OpCodeResponse
+	call := s.pending[reply.id]
+	isAwaited := call != nil && call.sent && s.phase.Load() != phaseClosing
 	s.mu.Unlock()
-	if isGoAwayReply {
+	switch {
+	case len(data) > socketMessageLimit:
+		// The call fails at once, whenever the message ends, and no other call on the connection does
+		if isAwaited {
+			s.endCall(call, nil, errors.New("the WebSocket client replied in a message over %d bytes, rather than in chunks",
+				socketMessageLimit, http.StatusBadGateway, "conn", s.id,
+			))
+		}
+		return errors.New("message over %d bytes", socketMessageLimit)
+	case isGoAwayReply:
 		s.replaced()
 		return nil
+	case !isAwaited:
+		return errors.New("no call awaits the reply")
 	}
-	m, err = s.assembleReply(m)
-	if err != nil {
+	s.mu.Lock()
+	res, err := call.assembleLocked(reply)
+	s.mu.Unlock()
+	if err != nil || res == nil {
 		return errors.Trace(err)
 	}
-	if m != nil {
-		s.receiveReply(m)
-	}
+	res, err = socketResult(res)
+	s.endCall(call, res, err)
 	return nil
 }
 
-// refuseOversized fails the call that a message over socketMessageLimit replies to, which the client was to send in chunks. It
-// is given the start of the message, which holds its header block. Only that call fails, rather than every call on the
-// connection, and it is no fault of the caller, so it fails with a 502 and no fault code, which the foreman does not send again.
-func (s *socket) refuseOversized(kind websocket.MessageType, start []byte) error {
-	if kind != websocket.MessageBinary {
-		return errors.New("not a binary message")
-	}
-	m, err := parseSocketMessage(start)
-	if err != nil {
-		return errors.Trace(err)
-	}
+// endCall ends a call with a reply or an error, unless it has one already.
+func (s *socket) endCall(call *socketCall, res *http.Response, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if call := s.pending[m.id]; call != nil && call.sent && call.err == nil {
-		select {
-		case call.reply <- nil:
-			call.err = errors.New("the WebSocket client replied in a message over %d bytes, rather than in chunks",
-				socketMessageLimit, http.StatusBadGateway, "conn", s.id,
-			)
-		default:
-		}
-	}
-	return errors.New("message over %d bytes", socketMessageLimit)
-}
-
-// receiveReply delivers a client's reply to the call that awaits it. A reply that no sent call awaits is dropped.
-func (s *socket) receiveReply(m *socketMessage) {
-	res := m.response
-	var replyErr error
-	if frame.Of(res.Header).OpCode() == frame.OpCodeError {
-		replyErr = socketReplyError(res)
-		res = nil
-	} else {
-		isNop := frame.Of(res.Header).OpCode() == frame.OpCodeNop
-		res.Header = socketPublicHeaders(res.Header)
-		res.Header.Set("Content-Length", strconv.FormatInt(res.ContentLength, 10))
-		if isNop {
-			// The client got the request on another of its connections, so the caller is to skip this reply
-			frame.Of(res.Header).SetOpCode(frame.OpCodeNop)
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if call := s.pending[m.id]; call != nil && call.sent && call.err == nil {
-		select {
-		case call.reply <- res:
-			call.err = replyErr
-		default:
-		}
-	}
+	call.endLocked(res, err)
 }

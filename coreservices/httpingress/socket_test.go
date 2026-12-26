@@ -20,7 +20,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -60,7 +62,7 @@ func testWebSocketRoundTrip(t *testing.T) {
 		}
 		for i := count - 1; i >= 0; i-- {
 			m := messages[i]
-			f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte(strings.TrimPrefix(m.path, "/call?i=")))
+			f.reply(conn, m, strings.TrimPrefix(m.path, "/call?i="))
 		}
 		for i := range count {
 			f.requireResult(calls[i], 200, strconv.Itoa(i))
@@ -72,14 +74,13 @@ func testWebSocketRoundTrip(t *testing.T) {
 		f.t = t
 		big := bytes.Repeat([]byte("request"), 512*1024)
 		// The writer is held at the first chunk until the small call is queued, or it could write the whole body first
-		writing := f.svc.seams.Waiter(checkpointSocketChunk)
-		f.svc.seams.Break(checkpointSocketChunk)
-		defer f.svc.seams.Resume(checkpointSocketChunk)
+		writing, resume := holdAt(f.svc, checkpointSocketChunk)
+		defer resume()
 		long := f.send(f.ctx, host, "/large", big)
 		receiveSocketFixture(t, f.ctx, writing)
 		small := f.send(f.ctx, host, "/small", nil)
-		f.waitPending(id, 2)
-		f.svc.seams.Resume(checkpointSocketChunk)
+		f.waitPending(f.socket(id), 2)
+		resume()
 		first := f.read(conn)
 		if first.path != "/large" || !strings.HasPrefix(first.h.Get(frame.HeaderFragment), "1/") {
 			t.Fatalf("first chunk: %s %v", first.path, first.h)
@@ -123,13 +124,13 @@ func testWebSocketRoundTrip(t *testing.T) {
 			t.Fatalf("expired call: %v", result.err)
 		}
 		// The late reply is dropped, and the next message to the client is the next request
-		f.write(conn, "HTTP/1.1 200 OK", call.h.Get(frame.HeaderMsgId), nil, []byte("late"))
+		f.reply(conn, call, "late")
 		next := f.send(f.ctx, host, "/next", nil)
 		m := f.read(conn)
 		if m.path != "/next" {
 			t.Fatalf("after expiry: %+v", m)
 		}
-		f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("next"))
+		f.reply(conn, m, "next")
 		f.requireResult(next, 200, "next")
 	})
 
@@ -184,31 +185,17 @@ func testWebSocketRoundTrip(t *testing.T) {
 func TestHTTPIngress_WebSocketHeartbeat(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host, id := f.dial()
-	s, err := f.svc.socketPeer(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := f.socket(id)
 	// A completed call shows that the connection is attached, so it can be pinged
 	call := f.send(f.ctx, host, "/attached", nil)
 	m := f.read(conn)
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	f.reply(conn, m, "ok")
 	f.requireResult(call, 200, "ok")
 	// The fixture no longer reads, so it cannot respond to a ping, and no chunk was written since
 	if s.ping(100*time.Millisecond, time.Now()) {
 		t.Fatal("unanswered ping succeeded")
 	}
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if !f.isListed(id) {
-			return
-		}
-		select {
-		case <-ticker.C:
-		case <-f.ctx.Done():
-			t.Fatal("connection outlived its heartbeat")
-		}
-	}
+	f.waitUntil("the connection was no longer listed", func() bool { return !f.isListed(id) })
 }
 
 func TestHTTPIngress_WebSocketOversizedHeaders(t *testing.T) {
@@ -226,7 +213,7 @@ func TestHTTPIngress_WebSocketOversizedHeaders(t *testing.T) {
 	if m.path != "/after" {
 		t.Fatalf("call after the oversized one: %+v", m)
 	}
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	f.reply(conn, m, "ok")
 	f.requireResult(call, 200, "ok")
 }
 
@@ -240,17 +227,14 @@ func TestHTTPIngress_WebSocketMessageCheck(t *testing.T) {
 				h.Set("X-Pad", strings.Repeat("x", pad))
 				frame.Of(h).SetMessageID("id")
 				frame.Of(h).SetTimeBudget(time.Minute)
-				m := &socketMessage{
+				m := &socketRequest{
 					start:  start,
 					header: h,
 					body:   body,
 				}
 				_, err := m.prepare()
 				checked := err == nil
-				count, err := m.split()
-				if err != nil {
-					t.Fatal(err)
-				}
+				count := m.chunks.N()
 				encoded := true
 				for index := 1; index <= count; index++ {
 					block, err := m.encode(index)
@@ -397,7 +381,7 @@ func TestHTTPIngress_WebSocketDropsUnexpectedMessages(t *testing.T) {
 	for _, opCodes := range [][]string{nil, {frame.OpCodeAck}, {"X"}, {frame.OpCodeResponse, frame.OpCodeError}} {
 		f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), http.Header{frame.HeaderOpCode: opCodes}, []byte("dropped"))
 	}
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	f.reply(conn, m, "ok")
 	f.requireResult(call, 200, "ok")
 }
 
@@ -421,7 +405,7 @@ func TestHTTPIngress_WebSocketCallerHeaders(t *testing.T) {
 	if m.host != id || m.h.Get("Authorization") != "" || m.h.Get("Cookie") != "" || m.h.Get("X-Custom") != "kept" {
 		t.Fatalf("request to the client: %+v", m)
 	}
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	f.reply(conn, m, "ok")
 	f.requireResult(call, 200, "ok")
 
 	// A host in capitals reaches the same connection
@@ -433,7 +417,7 @@ func TestHTTPIngress_WebSocketCallerHeaders(t *testing.T) {
 	if m.method != http.MethodGet || m.path != "/capitals" {
 		t.Fatalf("request to a host in capitals: %+v", m)
 	}
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	f.reply(conn, m, "ok")
 	f.requireResult(call, 200, "ok")
 }
 
@@ -477,32 +461,15 @@ func TestHTTPIngress_WebSocketRequestReusingPendingID(t *testing.T) {
 func TestHTTPIngress_WebSocketPartialRepliesReleased(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host, id := f.dial()
+	s := f.socket(id)
 	waitForPartial := func(present bool) {
 		t.Helper()
-		ticker := time.NewTicker(5 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			s, err := f.svc.socketPeer(id)
-			if err != nil {
-				t.Fatal(err)
-			}
+		f.waitUntil(fmt.Sprintf("a reply was held in part: %v", present), func() bool {
 			s.mu.Lock()
-			partial := 0
-			for _, call := range s.pending {
-				if call.defrag != nil {
-					partial++
-				}
-			}
-			s.mu.Unlock()
-			if (partial > 0) == present {
-				return
-			}
-			select {
-			case <-ticker.C:
-			case <-f.ctx.Done():
-				t.Fatalf("partial replies = %d, want some = %v", partial, present)
-			}
-		}
+			defer s.mu.Unlock()
+			isPartial := func(call *socketCall) bool { return call.defrag != nil }
+			return slices.ContainsFunc(slices.Collect(maps.Values(s.pending)), isPartial) == present
+		})
 	}
 
 	// A partial reply is released when its call ends, and its late last chunk is dropped
@@ -522,7 +489,7 @@ func TestHTTPIngress_WebSocketPartialRepliesReleased(t *testing.T) {
 
 	next := f.send(f.ctx, host, "/next", nil)
 	m := f.read(conn)
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("live"))
+	f.reply(conn, m, "live")
 	f.requireResult(next, 200, "live")
 }
 
@@ -530,7 +497,7 @@ func TestHTTPIngress_WebSocketEncodePooled(t *testing.T) {
 	t.Parallel()
 	h := make(http.Header)
 	frame.Of(h).SetMessageID("id")
-	m := &socketMessage{
+	m := &socketRequest{
 		start:  "POST /path HTTP/1.1",
 		header: h,
 		body:   make([]byte, 3*socketChunkBytes+1),

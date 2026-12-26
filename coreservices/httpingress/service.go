@@ -93,7 +93,7 @@ type Service struct {
 	allowedHosts          atomic.Pointer[hostPolicy]
 	trustedProxies        atomic.Pointer[[]netip.Prefix]
 	allowedInternalPorts  atomic.Pointer[map[int]bool]
-	sockets               atomic.Pointer[socketCatalog]
+	sockets               socketCatalog
 	secure443             atomic.Bool
 	blockedPaths          atomic.Pointer[map[string]bool]
 	middleware            *middleware.Chain
@@ -145,7 +145,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	svc.certs.Load(ctx)
 
 	// Live before the listeners open, so that a connection can be found and reached once its client has the 101
-	svc.sockets.Store(newSocketCatalog())
+	svc.sockets.open()
 	err = svc.ActivateSubscription(socketSubscriptions...)
 	if err != nil {
 		return errors.Trace(err)
@@ -193,18 +193,16 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 // OnShutdown is called when the microservice is shut down.
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	// The WebSocket connections drain beside the HTTP servers, to the same deadline or sooner
-	var socketsDrained sync.WaitGroup
-	if catalog := svc.sockets.Load(); catalog != nil {
-		drainCtx, cancel := drainContext(ctx)
+	drainCtx, cancel := drainContext(ctx)
+	defer cancel()
+	if svc.Deployment() == connector.LOCAL {
+		drainCtx, cancel = context.WithTimeout(drainCtx, socketDrainTimeoutLocal)
 		defer cancel()
-		if svc.Deployment() == connector.LOCAL {
-			drainCtx, cancel = context.WithTimeout(drainCtx, socketDrainTimeoutLocal)
-			defer cancel()
-		}
-		socketsDrained.Go(func() {
-			catalog.drain(drainCtx)
-		})
 	}
+	var socketsDrained sync.WaitGroup
+	socketsDrained.Go(func() {
+		svc.sockets.drain(drainCtx)
+	})
 	svc.mux.Lock()
 	if svc.retryCancel != nil {
 		svc.retryCancel()
@@ -1205,11 +1203,7 @@ the few seconds that it takes calls while its client reconnects. Call it with th
 replica.
 */
 func (svc *Service) FindSockets(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error) { // MARKER: FindSockets
-	catalog := svc.sockets.Load()
-	if catalog == nil {
-		return nil, nil
-	}
-	sockets, err = catalog.list(socketLabelsOf(selector))
+	sockets, err = svc.sockets.list(socketLabelsOf(selector))
 	return sockets, errors.Trace(err)
 }
 
@@ -1218,7 +1212,7 @@ AddSocketLabels adds labels to the connections of every replica whose labels mat
 hostname, clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
 func (svc *Service) AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: AddSocketLabels
-	return errors.Trace(svc.relabelSockets(ctx, selector, labels, changeAdd))
+	return errors.Trace(svc.changeSocketLabels(ctx, selector, labels, changeAdd))
 }
 
 /*
@@ -1226,7 +1220,7 @@ RemoveSocketLabels removes labels from the connections of every replica whose la
 labels hostname, clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
 func (svc *Service) RemoveSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: RemoveSocketLabels
-	return errors.Trace(svc.relabelSockets(ctx, selector, labels, changeRemove))
+	return errors.Trace(svc.changeSocketLabels(ctx, selector, labels, changeRemove))
 }
 
 /*
@@ -1236,11 +1230,7 @@ just being opened, such as that of a client that replaces its own. If the client
 with an event instead. Call KillSockets with the multicast client to wait for every replica.
 */
 func (svc *Service) KillSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error) { // MARKER: KillSockets
-	catalog := svc.sockets.Load()
-	if catalog == nil {
-		return nil
-	}
-	return errors.Trace(catalog.kill(socketLabelsOf(selector)))
+	return errors.Trace(svc.sockets.kill(socketLabelsOf(selector)))
 }
 
 /*
@@ -1249,11 +1239,10 @@ OnChangedWebSocketsEnabled is called when the WebSocketsEnabled config property 
 WebSocketsEnabled enables WebSocket upgrades on the HTTP listeners. Turning it off drains the open connections.
 */
 func (svc *Service) OnChangedWebSocketsEnabled(ctx context.Context) (err error) { // MARKER: WebSocketsEnabled
-	catalog := svc.sockets.Load()
-	if catalog == nil || svc.WebSocketsEnabled() {
+	if svc.WebSocketsEnabled() {
 		return nil
 	}
-	for _, s := range catalog.all() {
+	for _, s := range svc.sockets.all() {
 		s.drain()
 	}
 	return nil
@@ -1281,7 +1270,7 @@ other labels stay. The ingress sets the
 labels hostname, clientKey and sub itself, so they cannot be set. Call it with the multicast client to wait for every replica.
 */
 func (svc *Service) SetSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: SetSocketLabels
-	return errors.Trace(svc.relabelSockets(ctx, selector, labels, changeSet))
+	return errors.Trace(svc.changeSocketLabels(ctx, selector, labels, changeSet))
 }
 
 /*
@@ -1292,8 +1281,7 @@ if the client passes one; and sub, the subject of the actor of the call, if any.
 the client go, such as that of the microservice that defines them.
 */
 func (svc *Service) AllocateSocket(ctx context.Context, hostname string, clientKey string) (socketKey string, err error) { // MARKER: AllocateSocket
-	catalog := svc.sockets.Load()
-	if catalog == nil || !svc.WebSocketsEnabled() {
+	if !svc.WebSocketsEnabled() {
 		return "", errors.New("WebSocket connection unavailable", http.StatusServiceUnavailable)
 	}
 	hostname = strings.ToLower(hostname)
@@ -1301,22 +1289,22 @@ func (svc *Service) AllocateSocket(ctx context.Context, hostname string, clientK
 	if err != nil {
 		return "", errors.Trace(err, http.StatusBadRequest)
 	}
-	labels := map[string][]string{labelHostname: {hostname}}
+	labels := httpingressapi.SocketLabels{labelHostname: hostname}
 	if clientKey != "" {
-		if !validClientKey(clientKey) {
+		if !clientKeyPattern.MatchString(clientKey) {
 			return "", errors.New("the clientKey of a WebSocket client must be 16 to 64 letters and digits", http.StatusBadRequest)
 		}
-		labels[labelClientKey] = []string{clientKey}
+		labels[labelClientKey] = clientKey
 	}
 	sub, isUsable := actorSubject(ctx)
 	if sub != "" {
-		labels[labelSub] = []string{sub}
+		labels[labelSub] = sub
 	}
 	if !isUsable {
 		svc.LogWarn(ctx, "Reserving a WebSocket connection without the sub of its actor, which cannot be a label")
 	}
 	socketKey = newSocketKey(svc.ID())
-	catalog.reserved.Store(socketKey, labels)
+	svc.sockets.reserved.Store(socketKey, labels)
 	return socketKey, nil
 }
 
@@ -1325,17 +1313,9 @@ ClaimSocket takes the reservation of a WebSocket connection from the replica tha
 connection. The replica to which a client connects calls it.
 */
 func (svc *Service) ClaimSocket(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error) { // MARKER: ClaimSocket
-	catalog := svc.sockets.Load()
-	if catalog == nil {
+	labels = svc.sockets.claim(socketKey)
+	if labels == nil {
 		return nil, errSocketKeyNotFound()
-	}
-	reserved := catalog.claim(socketKey)
-	if reserved == nil {
-		return nil, errSocketKeyNotFound()
-	}
-	labels = make(httpingressapi.SocketLabels, len(reserved))
-	for name, values := range reserved {
-		labels[name] = values
 	}
 	return labels, nil
 }
@@ -1347,7 +1327,7 @@ too. The owner is the labels hostname, clientKey and sub of the successor. The c
 connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
 */
 func (svc *Service) HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error) { // MARKER: HandOverSocket
-	conn, catalog, err := svc.ownSocket(address)
+	conn, err := svc.ownSocket(address)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -1357,16 +1337,16 @@ func (svc *Service) HandOverSocket(ctx context.Context, address string, successo
 	}
 	// Again if they changed while the successor got them, until it has the current ones
 	for isHandedOver := false; !isHandedOver; {
-		labels, version, err := catalog.labelsFor(conn, socketLabelsOf(owner))
+		labels, version, err := svc.sockets.labelsFor(conn, socketLabelsOf(owner))
 		if err != nil {
 			return errors.Trace(err)
 		}
-		err = httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).InheritSocketLabels(ctx, successor, labels)
+		err = httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).InheritSocketLabels(ctx, successor, labels)
 		if err != nil {
 			return errors.Trace(err)
 		}
 		svc.seams.Checkpoint(ctx, checkpointSocketHandOver)
-		isHandedOver, err = catalog.handOver(conn, successor, version)
+		isHandedOver, err = svc.sockets.handOver(conn, successor, replicaID, version)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -1382,7 +1362,7 @@ InheritSocketLabels gives the WebSocket connection at the address, which is yet 
 They take the place of those that it has other than hostname, clientKey and sub. The replica that holds the other one calls it.
 */
 func (svc *Service) InheritSocketLabels(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) { // MARKER: InheritSocketLabels
-	conn, catalog, err := svc.ownSocket(address)
+	conn, err := svc.ownSocket(address)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -1390,7 +1370,7 @@ func (svc *Service) InheritSocketLabels(ctx context.Context, address string, lab
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return errors.Trace(catalog.inherit(conn, socketLabelsOf(labels), frame.Of(ctx).FromID()))
+	return errors.Trace(svc.sockets.inherit(conn, socketLabelsOf(labels), frame.Of(ctx).FromID()))
 }
 
 /*
@@ -1403,11 +1383,7 @@ func (svc *Service) RelabelSockets(ctx context.Context, selector httpingressapi.
 	if err != nil {
 		return errors.Trace(err)
 	}
-	catalog := svc.sockets.Load()
-	if catalog == nil {
-		return nil
-	}
-	err = catalog.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, frame.Of(ctx).FromID(), true)
+	err = svc.sockets.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, frame.Of(ctx).FromID(), true)
 	return errors.Trace(err)
 }
 
@@ -1433,18 +1409,14 @@ func (svc *Service) LabelSocket(ctx context.Context, hostname string, address st
 		return errors.Trace(err)
 	}
 	if replicaID != svc.ID() {
-		err = httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).LabelSocket(ctx, hostname, address, labels)
+		err = httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).LabelSocket(ctx, hostname, address, labels)
 		if errors.FaultCode(err) == "undelivered" {
 			return socketGone(conn) // The replica is gone, and the connection with it
 		}
 		return errors.Trace(err)
 	}
-	catalog := svc.sockets.Load()
-	if catalog == nil {
-		return socketGone(conn)
-	}
 	sub, _ := actorSubject(ctx)
-	successors, err := catalog.label(conn, strings.ToLower(hostname), sub, socketLabelsOf(labels))
+	successors, err := svc.sockets.label(conn, strings.ToLower(hostname), sub, socketLabelsOf(labels))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -1454,7 +1426,7 @@ func (svc *Service) LabelSocket(ctx context.Context, hostname string, address st
 	for i, successor := range successors {
 		jobs[i] = func(ctx context.Context) error {
 			_, replicaID, _ := svc.parseSocketAddress(successor)
-			err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).LabelSocket(ctx, hostname, successor, labels)
+			err := httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).LabelSocket(ctx, hostname, successor, labels)
 			if err != nil && !isSocketGone(err) {
 				return errors.New("a connection that takes the place of this one was not labeled", http.StatusServiceUnavailable, err)
 			}
@@ -1471,11 +1443,7 @@ OpenSockets is the number of WebSocket connections that are open, by the hostnam
 moment while one replaces the other.
 */
 func (svc *Service) OnObserveOpenSockets(ctx context.Context) (err error) { // MARKER: OpenSockets
-	catalog := svc.sockets.Load()
-	if catalog == nil {
-		return nil
-	}
-	for hostname, count := range catalog.countByHostname() {
+	for hostname, count := range svc.sockets.countByHostname() {
 		err = svc.RecordOpenSockets(ctx, count, hostname)
 		if err != nil {
 			return errors.Trace(err)

@@ -891,7 +891,7 @@ not ask the application for them again. The client names the old one as it opens
   the same selector (`RelabelSockets`). They judge by the labels that the new connections have by then, and not by those of the old
   ones, which can name a room that the client has left. It is one call to each such replica, and not one for each connection, of
   which a replica that shuts down has many. It is only for connections that took over from the replica that calls.
-- **Whom to pass a change on to is remembered for 12 seconds after the handover** (`socketCatalog.handed`), whatever becomes of the old
+- **Whom to pass a change on to is remembered for 12 seconds after the handover** (`socketCatalog.handedTo`), whatever becomes of the old
   connection, which can drop at any time. This covers the handshake of the new one and a replica that lags by the overlap. A change
   that is passed on without need does no harm.
 - **The old connection goes on to change its own labels as well.** The new one can fail to reach the client, which then stays on the
@@ -1059,7 +1059,7 @@ The read loop holds each message to the limit itself, with the WebSocket library
 library closes the connection on a message over its limit, which fails every call in flight on it with `severed`, and
 the foreman would send the step of a reply that is too large to one worker after another, closing each. The loop reads
 up to the limit, discards the rest of a message over it without holding it, so that the limit still bounds the memory of
-a message, and fails only the call that it replies to (`refuseOversized`). The call fails as soon as the limit is
+a message, and fails only the call that it replies to (`socket.receive`). The call fails as soon as the limit is
 passed, before the rest is discarded, so that a client that holds an oversized message open does not hold the call until
 its time budget runs out. That failure is a `502` with no fault code: the caller did nothing wrong, the reply was not
 valid, and the foreman does not send it again. A client that sends a message without end only keeps its own connection
@@ -1158,9 +1158,9 @@ close comes without one, which the client sees as `1006`, a dropped connection: 
 forced at its deadline, or `KillSockets`. The closing handshake runs on a goroutine of its own, because the WebSocket
 library waits up to five seconds for the client's own close frame, and the client sends it only while it reads. The
 connection's context is canceled only once the frame is sent, since a read whose context is canceled closes the
-connection without it. So the start of a close is marked apart from the context: a `closing` flag, by which the catalog
-stops reporting the connection, and a `closed` channel, which ends the calls pending on it, both set at once. The writer
-writes nothing after that. A forced close, `terminate`, is not held back by a closing handshake under way: it keeps the
+connection without it. So the start of a close is marked apart from the context: the phase `phaseClosing`, by which the
+catalog stops reporting the connection, and a `closed` channel, which ends the calls pending on it, both set at once. The
+writer writes nothing after that. A forced close, `terminate`, is not held back by a closing handshake under way: it keeps the
 first reason but always cancels and closes the connection, so the drain's deadline cuts short a client that never
 answers the close frame.
 

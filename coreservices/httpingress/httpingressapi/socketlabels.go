@@ -175,41 +175,23 @@ func normalizeLabels(labels map[string]any) (map[string][]string, error) {
 
 // labelValues returns the values of a label as text: one for a single value, or one for each element of a slice.
 func labelValues(value any) ([]string, error) {
-	switch v := value.(type) {
-	case string:
-		s, err := labelValue(v)
+	ref := reflect.ValueOf(value)
+	if ref.Kind() != reflect.Slice && ref.Kind() != reflect.Array {
+		s, err := labelValue(value)
 		if err != nil {
 			return nil, errors.Trace(err)
 		}
 		return []string{s}, nil
-	case []string:
-		values := make([]string, len(v))
-		for i := range v {
-			s, err := labelValue(v[i])
-			if err != nil {
-				return nil, errors.Trace(err)
-			}
-			values[i] = s
+	}
+	values := make([]string, ref.Len())
+	for i := range values {
+		s, err := labelValue(ref.Index(i).Interface())
+		if err != nil {
+			return nil, errors.Trace(err)
 		}
-		return values, nil
+		values[i] = s
 	}
-	ref := reflect.ValueOf(value)
-	if ref.Kind() == reflect.Slice || ref.Kind() == reflect.Array {
-		values := make([]string, ref.Len())
-		for i := range ref.Len() {
-			s, err := labelValue(ref.Index(i).Interface())
-			if err != nil {
-				return nil, errors.Trace(err)
-			}
-			values[i] = s
-		}
-		return values, nil
-	}
-	s, err := labelValue(value)
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
-	return []string{s}, nil
+	return values, nil
 }
 
 // labelValue returns one value of a label as text.

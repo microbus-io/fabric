@@ -38,7 +38,6 @@ import (
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/pub"
-	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/seamster"
 	"github.com/microbus-io/testarossa"
 )
@@ -113,7 +112,7 @@ func TestHTTPIngress_WebSocketKey(t *testing.T) {
 
 	t.Run("too_late", func(t *testing.T) {
 		socketKey := allocate(t)
-		reserved := f.svc.sockets.Load().reserved
+		reserved := f.svc.sockets.reserved
 		err := reserved.SetMaxAge(time.Nanosecond)
 		if err != nil {
 			t.Fatal(err)
@@ -126,7 +125,7 @@ func TestHTTPIngress_WebSocketKey(t *testing.T) {
 	})
 
 	t.Run("one_too_many", func(t *testing.T) {
-		reserved := f.svc.sockets.Load().reserved
+		reserved := f.svc.sockets.reserved
 		if reserved.MaxWeight() != socketReservedMax {
 			t.Fatalf("reserves %d", reserved.MaxWeight())
 		}
@@ -190,17 +189,13 @@ func TestHTTPIngress_WebSocketKey(t *testing.T) {
 
 func TestHTTPIngress_WebSocketFindableAtUpgrade(t *testing.T) {
 	f := newSocketFixture(t, true)
-	reached := f.svc.seams.Waiter(checkpointSocketAccepted)
-	f.svc.seams.Break(checkpointSocketAccepted)
-	defer f.svc.seams.Resume(checkpointSocketAccepted)
+	reached, resume := holdAt(f.svc, checkpointSocketAccepted)
+	defer resume()
 
 	// With the handshake held after the 101, the connection is already in the catalog, as dial finds it there
 	conn, host, id := f.dial()
 	receiveSocketFixture(t, f.ctx, reached)
-	s, err := f.svc.socketPeer(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := f.socket(id)
 	s.mu.Lock()
 	attached := s.conn != nil
 	s.mu.Unlock()
@@ -210,50 +205,31 @@ func TestHTTPIngress_WebSocketFindableAtUpgrade(t *testing.T) {
 
 	// A call made before the connection is attached waits in its queue, and completes once it is
 	call := f.send(f.ctx, host, "/early", nil)
-	f.waitPending(id, 1)
-	f.svc.seams.Resume(checkpointSocketAccepted)
+	f.waitPending(f.socket(id), 1)
+	resume()
 	m := f.read(conn)
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("late"))
+	f.reply(conn, m, "late")
 	f.requireResult(call, 200, "late")
 }
 
 func TestHTTPIngress_WebSocketDrainBeforeAttachment(t *testing.T) {
 	f := newDeployedSocketFixture(t, true, connector.LAB)
-	reached := f.svc.seams.Waiter(checkpointSocketAccepted)
-	f.svc.seams.Break(checkpointSocketAccepted)
-	defer f.svc.seams.Resume(checkpointSocketAccepted)
+	reached, resume := holdAt(f.svc, checkpointSocketAccepted)
+	defer resume()
 	conn, host, id := f.dial()
 	receiveSocketFixture(t, f.ctx, reached)
 
 	// A call queued before attachment, then a drain, both before the connection is attached
 	call := f.send(f.ctx, host, "/queued", nil)
-	f.waitPending(id, 1)
-	drained := make(chan error, 1)
-	go func() {
-		drained <- f.shutdown(f.ctx)
-	}()
+	f.waitPending(f.socket(id), 1)
+	drained := f.startShutdown()
 	// The connection itself is draining once go-away is in its queue
-	s, err := f.svc.socketPeer(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for {
-		s.mu.Lock()
-		draining := s.goAwayID != ""
-		s.mu.Unlock()
-		if draining {
-			break
-		}
-		select {
-		case <-time.After(5 * time.Millisecond):
-		case <-f.ctx.Done():
-			t.Fatal("drain did not reach the connection")
-		}
-	}
+	s := f.socket(id)
+	f.waitUntil("the drain reached the connection", func() bool { return s.phase.Load() == phaseDraining })
 
 	// Once attached, the client gets the address of the connection, then go-away, and the queued call still completes on the
 	// draining connection
-	f.svc.seams.Resume(checkpointSocketAccepted)
+	resume()
 	f.readAddress(conn)
 	if m := f.read(conn); m.path != "/go-away" {
 		t.Fatalf("second message: %+v", m)
@@ -262,11 +238,11 @@ func TestHTTPIngress_WebSocketDrainBeforeAttachment(t *testing.T) {
 	if m.path != "/queued" {
 		t.Fatalf("third message: %+v", m)
 	}
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("done"))
+	f.reply(conn, m, "done")
 	f.requireResult(call, 200, "done")
 	// The client closes its connection, as it does once it has another
 	conn.Close(websocket.StatusNormalClosure, "")
-	err = receiveSocketFixture(t, f.ctx, drained)
+	err := receiveSocketFixture(t, f.ctx, drained)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,15 +250,14 @@ func TestHTTPIngress_WebSocketDrainBeforeAttachment(t *testing.T) {
 
 func TestHTTPIngress_WebSocketClosedBeforeSent(t *testing.T) {
 	f := newSocketFixture(t, true)
-	reached := f.svc.seams.Waiter(checkpointSocketAccepted)
-	f.svc.seams.Break(checkpointSocketAccepted)
-	defer f.svc.seams.Resume(checkpointSocketAccepted)
+	reached, resume := holdAt(f.svc, checkpointSocketAccepted)
+	defer resume()
 	conn, host, id := f.dial()
 	receiveSocketFixture(t, f.ctx, reached)
 
 	// A call whose request was never written is reported as gone, safe to send to another, when its connection closes
 	call := f.send(f.ctx, host, "/never-written", nil)
-	f.waitPending(id, 1)
+	f.waitPending(f.socket(id), 1)
 	err := f.kill(id)
 	if err != nil {
 		t.Fatal(err)
@@ -293,7 +268,7 @@ func TestHTTPIngress_WebSocketClosedBeforeSent(t *testing.T) {
 	}
 
 	// The connection is dropped as it is attached
-	f.svc.seams.Resume(checkpointSocketAccepted)
+	resume()
 	_, _, err = conn.Read(f.ctx)
 	if err == nil {
 		t.Fatal("open after it was dropped before attachment")
@@ -364,7 +339,7 @@ func TestHTTPIngress_WebSocketClientLabels(t *testing.T) {
 	// A page that gives the clientKey of another user's client has a sub of its own, by which a selector tells the two apart
 	alice, mallory := dial("shared0123456789", "alice"), dial("shared0123456789", "mallory")
 	responses := f.fireOnMessage(httpingressapi.Select("clientKey", "shared0123456789", "sub", "alice"))
-	f.write(alice, "HTTP/1.1 200 OK", f.read(alice).h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	f.reply(alice, f.read(alice), "ok")
 	replies := repliesOf(t, responses)
 	if len(replies) != 1 {
 		t.Fatalf("replies: %v", replies)
@@ -379,7 +354,7 @@ func TestHTTPIngress_WebSocketClientLabels(t *testing.T) {
 	if m.path != "/probe" {
 		t.Fatalf("mallory got %s", m.path)
 	}
-	f.write(mallory, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, nil)
+	f.reply(mallory, m, "")
 	f.requireResult(probe, http.StatusOK, "")
 }
 
@@ -465,9 +440,8 @@ func TestHTTPIngress_WebSocketClosedWhileWriting(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host, id := f.dial()
 	f.readAddress(conn)
-	writing := f.svc.seams.Waiter(checkpointSocketChunk)
-	f.svc.seams.Break(checkpointSocketChunk)
-	defer f.svc.seams.Resume(checkpointSocketChunk)
+	writing, resume := holdAt(f.svc, checkpointSocketChunk)
+	defer resume()
 
 	// The writer holds the last chunk while the connection closes
 	call := f.send(f.ctx, host, "/would-run", nil)
@@ -482,7 +456,7 @@ func TestHTTPIngress_WebSocketClosedWhileWriting(t *testing.T) {
 	}
 
 	// The call was reported as gone, so its request must not reach the client
-	f.svc.seams.Resume(checkpointSocketChunk)
+	resume()
 	time.Sleep(100 * time.Millisecond) // Time for the writer to write, were it to
 	_, data, err := conn.Read(f.ctx)
 	if err == nil {
@@ -573,7 +547,7 @@ func TestHTTPIngress_WebSocketOversizedReply(t *testing.T) {
 		got[m.path] = m
 	}
 	f.write(conn, "HTTP/1.1 200 OK", got["/big"].h.Get(frame.HeaderMsgId), nil, bytes.Repeat([]byte("x"), socketMessageLimit))
-	f.write(conn, "HTTP/1.1 200 OK", got["/small"].h.Get(frame.HeaderMsgId), nil, []byte("small"))
+	f.reply(conn, got["/small"], "small")
 	result := receiveSocketFixture(t, f.ctx, big)
 	if errors.StatusCode(result.err) != http.StatusBadGateway || errors.FaultCode(result.err) != "" {
 		t.Fatalf("oversized reply: %v", result.err)
@@ -614,7 +588,7 @@ func TestHTTPIngress_WebSocketOversizedReply(t *testing.T) {
 	// The connection takes calls still
 	after := f.send(f.ctx, host, "/after", nil)
 	m = f.read(conn)
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("after"))
+	f.reply(conn, m, "after")
 	f.requireResult(after, http.StatusOK, "after")
 }
 
@@ -625,20 +599,12 @@ func TestHTTPIngress_WebSocketHeartbeatProgress(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host, id := f.dial()
 	f.readAddress(conn)
-	s, err := f.svc.socketPeer(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := f.socket(id)
 	// event sends a request to the client, and returns the time before
 	event := func() (since time.Time, call <-chan socketCallResult) {
 		since = time.Now()
 		call = f.send(f.ctx, host, "/progress", nil)
-		for s.lastWrite.Load() <= since.UnixNano() || s.writing.Load() {
-			if f.ctx.Err() != nil {
-				t.Fatal("no chunk was written")
-			}
-			time.Sleep(time.Millisecond)
-		}
+		f.waitUntil("a chunk was written", func() bool { return s.lastWrite.Load() > since.UnixNano() && !s.writing.Load() })
 		return since, call
 	}
 
@@ -659,7 +625,7 @@ func TestHTTPIngress_WebSocketHeartbeatProgress(t *testing.T) {
 	// What comes from the client is a sign of life
 	since = time.Now()
 	m := f.read(conn)
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	f.reply(conn, m, "ok")
 	f.requireResult(call, 200, "ok")
 	assert.True(s.ping(100*time.Millisecond, since))
 
@@ -680,16 +646,11 @@ func TestHTTPIngress_WebSocketForcedCloseDuringHandshake(t *testing.T) {
 	f := newSocketFixture(t, true)
 	// The client never reads, so it never answers a close frame
 	_, _, id := f.dial()
-	s, err := f.svc.socketPeer(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := f.socket(id)
 
 	// A forced close, as at the drain's deadline, cuts short a close that waits on the client
 	s.retire()
-	for !s.closing.Load() {
-		time.Sleep(time.Millisecond)
-	}
+	f.waitUntil("the connection was closing", func() bool { return s.phase.Load() == phaseClosing })
 	s.terminate("shutdown")
 	select {
 	case <-s.done:
@@ -729,10 +690,7 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	conn, host, id := f.dial()
 	pending := f.send(f.ctx, host, "/finish", nil)
 	call := f.read(conn)
-	drained := make(chan error, 1)
-	go func() {
-		drained <- f.shutdown(f.ctx)
-	}()
+	drained := f.startShutdown()
 	goaway := f.read(conn)
 	if goaway.path != "/go-away" || goaway.host != id+":888" {
 		t.Fatalf("go-away: %+v", goaway)
@@ -758,12 +716,12 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	}
 	during := f.fireOnMessage(httpingressapi.Select("audience", "fixture"))
 	m := f.read(conn)
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("taken"))
+	f.reply(conn, m, "taken")
 	replies := repliesOf(t, during)
 	if len(replies) != 1 || replies[host] != "taken" {
 		t.Fatalf("event during the drain: %v", replies)
 	}
-	f.write(conn, "HTTP/1.1 200 OK", call.h.Get(frame.HeaderMsgId), nil, []byte("done"))
+	f.reply(conn, call, "done")
 	f.requireResult(pending, 200, "done")
 	// The client closes its connection, as it does once it has another
 	conn.Close(websocket.StatusNormalClosure, "")
@@ -803,10 +761,7 @@ func TestHTTPIngress_WebSocketDrainLocal(t *testing.T) {
 func TestHTTPIngress_WebSocketDrainingTakesCalls(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host, id := f.dial()
-	s, err := f.svc.socketPeer(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := f.socket(id)
 	s.drain()
 	goaway := f.read(conn)
 	if goaway.path != "/go-away" {
@@ -831,35 +786,22 @@ func TestHTTPIngress_WebSocketDrainingTakesCalls(t *testing.T) {
 
 	// Once its client replies, it still takes calls for a while, such as an event that another replica handled before the client
 	// connected to it, and a time limit that ends at the same moment no longer counts
-	f.replyGoAway(conn, goaway)
+	f.reply(conn, goaway, "")
 	f.waitReplaced(s)
 	s.giveUp()
 	overlap := f.send(f.ctx, host, "/overlap", nil)
 	n := f.read(conn)
-	f.write(conn, "HTTP/1.1 200 OK", n.h.Get(frame.HeaderMsgId), nil, []byte("overlap"))
+	f.reply(conn, n, "overlap")
 	f.requireResult(overlap, 200, "overlap")
 
 	// Then it takes no new calls and is not listed, and stays open while a call is pending
 	f.endOverlap(s)
-	for {
-		listed, err = f.findWebSockets(one)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(listed) == 0 {
-			break
-		}
-		select {
-		case <-time.After(5 * time.Millisecond):
-		case <-f.ctx.Done():
-			t.Fatal("still listed long after the reply to go-away")
-		}
-	}
+	f.waitUntil("the connection was no longer listed", func() bool { return !f.isListed(id) })
 	refused := receiveSocketFixture(t, f.ctx, f.send(f.ctx, host, "/after-overlap", nil))
 	if !isSocketGone(refused.err) {
 		t.Fatalf("call after the overlap: %v", refused.err)
 	}
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("taken"))
+	f.reply(conn, m, "taken")
 	f.requireResult(taken, 200, "taken")
 	_, _, err = conn.Read(f.ctx)
 	if websocket.CloseStatus(err) != websocket.StatusGoingAway {
@@ -868,10 +810,7 @@ func TestHTTPIngress_WebSocketDrainingTakesCalls(t *testing.T) {
 
 	// A draining connection can be killed
 	conn, _, id = f.dial()
-	s, err = f.svc.socketPeer(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s = f.socket(id)
 	s.drain()
 	f.read(conn)
 	err = f.kill(id)
@@ -889,20 +828,17 @@ func TestHTTPIngress_WebSocketDrainingTakesCalls(t *testing.T) {
 func TestHTTPIngress_WebSocketNotReplaced(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host, id := f.dial()
-	s, err := f.svc.socketPeer(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := f.socket(id)
 	s.drain()
 	f.read(conn)
 	pending := f.send(f.ctx, host, "/pending", nil)
 	f.read(conn)
-	s.drainTimer.Reset(0) // Its time is up
+	s.timer.Reset(0) // Its time is up
 	res := receiveSocketFixture(t, f.ctx, pending)
 	if errors.FaultCode(res.err) != "severed" {
 		t.Fatalf("pending call: %v", res.err)
 	}
-	_, _, err = conn.Read(f.ctx)
+	_, _, err := conn.Read(f.ctx)
 	if err == nil || websocket.CloseStatus(err) != -1 {
 		t.Fatalf("client's view of the drop: %v", err)
 	}
@@ -926,17 +862,8 @@ func TestHTTPIngress_WebSocketUpgradeDuringDrain(t *testing.T) {
 		dialed <- res
 	}()
 	receiveSocketFixture(t, f.ctx, entered)
-	drained := make(chan error, 1)
-	go func() {
-		drained <- f.shutdown(f.ctx)
-	}()
-	for !f.svc.sockets.Load().isStopping() {
-		select {
-		case <-time.After(5 * time.Millisecond):
-		case <-f.ctx.Done():
-			t.Fatal("drain did not start")
-		}
-	}
+	drained := f.startShutdown()
+	f.waitUntil("the drain started", f.svc.sockets.isStopping)
 
 	// An upgrade whose key was claimed before the drain started is refused, not accepted and then closed
 	close(release)
@@ -944,7 +871,7 @@ func TestHTTPIngress_WebSocketUpgradeDuringDrain(t *testing.T) {
 	if res == nil || res.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("upgrade during drain: %v", res)
 	}
-	f.write(conn, "HTTP/1.1 200 OK", call.h.Get(frame.HeaderMsgId), nil, []byte("done"))
+	f.reply(conn, call, "done")
 	f.requireResult(pending, 200, "done")
 	err = receiveSocketFixture(t, f.ctx, drained)
 	if err != nil {
@@ -977,7 +904,7 @@ func TestHTTPIngress_WebSocketPathAndBudgets(t *testing.T) {
 		if err != nil || remaining > budget || remaining < budget-5*time.Second {
 			t.Fatalf("budget %v, want near %v (%v)", remaining, budget, err)
 		}
-		f.write(conn, "HTTP/1.1 200 OK", message.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+		f.reply(conn, message, "ok")
 		f.requireResult(call, 200, "ok")
 		cancel()
 	}
@@ -1034,29 +961,17 @@ func testWebSocketsDisabled(t *testing.T) {
 	}
 	during := f.send(f.ctx, host, "/during", nil)
 	n := f.read(conn)
-	f.write(conn, "HTTP/1.1 200 OK", n.h.Get(frame.HeaderMsgId), nil, []byte("taken"))
+	f.reply(conn, n, "taken")
 	f.requireResult(during, 200, "taken")
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("done"))
+	f.reply(conn, m, "done")
 	f.requireResult(call, 200, "done")
-	s, err := f.svc.socketPeer(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.drainTimer.Reset(0) // The client cannot open another connection, and its time to do so is up
+	s := f.socket(id)
+	s.timer.Reset(0) // The client cannot open another connection, and its time to do so is up
 	_, _, err = conn.Read(f.ctx)
 	if err == nil || websocket.CloseStatus(err) != -1 {
 		t.Fatalf("client's view of the drop after WebSockets were turned off: %v", err)
 	}
-	for {
-		if !f.isListed(id) {
-			break
-		}
-		select {
-		case <-time.After(5 * time.Millisecond):
-		case <-f.ctx.Done():
-			t.Fatal("connection outlived the drain")
-		}
-	}
+	f.waitUntil("the connection was no longer listed", func() bool { return !f.isListed(id) })
 }
 
 func TestHTTPIngress_WebSocketMaxLifetime(t *testing.T) {
@@ -1105,13 +1020,10 @@ func TestHTTPIngress_WebSocketLifetimeEnds(t *testing.T) {
 	if goaway.path != "/go-away" {
 		t.Fatalf("at the end of the connection's lifetime: %+v", goaway)
 	}
-	s, err := f.svc.socketPeer(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.replyGoAway(conn, goaway)
+	s := f.socket(id)
+	f.reply(conn, goaway, "")
 	f.endOverlap(s)
-	_, _, err = conn.Read(f.ctx)
+	_, _, err := conn.Read(f.ctx)
 	if websocket.CloseStatus(err) != websocket.StatusGoingAway {
 		t.Fatalf("client's view of the end of the lifetime: %v", err)
 	}
@@ -1138,19 +1050,7 @@ func newReplicasFixture(t *testing.T) (f *socketFixture, replicas []*Service, ba
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	t.Cleanup(cancel)
-	gateway := connector.New("socket.fixture")
-	err := gateway.Subscribe("Connect", func(w http.ResponseWriter, r *http.Request) error {
-		return acceptSocket(gateway, w, r)
-	}, sub.At("POST", "/connect"), sub.Web())
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = gateway.Subscribe("Join", func(w http.ResponseWriter, r *http.Request) error {
-		return joinSocket(gateway, w, r)
-	}, sub.At("POST", "/join"), sub.Web())
-	if err != nil {
-		t.Fatal(err)
-	}
+	gateway := newSocketGateway(t)
 	app := application.New()
 	app.Add(gateway)
 	for i := range 2 {
@@ -1246,7 +1146,7 @@ func TestHTTPIngress_WebSocketTwoReplicas(t *testing.T) {
 		if m.path != fmt.Sprintf("/to-replica%d", i) {
 			t.Fatalf("call to the connection of replica %d: %+v", i, m)
 		}
-		f.write(conns[i], "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte(strconv.Itoa(i)))
+		f.reply(conns[i], m, strconv.Itoa(i))
 		f.requireResult(call, 200, strconv.Itoa(i))
 	}
 
@@ -1257,7 +1157,7 @@ func TestHTTPIngress_WebSocketTwoReplicas(t *testing.T) {
 	want := map[string]string{}
 	for i := range replicas {
 		m := f.read(conns[i])
-		f.write(conns[i], "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte(strconv.Itoa(i)))
+		f.reply(conns[i], m, strconv.Itoa(i))
 		want[hosts[i]] = strconv.Itoa(i)
 	}
 	got := repliesOf(t, responses)

@@ -4400,7 +4400,7 @@ func TestHTTPIngress_LabelSocket(t *testing.T) { // MARKER: LabelSocket
 		// The client dropped it
 		conn, address := connect(t, "")
 		id, _ := socketOfHost(address)
-		s, err := replicas[0].socketPeer(id)
+		s, err := replicas[0].sockets.find(id)
 		assert.NoError(err)
 		conn.CloseNow()
 		receiveSocketFixture(t, f.ctx, s.done)
@@ -4408,14 +4408,10 @@ func TestHTTPIngress_LabelSocket(t *testing.T) { // MARKER: LabelSocket
 		// The client has another one, though a call holds it open
 		_, address = connect(t, "")
 		id, _ = socketOfHost(address)
-		s, err = replicas[0].socketPeer(id)
+		s, err = replicas[0].sockets.find(id)
 		assert.NoError(err)
 		f.send(f.ctx, address, "/pending", nil)
-		for isPending := false; !isPending; time.Sleep(time.Millisecond) {
-			s.mu.Lock()
-			isPending = len(s.pending) > 0
-			s.mu.Unlock()
-		}
+		f.waitPending(s, 1)
 		s.retire()
 		label(address)
 		// Its replica is gone
@@ -4471,7 +4467,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 				t.Error(err)
 			}
 			id, _ := socketOfHost(tab.Address)
-			tab.s, err = replicas[replica].socketPeer(id)
+			tab.s, err = replicas[replica].sockets.find(id)
 			if err != nil {
 				t.Error(err)
 			}
@@ -4494,8 +4490,8 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 	}
 	// labelsOf returns the labels that the application gave to a connection
 	labelsOf := func(tab *tab) map[string][]string {
-		tab.s.catalog.mu.Lock()
-		defer tab.s.catalog.mu.Unlock()
+		tab.s.svc.sockets.mu.Lock()
+		defer tab.s.svc.sockets.mu.Unlock()
 		labels := maps.Clone(tab.s.labels)
 		for _, name := range reservedLabels {
 			delete(labels, name)
@@ -4513,8 +4509,16 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		for m.path != "/go-away" {
 			m = f.read(tab.conn)
 		}
-		f.replyGoAway(tab.conn, m)
+		f.reply(tab.conn, m, "")
 		f.waitReplaced(tab.s)
+	}
+	// drop drops connections, and waits until they ended
+	drop := func(t *testing.T, tabs ...*tab) {
+		t.Helper()
+		for _, tab := range tabs {
+			tab.conn.CloseNow()
+			receiveSocketFixture(t, f.ctx, tab.s.done)
+		}
 	}
 	const key = "Client0123456789"
 	// startAndHold starts to open a connection to a replica in place of the old one, which is at the first replica, up to the checkpoint
@@ -4524,11 +4528,10 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		if checkpoint == checkpointSocketHandOver {
 			holder = replicas[0]
 		}
-		reached := holder.seams.Waiter(checkpoint)
-		holder.seams.Break(checkpoint)
+		reached, resume := holdAt(holder, checkpoint)
 		opened = start(t, replica, key, "", old.Address)
 		receiveSocketFixture(t, f.ctx, reached)
-		return opened, func() { holder.seams.Resume(checkpoint) }
+		return opened, resume
 	}
 
 	t.Run("gives_its_labels", func(t *testing.T) {
@@ -4544,10 +4547,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 			found, err := f.findWebSockets(httpingressapi.SocketSelector{"room": "lobby"})
 			assert.NoError(err)
 			assert.Len(found, 2)
-			old.conn.CloseNow()
-			successor.conn.CloseNow()
-			receiveSocketFixture(t, f.ctx, old.s.done)
-			receiveSocketFixture(t, f.ctx, successor.s.done)
+			drop(t, old, successor)
 		}
 	})
 
@@ -4582,8 +4582,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		f.read(old.conn)
 		old.s.retire() // It is open for the call
 		assert.False(open(t, 1, key, "", old.Address).HasTakenOver)
-		old.conn.CloseNow()
-		receiveSocketFixture(t, f.ctx, old.s.done)
+		drop(t, old)
 		for _, replaced := range []string{
 			old.Address, "ext-gone.id-anotherreplica." + httpingressapi.Hostname, "ext-gone.chatroom.example", "x",
 		} {
@@ -4650,10 +4649,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 			err = at(0).SetSocketLabels(f.ctx, inLobby, move)
 			assert.NoError(err)
 			assert.Equal([]string{"hall"}, labelsOf(successor)["room"])
-			old.conn.CloseNow()
-			successor.conn.CloseNow()
-			receiveSocketFixture(t, f.ctx, old.s.done)
-			receiveSocketFixture(t, f.ctx, successor.s.done)
+			drop(t, old, successor)
 		}
 	})
 
@@ -4666,14 +4662,12 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		err := at(1).SetSocketLabels(f.ctx, inLobby, move)
 		assert.NoError(err)
 		successor := open(t, 1, key, "", old.Address)
-		old.conn.CloseNow()
-		receiveSocketFixture(t, f.ctx, old.s.done)
+		drop(t, old)
 		assert.Equal(map[string][]string{"room": {"lobby"}}, labelsOf(successor))
 		err = at(0).SetSocketLabels(f.ctx, inLobby, move)
 		assert.NoError(err)
 		assert.Equal(map[string][]string{"room": {"hall"}}, labelsOf(successor))
-		successor.conn.CloseNow()
-		receiveSocketFixture(t, f.ctx, successor.s.done)
+		drop(t, successor)
 	})
 
 	// Changes of which each is made once the one before it was answered take effect in this order, whenever the labels are given
@@ -4739,8 +4733,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 						defer successor.conn.CloseNow()
 						assert.Equal(tc.want, labelsOf(old))
 						assert.Equal(tc.want, labelsOf(successor))
-						old.conn.CloseNow()
-						receiveSocketFixture(t, f.ctx, old.s.done)
+						drop(t, old)
 					})
 				}
 			}
@@ -4792,8 +4785,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		old := open(t, 0, key, "", "")
 		label(t, old, httpingressapi.SocketLabels{"room": "lobby"})
 		failed := open(t, 1, key, "", old.Address)
-		failed.conn.CloseNow()
-		receiveSocketFixture(t, f.ctx, failed.s.done)
+		drop(t, failed)
 		label(t, old, httpingressapi.SocketLabels{"room": "hall"}) // Passed on to the one that is gone
 		successor := open(t, 1, key, "", old.Address)
 		assert.Equal(map[string][]string{"room": {"hall"}}, labelsOf(successor))
@@ -4816,17 +4808,14 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 				responses := f.fireOnMessage(httpingressapi.Select("clientKey", key))
 				m := f.read(old.conn)
 				assert.Equal("/rooms/a%20b/on-message", m.path)
-				f.write(old.conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("old"))
+				f.reply(old.conn, m, "old")
 				assert.Equal(map[string]string{old.Address: "old"}, repliesOf(t, responses))
 				resume()
 				successor := receiveSocketFixture(t, f.ctx, opening)
 				found, err = f.findWebSockets(httpingressapi.SocketSelector{"clientKey": key, "room": "lobby"})
 				assert.NoError(err)
 				assert.Len(found, 2)
-				old.conn.CloseNow()
-				successor.conn.CloseNow()
-				receiveSocketFixture(t, f.ctx, old.s.done)
-				receiveSocketFixture(t, f.ctx, successor.s.done)
+				drop(t, old, successor)
 			}
 		}
 	})
@@ -4847,10 +4836,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 			found, err := f.findWebSockets(httpingressapi.SocketSelector{"room": "hall"})
 			assert.NoError(err)
 			assert.Len(found, 2)
-			old.conn.CloseNow()
-			successor.conn.CloseNow()
-			receiveSocketFixture(t, f.ctx, old.s.done)
-			receiveSocketFixture(t, f.ctx, successor.s.done)
+			drop(t, old, successor)
 		}
 	})
 
@@ -4874,10 +4860,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 			assert.Equal(map[string][]string{"room": {"hall"}}, labelsOf(successor))
 			f.send(f.ctx, successor.Address, "/next", nil)
 			assert.Equal("/next", f.read(successor.conn).path) // It is open
-			old.conn.CloseNow()
-			successor.conn.CloseNow()
-			receiveSocketFixture(t, f.ctx, old.s.done)
-			receiveSocketFixture(t, f.ctx, successor.s.done)
+			drop(t, old, successor)
 		}
 	})
 
@@ -4890,7 +4873,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		_, _, err = openSocket(f.ctx, bases[1], socketKey+"&replaces="+old.Address)
 		assert.Error(err)
 		assert.Equal(1, replicas[1].seams.Trips(faultPanicTookOver))
-		catalog := replicas[1].sockets.Load()
+		catalog := &replicas[1].sockets
 		catalog.mu.Lock()
 		defer catalog.mu.Unlock()
 		assert.Len(catalog.awaiting, 0)
@@ -4902,8 +4885,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		label(t, old, httpingressapi.SocketLabels{"room": "lobby"})
 		trips := replicas[0].seams.Trips(faultHandOverAnswer)
 		replicas[0].seams.InjectN(faultHandOverAnswer, 1)
-		accepted := replicas[1].seams.Waiter(checkpointSocketAccepted)
-		replicas[1].seams.Break(checkpointSocketAccepted)
+		accepted, resume := holdAt(replicas[1], checkpointSocketAccepted)
 		opening := start(t, 1, key, "", old.Address)
 		receiveSocketFixture(t, f.ctx, accepted)
 		assert.Equal(trips+1, replicas[0].seams.Trips(faultHandOverAnswer))
@@ -4912,7 +4894,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		}
 		attempted := old.s.successors[0]
 		label(t, old, httpingressapi.SocketLabels{"room": "hall"}) // The old one passes it on
-		replicas[1].seams.Resume(checkpointSocketAccepted)
+		resume()
 		other := receiveSocketFixture(t, f.ctx, opening)
 		defer other.conn.CloseNow()
 		assert.False(other.HasTakenOver)
@@ -4925,8 +4907,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		old := open(t, 0, key, "", "")
 		label(t, old, httpingressapi.SocketLabels{"room": "lobby"})
 		opening, resume := startAndHold(t, 1, old, checkpointSocketHandOver) // The new one has the labels
-		old.conn.CloseNow()
-		receiveSocketFixture(t, f.ctx, old.s.done)
+		drop(t, old)
 		resume()
 		other := receiveSocketFixture(t, f.ctx, opening)
 		defer other.conn.CloseNow()
@@ -4939,8 +4920,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		old := open(t, 0, key, "", "")
 		label(t, old, httpingressapi.SocketLabels{"room": "lobby"})
 		// The client gives up an attempt that waits at the other replica, which does not know yet
-		reached := replicas[1].seams.Waiter(checkpointSocketTakeOver)
-		replicas[1].seams.Break(checkpointSocketTakeOver)
+		reached, resume := holdAt(replicas[1], checkpointSocketTakeOver)
 		socketKey, err := f.api.AllocateSocket(f.ctx, chatroomHost, key)
 		assert.NoError(err)
 		ctx, cancel := context.WithCancel(f.ctx)
@@ -4953,13 +4933,12 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		cancel()
 		assert.Error(receiveSocketFixture(t, f.ctx, abandoned))
 		successor := open(t, 0, key, "", old.Address)
-		replicas[1].seams.Resume(checkpointSocketTakeOver)
-		for len(old.s.catalog.successors()) < 2 {
-			time.Sleep(time.Millisecond)
-			if f.ctx.Err() != nil {
-				t.Fatal("the attempt did not go on")
-			}
-		}
+		resume()
+		f.waitUntil("the attempt went on", func() bool {
+			replicas[0].sockets.mu.Lock()
+			defer replicas[0].sockets.mu.Unlock()
+			return len(old.s.successors) == 2
+		})
 		label(t, old, httpingressapi.SocketLabels{"room": "hall"})
 		assert.Equal([]string{"hall"}, labelsOf(successor)["room"])
 	})
@@ -5136,21 +5115,13 @@ func TestHTTPIngress_OnObserveOpenSockets(t *testing.T) { // MARKER: OpenSockets
 	closed := func(t *testing.T, reason string) string {
 		return metric(t, "microbus_websocket_closed_connections_total", `reason="`+reason+`"`)
 	}
-	peer := func(t *testing.T, id string) *socket {
-		t.Helper()
-		s, err := f.svc.socketPeer(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
 
 	t.Run("open_and_closed", func(t *testing.T) {
 		assert := testarossa.For(t)
 		assert.Equal("", open(t))
 		conn1, _, id1 := f.dial()
 		_, _, id2 := f.dial()
-		s1, s2 := peer(t, id1), peer(t, id2)
+		s1, s2 := f.socket(id1), f.socket(id2)
 		assert.Equal("2", open(t))
 		for _, reason := range socketCloseReasons {
 			assert.Equal("0", closed(t, reason))
@@ -5169,10 +5140,10 @@ func TestHTTPIngress_OnObserveOpenSockets(t *testing.T) { // MARKER: OpenSockets
 	t.Run("closing", func(t *testing.T) {
 		assert := testarossa.For(t)
 		_, _, id := f.dial()
-		s := peer(t, id)
+		s := f.socket(id)
 		assert.Equal("1", open(t))
 		s.mu.Lock()
-		s.beginClosingLocked() // As one that the drain drops at its deadline, which then does not wait
+		s.beginClosingLocked("shutdown") // As one that the drain drops at its deadline, which then does not wait
 		s.mu.Unlock()
 		assert.Equal("0", open(t))
 		s.terminate("shutdown")
@@ -5184,10 +5155,10 @@ func TestHTTPIngress_OnObserveOpenSockets(t *testing.T) { // MARKER: OpenSockets
 		assert := testarossa.For(t)
 		conn, _, id := f.dial()
 		f.readAddress(conn)
-		s := peer(t, id)
+		s := f.socket(id)
 		s.drain()
 		m := f.read(conn)
-		f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, nil)
+		f.reply(conn, m, "")
 		f.endOverlap(s)
 		_, _, err := conn.Read(f.ctx)
 		assert.Equal(websocket.StatusGoingAway, websocket.CloseStatus(err))

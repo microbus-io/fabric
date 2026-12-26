@@ -24,6 +24,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,23 +44,18 @@ const (
 	maxSocketErrorMessage = 16 << 10
 )
 
-// socketMessage is an HTTP message carried over a WebSocket, whole or as one chunk: a request that the ingress sends,
-// or a reply that the client sends.
-type socketMessage struct {
-	start  string
-	header http.Header
-	body   []byte
+// messageIDPattern is the form of the ID of a message of a client.
+var messageIDPattern = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
 
+// socketReply is a message of the client: its reply to a call, or one chunk of it.
+type socketReply struct {
 	id           string
 	index, count int
-	response     *http.Response // A reply from the client
-
-	fragRequest *httpx.FragRequest // The chunks of a request to the client, prepared by split
+	response     *http.Response
 }
 
-// parseSocketMessage parses one WebSocket message from the client, which must be a reply, into a response with its
-// body.
-func parseSocketMessage(data []byte) (*socketMessage, error) {
+// parseSocketReply parses a message of the client, which must be a reply.
+func parseSocketReply(data []byte) (*socketReply, error) {
 	end := bytes.Index(data, []byte("\r\n\r\n"))
 	first := bytes.Index(data, []byte("\r\n"))
 	// The header block, start line and blank line included, is at most socketHeaderLimit
@@ -76,79 +72,68 @@ func parseSocketMessage(data []byte) (*socketMessage, error) {
 			return nil, errors.New("transfer encoding is unsupported over WebSocket")
 		}
 	}
-	reader := bufio.NewReader(bytes.NewReader(headerBytes))
-	m := &socketMessage{
-		start: string(data[:first]),
-		body:  data[end+4:],
-		index: 1,
-		count: 1,
-	}
-	if !strings.HasPrefix(m.start, "HTTP/") {
+	if !bytes.HasPrefix(data, []byte("HTTP/")) {
 		return nil, errors.New("WebSocket message is not a reply")
 	}
-	var err error
-	m.response, err = http.ReadResponse(reader, nil)
+	res, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(headerBytes)), nil)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	m.header = m.response.Header
-	m.response.Body = httpx.NewBodyReader(m.body)
-	m.response.ContentLength = int64(len(m.body))
-	if m.response.Proto != "HTTP/1.1" || m.response.StatusCode < 200 ||
-		m.response.StatusCode > 599 || len(m.response.TransferEncoding) != 0 {
+	if res.Proto != "HTTP/1.1" || res.StatusCode < 200 || res.StatusCode > 599 || len(res.TransferEncoding) != 0 {
 		return nil, errors.New("invalid WebSocket response")
 	}
 	// The body is the rest of the message, whatever Content-Length the client declared
-	m.header.Set("Content-Length", strconv.Itoa(len(m.body)))
-	m.id = frame.Of(m.header).MessageID()
-	if len(m.header.Values(frame.HeaderMsgId)) != 1 || len(m.id) > 64 || !validSocketToken(m.id) {
+	body := data[end+4:]
+	res.Body = httpx.NewBodyReader(body)
+	res.ContentLength = int64(len(body))
+	res.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	reply := &socketReply{
+		id:       frame.Of(res).MessageID(),
+		index:    1,
+		count:    1,
+		response: res,
+	}
+	if len(res.Header.Values(frame.HeaderMsgId)) != 1 || !messageIDPattern.MatchString(reply.id) {
 		return nil, errors.New("invalid WebSocket message ID")
 	}
-	opCode := frame.Of(m.header).OpCode()
-	if len(m.header.Values(frame.HeaderOpCode)) != 1 ||
+	opCode := frame.Of(res).OpCode()
+	if len(res.Header.Values(frame.HeaderOpCode)) != 1 ||
 		opCode != frame.OpCodeResponse && opCode != frame.OpCodeError && opCode != frame.OpCodeNop {
 		return nil, errors.New("invalid WebSocket op code")
 	}
-	if fragments := len(m.header.Values(frame.HeaderFragment)); fragments != 0 {
-		m.index, m.count = frame.Of(m.header).Fragment()
-		if fragments != 1 || m.count < 2 || m.index < 1 || m.index > m.count || len(m.body) == 0 {
+	if fragments := len(res.Header.Values(frame.HeaderFragment)); fragments != 0 {
+		reply.index, reply.count = frame.Of(res).Fragment()
+		if fragments != 1 || reply.count < 2 || reply.index < 1 || reply.index > reply.count || len(body) == 0 {
 			return nil, errors.New("invalid WebSocket fragment")
 		}
 	}
-	return m, nil
+	return reply, nil
 }
 
-// split prepares the chunks of an outgoing request and counts them.
-func (m *socketMessage) split() (count int, err error) {
-	if m.fragRequest == nil {
-		req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(m.start + "\r\n\r\n")))
-		if err != nil {
-			return 0, errors.Trace(err)
-		}
-		req.Header, req.Body = m.header, httpx.NewBodyReader(m.body)
-		m.fragRequest, err = httpx.NewFragRequest(req, socketChunkBytes)
-		if err != nil {
-			return 0, errors.Trace(err)
-		}
-	}
-	return m.fragRequest.N(), nil
+// socketRequest is an HTTP request to the client, which goes out as one WebSocket message for each of its chunks.
+type socketRequest struct {
+	start  string // The start line
+	header http.Header
+	body   []byte
+	chunks *httpx.FragRequest // Set by prepare
 }
 
-// prepare splits an outgoing message into chunks, verifies that the header block of each fits the limit, and returns
-// how many chunks there are.
-func (m *socketMessage) prepare() (count int, err error) {
-	count, err = m.split()
+// prepare splits the request into chunks, verifies that the header block of each fits the limit, and returns how many
+// chunks there are.
+func (r *socketRequest) prepare() (count int, err error) {
+	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(r.start + "\r\n\r\n")))
 	if err != nil {
 		return 0, errors.New("invalid WebSocket message", http.StatusBadRequest, err)
 	}
+	req.Header, req.Body = r.header, httpx.NewBodyReader(r.body)
+	r.chunks, err = httpx.NewFragRequest(req, socketChunkBytes)
+	if err != nil {
+		return 0, errors.New("invalid WebSocket message", http.StatusBadRequest, err)
+	}
+	count = r.chunks.N()
 	// Chunks differ only in the digits of Content-Length and Microbus-Fragment, so the last two are the largest
 	for index := max(count-1, 1); index <= count; index++ {
-		header, _, _, err := m.chunk(index)
-		if err != nil {
-			return 0, errors.Trace(err)
-		}
-		var output bytes.Buffer
-		err = m.writeHead(&output, header)
+		_, _, err = r.chunk(index)
 		if err != nil {
 			return 0, errors.Trace(err)
 		}
@@ -156,52 +141,41 @@ func (m *socketMessage) prepare() (count int, err error) {
 	return count, nil
 }
 
-// chunk returns the header, body and body length of a chunk of an outgoing request, prepared by split.
-func (m *socketMessage) chunk(index int) (header http.Header, body io.Reader, length int, err error) {
-	fragment, err := m.fragRequest.Fragment(index)
+// chunk returns a chunk of the request, and its start line and header block as they are written. It fails if these exceed the limit.
+func (r *socketRequest) chunk(index int) (chunk *http.Request, head []byte, err error) {
+	chunk, err = r.chunks.Fragment(index)
 	if err != nil {
-		return nil, nil, 0, errors.Trace(err)
+		return nil, nil, errors.Trace(err)
 	}
-	return fragment.Header, fragment.Body, int(fragment.ContentLength), nil
-}
-
-// writeHead writes the start line and the header block of a chunk, failing if they exceed the limit.
-func (m *socketMessage) writeHead(output *bytes.Buffer, header http.Header) error {
-	output.WriteString(m.start)
+	var output bytes.Buffer
+	output.WriteString(r.start)
 	output.WriteString("\r\n")
-	err := header.Write(output)
+	err = chunk.Header.Write(&output)
 	if err != nil {
-		return errors.Trace(err)
-	}
-	if output.Len()+2 > socketHeaderLimit {
-		return errors.New("WebSocket message headers are too large", http.StatusRequestHeaderFieldsTooLarge)
+		return nil, nil, errors.Trace(err)
 	}
 	output.WriteString("\r\n")
-	return nil
+	if output.Len() > socketHeaderLimit {
+		return nil, nil, errors.New("WebSocket message headers are too large", http.StatusRequestHeaderFieldsTooLarge)
+	}
+	return chunk, output.Bytes(), nil
 }
 
-// encode serializes a chunk of an outgoing message, prepared by prepare, as one WebSocket message. The message is in a
-// block from the mem pool, which the caller frees once it is written.
-func (m *socketMessage) encode(index int) (*[]byte, error) {
-	header, body, length, err := m.chunk(index)
+// encode serializes a chunk of the request, which is prepared, as one WebSocket message. The message is in a block from the mem
+// pool, which the caller frees once it is written.
+func (r *socketRequest) encode(index int) (*[]byte, error) {
+	chunk, head, err := r.chunk(index)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	var head bytes.Buffer
-	err = m.writeHead(&head, header)
+	size := len(head) + int(chunk.ContentLength)
+	block := mem.Alloc(size)
+	*block = append(*block, head...)
+	*block = (*block)[:size]
+	_, err = io.ReadFull(chunk.Body, (*block)[len(head):])
 	if err != nil {
+		mem.Free(block)
 		return nil, errors.Trace(err)
-	}
-	block := mem.Alloc(head.Len() + length)
-	*block = append(*block, head.Bytes()...)
-	if length > 0 {
-		start := len(*block)
-		*block = (*block)[:start+length]
-		_, err = io.ReadFull(body, (*block)[start:])
-		if err != nil {
-			mem.Free(block)
-			return nil, errors.Trace(err)
-		}
 	}
 	return block, nil
 }
@@ -235,6 +209,21 @@ func socketPublicHeaders(source http.Header) http.Header {
 	return h
 }
 
+// socketResult returns the reply of a client as its caller is to get it, which is the error if the client replied with one.
+func socketResult(res *http.Response) (*http.Response, error) {
+	opCode := frame.Of(res).OpCode()
+	if opCode == frame.OpCodeError {
+		return nil, socketReplyError(res)
+	}
+	res.Header = socketPublicHeaders(res.Header)
+	res.Header.Set("Content-Length", strconv.FormatInt(res.ContentLength, 10))
+	if opCode == frame.OpCodeNop {
+		// The client got the request on another of its connections, so the caller is to skip this reply
+		frame.Of(res).SetOpCode(frame.OpCodeNop)
+	}
+	return res, nil
+}
+
 // socketReplyError returns the error that a client replied with, in the form in which a microservice replies with one. It
 // takes the message, the status if it is a 4xx or a 5xx, or else a 500, and the properties, other than the public ones,
 // whose names end with a bang. The rest is not the client's to set.
@@ -261,17 +250,4 @@ func socketReplyError(res *http.Response) error {
 		)
 	})
 	return replyErr
-}
-
-func validSocketToken(value string) bool {
-	if len(value) == 0 {
-		return false
-	}
-	for _, c := range value {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
-			c == '-' || c == '_' || c == '.') {
-			return false
-		}
-	}
-	return true
 }

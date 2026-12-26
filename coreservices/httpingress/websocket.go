@@ -55,19 +55,8 @@ const (
 	socketLifetimeMin      = time.Minute        // The least lifetime of a connection outside LOCAL and TESTING
 )
 
-// The labels that the ingress gives a connection: the hostname that its client acts as, the key that the client gives, and the
-// subject of the actor
-const (
-	labelHostname  = "hostname"
-	labelClientKey = "clientKey"
-	labelSub       = "sub"
-)
-
-// reservedLabels are the labels that an application cannot give.
-var reservedLabels = []string{labelHostname, labelClientKey, labelSub}
-
-// socketSubscriptions are the relay, the catalog and the reservations, which take calls from the start of OnStartup until the connections have
-// drained in OnShutdown, since a connection is to be found and reached for as long as it takes calls.
+// socketSubscriptions are the relay, the catalog and the reservations. They are live from OnStartup until the connections have drained in
+// OnShutdown, since a connection is to be found and reached for as long as it takes calls.
 var socketSubscriptions = []string{
 	httpingressapi.ClaimSocket.Name,
 	httpingressapi.HandOverSocket.Name,
@@ -96,14 +85,6 @@ const (
 	faultHandOverAnswer      = "handOverAnswer" // HandOverSocket fails at the end
 )
 
-// socketCall is a request sent to the client that awaits its reply.
-type socketCall struct {
-	reply  chan *http.Response
-	sent   bool                  // The last chunk was written to the socket
-	err    error                 // The call failed before its first chunk was written, or the client replied with an error
-	defrag *httpx.DefragResponse // The reply being reassembled, if it came in chunks
-}
-
 // socketGone is the error of a call that did not reach the client, because its connection is closed or closing.
 func socketGone(conn string) error {
 	return errors.New("the WebSocket connection is gone", http.StatusGone, "[socket_gone]", "conn", conn)
@@ -112,15 +93,6 @@ func socketGone(conn string) error {
 // isSocketGone reports whether a call did not reach the client, because its connection is closed or closing.
 func isSocketGone(err error) bool {
 	return errors.StatusCode(err) == http.StatusGone && errors.FaultCode(err) == "socket_gone"
-}
-
-// socketWrite is a message queued for the client, written one chunk at a time.
-type socketWrite struct {
-	msg   *socketMessage
-	ctx   context.Context
-	call  *socketCall
-	index int // Chunks written
-	count int // Chunks in all, set when the message is prepared before its first chunk
 }
 
 // socketKeyPattern is what a key that reserves a connection decodes to: a random part, and the ID of the replica that holds the
@@ -162,17 +134,18 @@ func (svc *Service) parseSocketAddress(address string) (conn string, replicaID s
 	return match[1], match[2], true
 }
 
-// ownSocket returns the ID of the connection at the address, which this replica is to hold, and the catalog to find it in.
-func (svc *Service) ownSocket(address string) (conn string, catalog *socketCatalog, err error) {
+// replicaHost returns the host at which a replica of the ingress is called.
+func (svc *Service) replicaHost(replicaID string) string {
+	return replicaID + "." + svc.Hostname()
+}
+
+// ownSocket returns the ID of the connection at the address, which this replica is to hold.
+func (svc *Service) ownSocket(address string) (conn string, err error) {
 	conn, replicaID, ok := svc.parseSocketAddress(address)
 	if !ok || replicaID != svc.ID() {
-		return "", nil, errors.New("not the address of a WebSocket connection to this replica", http.StatusBadRequest)
+		return "", errors.New("not the address of a WebSocket connection to this replica", http.StatusBadRequest)
 	}
-	catalog = svc.sockets.Load()
-	if catalog == nil {
-		return "", nil, socketGone(conn)
-	}
-	return conn, catalog, nil
+	return conn, nil
 }
 
 // socketUpgrade is what an upgrade gets at the end of the middleware chain, in place of the answer of a microservice.
@@ -191,26 +164,11 @@ func isSocketUpgrade(r *http.Request) bool {
 // serveWebSocket runs an upgrade through the middleware chain, at the end of which it claims the connection that the key of the
 // client reserves, and upgrades the connection. It returns the status code and the size of the body it wrote.
 func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (statusCode int, bodyBytes int, err error) {
-	key, keyErr := base64.StdEncoding.DecodeString(r.Header.Get("Sec-WebSocket-Key"))
-	if r.Method != http.MethodGet || r.ProtoMajor != 1 || r.ProtoMinor != 1 ||
-		!httpguts.HeaderValuesContainsToken(r.Header.Values("Connection"), "upgrade") ||
-		r.Header.Get("Sec-WebSocket-Version") != "13" ||
-		keyErr != nil || len(key) != 16 || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
-		return refuseUpgrade(w, http.StatusBadRequest, "invalid WebSocket upgrade")
+	err = checkUpgrade(r)
+	if err != nil {
+		return refuseUpgrade(w, http.StatusBadRequest, err.Error())
 	}
-	protocolRequested := false
-	for _, value := range r.Header.Values("Sec-WebSocket-Protocol") {
-		for token := range strings.SplitSeq(value, ",") {
-			if strings.TrimSpace(token) == webSocketProtocol {
-				protocolRequested = true
-			}
-		}
-	}
-	if !protocolRequested {
-		return refuseUpgrade(w, http.StatusBadRequest, "WebSocket subprotocol required")
-	}
-	catalog := svc.sockets.Load()
-	if catalog == nil || catalog.isStopping() {
+	if svc.sockets.isStopping() {
 		return refuseUpgrade(w, http.StatusServiceUnavailable, "WebSocket connection unavailable")
 	}
 
@@ -224,21 +182,7 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 		statusCode, bodyBytes = svc.writeRecorded(w, r, answer)
 		return statusCode, bodyBytes, err // No trace
 	}
-	ctx, cancel := context.WithCancel(svc.Lifetime())
-	socket := &socket{
-		svc:         svc,
-		catalog:     catalog,
-		connectedAt: time.Now().UTC(),
-		hostname:    strings.Join(upgrade.labels[labelHostname], ""),
-		labels:      upgrade.labels,
-		ctx:         ctx,
-		cancel:      cancel,
-		done:        make(chan struct{}),
-		closed:      make(chan struct{}),
-		wake:        make(chan struct{}, 1),
-		pending:     make(map[string]*socketCall),
-		expiry:      socketExpiry(svc.socketLifetime()),
-	}
+	socket := newSocket(svc, upgrade.labels)
 	// Until run owns the connection, a handshake that fails or panics takes it out of the catalog
 	var conn *websocket.Conn
 	attached := false
@@ -247,22 +191,16 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 			return
 		}
 		socket.terminate("handshake")
-		catalog.remove(socket)
+		svc.sockets.remove(socket)
 		close(socket.done)
 		if conn != nil {
 			_ = conn.CloseNow()
 		}
 	}()
-	socket.name()
-	replaced := r.URL.Query().Get("replaces")
-	hasTakenOver := replaced != "" && socket.labels[labelClientKey] != nil && svc.takeOver(socket, replaced)
-	// Cataloged before the client learns that the connection is open, so it can be found as soon as the client acts
-	if !catalog.add(socket, hasTakenOver) {
-		// The drain may have started since
-		return refuseUpgrade(w, http.StatusServiceUnavailable, "WebSocket connection unavailable")
-	}
-	// WebSockets may have been turned off since, after the disable drained the catalog
-	if !svc.WebSocketsEnabled() {
+	hasTakenOver := svc.takeOver(socket, r.URL.Query().Get("replaces"))
+	// Cataloged before the client learns that the connection is open, so it can be found as soon as the client acts. The drain may have
+	// started since, and WebSockets may have been turned off, which drains only the connections that are cataloged by then
+	if !svc.sockets.add(socket, hasTakenOver) || !svc.WebSocketsEnabled() {
 		return refuseUpgrade(w, http.StatusServiceUnavailable, "WebSocket connection unavailable")
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(socketHandshakeTimeout))
@@ -284,13 +222,32 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 	return http.StatusSwitchingProtocols, 0, nil
 }
 
+// checkUpgrade returns an error if the request is not a valid handshake for a WebSocket of the ingress's subprotocol.
+func checkUpgrade(r *http.Request) error {
+	key, err := base64.StdEncoding.DecodeString(r.Header.Get("Sec-WebSocket-Key"))
+	if r.Method != http.MethodGet || r.ProtoMajor != 1 || r.ProtoMinor != 1 ||
+		!httpguts.HeaderValuesContainsToken(r.Header.Values("Connection"), "upgrade") ||
+		r.Header.Get("Sec-WebSocket-Version") != "13" ||
+		err != nil || len(key) != 16 || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		return errors.New("invalid WebSocket upgrade")
+	}
+	for _, value := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for token := range strings.SplitSeq(value, ",") {
+			if strings.TrimSpace(token) == webSocketProtocol {
+				return nil
+			}
+		}
+	}
+	return errors.New("WebSocket subprotocol required")
+}
+
 // claimUpgrade claims the connection that the key reserves, from the replica that holds the reservation.
 func (svc *Service) claimUpgrade(ctx context.Context, upgrade *socketUpgrade, socketKey string) error {
 	replicaID, ok := replicaOfSocketKey(socketKey)
 	if !ok {
 		return errors.New("invalid socket key", http.StatusBadRequest)
 	}
-	labels, err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).ClaimSocket(ctx, socketKey)
+	labels, err := httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).ClaimSocket(ctx, socketKey)
 	if errors.FaultCode(err) == "undelivered" {
 		return errSocketKeyNotFound() // The replica is gone, and the reservation with it
 	}
@@ -306,18 +263,8 @@ func errSocketKeyNotFound() error {
 	return errors.New("socket key not found", http.StatusNotFound)
 }
 
-// validClientKey reports whether the key that a client gives is 16 to 64 ASCII letters and digits.
-func validClientKey(key string) bool {
-	if len(key) < 16 || len(key) > 64 {
-		return false
-	}
-	for _, c := range key {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
-			return false
-		}
-	}
-	return true
-}
+// clientKeyPattern is the form of the key that a client gives.
+var clientKeyPattern = regexp.MustCompile(`^[a-zA-Z0-9]{16,64}$`)
 
 // actorSubject returns the sub claim of the actor of the call, or "" if there is none, or if it is not usable, since it cannot be the
 // value of a label.
@@ -336,54 +283,26 @@ func actorSubject(ctx context.Context) (sub string, isUsable bool) {
 	return sub, true
 }
 
-// socketLabelsOf returns the values of each label as text, as validated input has them. An invalid value has none, so
-// that a selector with one matches nothing.
-func socketLabelsOf[M ~map[string]any](labels M) map[string][]string {
-	result := make(map[string][]string, len(labels)+2)
-	for name := range labels {
-		result[name] = httpingressapi.SocketLabels(labels).Values(name)
-	}
-	return result
-}
-
-// checkReservedLabels returns an error if an application gives a label that the ingress sets itself.
-func checkReservedLabels(labels httpingressapi.SocketLabels) error {
-	for _, name := range reservedLabels {
-		if _, ok := labels[name]; ok {
-			return errors.New("the WebSocket label '%s' is set by the ingress", name, http.StatusBadRequest)
-		}
-	}
-	return nil
-}
-
-// relabelSockets changes labels of the connections of this replica that match the selector. It has the replicas that hold the
+// changeSocketLabels changes labels of the connections of this replica that match the selector. It has the replicas that hold the
 // connections which are taking the place of some of its own do so too. They judge by the labels that those have by then.
-func (svc *Service) relabelSockets(
+func (svc *Service) changeSocketLabels(
 	ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels, change string,
 ) error {
 	err := checkReservedLabels(labels)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	catalog := svc.sockets.Load()
-	if catalog == nil {
-		return nil
-	}
-	err = catalog.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, svc.ID(), false)
+	err = svc.sockets.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, svc.ID(), false)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	replicaIDs := map[string]bool{}
-	for _, successor := range catalog.successors() {
-		_, replicaID, _ := svc.parseSocketAddress(successor)
-		if replicaID != svc.ID() {
-			replicaIDs[replicaID] = true
-		}
-	}
 	var jobs []func(ctx context.Context) error
-	for replicaID := range replicaIDs {
+	for _, replicaID := range svc.sockets.successorReplicas() {
+		if replicaID == svc.ID() {
+			continue
+		}
 		jobs = append(jobs, func(ctx context.Context) error {
-			err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).RelabelSockets(ctx, selector, change, labels)
+			err := httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).RelabelSockets(ctx, selector, change, labels)
 			if err != nil {
 				return errors.New("connections that take the place of others may not be labeled", http.StatusServiceUnavailable, err)
 			}
@@ -393,18 +312,18 @@ func (svc *Service) relabelSockets(
 	return errors.Trace(svc.Parallel(ctx, jobs...))
 }
 
-// takeOver has a connection that is yet to be cataloged get the labels of the one that its client replaces, and reports whether it did.
-// If it cannot have them, such as because that one is gone, it is to open without, and its client starts over.
+// takeOver has a connection that is yet to be cataloged get the labels of the one that its client replaces, if any, and reports whether
+// it did. If it cannot have them, such as because that one is gone, it is to open without, and its client starts over.
 func (svc *Service) takeOver(s *socket, replaced string) (ok bool) {
 	_, replicaID, ok := svc.parseSocketAddress(replaced)
-	if !ok {
+	if !ok || s.labels[labelClientKey] == nil { // Without a clientKey, each connection is a client of its own
 		return false
 	}
-	owner := s.catalog.awaitLabels(s, replicaID)
+	owner := svc.sockets.awaitLabels(s, replicaID)
 	svc.seams.Checkpoint(s.ctx, checkpointSocketTakeOver)
 	ctx, cancel := context.WithTimeout(s.ctx, socketHandshakeTimeout) // Not that of the request, which has headers of the client
 	defer cancel()
-	err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).HandOverSocket(ctx, replaced, s.host, owner)
+	err := httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).HandOverSocket(ctx, replaced, s.host, owner)
 	if err != nil {
 		svc.LogInfo(s.ctx, "Replacing a WebSocket connection without its labels", "conn", s.id, "error", err)
 	}
@@ -453,16 +372,6 @@ func refuseUpgrade(w http.ResponseWriter, statusCode int, message string) (int, 
 	return statusCode, len(message) + 1, nil // http.Error appends a newline
 }
 
-// socketPeer returns a connection of this replica by its ID.
-func (svc *Service) socketPeer(conn string) (*socket, error) {
-	catalog := svc.sockets.Load()
-	if catalog == nil {
-		return nil, socketNotFound(conn)
-	}
-	s, err := catalog.find(conn)
-	return s, errors.Trace(err)
-}
-
 // relayWebSocket relays a request to the connection that its host names, or to those that its selector matches.
 func (svc *Service) relayWebSocket(w http.ResponseWriter, r *http.Request) error {
 	path := r.URL.RequestURI()
@@ -473,10 +382,7 @@ func (svc *Service) relayWebSocket(w http.ResponseWriter, r *http.Request) error
 	if !ok {
 		return errors.Trace(svc.relayEvent(w, r, path))
 	}
-	s, err := svc.socketPeer(conn)
-	if errors.StatusCode(err) == http.StatusNotFound {
-		return socketGone(conn)
-	}
+	s, err := svc.sockets.find(conn)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -514,13 +420,9 @@ func (svc *Service) relayEvent(w http.ResponseWriter, r *http.Request, path stri
 	answerer := w.(httpx.Answerer)
 	answerer.AnswerNothing() // Unless a client replies, other than that it got the event on another connection
 	svc.seams.Checkpoint(r.Context(), checkpointSocketEvent)
-	catalog := svc.sockets.Load()
-	if catalog == nil {
-		return nil
-	}
 	selected := socketLabelsOf(selector)
 	selected[labelHostname] = []string{hostname} // Those that act as the host of the event
-	sockets, err := catalog.matching(selected)
+	sockets, err := svc.sockets.match(selected)
 	if err != nil {
 		return errors.Trace(err)
 	}

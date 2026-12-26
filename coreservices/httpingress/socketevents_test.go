@@ -93,7 +93,7 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 			m.h.Get("Content-Type") != "application/json" || m.h.Get("Microbus-Socket-Select") != "" {
 			t.Fatalf("event at %s: %+v", name, m)
 		}
-		f.write(conns[name], "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte(name))
+		f.reply(conns[name], m, name)
 	}
 
 	t.Run("selected_clients", func(t *testing.T) {
@@ -169,7 +169,7 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 			m := f.read(conns["one"])
 			assert.Equal(path, m.path)
 			assert.Equal("GET", m.method)
-			f.write(conns["one"], "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, nil)
+			f.reply(conns["one"], m, "")
 			assert.Equal(map[string]string{hosts["one"]: ""}, repliesOf(t, responses))
 		}
 	})
@@ -196,16 +196,11 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 		f.write(older, "HTTP/1.1 200 OK", id, http.Header{frame.HeaderOpCode: []string{frame.OpCodeNop}}, nil)
 		assert.Equal(map[string]string{newerHost: "newer"}, repliesOf(t, responses))
 
-		// One that is gone is left out
-		s, err := f.svc.sockets.Load().find(newerID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.mu.Lock()
-		s.reason = "test"
-		s.mu.Unlock()
+		// One that takes no new calls is left out
+		s := f.socket(newerID)
+		s.phase.Store(phaseRetired) // The writer does not know, so it stays open
 		responses = f.fireOnMessage(httpingressapi.Select("clientKey", key))
-		f.write(older, "HTTP/1.1 200 OK", f.read(older).h.Get(frame.HeaderMsgId), nil, []byte("older"))
+		f.reply(older, f.read(older), "older")
 		assert.Equal(map[string]string{olderHost: "older"}, repliesOf(t, responses))
 		older.CloseNow()
 		newer.CloseNow()
@@ -242,7 +237,7 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 			call := f.send(f.ctx, host, "/again", nil)
 			m := f.read(conns["one"])
 			assert.Equal("/again", m.path)
-			f.write(conns["one"], "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("again"))
+			f.reply(conns["one"], m, "again")
 			f.requireResult(call, http.StatusOK, "again")
 		}
 	})

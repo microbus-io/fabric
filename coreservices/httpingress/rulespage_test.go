@@ -25,7 +25,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
@@ -391,8 +390,7 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		page.expect("clear", noNotice)
 		pick := next(t, "general")
 		old := onlySocket(t, f.svc)
-		reached := f.svc.seams.Waiter(checkpointSocketTakeOver)
-		f.svc.seams.Break(checkpointSocketTakeOver)
+		reached, resume := holdAt(f.svc, checkpointSocketTakeOver)
 		old.drain()
 		receiveSocketFixture(t, f.ctx, reached) // The new one is being opened
 		answers := 0
@@ -406,14 +404,9 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		page.run("advance(0)")
 		page.expect("Signed out")
 		receiveSocketFixture(t, f.ctx, loggedOut)
-		f.svc.seams.Resume(checkpointSocketTakeOver)
+		resume()
 		receiveSocketFixture(t, f.ctx, old.done)
-		for len(f.svc.sockets.Load().all()) > 0 { // The new one ends too
-			if f.ctx.Err() != nil {
-				t.Fatal("a connection is left")
-			}
-			time.Sleep(time.Millisecond)
-		}
+		f.waitUntil("the new one ended too", func() bool { return len(f.svc.sockets.all()) == 0 })
 		pick.answer <- http.StatusForbidden // It does not matter any more
 		page.settle()
 		page.run("advance(60_000)")

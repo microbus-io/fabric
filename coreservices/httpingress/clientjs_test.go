@@ -113,26 +113,19 @@ func (f *socketFixture) waitListed(tab string, count int) {
 // waitLabeled waits until the label has the given number of connections.
 func (f *socketFixture) waitLabeled(name string, value string, count int) {
 	f.t.Helper()
-	for {
+	f.waitUntil(fmt.Sprintf("%s %s had %d connections", name, value, count), func() bool {
 		found, err := f.findWebSockets(httpingressapi.SocketSelector{name: value})
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		if len(found) == count {
-			return
-		}
-		select {
-		case <-time.After(5 * time.Millisecond):
-		case <-f.ctx.Done():
-			f.t.Fatalf("%s %s has %d connections, want %d", name, value, len(found), count)
-		}
-	}
+		return len(found) == count
+	})
 }
 
 // onlySocket returns the one connection that a replica of the ingress has.
 func onlySocket(t *testing.T, svc *Service) *socket {
 	t.Helper()
-	all := svc.sockets.Load().all()
+	all := svc.sockets.all()
 	if len(all) != 1 {
 		t.Fatalf("%d connections", len(all))
 	}
@@ -336,7 +329,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 	pong := []string{`200 {"pong":true}`}
 	// newest returns the connection other than the old one
 	newest := func(old *socket) (s *socket) {
-		for _, s = range f.svc.sockets.Load().all() {
+		for _, s = range f.svc.sockets.all() {
 			if s != old {
 				return s
 			}
@@ -352,11 +345,13 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		f.waitReplaced(old)
 		return old
 	}
-	// ends waits until the old connection closed, and checks that the page goes on with the other
+	// ends waits until the old connection, which was replaced, closed, and checks that the page goes on with the other
 	ends := func(t *testing.T, old *socket) {
 		t.Helper()
 		assert := testarossa.For(t)
-		f.endOverlap(old)
+		if old.phase.Load() != phaseClosing {
+			f.endOverlap(old)
+		}
 		receiveSocketFixture(t, f.ctx, old.done)
 		assert.Equal(onlySocket(t, f.svc).host, page.run("client.address"))
 		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil))
@@ -372,7 +367,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil)) // It gets the call on both, and answers once
 		f.endOverlap(old)
 		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil))
-		_, err := f.svc.socketPeer(old.id)
+		_, err := f.svc.sockets.find(old.id)
 		assert.NoError(err) // Open for the reply to the held call
 		page.run("release()")
 		assert.Equal([]string{`200 {"held":true}`}, receiveSocketFixture(t, f.ctx, held))
@@ -403,10 +398,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 			})`)
 		page.expect("connected")
 		id, _ := socketOfHost(page.run("client.address").(string))
-		old, err := f.svc.socketPeer(id)
-		if err != nil {
-			t.Fatal(err)
-		}
+		old := f.socket(id)
 		f.startCallPage(f.ctx, "other", "/hold")
 		page.expect("held")
 		old.drain()
@@ -422,15 +414,14 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 	t.Run("moves_meanwhile", func(t *testing.T) {
 		assert := testarossa.For(t)
 		// The new connection opens at the ingress, and the page did not hear of it
-		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
-		f.svc.seams.Break(checkpointSocketAccepted)
+		accepted, resume := holdAt(f.svc, checkpointSocketAccepted)
 		old := onlySocket(t, f.svc)
 		old.drain()
 		receiveSocketFixture(t, f.ctx, accepted)
 		page.run(`joinTab("b").then(() => record("moved"))`)
 		page.expect("moved")
 		f.waitListed("b", 2) // It passes for both
-		f.svc.seams.Resume(checkpointSocketAccepted)
+		resume()
 		f.waitReplaced(old)
 		// A call from just before the page heard of it
 		page.run(`joinTab("a", "` + old.host + `").then(() => record("moved"))`)
@@ -451,7 +442,8 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 			if drops {
 				second.terminate("dropped by the test")
 				page.expect("disconnected")
-				page.expectRetrying("connected")
+				page.run("advance(1_000)") // Past the first wait, and not past the time budget of the held call
+				page.expect("connected")
 			} else {
 				second.drain()
 				f.waitReplaced(second)
@@ -483,8 +475,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 
 	t.Run("the_old_one_drops_before", func(t *testing.T) {
 		assert := testarossa.For(t)
-		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
-		f.svc.seams.Break(checkpointSocketAccepted)
+		accepted, resume := holdAt(f.svc, checkpointSocketAccepted)
 		old := onlySocket(t, f.svc)
 		old.drain()
 		receiveSocketFixture(t, f.ctx, accepted)
@@ -492,7 +483,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		old.terminate("dropped by the test")
 		page.expect("disconnected")
 		assert.Equal("", page.run("client.address"))
-		f.svc.seams.Resume(checkpointSocketAccepted)
+		resume()
 		page.expect("connected")
 		f.waitListed("a", 1)
 	})
@@ -538,6 +529,23 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		assert.Equal(old.host, page.run("client.address"))
 		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil))
 		page.run("advanceToFetch()")
+		f.waitReplaced(old)
+		ends(t, old)
+	})
+
+	t.Run("comes_online_as_it_waits", func(t *testing.T) {
+		assert := testarossa.For(t)
+		assert.Equal(int64(0), page.run(`dispatch("online"); fetching`)) // It needs no other connection
+		page.stall.Store(true)
+		old := onlySocket(t, f.svc)
+		old.drain()
+		for page.run("sockets.at(-1).readyState") != int64(0) {
+			time.Sleep(time.Millisecond)
+		}
+		assert.Equal(int64(0), page.run(`dispatch("online"); fetching`)) // It is opening one
+		page.stall.Store(false)
+		page.run("advance(10_000)") // It gives it up, and waits to try again
+		assert.Equal(int64(1), page.run(`dispatch("online"); fetching`))
 		f.waitReplaced(old)
 		ends(t, old)
 	})
@@ -738,9 +746,8 @@ func TestHTTPIngress_PageRefused(t *testing.T) {
 	})
 	t.Run("connection_without_an_address", func(t *testing.T) {
 		assert := testarossa.For(t)
-		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
-		f.svc.seams.Break(checkpointSocketAccepted)
-		defer f.svc.seams.Resume(checkpointSocketAccepted)
+		accepted, resume := holdAt(f.svc, checkpointSocketAccepted)
+		defer resume()
 		page := newTestPage(t, f.ctx, f.base)
 		page.run(connectScript("/connect", ""))
 		receiveSocketFixture(t, f.ctx, accepted)
@@ -752,19 +759,18 @@ func TestHTTPIngress_PageRefused(t *testing.T) {
 		assert.Equal("", page.run("client.address"))
 		page.run("advance(1)")
 		page.expect("disconnected")
-		f.svc.seams.Resume(checkpointSocketAccepted)
+		resume()
 		page.expectRetrying("connected")
 	})
 	t.Run("killed_during_the_handshake", func(t *testing.T) {
 		assert := testarossa.For(t)
-		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
-		f.svc.seams.Break(checkpointSocketAccepted)
+		accepted, resume := holdAt(f.svc, checkpointSocketAccepted)
 		page := newTestPage(t, f.ctx, f.base)
 		page.run(connectScript("/connect", ""))
 		receiveSocketFixture(t, f.ctx, accepted)
 		err := f.api.KillSockets(f.ctx, httpingressapi.SocketSelector{"clientKey": page.run("client.key").(string)})
 		assert.NoError(err)
-		f.svc.seams.Resume(checkpointSocketAccepted)
+		resume()
 		page.expect("disconnected")
 		page.expectRetrying("connected")
 	})
@@ -849,7 +855,7 @@ func TestHTTPIngress_PageArguments(t *testing.T) {
 	key := page.run("client.key").(string)
 	assert.Equal(`{"text":"a&b=c d","count":3,"tags":["x","y"],"at":"1970-01-01T00:00:00.000Z","nested":{"ok":true},"clientKey":"`+key+`"}`,
 		receiveSocketFixture(t, f.ctx, got))
-	assert.True(validClientKey(key))
+	assert.True(clientKeyPattern.MatchString(key))
 }
 
 // The microservice that accepts a page is down as the page is to replace its connection, which goes on working meanwhile.
@@ -874,7 +880,7 @@ func TestHTTPIngress_PageOutlastsItsMicroservice(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	assert.Equal([]string{`200 {"pong":true}`}, f.callPage(f.ctx, "a", "/ping", nil))
-	for f.svc.sockets.Load().countByHostname()[chatroomHost] < 2 {
+	for f.svc.sockets.countByHostname()[chatroomHost] < 2 {
 		page.run("advanceToFetch()")
 		time.Sleep(time.Millisecond)
 	}
@@ -960,18 +966,11 @@ func TestHTTPIngress_PageMovesBetweenReplicas(t *testing.T) {
 		f.waitReplaced(old)
 		return old
 	}
-	// hold has a replica hold an event before it looks for the clients of the event
-	hold := func(t *testing.T, replica *Service) (reached <-chan struct{}, resume func()) {
-		t.Helper()
-		reached = replica.seams.Waiter(checkpointSocketEvent)
-		replica.seams.Break(checkpointSocketEvent)
-		return reached, func() { replica.seams.Resume(checkpointSocketEvent) }
-	}
 	pong := []string{`200 {"pong":true}`}
 
 	t.Run("the_new_one_is_late", func(t *testing.T) {
 		assert := testarossa.For(t)
-		reached, resume := hold(t, replicas[1-at.Load()])
+		reached, resume := holdAt(replicas[1-at.Load()], checkpointSocketEvent) // Before it looks for the clients of the event
 		replies := f.startCallPage(f.ctx, "a", "/ping")
 		receiveSocketFixture(t, f.ctx, reached)
 		page.expect("ping") // On the old connection, before the page moves
@@ -985,7 +984,7 @@ func TestHTTPIngress_PageMovesBetweenReplicas(t *testing.T) {
 
 	t.Run("the_old_one_is_late", func(t *testing.T) {
 		assert := testarossa.For(t)
-		reached, resume := hold(t, replicas[at.Load()])
+		reached, resume := holdAt(replicas[at.Load()], checkpointSocketEvent)
 		replies := f.startCallPage(f.ctx, "a", "/ping")
 		receiveSocketFixture(t, f.ctx, reached)
 		old := move(t)
