@@ -56,17 +56,13 @@ Encase path arguments in curly braces, e.g. `/foo/{foo}/bar/{bar}`. Append a `..
 
 The routes of a microservice may not overlap: no request may match two of its subscriptions, or it fails to start. A path argument matches any value, so `/orders/{id}` overlaps with `/orders/search` for the same method or `ANY`. Give one of them another path, such as `/order-search`, or handle both in one endpoint. Routes that differ only in the names of their path arguments must name them alike, also if their methods differ, since they are one path to OpenAPI: not `GET /orders/{id}` and `DELETE /orders/{orderID}`. The port `:0` matches any port, so `:0/{path...}` overlaps with the built-in endpoints on `:888`: name the port instead.
 
-The hostname `*` stands for every microservice: `//*:1080/{path...}` receives the requests to port `:1080` of any of them,
-beside the endpoint that serves them, if there is one. It is for a proxy that owns a port. Write it as `//*:` and a port, and
-prefer a port that no other endpoint uses. A request to the hostname `*` itself is refused.
-
 Start a route with `//` or `https://` to set an absolute path mapped to the root of the ingress proxy (e.g. `//my/path` becomes `https://webserver.hostname/my/path`). The special route `//root` maps to `/`.
 
 ### Ports
 
 The route port selects where a subscription matches. Conventional assignments include `:443` for standard
 endpoints, `:444` for mesh-internal endpoints, `:417` for events, `:428` for tasks, `:435` for events that remote
-clients serve over a WebSocket (see `httpingressapi.Select`), `:888` for management, and `:666` for trust roots. A
+clients serve over a WebSocket (see `.claude/rules/websockets.txt`), `:888` for management, and `:666` for trust roots. A
 subscription on `:0` matches any port in the ordinary mesh subject namespace.
 
 The table shows which destination ports the firewall permits for a matching route on a configured HTTP ingress.
@@ -532,15 +528,15 @@ A fault code names the cause of an error independent of its status code, so that
 parsing the message. Read it with `errors.FaultCode(err)`. It survives wrapping and the bus, and is not shown to
 external clients outside `LOCAL` and `TESTING`. The framework marks two of the errors it raises:
 
-- `undelivered`: the request did not reach a handler, or none that it reached had an answer (see Answering More Than
-  Once). It is a `503` when the microservice that took the request refused it, because it was shutting down or the body
-  did not arrive in full. It is a `404` that says `no answer` when every microservice that acked the request had nothing
-  to answer. It is a `404` too when none acked the request in time, which almost always means that none took it, but an
-  ack that is late or lost on the bus can hide one that did, whose handler then runs. So retry after a `404` only what
-  is safe to repeat. Only the microservice that made the request sees the fault code: a handler that returns it replies
-  to its own caller without the code, and with a `502` in place of a `404`, so a `404` from a microservice is always its
-  own answer, such as a record that does not exist. To answer otherwise when a dependency is missing, check for
-  `undelivered` where the call is made, and return the error you want.
+- `undelivered`: the request did not reach a handler, or none that it reached had an answer. It is a `503` when the
+  microservice that took the request refused it, because it was shutting down or the body did not arrive in full. It is
+  a `404` that says `no answer` when every microservice that acked the request had nothing to answer. It is a `404` too
+  when none acked the request in time, which almost always means that none took it, but an ack that is late or lost on
+  the bus can hide one that did, whose handler then runs. So retry after a `404` only what is safe to repeat. Only the
+  microservice that made the request sees the fault code: a handler that returns it replies to its own caller without
+  the code, and with a `502` in place of a `404`, so a `404` from a microservice is always its own answer, such as a
+  record that does not exist. To answer otherwise when a dependency is missing, check for `undelivered` where the call
+  is made, and return the error you want.
 - `severed`, a `503`: the work was cut off and may run again, because the microservice that took the request shut down
   or went away while it worked on it, its reply was lost on the bus, or a reply sent in fragments stopped arriving. The
   work may have been done, and may still be running. It reaches the callers further up too, since their work was cut
@@ -658,38 +654,14 @@ A browser, a worker or another client outside the application can keep a WebSock
 microservices call it, such as to push a message to a page. Use it rather than have a client poll for changes, or open
 WebSockets in a microservice of your own.
 
-**IMPORTANT**: Before accepting WebSockets, or calling clients that are connected over them (uses `httpingressapi.Select` or
-port `:435`), read `.claude/rules/websockets.txt`.
+**IMPORTANT**: If the microservice accepts WebSockets, or calls clients that are connected over them (uses
+`httpingressapi` or port `:435`), or if you write a page or another client that connects, read
+`.claude/rules/websockets.txt` before proceeding.
 
-### Answering More Than Once
+### Passing Requests On
 
-A web handler can send several answers to one request, such as a proxy that passes the request on to many. Its
-`http.ResponseWriter` is also an `httpx.Answerer`. Write each answer as you would a response, and send it with `Answer`,
-which clears the writer for the next one:
-
-```go
-func (svc *Service) AskAll(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: AskAll
-	answerer := w.(httpx.Answerer)
-	answerer.AnswerNothing() // Unless someone has an answer
-	for _, peer := range svc.peers() {
-		answer, err := svc.ask(r.Context(), peer)
-		if err != nil {
-			answerer.AnswerError(err) // The caller gets it as one of the answers
-			continue
-		}
-		w.Header().Set("Content-Type", "text/plain")
-		w.Write([]byte(answer))
-		answerer.Answer()
-	}
-	return nil
-}
-```
-
-- A multicast yields each answer as it arrives. A unicast returns the first.
-- What is in the writer when the handler returns is the last answer. An error that it returns is one too.
-- `AnswerNothing` is for a handler that did nothing with the request, since the caller of a unicast that no one answers gets an
-  `undelivered`, and may send it again. Without the call, a handler that sends no answer replies with an empty response.
-- The writer is not safe for concurrent use. Goroutines that prepare answers in parallel write and send them under one lock.
+**IMPORTANT**: Before writing a microservice that passes requests on, such as a proxy that receives the requests to a
+port of every microservice, or whose handler answers one request more than once, read `.claude/rules/proxy.txt`.
 
 ## Conventions
 

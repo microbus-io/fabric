@@ -18,6 +18,7 @@ package chatroom
 
 import (
 	"context"
+	"database/sql"
 	"io/fs"
 	"net/http"
 	"slices"
@@ -48,7 +49,7 @@ const (
 )
 
 // rooms are the rooms of the chat.
-var rooms = []string{"general", "random", "help"}
+var rooms = []string{"general", "random", "help", "confidential"}
 
 /*
 Service implements the chatroom.example microservice.
@@ -150,6 +151,21 @@ func (svc *Service) JoinRoom(ctx context.Context, address string, room string, s
 }
 
 /*
+LoadMessage returns a message of a room, for a page that was told of it without its text.
+*/
+func (svc *Service) LoadMessage(ctx context.Context, room string, id int) (user string, text string, err error) { // MARKER: LoadMessage
+	// An application whose rooms are not open to all checks here whether the user may enter this one
+	err = svc.db.QueryRowContext(ctx,
+		"SELECT user_name, message_text FROM chat_messages WHERE room=? AND id=?",
+		room, id,
+	).Scan(&user, &text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", errors.New("no such message", http.StatusNotFound)
+	}
+	return user, text, errors.Trace(err)
+}
+
+/*
 Send sends a message to a room, and returns its ID.
 */
 func (svc *Service) Send(ctx context.Context, room string, user string, text string) (id int, err error) { // MARKER: Send
@@ -165,6 +181,10 @@ func (svc *Service) Send(ctx context.Context, room string, user string, text str
 		return 0, errors.Trace(err)
 	}
 	id = int(newID)
+	if room == "confidential" {
+		// Send a signal only, on which the page loads the message. A page can keep the label of a room after its user lost access to it
+		user, text = "", ""
+	}
 	// The sender does not wait for the pages to show the message
 	err = svc.Go(ctx, func(ctx context.Context) (err error) {
 		chatroomapi.NewMulticastTrigger(svc).

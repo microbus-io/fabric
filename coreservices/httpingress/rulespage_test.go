@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -108,6 +109,25 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	err = f.gateway.Subscribe("RulesLoadMessage", func(w http.ResponseWriter, r *http.Request) error {
+		var in message
+		err := json.NewDecoder(r.Body).Decode(&in)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		i := slices.IndexFunc(messages, func(m message) bool { return m.Room == in.Room && m.ID == in.ID })
+		if i < 0 {
+			return errors.New("no such message", http.StatusNotFound)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(w).Encode(map[string]any{"user": messages[i].User, "text": messages[i].Text})
+	}, sub.At("POST", "//"+chatroomHost+"/load-message"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	loggedOut := make(chan bool, 9)
 	err = f.gateway.Subscribe("RulesLogout", func(w http.ResponseWriter, r *http.Request) error {
 		loggedOut <- true
@@ -183,7 +203,7 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 
 	t.Run("joins", func(t *testing.T) {
 		page.run(`
-			const appendMessage = (user, text) => record(user + ": " + text)
+			const insertMessage = (id, user, text) => record(user + ": " + text)
 			const clearMessages = () => record("clear")
 			const showStatus = (status) => record(status)
 			const showNotice = (notice) => record("notice " + notice)
@@ -249,6 +269,24 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		random = append(random, "cat: missed")
 		reconnect(t)
 		page.expect("cat: missed", noNotice)
+		quiet(t)
+	})
+
+	t.Run("loads_what_it_is_told_of", func(t *testing.T) {
+		// Two messages become visible in the other order than that of their IDs
+		for _, id := range []int{11, 10} {
+			text := "secret " + strconv.Itoa(id)
+			mu.Lock()
+			messages = append(messages, message{id, "random", "cat", text})
+			slices.SortFunc(messages, func(a, b message) int { return a.ID - b.ID })
+			mu.Unlock()
+			push(t, message{ID: id, Room: "random"}, "room", "random")
+			page.expect("cat: " + text)
+			quiet(t)
+		}
+		random = append(random, "cat: secret 10", "cat: secret 11")
+		reconnect(t) // Its last message that it loaded is an older one
+		page.expect(noNotice)
 		quiet(t)
 	})
 

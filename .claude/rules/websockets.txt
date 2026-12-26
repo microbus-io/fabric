@@ -10,9 +10,10 @@ application over ordinary HTTP, and not over the WebSocket.
   and none of those of another wrapper.
 - **Labels** tell the clients of a wrapper apart, such as by room or by user. A call names the labels of the clients that it is
   for, and never a connection.
-- **Labels are not a security boundary.** They are a means to find a connection. One can stay on a connection after its user
-  lost access, until it is removed or the connection drops. Do not send over the WebSocket what such a user must not see. Send a
-  signal instead, such as "message 12345 is new", and have the client fetch the message over HTTP, which checks access.
+- **Labels are not a security boundary.** They are a means to find a connection. One can stay on a connection after its
+  user lost access, until it is removed or the connection drops. Do not send over the WebSocket what such a user must
+  not see. Send a signal instead, such as "message 12345 is new", and have the client load the message over HTTP, which
+  checks access.
 
 ## Turning It On
 
@@ -50,8 +51,7 @@ func (svc *Service) Connect(ctx context.Context, clientKey string) (allocation s
   arguments if the claims of the actor do not tell whether the client may connect, such as an invite code.
 - Set `requiredClaims`, or check the actor, to say who may connect. The client calls the function again about once an hour, by
   `WebSocketMaxLifetime`, so a user who may no longer connect is cut off by then.
-- Pass the `Hostname` of the wrapper, which is that of the events that it defines. To use another name, such as
-  `chatroom.remote`, define the events with it too, e.g. `Route: "//chatroom.remote:435/message"`.
+- Pass the `Hostname` of the wrapper, which is that of the events that it defines.
 - The ingress gives the connection three labels, which an application cannot give: `hostname`; `clientKey`, a random key that
   the client makes up, the same for all its connections; and `sub`, the subject of the actor, if any.
 
@@ -78,14 +78,16 @@ func (svc *Service) JoinRoom(ctx context.Context, address string, room string, s
   for a member of the room and get none of its messages.
 - `LabelSocket` replaces the values that a label has, so the same function moves a client to another room. Labels that do not
   change make no difference, so a client may call it again at any time.
-- The client calls the function when it is connected, at first and after a drop, since a new connection has no labels. When the
-  ingress has it replace its connection, about once an hour, the new one has the labels of the old one, and the application does
-  not hear of it. So a user can keep the label of a room that they lost access to. To control who reads the messages of a room,
-  send the clients a signal, such as that room 123 has a new message, and have them load it over HTTP, which checks access.
+- The client calls the function when it is connected, at first and after a drop, since a new connection has no labels.
+  When the ingress has it replace its connection, about once an hour, the new one has the labels of the old one, and the
+  application does not hear of it. So a user can keep the label of a room that they lost access to.
 - The connection of a user who is signed in is labeled for that user only. The call fails with a `403` for any other actor, so
   call it with the `ctx` of the client's own request. If a page lets its user change without a reload, have it close its client
   and connect again. The connection of a client that is not signed in is labeled for whoever has its address.
-- Give the address to `LabelSocket` only. Do not pass it to `ForHost`, since a client could then have you call any microservice.
+- Give the address to `LabelSocket` only. Do not pass it to `ForHost`, since a client could then have you call any
+  microservice.
+- Do not return a `Socket`, or its address or `clientKey`, to a client. Whoever has the address can label the connection
+  of a client that is not signed in.
 
 A client is not told of its labels. It knows those that it asked for. If the backend is to move users to another room, define a
 function that the clients serve for it, such as `SwitchRoom`, and call it. Have the page then join the room itself, as when its user
@@ -99,9 +101,7 @@ nothing happens, and if one was lost, for whatever reason, the client has it aga
 Define each function that the clients serve with the `add-websocket-function` skill. It is an outbound event of the wrapper on
 port `:435`, with no handler in the application.
 
-Any microservice can fire such an event, with the trigger of the wrapper's `*api` package. If the wrapper is not to know of an
-event, another microservice can define it at the hostname of the wrapper, e.g. `Route: "//chatroom.example:435/me-too"`, which
-nothing checks against the wrapper.
+Any microservice can fire such an event, with the trigger of the wrapper's `*api` package.
 
 Keep the application's own functions and web handlers off port `:435`. The ingress receives every request to that port, and
 answers those that are not for its clients with an error, which can reach the caller first.
@@ -128,6 +128,9 @@ for r := range chatroomapi.NewMulticastTrigger(svc).
 To send without waiting for the replies, call the trigger in `svc.Go`:
 
 ```go
+if room == "confidential" {
+	user, text = "", "" // Send a signal only
+}
 err = svc.Go(ctx, func(ctx context.Context) (err error) {
 	chatroomapi.NewMulticastTrigger(svc).
 		WithOptions(httpingressapi.Select("room", room), pub.Timeout(20*time.Second)).
@@ -135,6 +138,19 @@ err = svc.Go(ctx, func(ctx context.Context) (err error) {
 	return nil
 })
 ```
+
+Decide for each kind of message what to send:
+
+- **The content,** if everyone who may have the label may see it, such as the messages of a room that is open to all.
+  The client shows it at once.
+- **A signal,** if a user can lose access while a connection has the label, such as in a room by invitation. The client
+  then calls a function that checks access and returns the message, such as `LoadMessage(room, id)`. Each client makes a
+  call for each signal, so keep that function light. If in doubt, send a signal.
+- Have the client load what it is told of by its ID, and not what is new since the last one that it loaded. When two
+  messages are stored at the same moment, the one with the higher ID can become visible first, and the client would then
+  skip the other.
+
+What to know about the calls:
 
 - Each client that matches replies for itself. If none matches, there are no replies. That is also what you get if a replica
   of the ingress does not ack the event in time.
@@ -162,20 +178,31 @@ select by it, and by the `sub` of the actor if the user is signed in:
 httpingressapi.Select("clientKey", clientKey, "sub", actor.Sub)
 ```
 
+### Finding Who Is Connected
+
+Nothing tells the application that a client connected or went away. To show who is there, ask the clients from a ticker,
+such as every 10 seconds, and leave out those that do not reply.
+
 ### Signing a User Out
 
-Have the pages of the user do it, as they move to another room when asked. First end the session, so that calls over HTTP and the
-function that accepts clients refuse the user. Then fire an event of the wrapper, such as `SignOut`, to all the user's pages:
+Have the pages of the user do it, as they move to another room when asked. First have the application refuse the user,
+both in calls over HTTP and in the function that accepts clients. Clearing the cookie does not end a bearer token. To
+refuse a user whose tokens are still valid, follow A User Who Was Deleted in `.claude/rules/auth.txt`. Then fire an
+event of the wrapper, such as `SignOut`, to all the user's pages:
 
 ```go
-httpingressapi.Select("sub", userID)
+httpingressapi.Select("sub", sub)
 ```
 
-The page closes its connection, and calls the endpoint that clears the cookie. That endpoint is not to fire the event again.
+The value is the claim `sub` in the user's token, and not another ID, such as `uid`. One that no client has is not an
+error: the event then reaches no one.
 
-A page that is offline misses the event, and is refused as it connects again. If the event is lost, the page goes on getting events
-until its connection is replaced, within an hour or so, and is refused then. Its calls over HTTP fail all the same, so do not send
-it anything that only a user with access may see. Send a signal, and have the page fetch the content.
+The page closes its connection, and calls the endpoint that clears the cookie. That endpoint is not to fire the event
+again.
+
+A page that is offline misses the event, and is refused as it connects again. If the event is lost, the page goes on
+getting events until its connection is replaced, within an hour or so, and is refused then. Meanwhile its calls over
+HTTP fail, so it can load nothing that it gets a signal for.
 
 ### Calling One of Many
 
@@ -222,8 +249,6 @@ workers:
 
 - Nothing keeps two callers from picking the same worker. Have a worker that is busy say so, such as with a result `busy`, and try the
   next one then too.
-- `ForHost` has no effect on an event with a hostname in its route, such as `//chatroom.remote:435/render`. Without `Select` it fails,
-  and with it every worker does the job. Call `RelayToSocket` of `httpingressapi.NewClient(svc).ForHost(socket.Address)` in its place.
 
 ### What Can Go Wrong
 
@@ -264,25 +289,18 @@ that were being opened are open, and kill those.
 
 ## Long Calls and Deployments
 
-When a connection reaches its maximum lifetime, or its replica shuts down, the ingress asks the client to open another. The
-old one takes calls until the client confirms that it has the new one, and for 2 seconds more, and stays open until the
-calls pending on it complete. The ingress cuts the old one off, with its pending calls, if the client has not confirmed
-within a minute. A shutdown cuts it off at the deadline of the ingress's part of the budget, even while calls are pending.
+When a connection reaches its maximum lifetime, or its replica shuts down, the ingress asks the client to open another.
+The old one takes calls until shortly after the client has the new one, and stays open until the calls pending on it
+complete. A client that does not open a new one within a minute is cut off. So are the calls that are still pending at
+the end of the ingress's part of a shutdown, which fail with `severed`.
 
-For calls of up to N seconds, plan for at least `2 * (N + 4)` seconds remaining when the ingress starts draining WebSockets.
-It reserves 4 seconds for shutdown, and the 2 seconds after the confirmation, and spreads its notices to the clients over the
-first half of the rest. This allows a client a second to open its new connection and confirm it.
+For calls of up to N seconds, set `MICROBUS_SHUTDOWN_TIME_BUDGET` to at least `4 * (N + 4)` seconds, and Kubernetes'
+`terminationGracePeriodSeconds` above it. The default of 28 seconds is enough for calls of 3 seconds. This is for an
+ingress that is added to the application last, so that it shuts down first, and that starts to drain the WebSockets at
+once. It first completes calls to its own endpoints that are under way, so if that can take a while, add twice as long.
 
-If the ingress starts last and another group is running, it gets half the application's shutdown budget. With an immediate
-drain, set `MICROBUS_SHUTDOWN_TIME_BUDGET` to at least `4 * (N + 4)` seconds. The default of 28 seconds then leaves 3 seconds
-for the last call on the connection of the last client to be told. Add twice the time the ingress spends on other work
-before it starts draining. If other groups shut down first, allow for the time they take too.
-
-If the ingress has a single replica, the clients have no other one to go to, so each shutdown waits for its whole part of the budget
-while a client is connected. In `LOCAL`, a shutdown gives the connections only a second, so that an open page does not hold up a restart.
-
-Set Kubernetes' `terminationGracePeriodSeconds` above the application budget. A call still awaiting a reply when the ingress
-cuts the connection fails with `severed`.
+With a single replica of the ingress, the clients have no other one to go to, so each shutdown waits for the ingress's
+whole part of the budget while a client is connected. In `LOCAL` it waits a second only.
 
 ## Testing
 
@@ -302,12 +320,22 @@ ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err erro
 })
 ```
 
-Always check the selector. The mock answers whatever the labels are, so a test that does not check them passes when the wrong
-clients are selected.
+- Always check the selector. The mock answers whatever the labels are, so a test that does not check them passes when
+  the wrong clients are selected.
+- Labels and selectors reach a mock as lists of text. Read them with `labels.Values("room")`, rather than compare them
+  with those that the code gave.
+- To reply as several clients, call `w.(httpx.Answerer).Answer()` after each reply, or `AnswerError(err)` for a client
+  that fails.
+- A call to one of many has no selector, and `SelectorOf` returns an error for it. Mock `FindSockets`, check its
+  selector, and return sockets with made-up addresses, such as `one.worker`. In `RelayToSocket`, `r.Host` is then
+  `one.worker:435`. For a worker that is gone, return `errors.New("gone", http.StatusGone, "[socket_gone]")`.
 
 ## Writing a Page
 
-The ingress serves a JavaScript client at `/sockets/client.js`:
+The ingress serves a JavaScript client at `/sockets/client.js`. Load it from there when the page runs. Do not copy it
+into the project, nor have a bundler include it, since it finds the ingress by the URL that it was loaded from. A page
+of another origin imports it by its whole URL, such as `https://app.example/sockets/client.js`, and makes its own calls
+to that origin, with `credentials: "include"` if they need a cookie:
 
 ```js
 import { connect } from "/sockets/client.js"
@@ -320,7 +348,10 @@ let dropped = new AbortController() // Aborted when the connection drops, and th
 
 const client = connect("https://chatroom.example/connect", {
 	functions: {
-		"/message": (message) => {
+		"/message": async (message, { signal }) => {
+			if (!message.text) { // Only a signal. The server checks access as it returns the message
+				Object.assign(message, await loadMessage(message, signal))
+			}
 			if (message.room === room.name) { // Or it was sent before the page left that room
 				showMessage(message)
 			}
@@ -377,6 +408,19 @@ async function callJoinRoom() {
 	showNotice("")
 }
 
+async function loadMessage({ room, id }, signal) {
+	const res = await fetch("/chatroom.example/load-message", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ room, id }),
+		signal, // It fires when the time budget of the event runs out
+	})
+	if (!res.ok) {
+		throw new Error(`load-message: ${res.status}`)
+	}
+	return await res.json()
+}
+
 async function pickRoom(name) {
 	room = { name, loadedID: 0, shownIDs: new Set() }
 	clearMessages()
@@ -400,7 +444,7 @@ async function signOut() {
 function showMessage({ id, user, text }) {
 	if (!room.shownIDs.has(id)) { // It can come both as an event and among those loaded
 		room.shownIDs.add(id)
-		appendMessage(user, text)
+		insertMessage(id, user, text) // In the order of the IDs, since those that are loaded can come after newer ones
 	}
 }
 ```
@@ -413,24 +457,21 @@ function showMessage({ id, user, text }) {
   that it imports from the client too: `new HTTPError("too long", 413, { "maxLength!": 1000 })`. The properties are optional,
   and reach the caller with the error. As with `errors.New`, an external client of the caller is shown only those whose names
   end with a bang.
-- `onConnected` runs when the page is connected, at first and after each `onDisconnected`. Have it ask for the labels of the
-  connection, whose `address` it gets, and return its promise. If it throws, the client disconnects the page, which runs
-  `onDisconnected`, and connects again, at most every 30 seconds. So throw if a call may succeed later, and handle one that will
-  not, such as a `403`, without throwing. The page then stays connected, without the labels.
+- `onConnected` runs when the page is connected, at first and after each `onDisconnected`. Have it ask for the labels of
+  the connection, whose `address` it gets, and return its promise. If it throws, the client disconnects the page, which
+  runs `onDisconnected`, and connects again after a while, which grows to 30 seconds at most. So throw if a call may
+  succeed later, and handle one that will not, such as a `403`, without throwing. The page then stays connected, without
+  the labels.
 - If the connection drops before `onConnected` finished, `onDisconnected` runs, and then `onConnected` for the next connection,
   while the first one may still run. The client ignores how that one ends. If it is to make another call, have it use the
   `address` that it got, or make none, as the example does, since `client.address` is that of the next connection by then.
 - About once an hour, and when a replica of the ingress shuts down, the client replaces the connection. The new one has the
   labels of the old one, so the page is not told, and `onConnected` does not run. If it cannot have them, `onDisconnected` and
   `onConnected` run.
-- Check each event against what the page shows, and ignore one that does not match. The event is true, and was sent before the
-  page changed.
-- Show the new room first, and then ask the server to join it. The page then takes the messages of the new room as soon as they
-  come, and ignores those of the old one.
-- Make one call that changes a label at a time, whether the user, the backend or `onConnected` is the reason, such as with the
-  queue of the example. Calls that overlap can take effect in any order. The label could then name another room than the page
-  shows, which ignores all that it gets, and nothing tells.
-- Do not cancel such a call to make way for another one, since the server may still carry it out. Do limit its time, to
+- Keep to the order of the example, also when the backend moves the page: show the new room, then join it, with one call
+  at a time, and ignore what comes for another room. Otherwise the page misses messages, or its label names another room
+  than it shows, and nothing tells.
+- Do not cancel a call to join to make way for another one, since the server may still carry it out. Do limit its time, to
   more than the 20 seconds that the ingress gives a request by default. Once the connection drops, do cancel it, as the
   example does: it can only label the connection that is gone, and would hold up the call for the next one.
 - Show whether the page is connected from `onConnected`, `onDisconnected` and `onClosed` only. A call that ends late does not know.

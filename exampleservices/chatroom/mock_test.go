@@ -68,6 +68,20 @@ func TestChatroom_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
+	t.Run("load_message", func(t *testing.T) { // MARKER: LoadMessage
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     chatroomapi.LoadMessageIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockLoadMessage(func(ctx context.Context, room string, id int) (user string, text string, err error) {
+			return
+		})
+		_, _, err := _local.mock.LoadMessage(ctx, _sublocal.in.Room, _sublocal.in.ID)
+		_sublocal.assert.NoError(err)
+	})
+
 	t.Run("send", func(t *testing.T) { // MARKER: Send
 		_sublocal := struct {
 			assert *testarossa.Asserter

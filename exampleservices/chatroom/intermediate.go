@@ -30,6 +30,7 @@ type ToDo interface {
 	OnShutdown(ctx context.Context) (err error)
 	Connect(ctx context.Context, clientKey string) (allocation string, err error)                                           // MARKER: Connect
 	JoinRoom(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) // MARKER: JoinRoom
+	LoadMessage(ctx context.Context, room string, id int) (user string, text string, err error)                             // MARKER: LoadMessage
 	Send(ctx context.Context, room string, user string, text string) (id int, err error)                                    // MARKER: Send
 	Demo(w http.ResponseWriter, r *http.Request) (err error)                                                                // MARKER: Demo
 	RefreshUsers(ctx context.Context) (err error)                                                                           // MARKER: RefreshUsers
@@ -73,9 +74,10 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Connector.Init(func(_ *connector.Connector) (err error) {
 		// Fail startup on a malformed validation directive in an endpoint input type
 		return dv8.Compile(
-			chatroomapi.ConnectIn{},  // MARKER: Connect
-			chatroomapi.JoinRoomIn{}, // MARKER: JoinRoom
-			chatroomapi.SendIn{},     // MARKER: Send
+			chatroomapi.ConnectIn{},     // MARKER: Connect
+			chatroomapi.JoinRoomIn{},    // MARKER: JoinRoom
+			chatroomapi.LoadMessageIn{}, // MARKER: LoadMessage
+			chatroomapi.SendIn{},        // MARKER: Send
 		)
 	})
 
@@ -91,6 +93,12 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		sub.Description(`JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. It returns the
 latest messages of the room, 100 at most, in the order in which they were sent.`),
 		sub.Function(chatroomapi.JoinRoomIn{}, chatroomapi.JoinRoomOut{}),
+	)
+	svc.Subscribe( // MARKER: LoadMessage
+		chatroomapi.LoadMessage.Name, svc.doLoadMessage,
+		sub.At(chatroomapi.LoadMessage.Method, chatroomapi.LoadMessage.Route),
+		sub.Description(`LoadMessage returns a message of a room, for a page that was told of it without its text.`),
+		sub.Function(chatroomapi.LoadMessageIn{}, chatroomapi.LoadMessageOut{}),
 	)
 	svc.Subscribe( // MARKER: Send
 		chatroomapi.Send.Name, svc.doSend,
@@ -180,6 +188,17 @@ func (svc *Intermediate) doJoinRoom(w http.ResponseWriter, r *http.Request) (err
 	var out chatroomapi.JoinRoomOut
 	err = marshalFunction(w, r, chatroomapi.JoinRoom.Route, &in, &out, func(_ any, _ any) error {
 		out.Messages, err = svc.JoinRoom(r.Context(), in.Address, in.Room, in.SinceID)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doLoadMessage handles marshaling for LoadMessage.
+func (svc *Intermediate) doLoadMessage(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: LoadMessage
+	var in chatroomapi.LoadMessageIn
+	var out chatroomapi.LoadMessageOut
+	err = marshalFunction(w, r, chatroomapi.LoadMessage.Route, &in, &out, func(_ any, _ any) error {
+		out.User, out.Text, err = svc.LoadMessage(r.Context(), in.Room, in.ID)
 		return err // No trace
 	})
 	return err // No trace

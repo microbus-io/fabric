@@ -1,0 +1,40 @@
+# Passing Requests On
+
+For a microservice that stands between callers and others, such as a proxy that receives the requests to a port of every
+microservice, or that passes a request on to many and returns the answer of each.
+
+## Receiving a Port of Every Microservice
+
+The hostname `*` stands for every microservice: `//*:1080/{path...}` receives the requests to port `:1080` of any of them,
+beside the endpoint that serves them, if there is one. It is for a proxy that owns a port. Write it as `//*:` and a port, and
+prefer a port that no other endpoint uses. A request to the hostname `*` itself is refused.
+
+## Answering More Than Once
+
+A web handler can send several answers to one request, such as a proxy that passes the request on to many. Its
+`http.ResponseWriter` is also an `httpx.Answerer`. Write each answer as you would a response, and send it with `Answer`,
+which clears the writer for the next one:
+
+```go
+func (svc *Service) AskAll(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: AskAll
+	answerer := w.(httpx.Answerer)
+	answerer.AnswerNothing() // Unless someone has an answer
+	for _, peer := range svc.peers() {
+		answer, err := svc.ask(r.Context(), peer)
+		if err != nil {
+			answerer.AnswerError(err) // The caller gets it as one of the answers
+			continue
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		w.Write([]byte(answer))
+		answerer.Answer()
+	}
+	return nil
+}
+```
+
+- A multicast yields each answer as it arrives. A unicast returns the first.
+- What is in the writer when the handler returns is the last answer. An error that it returns is one too.
+- `AnswerNothing` is for a handler that did nothing with the request, since the caller of a unicast that no one answers gets an
+  `undelivered`, and may send it again. Without the call, a handler that sends no answer replies with an empty response.
+- The writer is not safe for concurrent use. Goroutines that prepare answers in parallel write and send them under one lock.

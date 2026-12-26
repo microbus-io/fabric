@@ -17,6 +17,11 @@ that misses one, such as while it is offline, loads it when it joins its room ag
 come both ways. The page tells it by its ID. It fails if the connection was not labeled, so that a page never takes
 itself for being in a room whose messages it does not get.
 
+**A message of `#confidential` is only a signal.** A label can stay on a connection after its user lost access, so the
+event of that room has no text, and the page calls `LoadMessage`, which is where access is checked. The other rooms are
+open, and get the text with the event, which saves each page a call. The page loads the message by its ID. Do not have
+it load what is new since the last one instead, which skips a message that becomes visible after one with a higher ID.
+
 **The page shows a room first, and then joins it.** It takes the messages of the new room as soon as they come, and
 ignores those of the old one. The room that it shows is the only one that it keeps, and is the one that it joins when it
 is connected again. If the call fails, it asks the user to pick the room again.
@@ -53,9 +58,8 @@ its host.
 in the other order. A page that loads the later one first does not load the earlier one again, and relies on its event.
 
 **There is no login.** The visitor types a name, and all rooms are open, so that the tour can start with the page. The
-comments in `Connect` and `JoinRoom` say where an application checks who the user is. A label is a means to find a page, and
-not a security boundary, so an application that must hide a message from a user who lost access sends a signal instead, and
-has the page fetch the message.
+comments in `Connect` and `JoinRoom` say where an application checks who the user is. So anyone can enter
+`#confidential` here.
 
 **The rooms are a constant,** since the example is about the pages rather than about managing rooms.
 

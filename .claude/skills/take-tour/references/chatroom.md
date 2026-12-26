@@ -10,6 +10,7 @@ Suggest that the user:
 
 - Open the page in two windows, side by side, and send messages from one to the other.
 - Move one window to another room, and see the list of who is there change at once in the other.
+- Send a message in `#confidential`. The pages get only a signal there, and load the message over HTTP, which is where an application checks access. The network panel of the browser shows the difference.
 - Change the name in one window, or close it, and see the list in the other follow within 10 seconds.
 - Stop the example app and start it again, with the pages open. They connect again on their own, and load what they missed.
 

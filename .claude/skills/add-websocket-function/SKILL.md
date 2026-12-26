@@ -1,6 +1,6 @@
 ---
 name: add-websocket-function
-description: Adds a function that remote clients of a Microbus application, such as browsers and workers, serve over a WebSocket. Use when the user asks to push to, notify or call browsers, pages, workers or other clients that are connected to the HTTP ingress over a WebSocket.
+description: Adds a function that remote clients of a Microbus application, such as browsers and workers, serve over a WebSocket. Use when the user asks to push to, notify or call browsers, pages, workers or other clients that are connected to the HTTP ingress over a WebSocket, or to update a page live, in real time or without polling.
 license: Apache-2.0
 metadata:
   author: microbus.io
@@ -73,9 +73,10 @@ Describe what the client does, starting with the name of the function, in Go doc
 #### Step 6: Define Complex Types
 
 Identify the struct types in the signature and define each in the `myserviceapi` directory following the
-`add-type` skill: one file per type, camelCase `json` tags with `omitzero`, `jsonschema_description` tags,
-and an optional pure `Validate` method for cross-field invariants. A type owned by another microservice is
-aliased rather than redefined. Skip this step if there are no complex types.
+`add-type` skill: one file per type, camelCase `json` tags with `omitzero`, and `jsonschema_description` tags.
+A type owned by another microservice is aliased rather than redefined. Skip this step if there are no complex types.
+
+Neither `dv8` tags nor a `Validate` method run for these functions, on what is sent or on what a client replies. Check a reply in the code that uses it.
 
 #### Step 7: Declare the Function in `definition.go`
 
@@ -153,7 +154,7 @@ Skip this step if instructed to be "quick" or to skip tests.
 
 The boilerplate generator created a placeholder test function `TestMyService_MyFunction` in `service_test.go`, tagged with a `// MARKER: MyFunction` comment and a `HINT` block. Add one or more test cases at the bottom of that function, following the pattern shown in its `HINT` comment: have the mock of the HTTP ingress reply as a client, and call the endpoint that fires the event. Do not remove the `HINT` comment.
 
-Always verify the selector, since the mock replies whatever the labels are.
+Always verify the selector, since the mock replies whatever the labels are. Testing in `.claude/rules/websockets.txt` says how to reply as several clients, and how to test a call to one of many.
 
 If the feature or microservice cannot or should not be tested - for example, it starts a daemon or requires a
 resource unavailable in the test environment - do not delete the generated test. The generator keys on the test

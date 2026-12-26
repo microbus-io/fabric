@@ -16,6 +16,7 @@ type Mock struct {
 	*Intermediate
 	mockConnect      func(ctx context.Context, clientKey string) (allocation string, err error)                                          // MARKER: Connect
 	mockJoinRoom     func(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) // MARKER: JoinRoom
+	mockLoadMessage  func(ctx context.Context, room string, id int) (user string, text string, err error)                                // MARKER: LoadMessage
 	mockSend         func(ctx context.Context, room string, user string, text string) (id int, err error)                                // MARKER: Send
 	mockDemo         func(w http.ResponseWriter, r *http.Request) (err error)                                                            // MARKER: Demo
 	mockRefreshUsers func(ctx context.Context) (err error)                                                                               // MARKER: RefreshUsers
@@ -68,6 +69,20 @@ func (svc *Mock) JoinRoom(ctx context.Context, address string, room string, sinc
 		messages, err = svc.mockJoinRoom(ctx, address, room, sinceID)
 	}
 	return messages, errors.Trace(err)
+}
+
+// MockLoadMessage sets up a mock handler for LoadMessage.
+func (svc *Mock) MockLoadMessage(handler func(ctx context.Context, room string, id int) (user string, text string, err error)) *Mock { // MARKER: LoadMessage
+	svc.mockLoadMessage = handler
+	return svc
+}
+
+// LoadMessage executes the mock handler.
+func (svc *Mock) LoadMessage(ctx context.Context, room string, id int) (user string, text string, err error) { // MARKER: LoadMessage
+	if svc.mockLoadMessage != nil {
+		user, text, err = svc.mockLoadMessage(ctx, room, id)
+	}
+	return user, text, errors.Trace(err)
 }
 
 // MockSend sets up a mock handler for Send.

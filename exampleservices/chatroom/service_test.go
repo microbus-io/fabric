@@ -130,6 +130,25 @@ func TestChatroom_Message(t *testing.T) { // MARKER: Message
 		assert.Expect(id > 0, true, err, nil)
 		assert.Equal(id, <-sent) // Send does not wait for it
 	})
+
+	t.Run("only_a_signal", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		sent := make(chan chatroomapi.MessageIn, 1)
+		ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
+			selector, err := httpingressapi.SelectorOf(r)
+			assert.NoError(err)
+			assert.Equal([]string{"confidential"}, selector.Values("room"))
+			var in chatroomapi.MessageIn
+			err = httpx.ReadInputPayload(r, chatroomapi.Message.Route, &in)
+			assert.NoError(err)
+			sent <- in
+			return httpx.WriteOutputPayload(w, chatroomapi.MessageOut{})
+		})
+		id, err := client.Send(ctx, "confidential", "ann", "secret")
+		assert.NoError(err)
+		assert.Equal(chatroomapi.MessageIn{ID: id, Room: "confidential"}, <-sent)
+	})
 }
 
 func TestChatroom_Connect(t *testing.T) { // MARKER: Connect
@@ -628,9 +647,9 @@ func TestChatroom_Introduce(t *testing.T) { // MARKER: Introduce
 		})
 		err := svc.RefreshUsers(ctx)
 		assert.NoError(err)
-		got := []string{<-asked, <-asked, <-asked}
+		got := []string{<-asked, <-asked, <-asked, <-asked}
 		slices.Sort(got)
-		assert.Equal([]string{"general", "help", "random"}, got)
+		assert.Equal([]string{"confidential", "general", "help", "random"}, got)
 	})
 }
 
@@ -782,5 +801,58 @@ func TestChatroom_RefreshUsers(t *testing.T) { // MARKER: RefreshUsers
 		})
 		err := svc.RefreshUsers(ctx)
 		assert.NoError(err)
+	})
+}
+
+func TestChatroom_LoadMessage(t *testing.T) { // MARKER: LoadMessage
+	t.Parallel()
+	ctx := t.Context()
+	_ = ctx
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// Initialize the tester client
+	tester := connector.New("tester.client")
+	client := chatroomapi.NewClient(tester)
+	_ = client
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		tester,
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			user, text, err := client.LoadMessage(ctx, room, id)
+			assert.Expect(
+				user, expectedUser,
+				text, expectedText,
+				err, nil,
+			)
+		})
+	*/
+
+	t.Run("of_the_room", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		id, err := client.Send(ctx, "confidential", "ann", "secret")
+		assert.NoError(err)
+		user, text, err := client.LoadMessage(ctx, "confidential", id)
+		assert.Expect(
+			user, "ann",
+			text, "secret",
+			err, nil,
+		)
+		_, _, err = client.LoadMessage(ctx, "general", id) // Access to another room gives no access to it
+		assert.Equal(http.StatusNotFound, errors.StatusCode(err))
 	})
 }

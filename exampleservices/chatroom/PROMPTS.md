@@ -1,6 +1,6 @@
 ## Chatroom
 
-Create `chatroom.example`, an example microservice of a chat with three fixed rooms, `general`, `random` and `help`,
+Create `chatroom.example`, an example microservice of a chat with four fixed rooms, `general`, `random`, `help` and `confidential`,
 that shows how a microservice calls the pages of browsers over the WebSockets of the HTTP ingress.
 
 - Keep the messages in a SQL database, as `.claude/rules/sequel.txt` describes, with an index by room and ID.
@@ -9,7 +9,8 @@ that shows how a microservice calls the pages of browsers over the WebSockets of
   `LabelSocket` of the HTTP ingress, and then returns the messages of the room after `sinceID`, the latest 100 at most,
   in order. An unknown room is a 404. An error of `LabelSocket` is returned, for the page to try again.
 - `Send(room, user, text) (id)` stores a message, then fires `Message` at the pages of the room, without waiting for
-  them.
+  them. For `confidential`, it leaves out the user and the text, and the page calls `LoadMessage(room, id) (user, text)`
+  for them. A message that is not in the room is a 404.
 - `Message(id, room, user, text)` is served by the page on port `:435`.
 - `Introduce(room) (user)` and `ShowUsers(room, users)` are served by the page on port `:435`. The first returns the name
   of its user, or no name if the page is not in the room, and the second shows who is in the room.

@@ -286,6 +286,43 @@ func (_c MulticastClient) JoinRoom(ctx context.Context, address string, room str
 }
 
 /*
+LoadMessage returns a message of a room, for a page that was told of it without its text.
+*/
+func (_c Client) LoadMessage(ctx context.Context, room string, id int) (user string, text string, err error) { // MARKER: LoadMessage
+	_in := LoadMessageIn{Room: room, ID: id}
+	_out := LoadMessageOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, LoadMessage.Method, LoadMessage.Route, &_in, &_out)
+	return _out.User, _out.Text, err // No trace
+}
+
+// LoadMessageResponse packs the response of LoadMessage.
+type LoadMessageResponse multicastResponse // MARKER: LoadMessage
+
+// Get unpacks the return arguments of LoadMessage.
+func (_res *LoadMessageResponse) Get() (user string, text string, err error) { // MARKER: LoadMessage
+	_d := _res.data.(*LoadMessageOut)
+	return _d.User, _d.Text, _res.err
+}
+
+/*
+LoadMessage returns a message of a room, for a page that was told of it without its text.
+*/
+func (_c MulticastClient) LoadMessage(ctx context.Context, room string, id int) iter.Seq[*LoadMessageResponse] { // MARKER: LoadMessage
+	_in := LoadMessageIn{Room: room, ID: id}
+	_out := LoadMessageOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, LoadMessage.Method, LoadMessage.Route, &_in, &_out)
+	return func(yield func(*LoadMessageResponse) bool) {
+		for _r := range _queue {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*LoadMessageResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
+/*
 Send sends a message to a room, and returns its ID.
 */
 func (_c Client) Send(ctx context.Context, room string, user string, text string) (id int, err error) { // MARKER: Send
@@ -359,7 +396,7 @@ func (_res *MessageResponse) Get() (err error) { // MARKER: Message
 }
 
 /*
-Message shows a message in the page, if the page is in its room.
+Message shows a message in the page, if the page is in its room. If it has no text, the page loads the message.
 */
 func (_c MulticastTrigger) Message(ctx context.Context, id int, room string, user string, text string) iter.Seq[*MessageResponse] { // MARKER: Message
 	_in := MessageIn{ID: id, Room: room, User: user, Text: text}
@@ -377,7 +414,7 @@ func (_c MulticastTrigger) Message(ctx context.Context, id int, room string, use
 }
 
 /*
-Message shows a message in the page, if the page is in its room.
+Message shows a message in the page, if the page is in its room. If it has no text, the page loads the message.
 */
 func (c Hook) Message(handler func(ctx context.Context, id int, room string, user string, text string) (err error)) (unsub func() error, err error) { // MARKER: Message
 	doMessage := func(w http.ResponseWriter, r *http.Request) error {

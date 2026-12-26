@@ -78,7 +78,7 @@ one of the values that are given for it.
 
 	httpingressapi.SocketSelector{"room": "lobby", "role": "admin"}   // In the lobby, and an admin
 	httpingressapi.SocketSelector{"room": []string{"lobby", "annex"}} // In the lobby, or in the annex
-	httpingressapi.SocketSelector{"sub": userID, "clientKey": key}    // One client of the user
+	httpingressapi.SocketSelector{"sub": actor.Sub, "clientKey": key} // One client of the user
 
 Besides the labels that the application gave it, a connection has hostname, the host that its client acts as; clientKey, the
 random key that the client passes when it connects; and sub, the subject of the actor to which it was allocated, if any. A page

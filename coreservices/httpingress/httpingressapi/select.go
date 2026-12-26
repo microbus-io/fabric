@@ -34,7 +34,7 @@ a WebSocket, such as browsers and workers, and whose labels match. Fire the even
 
 	for r := range chatroomapi.NewMulticastTrigger(svc).
 		WithOptions(httpingressapi.Select("room", room)).
-		OnMessage(ctx, user, text) {
+		Message(ctx, id, room, user, text) {
 		err := r.Get()
 		client := frame.Of(r.HTTPResponse).OnBehalfOf()
 		// ...
@@ -45,7 +45,7 @@ be a slice, of which the client has any.
 
 	httpingressapi.Select("room", "lobby", "role", "admin")    // In the lobby, and an admin
 	httpingressapi.Select("room", []string{"lobby", "annex"}) // In the lobby, or in the annex
-	httpingressapi.Select("sub", userID, "clientKey", key)     // One client of the user
+	httpingressapi.Select("sub", actor.Sub, "clientKey", key)  // One client of the user
 
 The event is for the clients that act as the host that it is sent to only, which is that of the microservice that defines it. It
 fails with a 400 if another hostname is given.

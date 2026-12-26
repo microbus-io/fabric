@@ -31,7 +31,7 @@ const Hostname = "chatroom.example"
 const Name = "Chatroom"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 9
+const Version = 10
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Chatroom is a chat with rooms, whose page gets the messages of its room over a WebSocket.`
@@ -44,7 +44,7 @@ var SQLDataSourceName = define.Config{ // MARKER: SQLDataSourceName
 }
 
 /*
-Message shows a message in the page, if the page is in its room.
+Message shows a message in the page, if the page is in its room. If it has no text, the page loads the message.
 */
 var Message = define.OutboundEvent{ // MARKER: Message
 	Name: "Message",
@@ -56,8 +56,8 @@ var Message = define.OutboundEvent{ // MARKER: Message
 type MessageIn struct { // MARKER: Message
 	ID   int    `json:"id,omitzero" jsonschema_description:"ID tells the message apart, and grows with each message"`
 	Room string `json:"room,omitzero" jsonschema_description:"Room is the room that the message is for"`
-	User string `json:"user,omitzero" jsonschema_description:"User is the name of whoever sent the message"`
-	Text string `json:"text,omitzero" jsonschema_description:"Text is what the message says"`
+	User string `json:"user,omitzero" jsonschema_description:"User is the name of whoever sent the message, or empty if there is no text"`
+	Text string `json:"text,omitzero" jsonschema_description:"Text is what the message says, or empty if the page is to load it"`
 }
 
 // MessageOut are the output arguments of Message.
@@ -141,6 +141,27 @@ type JoinRoomIn struct { // MARKER: JoinRoom
 // JoinRoomOut are the output arguments of JoinRoom.
 type JoinRoomOut struct { // MARKER: JoinRoom
 	Messages []ChatMessage `json:"messages,omitzero" jsonschema_description:"Messages are the messages of the room"`
+}
+
+/*
+LoadMessage returns a message of a room, for a page that was told of it without its text.
+*/
+var LoadMessage = define.Function{ // MARKER: LoadMessage
+	Name: "LoadMessage",
+	Host: Hostname, Method: "POST", Route: "/load-message",
+	In: LoadMessageIn{}, Out: LoadMessageOut{},
+}
+
+// LoadMessageIn are the input arguments of LoadMessage.
+type LoadMessageIn struct { // MARKER: LoadMessage
+	Room string `json:"room,omitzero" jsonschema_description:"Room is the name of the room" dv8:"notzero"`
+	ID   int    `json:"id,omitzero" jsonschema_description:"ID tells the message apart" dv8:"notzero"`
+}
+
+// LoadMessageOut are the output arguments of LoadMessage.
+type LoadMessageOut struct { // MARKER: LoadMessage
+	User string `json:"user,omitzero" jsonschema_description:"User is the name of whoever sent the message"`
+	Text string `json:"text,omitzero" jsonschema_description:"Text is what the message says"`
 }
 
 /*
