@@ -879,10 +879,15 @@ not ask the application for them again. The client names the old one as it opens
 
 - **They go to the same client only.** `hostname`, `clientKey` and `sub` have to be those of the old connection. An address alone
   gives no one the labels of another, and a page whose user signed in since starts over.
-- **The new connection has the labels before the old one passes a change on.** So no change arrives ahead of them. Do not return the
-  labels as the answer to a request for them instead. The old one then does not know when the new one has them, and a change that it
-  passes on can arrive first. To make those changes later, the new one has to tell which of them the labels include, and an older
-  change that it makes again undoes a newer one.
+- **No one else knows the new connection until it has the labels** (`socketCatalog.awaiting`). `FindSockets` does not list it,
+  and events and changes of labels do not reach it, other than those that the replica of the old one passes on. Do not catalog
+  it before: a label that the application sets on it would be replaced by those of the old one. Nothing is missed, as the old
+  one has every change in the labels or passes it on, and gets the events. `CloseSockets` is the exception. It closes such a
+  connection too, or a user who is signed out at this moment would stay connected.
+- **The new connection has the labels before the old one passes a change on.** So no change arrives ahead of them. Do not return
+  the labels as the answer to a request for them instead. The old one then does not know when the new one has them, and a change
+  that it passes on can arrive first. To make those changes later, the new one has to tell which of them the labels include, and
+  an older change that it makes again undoes a newer one.
 - **A change by a selector is passed on whether or not it changed the old connection.** A multicast reaches the two replicas at
   different moments: that of the new connection can have handled it before the connection had the labels, and that of the old one
   after it handed over. So a replica that gets such a change has those that hold the successors of its connections make it too, with
@@ -909,6 +914,8 @@ not ask the application for them again. The client names the old one as it opens
   leaving them out. Its client then takes itself for disconnected, and starts over. Do not refuse the upgrade instead: a browser does
   not tell a page why a WebSocket failed, so a client whose old connection is dead, but that did not notice, would try for as long as
   it does not.
+- **It has another address then** (`startOver`). The old one can have it as a successor all the same, if only the answer was lost, and
+  would pass changes on to it, of which its client does not hear, since it was told that there are no labels.
 
 Events are not passed on. The new connection has the labels before it opens, so it gets its own.
 

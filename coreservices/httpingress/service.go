@@ -1364,6 +1364,9 @@ func (svc *Service) HandOverSocket(ctx context.Context, address string, successo
 			return errors.Trace(err)
 		}
 	}
+	if svc.seams.IsFault(faultHandOverAnswer) {
+		return errors.New("injected after the handover")
+	}
 	return nil
 }
 
@@ -1397,7 +1400,7 @@ func (svc *Service) RelabelSockets(ctx context.Context, selector httpingressapi.
 	if catalog == nil {
 		return nil
 	}
-	err = catalog.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, frame.Of(ctx).FromID())
+	err = catalog.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, frame.Of(ctx).FromID(), true)
 	return errors.Trace(err)
 }
 

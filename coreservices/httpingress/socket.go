@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,7 +41,7 @@ type socket struct {
 	svc         *Service
 	conn        *websocket.Conn // Set by attach once the handshake completes
 	catalog     *socketCatalog
-	id          string
+	id          string // Set by name
 	host        string // ext-<id>.id-<ingress>.http.ingress.core, which addresses the connection on the bus
 	connectedAt time.Time
 	ctx         context.Context
@@ -56,9 +57,7 @@ type socket struct {
 	version      int      // Counts the changes of the labels
 	isIntroduced bool     // The client was told of its labels, and is told of each change
 	successors   []string // The addresses of the connections that are taking its place, or that failed to
-	isAwaiting   bool     // It is about to get the labels of the connection that it replaces
-	isSuccessor  bool     // It got them
-	labelsFrom   string   // The ID of the replica that holds that connection
+	labelsFrom   string   // The ID of the replica that holds the connection whose labels it has, or is about to have
 
 	closeStatus websocket.StatusCode // The status of a deliberate close, set with reason under mu
 
@@ -71,6 +70,12 @@ type socket struct {
 	wake        chan struct{}
 	queue       list.List
 	pending     map[string]*socketCall
+}
+
+// name gives the connection an ID of its own, by which it is addressed, before anyone knows of it.
+func (s *socket) name() {
+	s.id = strings.ToLower(utils.RandomIdentifier(20))
+	s.host = "ext-" + s.id + "." + s.svc.ID() + "." + s.svc.Hostname()
 }
 
 // terminate closes the connection at once, and records the reason it ended unless one was recorded already. It also
