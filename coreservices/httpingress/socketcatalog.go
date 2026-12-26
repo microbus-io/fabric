@@ -139,7 +139,7 @@ func (c *socketCatalog) add(s *socket, hasTakenOver bool) bool {
 		s.labels[labelClientKey] = []string{s.id}
 	}
 	c.entries[s.id] = s
-	c.indexLabels(s.id, s.labels, true)
+	c.indexLabelsLocked(s.id, s.labels, true)
 	return true
 }
 
@@ -149,7 +149,7 @@ func (c *socketCatalog) remove(s *socket) {
 	defer c.mu.Unlock()
 	delete(c.awaiting, s.id)
 	delete(c.entries, s.id)
-	c.indexLabels(s.id, s.labels, false)
+	c.indexLabelsLocked(s.id, s.labels, false)
 }
 
 // find returns a connection of this replica that is not closing.
@@ -163,8 +163,8 @@ func (c *socketCatalog) find(id string) (*socket, error) {
 	return s, nil
 }
 
-// indexLabels adds labels of a connection to the index, or removes them from it.
-func (c *socketCatalog) indexLabels(id string, labels map[string][]string, add bool) {
+// indexLabelsLocked adds labels of a connection to the index, or removes them from it. The caller holds c.mu.
+func (c *socketCatalog) indexLabelsLocked(id string, labels map[string][]string, add bool) {
 	for key, values := range labels {
 		for _, value := range values {
 			label := socketLabel{key, value}
@@ -342,8 +342,8 @@ func (c *socketCatalog) setLabelLocked(s *socket, name string, values []string) 
 		return
 	}
 	if c.entries[s.id] == s {
-		c.indexLabels(s.id, map[string][]string{name: before}, false)
-		c.indexLabels(s.id, map[string][]string{name: values}, true)
+		c.indexLabelsLocked(s.id, map[string][]string{name: before}, false)
+		c.indexLabelsLocked(s.id, map[string][]string{name: values}, true)
 	}
 	s.version++
 	s.labels[name] = values
