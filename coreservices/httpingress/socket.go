@@ -96,12 +96,12 @@ func newSocket(svc *Service, labels map[string][]string) *socket {
 		pending:     make(map[string]*socketCall),
 	}
 	s.ctx, s.cancel = context.WithCancel(svc.Lifetime())
-	s.name()
+	s.assignID()
 	return s
 }
 
-// name gives the connection an ID of its own, by which it is addressed, before anyone knows of it.
-func (s *socket) name() {
+// assignID gives the connection an ID of its own, by which it is addressed, before anyone knows of it.
+func (s *socket) assignID() {
 	s.id = strings.ToLower(utils.RandomIdentifier(20))
 	s.address = "ext-" + s.id + "." + s.svc.ID() + "." + s.svc.Hostname()
 }
@@ -382,7 +382,7 @@ func (s *socket) relay(ctx context.Context, r *http.Request, path string, body [
 func (s *socket) request(
 	ctx context.Context, id string, method string, path string, h http.Header, body []byte,
 ) (*http.Response, error) {
-	headers := socketPublicHeaders(h)
+	headers := relayableHeaders(h)
 	// The caller may have copied these from the request of its own user, who is not that of the client
 	headers.Del("Authorization")
 	headers.Del("Cookie")
@@ -391,7 +391,7 @@ func (s *socket) request(
 	s.mu.Lock()
 	if s.phase.Load() >= phaseRetired {
 		s.mu.Unlock()
-		return nil, socketGone(s.id)
+		return nil, errSocketGone(s.id)
 	}
 	s.queue.PushBack(call)
 	s.pending[id] = call
@@ -421,7 +421,7 @@ func (s *socket) request(
 			"conn", s.id,
 		)
 	default:
-		return nil, socketGone(s.id)
+		return nil, errSocketGone(s.id)
 	}
 }
 

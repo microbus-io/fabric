@@ -176,9 +176,9 @@ func (r *socketRequest) encode(index int) (*[]byte, error) {
 	return block, nil
 }
 
-// socketPublicHeaders copies the headers that may cross the socket, under canonical names, leaving out the hop-by-hop,
+// relayableHeaders copies the headers that may cross the socket, under canonical names, leaving out the hop-by-hop,
 // internal and forwarding headers.
-func socketPublicHeaders(source http.Header) http.Header {
+func relayableHeaders(source http.Header) http.Header {
 	// Canonical names, so that the deletions below and the caller's catch every spelling of a name
 	h := make(http.Header, len(source))
 	for name, values := range source {
@@ -190,11 +190,8 @@ func socketPublicHeaders(source http.Header) http.Header {
 			h.Del(strings.TrimSpace(name))
 		}
 	}
-	microbusPrefix := strings.ToLower(frame.HeaderPrefix)
 	for name := range h {
-		lower := strings.ToLower(name)
-		if strings.HasPrefix(lower, microbusPrefix) || strings.HasPrefix(lower, "sec-websocket-") ||
-			strings.HasPrefix(lower, "x-forwarded-") {
+		if strings.HasPrefix(name, frame.HeaderPrefix) || strings.HasPrefix(name, "Sec-Websocket-") || strings.HasPrefix(name, "X-Forwarded-") {
 			delete(h, name)
 		}
 	}
@@ -212,7 +209,7 @@ func socketResult(res *http.Response) (*http.Response, error) {
 	if opCode == frame.OpCodeError {
 		return nil, socketReplyError(res)
 	}
-	res.Header = socketPublicHeaders(res.Header)
+	res.Header = relayableHeaders(res.Header)
 	res.Header.Set("Content-Length", strconv.FormatInt(res.ContentLength, 10))
 	if opCode == frame.OpCodeNop {
 		// The client got the request on another of its connections, so the caller is to skip this reply

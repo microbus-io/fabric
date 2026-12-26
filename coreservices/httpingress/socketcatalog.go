@@ -150,7 +150,7 @@ func (c *socketCatalog) find(id string) (*socket, error) {
 	defer c.mu.Unlock()
 	s := c.entries[id]
 	if s == nil || s.phase.Load() == phaseClosing {
-		return nil, socketGone(id)
+		return nil, errSocketGone(id)
 	}
 	return s, nil
 }
@@ -377,7 +377,7 @@ func (c *socketCatalog) label(id string, hostname string, sub string, labels map
 func (c *socketCatalog) takingCallsLocked(id string) (*socket, error) {
 	s := c.entries[id]
 	if s == nil || s.phase.Load() >= phaseRetired {
-		return nil, socketGone(id)
+		return nil, errSocketGone(id)
 	}
 	return s, nil
 }
@@ -437,7 +437,7 @@ func (c *socketCatalog) giveUpLabels(s *socket) {
 	delete(c.awaiting, s.id)
 	c.clearLocked(s)
 	s.labelsFrom = ""
-	s.name()
+	s.assignID()
 }
 
 // inherit gives a connection that awaits them the labels of the one that it replaces, which the replica holds, in place of those that
@@ -447,7 +447,7 @@ func (c *socketCatalog) inherit(id string, labels map[string][]string, replicaID
 	defer c.mu.Unlock()
 	s := c.awaiting[id]
 	if s == nil || s.phase.Load() == phaseClosing || s.labelsFrom != replicaID {
-		return socketGone(id)
+		return errSocketGone(id)
 	}
 	c.clearLocked(s)
 	c.relabelLocked(s, labels, changeSet)

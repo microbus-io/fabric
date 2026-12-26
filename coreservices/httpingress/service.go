@@ -1189,7 +1189,28 @@ If the replica of the ingress that holds the connection is gone, the call fails 
 request that no microservice takes. As with any, an ack that is lost can hide that the request reached the client.
 */
 func (svc *Service) RelayToSocket(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: RelayToSocket
-	return svc.relayWebSocket(w, r)
+	path := r.URL.RequestURI()
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return errors.New("invalid WebSocket request path", http.StatusBadRequest)
+	}
+	host, _, _ := strings.Cut(strings.ToLower(r.Host), ":")
+	conn, _, ok := svc.parseSocketAddress(host)
+	if !ok { // An event, which names the host that its clients act as
+		return errors.Trace(svc.relayEvent(w, r, host, path))
+	}
+	s, err := svc.sockets.find(conn)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	res, err := s.relay(r.Context(), r, path, body)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return errors.Trace(httpx.Copy(w, res))
 }
 
 /*
@@ -1340,10 +1361,7 @@ func (svc *Service) HandOverSocketLabels(ctx context.Context, address string, su
 	if err != nil {
 		return errors.Trace(err)
 	}
-	_, replicaID, ok := svc.parseSocketAddress(successor)
-	if !ok {
-		return errors.New("invalid address of a WebSocket connection", http.StatusBadRequest)
-	}
+	replicaID := frame.Of(ctx).FromID() // The one that calls holds the successor
 	// Again if they changed while the successor got them, until it has the current ones
 	for isHandedOver := false; !isHandedOver; {
 		labels, version, err := svc.sockets.labelsFor(conn, socketLabelsOf(owner))
@@ -1432,7 +1450,7 @@ func (svc *Service) LabelSocket(ctx context.Context, hostname string, address st
 	if replicaID != svc.ID() {
 		err = httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).LabelSocket(ctx, hostname, address, labels)
 		if errors.FaultCode(err) == "undelivered" {
-			return socketGone(conn) // The replica is gone, and the connection with it
+			return errSocketGone(conn) // The replica is gone, and the connection with it
 		}
 		return errors.Trace(err)
 	}

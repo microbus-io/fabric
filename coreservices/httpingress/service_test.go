@@ -4408,7 +4408,7 @@ func TestHTTPIngress_LabelSocket(t *testing.T) { // MARKER: LabelSocket
 		}
 		// The client dropped it
 		conn, address := connect(t, "")
-		id, _ := socketOfHost(address)
+		id, _, _ := strings.Cut(strings.TrimPrefix(address, "ext-"), ".")
 		s, err := replicas[0].sockets.find(id)
 		assert.NoError(err)
 		conn.CloseNow()
@@ -4416,7 +4416,7 @@ func TestHTTPIngress_LabelSocket(t *testing.T) { // MARKER: LabelSocket
 		label(address)
 		// The client has another one, though a call holds it open
 		_, address = connect(t, "")
-		id, _ = socketOfHost(address)
+		id, _, _ = strings.Cut(strings.TrimPrefix(address, "ext-"), ".")
 		s, err = replicas[0].sockets.find(id)
 		assert.NoError(err)
 		f.send(f.ctx, address, "/pending", nil)
@@ -4475,7 +4475,7 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 			if err != nil {
 				t.Error(err)
 			}
-			id, _ := socketOfHost(tab.Address)
+			id, _, _ := strings.Cut(strings.TrimPrefix(tab.Address, "ext-"), ".")
 			tab.s, err = replicas[replica].sockets.find(id)
 			if err != nil {
 				t.Error(err)

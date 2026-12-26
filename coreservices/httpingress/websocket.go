@@ -82,8 +82,8 @@ const (
 	faultHandOverAnswer      = "handOverAnswer" // HandOverSocketLabels fails at the end
 )
 
-// socketGone is the error of a call that did not reach the client, because its connection is closed or closing.
-func socketGone(conn string) error {
+// errSocketGone is the error of a call that did not reach the client, because its connection is closed or closing.
+func errSocketGone(conn string) error {
 	return errors.New("the WebSocket connection is gone", http.StatusGone, "[socket_gone]", "conn", conn)
 }
 
@@ -321,22 +321,6 @@ func (svc *Service) takeOverSocketLabels(s *socket, replaced string) {
 	}
 }
 
-// socketOfHost returns the WebSocket connection that the ext- segment of a host names. Like routing, it reads only
-// the segments with reserved prefixes that precede the hostname.
-func socketOfHost(host string) (conn string, ok bool) {
-	hostname, _, _ := strings.Cut(strings.ToLower(host), ":")
-	for segment := range strings.SplitSeq(hostname, ".") {
-		conn, ok := strings.CutPrefix(segment, "ext-")
-		if ok {
-			return conn, true
-		}
-		if !strings.HasPrefix(segment, "id-") && !strings.HasPrefix(segment, "loc-") {
-			break
-		}
-	}
-	return "", false
-}
-
 // socketLifetime returns the maximum lifetime of a new connection, at least a minute outside LOCAL and TESTING, where a
 // shorter one is for trying out reconnects.
 func (svc *Service) socketLifetime() time.Duration {
@@ -347,39 +331,13 @@ func (svc *Service) socketLifetime() time.Duration {
 	return max(lifetime, socketLifetimeMin)
 }
 
-// relayWebSocket relays a request to the connection that its host names, or to those that its selector matches.
-func (svc *Service) relayWebSocket(w http.ResponseWriter, r *http.Request) error {
-	path := r.URL.RequestURI()
-	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
-		return errors.New("invalid WebSocket request path", http.StatusBadRequest)
-	}
-	conn, ok := socketOfHost(r.Host)
-	if !ok {
-		return errors.Trace(svc.relayEvent(w, r, path))
-	}
-	s, err := svc.sockets.find(conn)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	res, err := s.relay(r.Context(), r, path, body)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	return httpx.Copy(w, res)
-}
-
-// relayEvent relays a request to each connection to this replica, for the host of the request, that its selector matches, and
+// relayEvent relays a request to each connection to this replica that its selector matches, and whose client acts as the hostname. It
 // answers with the reply of each.
-func (svc *Service) relayEvent(w http.ResponseWriter, r *http.Request, path string) error {
+func (svc *Service) relayEvent(w http.ResponseWriter, r *http.Request, hostname string, path string) error {
 	selector, err := httpingressapi.SelectorOf(r)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	hostname, _, _ := strings.Cut(strings.ToLower(r.Host), ":")
 	given := selector.Values(labelHostname)
 	if len(given) > 0 && !slices.Contains(given, hostname) {
 		return errors.New("the event is for the clients of '%s', and not of another hostname", hostname, http.StatusBadRequest)

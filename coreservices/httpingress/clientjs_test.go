@@ -418,7 +418,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 				onClosed: () => record("closed"),
 			})`)
 		page.expect("connected")
-		id, _ := socketOfHost(page.run("client.address").(string))
+		id, _, _ := strings.Cut(strings.TrimPrefix(page.run("client.address").(string), "ext-"), ".")
 		old := f.socket(id)
 		f.startCallPage(f.ctx, "other", "/hold")
 		page.expect("held")
