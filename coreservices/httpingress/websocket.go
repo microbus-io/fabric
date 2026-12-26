@@ -85,6 +85,7 @@ var socketSubscriptions = []string{
 // Seams for tests
 const (
 	checkpointListening        = "listening"        // OnStartup, once the listeners are open
+	checkpointSocketTakeOver   = "socketTakeOver"   // takeOver, before it asks for the labels of the connection to replace
 	checkpointSocketInherit    = "socketInherit"    // takeOver, before a connection gets the labels of the one that it replaces
 	checkpointSocketAccepted   = "socketAccepted"   // serveWebSocket, after Accept sent the 101, before the connection is attached
 	checkpointSocketEvent      = "socketEvent"      // relayEvent, before it picks the clients of the event
@@ -376,13 +377,17 @@ func checkReservedLabels(labels httpingressapi.SocketLabels) error {
 func (svc *Service) relabelSockets(
 	ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels, change string,
 ) error {
-	err := svc.RelabelSockets(ctx, selector, change, labels)
+	err := checkReservedLabels(labels)
 	if err != nil {
 		return errors.Trace(err)
 	}
 	catalog := svc.sockets.Load()
 	if catalog == nil {
 		return nil
+	}
+	revision, err := catalog.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, svc.ID())
+	if err != nil {
+		return errors.Trace(err)
 	}
 	replicaIDs := map[string]bool{}
 	for _, successor := range catalog.successors() {
@@ -394,7 +399,8 @@ func (svc *Service) relabelSockets(
 	var jobs []func(ctx context.Context) error
 	for replicaID := range replicaIDs {
 		jobs = append(jobs, func(ctx context.Context) error {
-			err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).RelabelSockets(ctx, selector, change, labels)
+			err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).
+				RelabelSockets(ctx, selector, change, labels, revision)
 			if err != nil {
 				return errors.New("connections that take the place of others may not be labeled", http.StatusServiceUnavailable, err)
 			}
@@ -411,15 +417,17 @@ func (svc *Service) takeOver(s *socket, replaced string) {
 	if !ok {
 		return
 	}
-	owner := s.catalog.beginInheriting(s)
+	owner := s.catalog.beginInheriting(s, replicaID)
+	svc.seams.Checkpoint(s.ctx, checkpointSocketTakeOver)
 	ctx, cancel := context.WithTimeout(s.ctx, socketHandshakeTimeout) // Not that of the request, which has headers of the client
 	defer cancel()
-	labels, err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).HandOverSocket(ctx, replaced, s.host, owner)
+	labels, revision, err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).
+		HandOverSocket(ctx, replaced, s.host, owner)
 	if err != nil {
 		svc.LogInfo(s.ctx, "Replacing a WebSocket connection without its labels", "conn", s.id, "error", err)
 	}
 	svc.seams.Checkpoint(s.ctx, checkpointSocketInherit)
-	s.catalog.inherit(s, socketLabelsOf(labels), err == nil)
+	s.catalog.inherit(s, socketLabelsOf(labels), revision, err == nil)
 }
 
 // socketOfHost returns the WebSocket connection that the ext- segment of a host names. Like routing, it reads only

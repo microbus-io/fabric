@@ -220,7 +220,10 @@ class Client {
 			return
 		}
 		this.#isUp = true
-		this.labeled(socket) // It can have labels, if the one that it was to replace dropped meanwhile. The page is to ask for the same
+		if (socket.isSuccessor) { // The one that it was to replace dropped meanwhile. The page is to ask for the same, or for none
+			this.#labels = socket.labels
+			this.#tell("onLabelsChanged", {}, socket.labels).catch(() => {})
+		}
 		const isDone = await this.#tell("onConnected", { address: socket.address }).then(() => true, () => false)
 		if (this.#current !== socket) {
 			return // It dropped meanwhile

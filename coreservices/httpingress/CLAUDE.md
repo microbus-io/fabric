@@ -881,7 +881,15 @@ labels (`HandOverSocket`) before it accepts the upgrade (`takeOver`), and tells 
   then. Do not judge by those of the old one, which can name a room that the client has left. It is one call to each such
   replica, and not one for each connection, of which a replica that shuts down has many. A change is lost only if one replica
   lags the other by more than the overlap.
-- **A change that arrives before the labels do waits for them,** and is judged by them (`deferredChange`).
+- **Labels have one owner at a time.** It is the old connection until it gives them, and the new one from then on. Until the new
+  one has them, it makes no change, and keeps only those that the replica of the old one has it make
+  (`socketCatalog.inheriting`). A change that it gets otherwise reaches the old one too. Do not have it make a change as it
+  arrives, nor keep all of them to make later: an older change then undoes a newer one that the labels include already.
+- **A replica numbers the changes that it gets,** under the lock under which it makes them, and the labels that it gives have
+  the number of the last one (`revision`). It has other replicas make a change for all of its connections at once, so one can
+  reach the new connection before the old one gave its labels, and is dropped by its number.
+- **Changes of which each is made once the one before it was answered take effect in this order,** also while a connection is
+  being replaced (`TestHTTPIngress_HandOverSocket`, `changes_in_order`). Changes that overlap can take effect in any order.
 - **An answer that does not come is an error,** other than `socket_gone`, which tells that the attempt to replace the connection
   failed. A replica that does not take the call may hold the new connection all the same, and the caller can make the change
   again.

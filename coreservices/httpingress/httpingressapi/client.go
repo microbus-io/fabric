@@ -243,29 +243,31 @@ func (_c MulticastClient) ClaimSocket(ctx context.Context, socketKey string) ite
 HandOverSocket returns the labels that the application gave to the WebSocket connection at the address, for the connection at the
 successor address, which its client is opening in its place. From then on, changes of its labels are passed on to the successor.
 The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
-connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up. The
+revision tells which changes the labels include, those with the same number or a lower one in RelabelSockets.
 */
-func (_c Client) HandOverSocket(ctx context.Context, address string, successor string, owner SocketLabels) (labels SocketLabels, err error) { // MARKER: HandOverSocket
+func (_c Client) HandOverSocket(ctx context.Context, address string, successor string, owner SocketLabels) (labels SocketLabels, revision int, err error) { // MARKER: HandOverSocket
 	_in := HandOverSocketIn{Address: address, Successor: successor, Owner: owner}
 	_out := HandOverSocketOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, HandOverSocket.Method, HandOverSocket.Route, &_in, &_out)
-	return _out.Labels, err // No trace
+	return _out.Labels, _out.Revision, err // No trace
 }
 
 // HandOverSocketResponse packs the response of HandOverSocket.
 type HandOverSocketResponse multicastResponse // MARKER: HandOverSocket
 
 // Get unpacks the return arguments of HandOverSocket.
-func (_res *HandOverSocketResponse) Get() (labels SocketLabels, err error) { // MARKER: HandOverSocket
+func (_res *HandOverSocketResponse) Get() (labels SocketLabels, revision int, err error) { // MARKER: HandOverSocket
 	_d := _res.data.(*HandOverSocketOut)
-	return _d.Labels, _res.err
+	return _d.Labels, _d.Revision, _res.err
 }
 
 /*
 HandOverSocket returns the labels that the application gave to the WebSocket connection at the address, for the connection at the
 successor address, which its client is opening in its place. From then on, changes of its labels are passed on to the successor.
 The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
-connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up. The
+revision tells which changes the labels include, those with the same number or a lower one in RelabelSockets.
 */
 func (_c MulticastClient) HandOverSocket(ctx context.Context, address string, successor string, owner SocketLabels) iter.Seq[*HandOverSocketResponse] { // MARKER: HandOverSocket
 	_in := HandOverSocketIn{Address: address, Successor: successor, Owner: owner}
@@ -285,10 +287,10 @@ func (_c MulticastClient) HandOverSocket(ctx context.Context, address string, su
 /*
 RelabelSockets changes labels of the WebSocket connections of this replica whose labels match the selector. The change is add, set or
 remove. A replica that gets such a change calls it at those that hold the connections which are taking the place of its own, since the
-change may have reached them before these had their labels.
+change may have reached them before these had their labels. The revision is the number that it gave to the change.
 */
-func (_c Client) RelabelSockets(ctx context.Context, selector SocketSelector, change string, labels SocketLabels) (err error) { // MARKER: RelabelSockets
-	_in := RelabelSocketsIn{Selector: selector, Change: change, Labels: labels}
+func (_c Client) RelabelSockets(ctx context.Context, selector SocketSelector, change string, labels SocketLabels, revision int) (err error) { // MARKER: RelabelSockets
+	_in := RelabelSocketsIn{Selector: selector, Change: change, Labels: labels, Revision: revision}
 	_out := RelabelSocketsOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, RelabelSockets.Method, RelabelSockets.Route, &_in, &_out)
 	return err // No trace
@@ -305,10 +307,10 @@ func (_res *RelabelSocketsResponse) Get() (err error) { // MARKER: RelabelSocket
 /*
 RelabelSockets changes labels of the WebSocket connections of this replica whose labels match the selector. The change is add, set or
 remove. A replica that gets such a change calls it at those that hold the connections which are taking the place of its own, since the
-change may have reached them before these had their labels.
+change may have reached them before these had their labels. The revision is the number that it gave to the change.
 */
-func (_c MulticastClient) RelabelSockets(ctx context.Context, selector SocketSelector, change string, labels SocketLabels) iter.Seq[*RelabelSocketsResponse] { // MARKER: RelabelSockets
-	_in := RelabelSocketsIn{Selector: selector, Change: change, Labels: labels}
+func (_c MulticastClient) RelabelSockets(ctx context.Context, selector SocketSelector, change string, labels SocketLabels, revision int) iter.Seq[*RelabelSocketsResponse] { // MARKER: RelabelSockets
+	_in := RelabelSocketsIn{Selector: selector, Change: change, Labels: labels, Revision: revision}
 	_out := RelabelSocketsOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, RelabelSockets.Method, RelabelSockets.Route, &_in, &_out)
 	return func(yield func(*RelabelSocketsResponse) bool) {

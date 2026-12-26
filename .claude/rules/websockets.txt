@@ -383,9 +383,10 @@ function post(path, args) {
   several values has a list of them, and one that was removed is left out. Have the page change here, rather than when its call to
   change a label returns: the page gets the change over the WebSocket, in order with its events, and also when the backend made it.
 - `onLabelsChanged` also runs once the page is labeled after it was disconnected, with `{}` as the labels before, since the page
-  may have missed events. This can be before `onConnected` completes, and even before it runs, so have `onConnected` ask for
-  what the page shows by then. Load what is new each time. Compare the new labels with what the page shows, and not with the old
+  may have missed events. Load what is new each time. Compare the new labels with what the page shows, and not with the old
   ones, before you clear anything. The client does not run it again if it fails.
+- `onLabelsChanged` can run before `onConnected` completes, and even start before it does, so change what the page is in before
+  the first `await`, and have `onConnected` ask for that. The example does so with `room`.
 - Check each event against what the page shows, and ignore one that does not match. The event is true, and was sent before the
   page changed.
 - Calls to change a label that overlap can take effect in any order. The page shows the room that it is in all the same. If it is to

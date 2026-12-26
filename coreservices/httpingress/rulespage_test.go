@@ -352,6 +352,31 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		quiet(t)
 	})
 
+	t.Run("removed_as_the_connection_drops", func(t *testing.T) {
+		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
+		f.svc.seams.Break(checkpointSocketAccepted)
+		old := onlySocket(t, f.svc)
+		old.drain()
+		receiveSocketFixture(t, f.ctx, accepted)
+		catalog := f.svc.sockets.Load()
+		catalog.mu.Lock()
+		for _, s := range catalog.entries {
+			if s != old { // The page hears of the removal from the new connection only
+				catalog.relabelLocked(s, map[string][]string{"room!": {"general"}}, changeRemove)
+			}
+		}
+		catalog.mu.Unlock()
+		old.terminate("dropped by the test")
+		page.expect("Offline")
+		f.svc.seams.Resume(checkpointSocketAccepted)
+		page.expect("clear", "notice Pick a room", "Online", "notice Pick a room")
+		quiet(t)
+		f.waitLabeled("room!", "general", 0) // It joins none
+		page.run(`pickRoom("general")`)
+		page.expect("clear", noNotice)
+		page.expect(general...)
+	})
+
 	t.Run("moved_as_the_connection_drops", func(t *testing.T) {
 		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
 		f.svc.seams.Break(checkpointSocketAccepted)

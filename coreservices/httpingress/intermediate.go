@@ -45,29 +45,29 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	AllocateSocket(ctx context.Context, hostname string, clientKey string) (socketKey string, err error)                                                     // MARKER: AllocateSocket
-	ClaimSocket(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error)                                                       // MARKER: ClaimSocket
-	HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (labels httpingressapi.SocketLabels, err error) // MARKER: HandOverSocket
-	RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error)               // MARKER: RelabelSockets
-	LabelSocket(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                                         // MARKER: LabelSocket
-	FindSockets(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error)                                    // MARKER: FindSockets
-	AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                             // MARKER: AddSocketLabels
-	SetSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                             // MARKER: SetSocketLabels
-	RemoveSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                          // MARKER: RemoveSocketLabels
-	CloseSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                                                    // MARKER: CloseSockets
-	ClientJS(w http.ResponseWriter, r *http.Request) (err error)                                                                                             // MARKER: ClientJS
-	RelayToSocket(w http.ResponseWriter, r *http.Request) (err error)                                                                                        // MARKER: RelayToSocket
-	OnChangedPorts(ctx context.Context) (err error)                                                                                                          // MARKER: Ports
-	OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error)                                                                                     // MARKER: AllowedCredentialedOrigins
-	OnChangedAllowedUncredentialedOrigins(ctx context.Context) (err error)                                                                                   // MARKER: AllowedUncredentialedOrigins
-	OnChangedAllowedHosts(ctx context.Context) (err error)                                                                                                   // MARKER: AllowedHosts
-	OnChangedTrustedProxies(ctx context.Context) (err error)                                                                                                 // MARKER: TrustedProxies
-	OnChangedAllowedInternalPorts(ctx context.Context) (err error)                                                                                           // MARKER: AllowedInternalPorts
-	OnChangedReadTimeout(ctx context.Context) (err error)                                                                                                    // MARKER: ReadTimeout
-	OnChangedWriteTimeout(ctx context.Context) (err error)                                                                                                   // MARKER: WriteTimeout
-	OnChangedReadHeaderTimeout(ctx context.Context) (err error)                                                                                              // MARKER: ReadHeaderTimeout
-	OnChangedBlockedPaths(ctx context.Context) (err error)                                                                                                   // MARKER: BlockedPaths
-	OnChangedWebSocketsEnabled(ctx context.Context) (err error)                                                                                              // MARKER: WebSocketsEnabled
+	AllocateSocket(ctx context.Context, hostname string, clientKey string) (socketKey string, err error)                                                                   // MARKER: AllocateSocket
+	ClaimSocket(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error)                                                                     // MARKER: ClaimSocket
+	HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (labels httpingressapi.SocketLabels, revision int, err error) // MARKER: HandOverSocket
+	RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels, revision int) (err error)               // MARKER: RelabelSockets
+	LabelSocket(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                                                       // MARKER: LabelSocket
+	FindSockets(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error)                                                  // MARKER: FindSockets
+	AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                                           // MARKER: AddSocketLabels
+	SetSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                                           // MARKER: SetSocketLabels
+	RemoveSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                                        // MARKER: RemoveSocketLabels
+	CloseSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                                                                  // MARKER: CloseSockets
+	ClientJS(w http.ResponseWriter, r *http.Request) (err error)                                                                                                           // MARKER: ClientJS
+	RelayToSocket(w http.ResponseWriter, r *http.Request) (err error)                                                                                                      // MARKER: RelayToSocket
+	OnChangedPorts(ctx context.Context) (err error)                                                                                                                        // MARKER: Ports
+	OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error)                                                                                                   // MARKER: AllowedCredentialedOrigins
+	OnChangedAllowedUncredentialedOrigins(ctx context.Context) (err error)                                                                                                 // MARKER: AllowedUncredentialedOrigins
+	OnChangedAllowedHosts(ctx context.Context) (err error)                                                                                                                 // MARKER: AllowedHosts
+	OnChangedTrustedProxies(ctx context.Context) (err error)                                                                                                               // MARKER: TrustedProxies
+	OnChangedAllowedInternalPorts(ctx context.Context) (err error)                                                                                                         // MARKER: AllowedInternalPorts
+	OnChangedReadTimeout(ctx context.Context) (err error)                                                                                                                  // MARKER: ReadTimeout
+	OnChangedWriteTimeout(ctx context.Context) (err error)                                                                                                                 // MARKER: WriteTimeout
+	OnChangedReadHeaderTimeout(ctx context.Context) (err error)                                                                                                            // MARKER: ReadHeaderTimeout
+	OnChangedBlockedPaths(ctx context.Context) (err error)                                                                                                                 // MARKER: BlockedPaths
+	OnChangedWebSocketsEnabled(ctx context.Context) (err error)                                                                                                            // MARKER: WebSocketsEnabled
 }
 
 // NewService creates a new instance of the microservice.
@@ -145,7 +145,8 @@ connection. The replica to which a client connects calls it.`),
 		sub.Description(`HandOverSocket returns the labels that the application gave to the WebSocket connection at the address, for the connection at the
 successor address, which its client is opening in its place. From then on, changes of its labels are passed on to the successor.
 The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
-connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.`),
+connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up. The
+revision tells which changes the labels include, those with the same number or a lower one in RelabelSockets.`),
 		sub.Manual(),
 		sub.Function(httpingressapi.HandOverSocketIn{}, httpingressapi.HandOverSocketOut{}),
 	)
@@ -154,7 +155,7 @@ connection. The replica to which a client connects calls it. The connection goes
 		sub.At(httpingressapi.RelabelSockets.Method, httpingressapi.RelabelSockets.Route),
 		sub.Description(`RelabelSockets changes labels of the WebSocket connections of this replica whose labels match the selector. The change is add, set or
 remove. A replica that gets such a change calls it at those that hold the connections which are taking the place of its own, since the
-change may have reached them before these had their labels.`),
+change may have reached them before these had their labels. The revision is the number that it gave to the change.`),
 		sub.Manual(),
 		sub.Function(httpingressapi.RelabelSocketsIn{}, httpingressapi.RelabelSocketsOut{}),
 	)
@@ -497,7 +498,7 @@ func (svc *Intermediate) doHandOverSocket(w http.ResponseWriter, r *http.Request
 	var in httpingressapi.HandOverSocketIn
 	var out httpingressapi.HandOverSocketOut
 	err = marshalFunction(w, r, httpingressapi.HandOverSocket.Route, &in, &out, func(_ any, _ any) error {
-		out.Labels, err = svc.HandOverSocket(r.Context(), in.Address, in.Successor, in.Owner)
+		out.Labels, out.Revision, err = svc.HandOverSocket(r.Context(), in.Address, in.Successor, in.Owner)
 		return err // No trace
 	})
 	return err // No trace
@@ -508,7 +509,7 @@ func (svc *Intermediate) doRelabelSockets(w http.ResponseWriter, r *http.Request
 	var in httpingressapi.RelabelSocketsIn
 	var out httpingressapi.RelabelSocketsOut
 	err = marshalFunction(w, r, httpingressapi.RelabelSockets.Route, &in, &out, func(_ any, _ any) error {
-		err = svc.RelabelSockets(r.Context(), in.Selector, in.Change, in.Labels)
+		err = svc.RelabelSockets(r.Context(), in.Selector, in.Change, in.Labels, in.Revision)
 		return err // No trace
 	})
 	return err // No trace

@@ -1337,27 +1337,28 @@ func (svc *Service) ClaimSocket(ctx context.Context, socketKey string) (labels h
 HandOverSocket returns the labels that the application gave to the WebSocket connection at the address, for the connection at the
 successor address, which its client is opening in its place. From then on, changes of its labels are passed on to the successor.
 The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
-connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up. The
+revision tells which changes the labels include, those with the same number or a lower one in RelabelSockets.
 */
-func (svc *Service) HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (labels httpingressapi.SocketLabels, err error) { // MARKER: HandOverSocket
+func (svc *Service) HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (labels httpingressapi.SocketLabels, revision int, err error) { // MARKER: HandOverSocket
 	conn, catalog, err := svc.ownSocket(address)
 	if err != nil {
-		return nil, errors.Trace(err)
+		return nil, 0, errors.Trace(err)
 	}
 	_, _, ok := svc.parseSocketAddress(successor)
 	if !ok {
-		return nil, errors.New("invalid address of a WebSocket connection", http.StatusBadRequest)
+		return nil, 0, errors.New("invalid address of a WebSocket connection", http.StatusBadRequest)
 	}
-	labels, err = catalog.handOver(conn, successor, socketLabelsOf(owner))
-	return labels, errors.Trace(err)
+	labels, revision, err = catalog.handOver(conn, successor, socketLabelsOf(owner))
+	return labels, revision, errors.Trace(err)
 }
 
 /*
 RelabelSockets changes labels of the WebSocket connections of this replica whose labels match the selector. The change is add, set or
 remove. A replica that gets such a change calls it at those that hold the connections which are taking the place of its own, since the
-change may have reached them before these had their labels.
+change may have reached them before these had their labels. The revision is the number that it gave to the change.
 */
-func (svc *Service) RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) { // MARKER: RelabelSockets
+func (svc *Service) RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels, revision int) (err error) { // MARKER: RelabelSockets
 	err = checkReservedLabels(labels)
 	if err != nil {
 		return errors.Trace(err)
@@ -1366,7 +1367,8 @@ func (svc *Service) RelabelSockets(ctx context.Context, selector httpingressapi.
 	if catalog == nil {
 		return nil
 	}
-	return errors.Trace(catalog.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change))
+	err = catalog.relabelFor(socketLabelsOf(selector), socketLabelsOf(labels), change, frame.Of(ctx).FromID(), revision)
+	return errors.Trace(err)
 }
 
 /*

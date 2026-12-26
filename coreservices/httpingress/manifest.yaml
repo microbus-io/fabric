@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-26T00:01:44Z"
+  modifiedAt: "2026-12-26T00:24:32Z"
 
 configs:
   TimeBudget:
@@ -216,20 +216,21 @@ functions:
     method: POST
     route: :444/claim-socket
   HandOverSocket:
-    signature: HandOverSocket(address string, successor string, owner SocketLabels) (labels SocketLabels)
+    signature: HandOverSocket(address string, successor string, owner SocketLabels) (labels SocketLabels, revision int)
     description: |-
       HandOverSocket returns the labels that the application gave to the WebSocket connection at the address, for the connection at the
       successor address, which its client is opening in its place. From then on, changes of its labels are passed on to the successor.
       The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
-      connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+      connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up. The
+      revision tells which changes the labels include, those with the same number or a lower one in RelabelSockets.
     method: POST
     route: :444/hand-over-socket
   RelabelSockets:
-    signature: RelabelSockets(selector SocketSelector, change string, labels SocketLabels)
+    signature: RelabelSockets(selector SocketSelector, change string, labels SocketLabels, revision int)
     description: |-
       RelabelSockets changes labels of the WebSocket connections of this replica whose labels match the selector. The change is add, set or
       remove. A replica that gets such a change calls it at those that hold the connections which are taking the place of its own, since the
-      change may have reached them before these had their labels.
+      change may have reached them before these had their labels. The revision is the number that it gave to the change.
     method: POST
     route: :444/relabel-sockets
   LabelSocket:

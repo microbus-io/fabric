@@ -40,6 +40,7 @@ type deferredChange struct {
 	selector map[string][]string // None if it was for the connection itself
 	labels   map[string][]string
 	change   string
+	revision int // As the replica of that one counts them
 }
 
 // socket is an upgraded WebSocket connection held by this ingress replica.
