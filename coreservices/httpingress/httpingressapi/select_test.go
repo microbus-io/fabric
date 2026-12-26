@@ -17,6 +17,7 @@ limitations under the License.
 package httpingressapi
 
 import (
+	"net"
 	"net/http"
 	"testing"
 
@@ -67,5 +68,45 @@ func TestHttpingressapi_Select(t *testing.T) {
 	for _, header := range []string{"", "%zz", "room=", "no spaces=x"} {
 		_, err = SelectorOf(&http.Request{Header: http.Header{headerSocketSelect: []string{header}}})
 		assert.Error(err, "%s", header)
+	}
+}
+
+// userID is an array of bytes that writes itself as text, as a UUID is.
+type userID [16]byte
+
+func (u userID) MarshalText() ([]byte, error) {
+	return []byte("user-" + string('a'+rune(u[0]))), nil
+}
+
+// role is a number that has a name.
+type role uint8
+
+func (r role) String() string {
+	return [...]string{"guest", "admin"}[r]
+}
+
+// TestHttpingressapi_LabelValues checks that a value which is made of others, such as a UUID, is one value, and not a list. As a list of
+// bytes, the ID of one user would match that of another with one byte in common.
+func TestHttpingressapi_LabelValues(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, tc := range []struct {
+		value any
+		want  []string
+	}{
+		{"lobby", []string{"lobby"}},
+		{7, []string{"7"}},
+		{[]int{7, 8}, []string{"7", "8"}},
+		{userID{1, 9}, []string{"user-b"}},
+		{[]userID{{1, 9}, {2, 9}}, []string{"user-b", "user-c"}},
+		{net.IPv4(10, 0, 0, 1), []string{"10.0.0.1"}},
+		{role(1), []string{"admin"}},
+		{[]role{0, 1}, []string{"guest", "admin"}},
+		{[]byte("lobby"), nil},
+		{[4]byte{1, 2, 3, 4}, nil},
+	} {
+		assert.Equal(tc.want, SocketLabels{"x": tc.value}.Values("x"), tc.value)
+		assert.Equal(tc.want == nil, SocketSelector{"x": tc.value}.Validate() != nil, tc.value)
 	}
 }

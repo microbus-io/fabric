@@ -31,7 +31,8 @@ import (
 
 /*
 SocketLabels are the labels of a WebSocket connection, by which a [SocketSelector] finds it. A label has a name and one or more
-values. A value is a string, a number or a bool, or a slice of them for several values.
+values. A value is a string, a number, a bool, or anything that writes itself as text, such as a UUID, or a slice of them for several
+values.
 
 	httpingressapi.SocketLabels{"room": room, "user": userID}
 	httpingressapi.SocketLabels{"room": []string{"lobby", "annex"}} // In both rooms
@@ -176,7 +177,12 @@ func normalizeLabels(labels map[string]any) (map[string][]string, error) {
 // labelValues returns the values of a label as text: one for a single value, or one for each element of a slice.
 func labelValues(value any) ([]string, error) {
 	ref := reflect.ValueOf(value)
-	if ref.Kind() != reflect.Slice && ref.Kind() != reflect.Array {
+	isList := ref.Kind() == reflect.Slice || ref.Kind() == reflect.Array
+	switch value.(type) {
+	case encoding.TextMarshaler, fmt.Stringer:
+		isList = false // One value that is made of others, such as a UUID or an IP address
+	}
+	if !isList || ref.Type().Elem() == reflect.TypeFor[byte]() { // Bytes are not a list of numbers, and are refused as a value
 		s, err := labelValue(value)
 		if err != nil {
 			return nil, errors.Trace(err)
