@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 456
+const Version = 457
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -332,26 +332,26 @@ type ClaimSocketOut struct { // MARKER: ClaimSocket
 }
 
 /*
-HandOverSocket has the WebSocket connection at the address give the labels that the application gave it to the connection at the
+HandOverSocketLabels has the WebSocket connection at the address give the labels that the application gave it to the connection at the
 successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
 too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
 connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
-var HandOverSocket = define.Function{ // MARKER: HandOverSocket
-	Name: "HandOverSocket",
-	Host: Hostname, Method: "POST", Route: ":444/hand-over-socket", Manual: true,
-	In: HandOverSocketIn{}, Out: HandOverSocketOut{},
+var HandOverSocketLabels = define.Function{ // MARKER: HandOverSocketLabels
+	Name: "HandOverSocketLabels",
+	Host: Hostname, Method: "POST", Route: ":444/hand-over-socket-labels", Manual: true,
+	In: HandOverSocketLabelsIn{}, Out: HandOverSocketLabelsOut{},
 }
 
-type HandOverSocketIn struct { // MARKER: HandOverSocket
+type HandOverSocketLabelsIn struct { // MARKER: HandOverSocketLabels
 	Address   string       `json:"address,omitzero" jsonschema_description:"Address of the connection"`
 	Successor string       `json:"successor,omitzero" jsonschema_description:"Address of the connection that takes its place"`
 	Owner     SocketLabels `json:"owner,omitzero" jsonschema_description:"Labels hostname, clientKey and sub of the successor"`
 }
 
-type HandOverSocketOut struct { // MARKER: HandOverSocket
+type HandOverSocketLabelsOut struct { // MARKER: HandOverSocketLabels
 }
 
 /*

@@ -188,6 +188,12 @@ func acceptSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.R
 	return json.NewEncoder(w).Encode(map[string]string{"socketKey": socketKey})
 }
 
+// invalidSocketIDs cannot be the ID of a connection or of a replica, less its prefix, some of which would change the URL that they
+// are made part of.
+var invalidSocketIDs = []string{
+	"", "@victim:666/admin?x=", "@victim/admin?x=", ":p@victim:666/a#", "x/y", "x?y", "x:666/y?", "\\@victim/", "{a}", "\n", "A_b",
+}
+
 // allocateSocket has the fixture at the base URL accept a client, and returns the key of its connection, or the status of a refusal.
 func allocateSocket(ctx context.Context, base string, clientKey string, header http.Header) (socketKey string, status int, err error) {
 	body, err := json.Marshal(map[string]string{"clientKey": clientKey})

@@ -231,6 +231,7 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 
 // Middleware returns the middleware chain set for the ingress proxy.
 // The chain is initialized to a default that can be customized.
+// Requests to open a WebSocket go through the middleware before WebSocketConnect only.
 // Changing the middleware after the server starts has no effect.
 func (svc *Service) Middleware() *middleware.Chain {
 	if svc.middleware == nil {
@@ -740,9 +741,7 @@ func (svc *Service) serveHTTP(w http.ResponseWriter, r *http.Request) (statusCod
 
 // writeRecorded sends a recorded response to the client, and reports the status and the size of the body it sent. A
 // response with an invalid status is replaced with a 500.
-func (svc *Service) writeRecorded(
-	w http.ResponseWriter, r *http.Request, ww *httpx.ResponseRecorder,
-) (statusCode int, bodyBytes int) {
+func (svc *Service) writeRecorded(w http.ResponseWriter, r *http.Request, ww *httpx.ResponseRecorder) (statusCode int, bodyBytes int) {
 	statusCode = ww.StatusCode()
 	if statusCode < 200 || statusCode > 999 {
 		// Not a status of a final response, or one that net/http panics on
@@ -774,10 +773,6 @@ func (svc *Service) writeError(w http.ResponseWriter, r *http.Request, err error
 // It is the innermost handler of the middleware chain.
 func (svc *Service) serveInternal(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	upgrade, ok := ctx.Value(socketUpgradeKey{}).(*socketUpgrade)
-	if ok {
-		return svc.claimUpgrade(ctx, upgrade, r.URL.Query().Get("key")) // No trace
-	}
 
 	// Use the first segment of the path as the hostname to contact
 	u, err := resolveInternalURL(r.URL)
@@ -1327,14 +1322,14 @@ func (svc *Service) ClaimSocket(ctx context.Context, socketKey string) (labels h
 }
 
 /*
-HandOverSocket has the WebSocket connection at the address give the labels that the application gave it to the connection at the
+HandOverSocketLabels has the WebSocket connection at the address give the labels that the application gave it to the connection at the
 successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
 too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
 connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
-func (svc *Service) HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error) { // MARKER: HandOverSocket
+func (svc *Service) HandOverSocketLabels(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error) { // MARKER: HandOverSocketLabels
 	err = svc.checkFromReplica(ctx)
 	if err != nil {
 		return errors.Trace(err)

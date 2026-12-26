@@ -745,13 +745,21 @@ Then it opens the connection at `/sockets/connect?key=`, with the key that it go
   over. `ClaimSocket` is a manual subscription, so that the reservations of a replica that shuts down can be claimed until it
   has drained.
 
-`WebSocketsEnabled` turns this on, on the same listeners that serve REST. The edge, `serveWebSocket`, owns the upgrade from
-start to end, because only the edge holds the client's connection: the middleware chain writes into a recorder. It runs a
-copy of the request through the chain, so that the logs, `Hosts` and what a project adds see an upgrade as any request. At
-the end of the chain, `serveInternal` claims the key rather than call a microservice, and hands the labels to the edge in the
-`socketUpgrade` of the context. An upgrade on any other path is served as an ordinary request, and so are all upgrades with
-`WebSocketsEnabled` off, so the client's handshake fails on the answer. The refusals before the chain, of a malformed
-handshake and of a replica that is draining, are not logged, as other malformed requests are not.
+`WebSocketsEnabled` turns this on, on the same listeners that serve REST. The edge, `serveWebSocket`, owns the upgrade
+from start to end, because only the edge holds the client's connection: the middleware chain writes into a recorder. It
+runs a copy of the request through the chain, so that the logs, `Hosts` and what a project adds, such as a rate limit,
+see an upgrade as any request. The chain says only whether the upgrade may go on. `WebSocketConnect` ends it there with
+a `101`, on which the edge claims the key and opens the connection, and any other answer goes to the client. Do not
+claim the key in the chain, which has no way to hand the labels to the edge other than a value in the context, against
+the rules of the middleware package. An upgrade on any other path is served as an ordinary request, and so are all
+upgrades with `WebSocketsEnabled` off, so the client's handshake fails on the answer. The refusals before the chain, of
+a malformed handshake and of a replica that is draining, are not logged, as other malformed requests are not.
+
+`WebSocketConnect` comes right after `CORS`, since nothing after it is of use to an upgrade, which has no body and gets
+no response of a microservice. `Authorization` in particular would exchange the user's cookie for a token that no one
+reads. So middleware that a project adds at `Enter` sees upgrades, while middleware at `Ready`, or appended to the
+chain, does not. One that is to see them goes before `WebSocketConnect`. It sees a `101` also if the key then turns out
+not to be good.
 
 The connection and its labels belong to the replica that took it. Turning `WebSocketsEnabled` off drains the open
 connections, as a shutdown does, but leaves the catalog open, so that upgrades work again when it is turned back on. A client
@@ -857,11 +865,12 @@ the client takes longer to reconnect, events reach neither connection, and the c
 along, cannot tell. Only the op code `Res` counts as the reply, since a client that does not know `go-away` may answer it
 with an error.
 
-The new connection has the labels of the old one by the time that it opens, so its client goes on as if nothing happened, and does
-not ask the application for them again. The client names the old one as it opens the new one, at
-`/sockets/connect?key=<key>&replaces=<address>`. Before the replica that it connects to accepts the upgrade (`takeOver`):
+The new connection has the labels of the old one by the time that it opens, so its client goes on as if nothing
+happened, and does not ask the application for them again. The client names the old one as it opens the new one, at
+`/sockets/connect?key=<key>&replaces=<address>`. Before the replica that it connects to accepts the upgrade
+(`takeOverSocketLabels`):
 
-1. It asks the replica that holds the old connection to hand it over (`HandOverSocket`).
+1. It asks the replica that holds the old connection to hand it over (`HandOverSocketLabels`).
 2. That one gives the labels to the new connection (`InheritSocketLabels`), which has them once it answers.
 3. If the labels of the old connection changed meanwhile, it gives them again. If not, it has the new connection get later changes too,
    under the same lock, and answers.
@@ -897,7 +906,7 @@ not ask the application for them again. The client names the old one as it opens
 - **The old connection goes on to change its own labels as well.** The new one can fail to reach the client, which then stays on the
   old one.
 - **Changes of which each is made once the one before it was answered by every replica take effect in this order,** also while a
-  connection is being replaced (`TestHTTPIngress_HandOverSocket`, `changes_in_order`). Changes that overlap can take effect in any
+  connection is being replaced (`TestHTTPIngress_HandOverSocketLabels`, `changes_in_order`). Changes that overlap can take effect in any
   order, and one that a connection gets both ways can be made again after another one, so that each label has the value of one of
   them. A change is lost only if one replica lags the other by more than the time that a handover is remembered.
 - **A change that cannot be passed on is an error,** other than by `socket_gone`, which tells that the attempt to replace the
@@ -1191,8 +1200,8 @@ The connections drain beside the HTTP servers, to the same deadline (`drainConte
 second (`socketDrainTimeoutLocal`), since there is no other replica for the clients to move to, and a page left open
 would hold up every restart of the application. One after the other, the two drains would split the budget, and the
 listeners would keep accepting requests for the whole drain of the connections.
-Neither waits on the other: `http.Server.Shutdown` does not wait for hijacked connections, and an upgrade still waiting
-on its endpoint is an ordinary request in flight, which the catalog refuses once the drain has started. The drain sends
+Neither waits on the other: `http.Server.Shutdown` does not wait for hijacked connections, and an upgrade still in
+the middleware chain is an ordinary request in flight, which the catalog refuses once the drain has started. The drain sends
 each connection its `go-away` at a random moment of the first half of the time left before the overlap, rather than all at once, which would have every client reconnect to the replicas that are left at the same moment, and also when a `go-away`
 of the connection's lifetime is due later. The spreading is the ingress's, rather than a moment that each client picks,
 so that a shutdown can bring a `go-away` forward. The second half leaves the clients told last time to reconnect

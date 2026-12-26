@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-26T15:58:16Z"
+  modifiedAt: "2026-12-26T17:23:51Z"
 
 configs:
   TimeBudget:
@@ -236,17 +236,17 @@ functions:
       It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
     method: POST
     route: :444/claim-socket
-  HandOverSocket:
-    signature: HandOverSocket(address string, successor string, owner SocketLabels)
+  HandOverSocketLabels:
+    signature: HandOverSocketLabels(address string, successor string, owner SocketLabels)
     description: |-
-      HandOverSocket has the WebSocket connection at the address give the labels that the application gave it to the connection at the
+      HandOverSocketLabels has the WebSocket connection at the address give the labels that the application gave it to the connection at the
       successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
       too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
       connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
 
       It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
     method: POST
-    route: :444/hand-over-socket
+    route: :444/hand-over-socket-labels
   InheritSocketLabels:
     signature: InheritSocketLabels(address string, labels SocketLabels)
     description: |-

@@ -32,26 +32,27 @@ import (
 
 // Middleware names
 const (
-	CharsetUTF8     = "CharsetUTF8"
-	ErrorPrinter    = "ErrorPrinter"
-	InternalHeaders = "InternalHeaders"
-	ClientIP        = "ClientIP"
-	XForwarded      = "XForwarded"
-	BlockedPaths    = "BlockedPaths"
-	Logger          = "Logger"
-	Hosts           = "Hosts"
-	Enter           = "Enter"
-	SecureRedirect  = "SecureRedirect"
-	CORS            = "CORS"
-	RootPath        = "RootPath"
-	RequestEncoding = "RequestEncoding"
-	RequestBody     = "RequestBody"
-	Timeout         = "Timeout"
-	Authorization   = "Authorization"
-	Ready           = "Ready"
-	CacheControl    = "CacheControl"
-	Compress        = "Compress"
-	DefaultFavIcon  = "DefaultFavIcon"
+	CharsetUTF8      = "CharsetUTF8"
+	ErrorPrinter     = "ErrorPrinter"
+	InternalHeaders  = "InternalHeaders"
+	ClientIP         = "ClientIP"
+	XForwarded       = "XForwarded"
+	BlockedPaths     = "BlockedPaths"
+	Logger           = "Logger"
+	Hosts            = "Hosts"
+	Enter            = "Enter"
+	SecureRedirect   = "SecureRedirect"
+	CORS             = "CORS"
+	WebSocketConnect = "WebSocketConnect"
+	RootPath         = "RootPath"
+	RequestEncoding  = "RequestEncoding"
+	RequestBody      = "RequestBody"
+	Timeout          = "Timeout"
+	Authorization    = "Authorization"
+	Ready            = "Ready"
+	CacheControl     = "CacheControl"
+	Compress         = "Compress"
+	DefaultFavIcon   = "DefaultFavIcon"
 )
 
 // defaultMiddleware prepares the default middleware of the ingress proxy.
@@ -71,6 +72,9 @@ func (svc *Service) defaultMiddleware() *middleware.Chain {
 		return svc.secure443.Load()
 	}))
 	m.Append(CORS, middleware.Cors(svc.corsAllowedOrigin))
+	m.Append(WebSocketConnect, middleware.WebSocketConnect(func(r *http.Request) bool {
+		return svc.WebSocketsEnabled() && isSocketUpgrade(r)
+	}))
 	m.Append(RootPath, middleware.RootPath("/root"))
 	m.Append(RequestEncoding, middleware.RequestEncoding())
 	m.Append(RequestBody, middleware.RequestBody(func() int64 {

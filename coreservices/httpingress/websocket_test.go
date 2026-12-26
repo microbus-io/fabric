@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,10 +104,13 @@ func TestHTTPIngress_WebSocketKey(t *testing.T) {
 			encode(random + ".id-x.evil.example"):    http.StatusBadRequest,
 			encode(random + ".evil"):                 http.StatusBadRequest,
 			encode(random + ".id-x:888"):             http.StatusBadRequest,
-			encode(random + "x." + f.svc.ID()):       http.StatusBadRequest,
+			encode(random + "x." + f.svc.ID()):       http.StatusNotFound,
 			encode(random + "." + f.svc.ID() + "\n"): http.StatusBadRequest,
 		} {
 			refused(t, socketKey, status)
+		}
+		for _, invalid := range invalidSocketIDs {
+			refused(t, encode(random+".id-"+invalid), http.StatusBadRequest)
 		}
 	})
 
@@ -467,14 +471,14 @@ func TestHTTPIngress_WebSocketClosedWhileWriting(t *testing.T) {
 // heldClientKey is the client whose upgrade holdUpgrade holds.
 const heldClientKey = "held0123456789abc"
 
-// holdUpgrade has a middleware hold the upgrade of one client once its key is claimed.
+// holdUpgrade has a middleware hold the upgrade of one client after the rest of the chain.
 func holdUpgrade(entered, release chan struct{}) func(svc *Service) {
 	return func(svc *Service) {
-		svc.Middleware().Append("HoldUpgrade", func(next connector.HTTPHandler) connector.HTTPHandler {
+		svc.Middleware().InsertBefore(WebSocketConnect, "HoldUpgrade", func(next connector.HTTPHandler) connector.HTTPHandler {
 			return func(w http.ResponseWriter, r *http.Request) error {
 				err := next(w, r)
-				upgrade, ok := r.Context().Value(socketUpgradeKey{}).(*socketUpgrade)
-				if ok && slices.Equal(upgrade.labels[labelClientKey], []string{heldClientKey}) {
+				labels, ok := svc.sockets.reserved.Load(r.URL.Query().Get("key"))
+				if ok && labels[labelClientKey] == heldClientKey {
 					close(entered)
 					<-release
 				}
@@ -484,14 +488,15 @@ func holdUpgrade(entered, release chan struct{}) func(svc *Service) {
 	}
 }
 
-// TestHTTPIngress_WebSocketRefusedAfterClaim checks that a middleware can refuse an upgrade after the rest of the chain, when the
-// key is claimed already.
-func TestHTTPIngress_WebSocketRefusedAfterClaim(t *testing.T) {
+// TestHTTPIngress_WebSocketRefusedByMiddleware checks that a middleware can refuse an upgrade, also after the rest of the chain, and
+// that the key can then still open the connection.
+func TestHTTPIngress_WebSocketRefusedByMiddleware(t *testing.T) {
+	var admit atomic.Bool
 	f := newDeployedSocketFixture(t, true, connector.TESTING, func(svc *Service) {
-		svc.Middleware().Append("Refuse", func(next connector.HTTPHandler) connector.HTTPHandler {
+		svc.Middleware().InsertAfter(Enter, "Refuse", func(next connector.HTTPHandler) connector.HTTPHandler {
 			return func(w http.ResponseWriter, r *http.Request) error {
 				err := next(w, r)
-				if r.URL.Path == socketConnectPath {
+				if r.URL.Path == socketConnectPath && !admit.Load() {
 					w.WriteHeader(http.StatusTeapot)
 				}
 				return err // No trace
@@ -506,6 +511,12 @@ func TestHTTPIngress_WebSocketRefusedAfterClaim(t *testing.T) {
 	if err == nil || res == nil || res.StatusCode != http.StatusTeapot {
 		t.Fatalf("upgrade: %v, %v", res, err)
 	}
+	admit.Store(true)
+	conn, _, err := openSocket(f.ctx, f.base, socketKey)
+	if err != nil {
+		t.Fatalf("upgrade with the key of the refused one: %v", err)
+	}
+	_ = conn.CloseNow()
 }
 
 func TestHTTPIngress_WebSocketDisabledDuringUpgrade(t *testing.T) {
@@ -522,7 +533,7 @@ func TestHTTPIngress_WebSocketDisabledDuringUpgrade(t *testing.T) {
 	}()
 	receiveSocketFixture(t, f.ctx, entered)
 
-	// WebSockets turned off after the key was claimed refuse that upgrade, which their drain could not see
+	// WebSockets turned off while the upgrade was in the middleware chain refuse it, since their drain could not see it
 	err = f.svc.SetWebSocketsEnabled(false)
 	if err != nil {
 		t.Fatal(err)
@@ -865,7 +876,7 @@ func TestHTTPIngress_WebSocketUpgradeDuringDrain(t *testing.T) {
 	drained := f.startShutdown()
 	f.waitUntil("the drain started", f.svc.sockets.isStopping)
 
-	// An upgrade whose key was claimed before the drain started is refused, not accepted and then closed
+	// An upgrade that was in the middleware chain when the drain started is refused, not accepted and then closed
 	close(release)
 	res := receiveSocketFixture(t, f.ctx, dialed)
 	if res == nil || res.StatusCode != http.StatusServiceUnavailable {
@@ -1225,7 +1236,7 @@ func TestHTTPIngress_WebSocketForReplicasOnly(t *testing.T) {
 
 	_, err = f.api.ClaimSocket(f.ctx, socketKey)
 	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
-	err = f.api.HandOverSocket(f.ctx, address, address, httpingressapi.SocketLabels{"hostname": chatroomHost})
+	err = f.api.HandOverSocketLabels(f.ctx, address, address, httpingressapi.SocketLabels{"hostname": chatroomHost})
 	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
 	assert.Contains(err.Error(), "only a replica")
 	err = f.api.InheritSocketLabels(f.ctx, address, lobby)

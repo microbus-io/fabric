@@ -84,17 +84,17 @@ func TestHttpingress_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("hand_over_socket", func(t *testing.T) { // MARKER: HandOverSocket
+	t.Run("hand_over_socket_labels", func(t *testing.T) { // MARKER: HandOverSocketLabels
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     httpingressapi.HandOverSocketIn
+			in     httpingressapi.HandOverSocketLabelsIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockHandOverSocket(func(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error) {
+		_local.mock.MockHandOverSocketLabels(func(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error) {
 			return
 		})
-		err := _local.mock.HandOverSocket(ctx, _sublocal.in.Address, _sublocal.in.Successor, _sublocal.in.Owner)
+		err := _local.mock.HandOverSocketLabels(ctx, _sublocal.in.Address, _sublocal.in.Successor, _sublocal.in.Owner)
 		_sublocal.assert.NoError(err)
 	})
 

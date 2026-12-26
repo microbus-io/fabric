@@ -4382,6 +4382,14 @@ func TestHTTPIngress_LabelSocket(t *testing.T) { // MARKER: LabelSocket
 			err := f.api.LabelSocket(f.ctx, chatroomHost, invalid, httpingressapi.SocketLabels{"room": "lobby"})
 			assert.Equal(http.StatusBadRequest, errors.StatusCode(err), invalid)
 		}
+		for _, id := range invalidSocketIDs {
+			for _, invalid := range []string{
+				"ext-" + id + "." + replica + "." + httpingressapi.Hostname, conn + ".id-" + id + "." + httpingressapi.Hostname,
+			} {
+				err := f.api.LabelSocket(f.ctx, chatroomHost, invalid, httpingressapi.SocketLabels{"room": "lobby"})
+				assert.Equal(http.StatusBadRequest, errors.StatusCode(err), "%q", invalid)
+			}
+		}
 		assert.Len(labeled(t, "room", "lobby"), 0)
 	})
 
@@ -4419,7 +4427,7 @@ func TestHTTPIngress_LabelSocket(t *testing.T) { // MARKER: LabelSocket
 	})
 }
 
-func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
+func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSocketLabels
 	f, replicas, bases := newReplicasFixture(t)
 
 	/*
@@ -4428,7 +4436,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			err := client.HandOverSocket(ctx, address, successor, owner)
+			err := client.HandOverSocketLabels(ctx, address, successor, owner)
 			assert.NoError(err)
 		})
 	*/
@@ -4949,11 +4957,11 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		owner := httpingressapi.SocketLabels{"hostname": chatroomHost, "clientKey": key}
 		client := httpingressapi.NewClient(replicas[1])
 		first, second := client.ForHost(replicas[0].ID()+"."+httpingressapi.Hostname), client.ForHost(replicas[1].ID()+"."+httpingressapi.Hostname)
-		err := second.HandOverSocket(f.ctx, old.Address, old.Address, owner) // Of another replica
+		err := second.HandOverSocketLabels(f.ctx, old.Address, old.Address, owner) // Of another replica
 		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
-		err = first.HandOverSocket(f.ctx, old.Address, "x", owner)
+		err = first.HandOverSocketLabels(f.ctx, old.Address, "x", owner)
 		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
-		err = first.HandOverSocket(f.ctx, old.Address, old.Address, nil)
+		err = first.HandOverSocketLabels(f.ctx, old.Address, old.Address, nil)
 		assert.Equal(http.StatusForbidden, errors.StatusCode(err))
 	})
 }
@@ -5044,7 +5052,7 @@ func TestHTTPIngress_InheritSocketLabels(t *testing.T) { // MARKER: InheritSocke
 		})
 	*/
 
-	// The replicas give labels in TestHTTPIngress_HandOverSocket
+	// The replicas give labels in TestHTTPIngress_HandOverSocketLabels
 	t.Run("only_to_one_that_awaits_them", func(t *testing.T) {
 		assert := testarossa.For(t)
 		socketKey, err := f.api.AllocateSocket(f.ctx, chatroomHost, "")

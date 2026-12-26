@@ -244,45 +244,45 @@ func (_c MulticastClient) ClaimSocket(ctx context.Context, socketKey string) ite
 }
 
 /*
-HandOverSocket has the WebSocket connection at the address give the labels that the application gave it to the connection at the
+HandOverSocketLabels has the WebSocket connection at the address give the labels that the application gave it to the connection at the
 successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
 too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
 connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
-func (_c Client) HandOverSocket(ctx context.Context, address string, successor string, owner SocketLabels) (err error) { // MARKER: HandOverSocket
-	_in := HandOverSocketIn{Address: address, Successor: successor, Owner: owner}
-	_out := HandOverSocketOut{}
-	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, HandOverSocket.Method, HandOverSocket.Route, &_in, &_out)
+func (_c Client) HandOverSocketLabels(ctx context.Context, address string, successor string, owner SocketLabels) (err error) { // MARKER: HandOverSocketLabels
+	_in := HandOverSocketLabelsIn{Address: address, Successor: successor, Owner: owner}
+	_out := HandOverSocketLabelsOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, HandOverSocketLabels.Method, HandOverSocketLabels.Route, &_in, &_out)
 	return err // No trace
 }
 
-// HandOverSocketResponse packs the response of HandOverSocket.
-type HandOverSocketResponse multicastResponse // MARKER: HandOverSocket
+// HandOverSocketLabelsResponse packs the response of HandOverSocketLabels.
+type HandOverSocketLabelsResponse multicastResponse // MARKER: HandOverSocketLabels
 
-// Get unpacks the return arguments of HandOverSocket.
-func (_res *HandOverSocketResponse) Get() (err error) { // MARKER: HandOverSocket
+// Get unpacks the return arguments of HandOverSocketLabels.
+func (_res *HandOverSocketLabelsResponse) Get() (err error) { // MARKER: HandOverSocketLabels
 	return _res.err
 }
 
 /*
-HandOverSocket has the WebSocket connection at the address give the labels that the application gave it to the connection at the
+HandOverSocketLabels has the WebSocket connection at the address give the labels that the application gave it to the connection at the
 successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
 too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
 connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
-func (_c MulticastClient) HandOverSocket(ctx context.Context, address string, successor string, owner SocketLabels) iter.Seq[*HandOverSocketResponse] { // MARKER: HandOverSocket
-	_in := HandOverSocketIn{Address: address, Successor: successor, Owner: owner}
-	_out := HandOverSocketOut{}
-	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, HandOverSocket.Method, HandOverSocket.Route, &_in, &_out)
-	return func(yield func(*HandOverSocketResponse) bool) {
+func (_c MulticastClient) HandOverSocketLabels(ctx context.Context, address string, successor string, owner SocketLabels) iter.Seq[*HandOverSocketLabelsResponse] { // MARKER: HandOverSocketLabels
+	_in := HandOverSocketLabelsIn{Address: address, Successor: successor, Owner: owner}
+	_out := HandOverSocketLabelsOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, HandOverSocketLabels.Method, HandOverSocketLabels.Route, &_in, &_out)
+	return func(yield func(*HandOverSocketLabelsResponse) bool) {
 		for _r := range _queue {
 			_clone := _out
 			_r.data = &_clone
-			if !yield((*HandOverSocketResponse)(_r)) {
+			if !yield((*HandOverSocketLabelsResponse)(_r)) {
 				return
 			}
 		}

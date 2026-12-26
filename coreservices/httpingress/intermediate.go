@@ -48,7 +48,7 @@ type ToDo interface {
 	OnShutdown(ctx context.Context) (err error)
 	AllocateSocket(ctx context.Context, hostname string, clientKey string) (socketKey string, err error)                                       // MARKER: AllocateSocket
 	ClaimSocket(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error)                                         // MARKER: ClaimSocket
-	HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error)                       // MARKER: HandOverSocket
+	HandOverSocketLabels(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error)                 // MARKER: HandOverSocketLabels
 	InheritSocketLabels(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                   // MARKER: InheritSocketLabels
 	RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) // MARKER: RelabelSockets
 	LabelSocket(ctx context.Context, hostname string, address string, labels httpingressapi.SocketLabels) (err error)                          // MARKER: LabelSocket
@@ -111,17 +111,17 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Connector.Init(func(_ *connector.Connector) (err error) {
 		// Fail startup on a malformed validation directive in an endpoint input type
 		return dv8.Compile(
-			httpingressapi.AllocateSocketIn{},      // MARKER: AllocateSocket
-			httpingressapi.ClaimSocketIn{},         // MARKER: ClaimSocket
-			httpingressapi.HandOverSocketIn{},      // MARKER: HandOverSocket
-			httpingressapi.InheritSocketLabelsIn{}, // MARKER: InheritSocketLabels
-			httpingressapi.RelabelSocketsIn{},      // MARKER: RelabelSockets
-			httpingressapi.LabelSocketIn{},         // MARKER: LabelSocket
-			httpingressapi.FindSocketsIn{},         // MARKER: FindSockets
-			httpingressapi.AddSocketLabelsIn{},     // MARKER: AddSocketLabels
-			httpingressapi.SetSocketLabelsIn{},     // MARKER: SetSocketLabels
-			httpingressapi.RemoveSocketLabelsIn{},  // MARKER: RemoveSocketLabels
-			httpingressapi.KillSocketsIn{},         // MARKER: KillSockets
+			httpingressapi.AllocateSocketIn{},       // MARKER: AllocateSocket
+			httpingressapi.ClaimSocketIn{},          // MARKER: ClaimSocket
+			httpingressapi.HandOverSocketLabelsIn{}, // MARKER: HandOverSocketLabels
+			httpingressapi.InheritSocketLabelsIn{},  // MARKER: InheritSocketLabels
+			httpingressapi.RelabelSocketsIn{},       // MARKER: RelabelSockets
+			httpingressapi.LabelSocketIn{},          // MARKER: LabelSocket
+			httpingressapi.FindSocketsIn{},          // MARKER: FindSockets
+			httpingressapi.AddSocketLabelsIn{},      // MARKER: AddSocketLabels
+			httpingressapi.SetSocketLabelsIn{},      // MARKER: SetSocketLabels
+			httpingressapi.RemoveSocketLabelsIn{},   // MARKER: RemoveSocketLabels
+			httpingressapi.KillSocketsIn{},          // MARKER: KillSockets
 		)
 	})
 
@@ -145,17 +145,17 @@ It is for the replicas of the ingress alone, and fails with a 403 for any other 
 		sub.Manual(),
 		sub.Function(httpingressapi.ClaimSocketIn{}, httpingressapi.ClaimSocketOut{}),
 	)
-	svc.Subscribe( // MARKER: HandOverSocket
-		httpingressapi.HandOverSocket.Name, svc.doHandOverSocket,
-		sub.At(httpingressapi.HandOverSocket.Method, httpingressapi.HandOverSocket.Route),
-		sub.Description(`HandOverSocket has the WebSocket connection at the address give the labels that the application gave it to the connection at the
+	svc.Subscribe( // MARKER: HandOverSocketLabels
+		httpingressapi.HandOverSocketLabels.Name, svc.doHandOverSocketLabels,
+		sub.At(httpingressapi.HandOverSocketLabels.Method, httpingressapi.HandOverSocketLabels.Route),
+		sub.Description(`HandOverSocketLabels has the WebSocket connection at the address give the labels that the application gave it to the connection at the
 successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
 too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
 connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.`),
 		sub.Manual(),
-		sub.Function(httpingressapi.HandOverSocketIn{}, httpingressapi.HandOverSocketOut{}),
+		sub.Function(httpingressapi.HandOverSocketLabelsIn{}, httpingressapi.HandOverSocketLabelsOut{}),
 	)
 	svc.Subscribe( // MARKER: InheritSocketLabels
 		httpingressapi.InheritSocketLabels.Name, svc.doInheritSocketLabels,
@@ -522,12 +522,12 @@ func (svc *Intermediate) doClaimSocket(w http.ResponseWriter, r *http.Request) (
 	return err // No trace
 }
 
-// doHandOverSocket handles marshaling for HandOverSocket.
-func (svc *Intermediate) doHandOverSocket(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: HandOverSocket
-	var in httpingressapi.HandOverSocketIn
-	var out httpingressapi.HandOverSocketOut
-	err = marshalFunction(w, r, httpingressapi.HandOverSocket.Route, &in, &out, func(_ any, _ any) error {
-		err = svc.HandOverSocket(r.Context(), in.Address, in.Successor, in.Owner)
+// doHandOverSocketLabels handles marshaling for HandOverSocketLabels.
+func (svc *Intermediate) doHandOverSocketLabels(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: HandOverSocketLabels
+	var in httpingressapi.HandOverSocketLabelsIn
+	var out httpingressapi.HandOverSocketLabelsOut
+	err = marshalFunction(w, r, httpingressapi.HandOverSocketLabels.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.HandOverSocketLabels(r.Context(), in.Address, in.Successor, in.Owner)
 		return err // No trace
 	})
 	return err // No trace
