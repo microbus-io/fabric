@@ -1334,31 +1334,61 @@ func (svc *Service) ClaimSocket(ctx context.Context, socketKey string) (labels h
 }
 
 /*
-HandOverSocket returns the labels that the application gave to the WebSocket connection at the address, for the connection at the
-successor address, which its client is opening in its place. From then on, changes of its labels are passed on to the successor.
-The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
-connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up. The
-revision tells which changes the labels include, those with the same number or a lower one in RelabelSockets.
+HandOverSocket has the WebSocket connection at the address give the labels that the application gave it to the connection at the
+successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
+too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
+connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
 */
-func (svc *Service) HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (labels httpingressapi.SocketLabels, revision int, err error) { // MARKER: HandOverSocket
+func (svc *Service) HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error) { // MARKER: HandOverSocket
 	conn, catalog, err := svc.ownSocket(address)
 	if err != nil {
-		return nil, 0, errors.Trace(err)
+		return errors.Trace(err)
 	}
-	_, _, ok := svc.parseSocketAddress(successor)
+	_, replicaID, ok := svc.parseSocketAddress(successor)
 	if !ok {
-		return nil, 0, errors.New("invalid address of a WebSocket connection", http.StatusBadRequest)
+		return errors.New("invalid address of a WebSocket connection", http.StatusBadRequest)
 	}
-	labels, revision, err = catalog.handOver(conn, successor, socketLabelsOf(owner))
-	return labels, revision, errors.Trace(err)
+	// Again if they changed while the successor got them, until it has the current ones
+	for isHandedOver := false; !isHandedOver; {
+		labels, version, err := catalog.labelsFor(conn, socketLabelsOf(owner))
+		if err != nil {
+			return errors.Trace(err)
+		}
+		err = httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).InheritSocketLabels(ctx, successor, labels)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		svc.seams.Checkpoint(ctx, checkpointSocketHandOver)
+		isHandedOver, err = catalog.handOver(conn, successor, version)
+		if err != nil {
+			return errors.Trace(err)
+		}
+	}
+	return nil
 }
 
 /*
-RelabelSockets changes labels of the WebSocket connections of this replica whose labels match the selector. The change is add, set or
-remove. A replica that gets such a change calls it at those that hold the connections which are taking the place of its own, since the
-change may have reached them before these had their labels. The revision is the number that it gave to the change.
+InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
+They take the place of those that it has other than hostname, clientKey and sub. The replica that holds the other one calls it.
 */
-func (svc *Service) RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels, revision int) (err error) { // MARKER: RelabelSockets
+func (svc *Service) InheritSocketLabels(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) { // MARKER: InheritSocketLabels
+	conn, catalog, err := svc.ownSocket(address)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	err = checkReservedLabels(labels)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return errors.Trace(catalog.inherit(conn, socketLabelsOf(labels), frame.Of(ctx).FromID()))
+}
+
+/*
+RelabelSockets changes labels of the WebSocket connections whose labels match the selector, of those of this replica that have the
+labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
+that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
+*/
+func (svc *Service) RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) { // MARKER: RelabelSockets
 	err = checkReservedLabels(labels)
 	if err != nil {
 		return errors.Trace(err)
@@ -1367,7 +1397,7 @@ func (svc *Service) RelabelSockets(ctx context.Context, selector httpingressapi.
 	if catalog == nil {
 		return nil
 	}
-	err = catalog.relabelFor(socketLabelsOf(selector), socketLabelsOf(labels), change, frame.Of(ctx).FromID(), revision)
+	err = catalog.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, frame.Of(ctx).FromID())
 	return errors.Trace(err)
 }
 
@@ -1402,22 +1432,22 @@ func (svc *Service) LabelSocket(ctx context.Context, address string, labels http
 	if catalog == nil {
 		return socketGone(conn)
 	}
-	successor, err := catalog.label(conn, actorSubject(ctx), socketLabelsOf(labels))
+	successors, err := catalog.label(conn, actorSubject(ctx), socketLabelsOf(labels))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	if successor == "" {
-		return nil
+	// The client is moving to another connection, or did since it made its call. An attempt to can fail, so there can be several, of
+	// which some are gone. A replica that does not answer may hold one nonetheless.
+	jobs := make([]func(ctx context.Context) error, len(successors))
+	for i, successor := range successors {
+		jobs[i] = func(ctx context.Context) error {
+			_, replicaID, _ := svc.parseSocketAddress(successor)
+			err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).LabelSocket(ctx, successor, labels)
+			if err != nil && !isSocketGone(err) {
+				return errors.New("a connection that takes the place of this one was not labeled", http.StatusServiceUnavailable, err)
+			}
+			return nil
+		}
 	}
-	// The client is moving to another connection, or did since it made its call. That one can be gone, as an attempt can fail. A
-	// replica that does not answer may hold it nonetheless.
-	_, replicaID, _ = svc.parseSocketAddress(successor)
-	err = httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).LabelSocket(ctx, successor, labels)
-	if isSocketGone(err) {
-		return nil
-	}
-	if err != nil {
-		return errors.New("the connection that takes the place of this one was not labeled", http.StatusServiceUnavailable, err)
-	}
-	return nil
+	return errors.Trace(svc.Parallel(ctx, jobs...))
 }

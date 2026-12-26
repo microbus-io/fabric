@@ -45,29 +45,30 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	AllocateSocket(ctx context.Context, hostname string, clientKey string) (socketKey string, err error)                                                                   // MARKER: AllocateSocket
-	ClaimSocket(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error)                                                                     // MARKER: ClaimSocket
-	HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (labels httpingressapi.SocketLabels, revision int, err error) // MARKER: HandOverSocket
-	RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels, revision int) (err error)               // MARKER: RelabelSockets
-	LabelSocket(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                                                       // MARKER: LabelSocket
-	FindSockets(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error)                                                  // MARKER: FindSockets
-	AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                                           // MARKER: AddSocketLabels
-	SetSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                                           // MARKER: SetSocketLabels
-	RemoveSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                                        // MARKER: RemoveSocketLabels
-	CloseSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                                                                  // MARKER: CloseSockets
-	ClientJS(w http.ResponseWriter, r *http.Request) (err error)                                                                                                           // MARKER: ClientJS
-	RelayToSocket(w http.ResponseWriter, r *http.Request) (err error)                                                                                                      // MARKER: RelayToSocket
-	OnChangedPorts(ctx context.Context) (err error)                                                                                                                        // MARKER: Ports
-	OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error)                                                                                                   // MARKER: AllowedCredentialedOrigins
-	OnChangedAllowedUncredentialedOrigins(ctx context.Context) (err error)                                                                                                 // MARKER: AllowedUncredentialedOrigins
-	OnChangedAllowedHosts(ctx context.Context) (err error)                                                                                                                 // MARKER: AllowedHosts
-	OnChangedTrustedProxies(ctx context.Context) (err error)                                                                                                               // MARKER: TrustedProxies
-	OnChangedAllowedInternalPorts(ctx context.Context) (err error)                                                                                                         // MARKER: AllowedInternalPorts
-	OnChangedReadTimeout(ctx context.Context) (err error)                                                                                                                  // MARKER: ReadTimeout
-	OnChangedWriteTimeout(ctx context.Context) (err error)                                                                                                                 // MARKER: WriteTimeout
-	OnChangedReadHeaderTimeout(ctx context.Context) (err error)                                                                                                            // MARKER: ReadHeaderTimeout
-	OnChangedBlockedPaths(ctx context.Context) (err error)                                                                                                                 // MARKER: BlockedPaths
-	OnChangedWebSocketsEnabled(ctx context.Context) (err error)                                                                                                            // MARKER: WebSocketsEnabled
+	AllocateSocket(ctx context.Context, hostname string, clientKey string) (socketKey string, err error)                                       // MARKER: AllocateSocket
+	ClaimSocket(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error)                                         // MARKER: ClaimSocket
+	HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error)                       // MARKER: HandOverSocket
+	InheritSocketLabels(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                   // MARKER: InheritSocketLabels
+	RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) // MARKER: RelabelSockets
+	LabelSocket(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                           // MARKER: LabelSocket
+	FindSockets(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error)                      // MARKER: FindSockets
+	AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)               // MARKER: AddSocketLabels
+	SetSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)               // MARKER: SetSocketLabels
+	RemoveSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)            // MARKER: RemoveSocketLabels
+	CloseSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                                      // MARKER: CloseSockets
+	ClientJS(w http.ResponseWriter, r *http.Request) (err error)                                                                               // MARKER: ClientJS
+	RelayToSocket(w http.ResponseWriter, r *http.Request) (err error)                                                                          // MARKER: RelayToSocket
+	OnChangedPorts(ctx context.Context) (err error)                                                                                            // MARKER: Ports
+	OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error)                                                                       // MARKER: AllowedCredentialedOrigins
+	OnChangedAllowedUncredentialedOrigins(ctx context.Context) (err error)                                                                     // MARKER: AllowedUncredentialedOrigins
+	OnChangedAllowedHosts(ctx context.Context) (err error)                                                                                     // MARKER: AllowedHosts
+	OnChangedTrustedProxies(ctx context.Context) (err error)                                                                                   // MARKER: TrustedProxies
+	OnChangedAllowedInternalPorts(ctx context.Context) (err error)                                                                             // MARKER: AllowedInternalPorts
+	OnChangedReadTimeout(ctx context.Context) (err error)                                                                                      // MARKER: ReadTimeout
+	OnChangedWriteTimeout(ctx context.Context) (err error)                                                                                     // MARKER: WriteTimeout
+	OnChangedReadHeaderTimeout(ctx context.Context) (err error)                                                                                // MARKER: ReadHeaderTimeout
+	OnChangedBlockedPaths(ctx context.Context) (err error)                                                                                     // MARKER: BlockedPaths
+	OnChangedWebSocketsEnabled(ctx context.Context) (err error)                                                                                // MARKER: WebSocketsEnabled
 }
 
 // NewService creates a new instance of the microservice.
@@ -108,16 +109,17 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Connector.Init(func(_ *connector.Connector) (err error) {
 		// Fail startup on a malformed validation directive in an endpoint input type
 		return dv8.Compile(
-			httpingressapi.AllocateSocketIn{},     // MARKER: AllocateSocket
-			httpingressapi.ClaimSocketIn{},        // MARKER: ClaimSocket
-			httpingressapi.HandOverSocketIn{},     // MARKER: HandOverSocket
-			httpingressapi.RelabelSocketsIn{},     // MARKER: RelabelSockets
-			httpingressapi.LabelSocketIn{},        // MARKER: LabelSocket
-			httpingressapi.FindSocketsIn{},        // MARKER: FindSockets
-			httpingressapi.AddSocketLabelsIn{},    // MARKER: AddSocketLabels
-			httpingressapi.SetSocketLabelsIn{},    // MARKER: SetSocketLabels
-			httpingressapi.RemoveSocketLabelsIn{}, // MARKER: RemoveSocketLabels
-			httpingressapi.CloseSocketsIn{},       // MARKER: CloseSockets
+			httpingressapi.AllocateSocketIn{},      // MARKER: AllocateSocket
+			httpingressapi.ClaimSocketIn{},         // MARKER: ClaimSocket
+			httpingressapi.HandOverSocketIn{},      // MARKER: HandOverSocket
+			httpingressapi.InheritSocketLabelsIn{}, // MARKER: InheritSocketLabels
+			httpingressapi.RelabelSocketsIn{},      // MARKER: RelabelSockets
+			httpingressapi.LabelSocketIn{},         // MARKER: LabelSocket
+			httpingressapi.FindSocketsIn{},         // MARKER: FindSockets
+			httpingressapi.AddSocketLabelsIn{},     // MARKER: AddSocketLabels
+			httpingressapi.SetSocketLabelsIn{},     // MARKER: SetSocketLabels
+			httpingressapi.RemoveSocketLabelsIn{},  // MARKER: RemoveSocketLabels
+			httpingressapi.CloseSocketsIn{},        // MARKER: CloseSockets
 		)
 	})
 
@@ -142,20 +144,27 @@ connection. The replica to which a client connects calls it.`),
 	svc.Subscribe( // MARKER: HandOverSocket
 		httpingressapi.HandOverSocket.Name, svc.doHandOverSocket,
 		sub.At(httpingressapi.HandOverSocket.Method, httpingressapi.HandOverSocket.Route),
-		sub.Description(`HandOverSocket returns the labels that the application gave to the WebSocket connection at the address, for the connection at the
-successor address, which its client is opening in its place. From then on, changes of its labels are passed on to the successor.
-The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
-connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up. The
-revision tells which changes the labels include, those with the same number or a lower one in RelabelSockets.`),
+		sub.Description(`HandOverSocket has the WebSocket connection at the address give the labels that the application gave it to the connection at the
+successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
+too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
+connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.`),
 		sub.Manual(),
 		sub.Function(httpingressapi.HandOverSocketIn{}, httpingressapi.HandOverSocketOut{}),
+	)
+	svc.Subscribe( // MARKER: InheritSocketLabels
+		httpingressapi.InheritSocketLabels.Name, svc.doInheritSocketLabels,
+		sub.At(httpingressapi.InheritSocketLabels.Method, httpingressapi.InheritSocketLabels.Route),
+		sub.Description(`InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
+They take the place of those that it has other than hostname, clientKey and sub. The replica that holds the other one calls it.`),
+		sub.Manual(),
+		sub.Function(httpingressapi.InheritSocketLabelsIn{}, httpingressapi.InheritSocketLabelsOut{}),
 	)
 	svc.Subscribe( // MARKER: RelabelSockets
 		httpingressapi.RelabelSockets.Name, svc.doRelabelSockets,
 		sub.At(httpingressapi.RelabelSockets.Method, httpingressapi.RelabelSockets.Route),
-		sub.Description(`RelabelSockets changes labels of the WebSocket connections of this replica whose labels match the selector. The change is add, set or
-remove. A replica that gets such a change calls it at those that hold the connections which are taking the place of its own, since the
-change may have reached them before these had their labels. The revision is the number that it gave to the change.`),
+		sub.Description(`RelabelSockets changes labels of the WebSocket connections whose labels match the selector, of those of this replica that have the
+labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
+that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.`),
 		sub.Manual(),
 		sub.Function(httpingressapi.RelabelSocketsIn{}, httpingressapi.RelabelSocketsOut{}),
 	)
@@ -498,7 +507,18 @@ func (svc *Intermediate) doHandOverSocket(w http.ResponseWriter, r *http.Request
 	var in httpingressapi.HandOverSocketIn
 	var out httpingressapi.HandOverSocketOut
 	err = marshalFunction(w, r, httpingressapi.HandOverSocket.Route, &in, &out, func(_ any, _ any) error {
-		out.Labels, out.Revision, err = svc.HandOverSocket(r.Context(), in.Address, in.Successor, in.Owner)
+		err = svc.HandOverSocket(r.Context(), in.Address, in.Successor, in.Owner)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doInheritSocketLabels handles marshaling for InheritSocketLabels.
+func (svc *Intermediate) doInheritSocketLabels(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: InheritSocketLabels
+	var in httpingressapi.InheritSocketLabelsIn
+	var out httpingressapi.InheritSocketLabelsOut
+	err = marshalFunction(w, r, httpingressapi.InheritSocketLabels.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.InheritSocketLabels(r.Context(), in.Address, in.Labels)
 		return err // No trace
 	})
 	return err // No trace
@@ -509,7 +529,7 @@ func (svc *Intermediate) doRelabelSockets(w http.ResponseWriter, r *http.Request
 	var in httpingressapi.RelabelSocketsIn
 	var out httpingressapi.RelabelSocketsOut
 	err = marshalFunction(w, r, httpingressapi.RelabelSockets.Route, &in, &out, func(_ any, _ any) error {
-		err = svc.RelabelSockets(r.Context(), in.Selector, in.Change, in.Labels, in.Revision)
+		err = svc.RelabelSockets(r.Context(), in.Selector, in.Change, in.Labels)
 		return err // No trace
 	})
 	return err // No trace

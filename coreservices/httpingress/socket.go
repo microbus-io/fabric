@@ -35,14 +35,6 @@ import (
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
-// deferredChange is a change of labels that came before a connection had the labels of the one that it replaces.
-type deferredChange struct {
-	selector map[string][]string // None if it was for the connection itself
-	labels   map[string][]string
-	change   string
-	revision int // As the replica of that one counts them
-}
-
 // socket is an upgraded WebSocket connection held by this ingress replica.
 type socket struct {
 	svc         *Service
@@ -61,10 +53,12 @@ type socket struct {
 
 	// Guarded by the catalog's lock
 	labels       map[string][]string
-	isIntroduced bool             // The client was told of its labels, and is told of each change
-	successor    string           // The address of the connection that is taking its place, or that failed to
-	hasInherited bool             // It has the labels of the connection that it replaces
-	deferred     []deferredChange // The changes that came before it had them
+	version      int      // Counts the changes of the labels
+	isIntroduced bool     // The client was told of its labels, and is told of each change
+	successors   []string // The addresses of the connections that are taking its place, or that failed to
+	isAwaiting   bool     // It is about to get the labels of the connection that it replaces
+	isSuccessor  bool     // It got them
+	labelsFrom   string   // The ID of the replica that holds that connection
 
 	closeStatus websocket.StatusCode // The status of a deliberate close, set with reason under mu
 

@@ -72,6 +72,7 @@ var reservedLabels = []string{labelHostname, labelClientKey, labelSub}
 var socketSubscriptions = []string{
 	httpingressapi.ClaimSocket.Name,
 	httpingressapi.HandOverSocket.Name,
+	httpingressapi.InheritSocketLabels.Name,
 	httpingressapi.RelabelSockets.Name,
 	httpingressapi.LabelSocket.Name,
 	httpingressapi.RelayToSocket.Name,
@@ -86,7 +87,7 @@ var socketSubscriptions = []string{
 const (
 	checkpointListening        = "listening"        // OnStartup, once the listeners are open
 	checkpointSocketTakeOver   = "socketTakeOver"   // takeOver, before it asks for the labels of the connection to replace
-	checkpointSocketInherit    = "socketInherit"    // takeOver, before a connection gets the labels of the one that it replaces
+	checkpointSocketHandOver   = "socketHandOver"   // HandOverSocket, once the successor has the labels, before it checks that they did not change
 	checkpointSocketAccepted   = "socketAccepted"   // serveWebSocket, after Accept sent the 101, before the connection is attached
 	checkpointSocketEvent      = "socketEvent"      // relayEvent, before it picks the clients of the event
 	checkpointSocketChunk      = "socketChunk"      // writeChunk, before a chunk is marked sent and written
@@ -385,7 +386,7 @@ func (svc *Service) relabelSockets(
 	if catalog == nil {
 		return nil
 	}
-	revision, err := catalog.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, svc.ID())
+	err = catalog.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, "")
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -399,8 +400,7 @@ func (svc *Service) relabelSockets(
 	var jobs []func(ctx context.Context) error
 	for replicaID := range replicaIDs {
 		jobs = append(jobs, func(ctx context.Context) error {
-			err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).
-				RelabelSockets(ctx, selector, change, labels, revision)
+			err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).RelabelSockets(ctx, selector, change, labels)
 			if err != nil {
 				return errors.New("connections that take the place of others may not be labeled", http.StatusServiceUnavailable, err)
 			}
@@ -410,24 +410,22 @@ func (svc *Service) relabelSockets(
 	return errors.Trace(svc.Parallel(ctx, jobs...))
 }
 
-// takeOver gives a connection that is about to open the labels of the one that its client replaces. If it cannot have them, such as
+// takeOver has a connection that is about to open get the labels of the one that its client replaces. If it cannot have them, such as
 // because that one is gone, it opens without, and its client starts over.
 func (svc *Service) takeOver(s *socket, replaced string) {
 	_, replicaID, ok := svc.parseSocketAddress(replaced)
 	if !ok {
 		return
 	}
-	owner := s.catalog.beginInheriting(s, replicaID)
+	owner := s.catalog.awaitLabels(s, replicaID)
 	svc.seams.Checkpoint(s.ctx, checkpointSocketTakeOver)
 	ctx, cancel := context.WithTimeout(s.ctx, socketHandshakeTimeout) // Not that of the request, which has headers of the client
 	defer cancel()
-	labels, revision, err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).
-		HandOverSocket(ctx, replaced, s.host, owner)
+	err := httpingressapi.NewClient(svc).ForHost(replicaID+"."+svc.Hostname()).HandOverSocket(ctx, replaced, s.host, owner)
 	if err != nil {
 		svc.LogInfo(s.ctx, "Replacing a WebSocket connection without its labels", "conn", s.id, "error", err)
 	}
-	svc.seams.Checkpoint(s.ctx, checkpointSocketInherit)
-	s.catalog.inherit(s, socketLabelsOf(labels), revision, err == nil)
+	s.catalog.tookOver(s, err == nil)
 }
 
 // socketOfHost returns the WebSocket connection that the ext- segment of a host names. Like routing, it reads only

@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 443
+const Version = 444
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -330,11 +330,10 @@ type ClaimSocketOut struct { // MARKER: ClaimSocket
 }
 
 /*
-HandOverSocket returns the labels that the application gave to the WebSocket connection at the address, for the connection at the
-successor address, which its client is opening in its place. From then on, changes of its labels are passed on to the successor.
-The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
-connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up. The
-revision tells which changes the labels include, those with the same number or a lower one in RelabelSockets.
+HandOverSocket has the WebSocket connection at the address give the labels that the application gave it to the connection at the
+successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
+too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
+connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
 */
 var HandOverSocket = define.Function{ // MARKER: HandOverSocket
 	Name: "HandOverSocket",
@@ -349,14 +348,30 @@ type HandOverSocketIn struct { // MARKER: HandOverSocket
 }
 
 type HandOverSocketOut struct { // MARKER: HandOverSocket
-	Labels   SocketLabels `json:"labels,omitzero" jsonschema_description:"Labels that the application gave"`
-	Revision int          `json:"revision,omitzero" jsonschema_description:"Number of the last change that the labels include"`
 }
 
 /*
-RelabelSockets changes labels of the WebSocket connections of this replica whose labels match the selector. The change is add, set or
-remove. A replica that gets such a change calls it at those that hold the connections which are taking the place of its own, since the
-change may have reached them before these had their labels. The revision is the number that it gave to the change.
+InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
+They take the place of those that it has other than hostname, clientKey and sub. The replica that holds the other one calls it.
+*/
+var InheritSocketLabels = define.Function{ // MARKER: InheritSocketLabels
+	Name: "InheritSocketLabels",
+	Host: Hostname, Method: "POST", Route: ":444/inherit-socket-labels", Manual: true,
+	In: InheritSocketLabelsIn{}, Out: InheritSocketLabelsOut{},
+}
+
+type InheritSocketLabelsIn struct { // MARKER: InheritSocketLabels
+	Address string       `json:"address,omitzero" jsonschema_description:"Address of the connection"`
+	Labels  SocketLabels `json:"labels,omitzero" jsonschema_description:"Labels that the application gave to the other connection"`
+}
+
+type InheritSocketLabelsOut struct { // MARKER: InheritSocketLabels
+}
+
+/*
+RelabelSockets changes labels of the WebSocket connections whose labels match the selector, of those of this replica that have the
+labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
+that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
 */
 var RelabelSockets = define.Function{ // MARKER: RelabelSockets
 	Name: "RelabelSockets",
@@ -368,7 +383,6 @@ type RelabelSocketsIn struct { // MARKER: RelabelSockets
 	Selector SocketSelector `json:"selector,omitzero" jsonschema_description:"Labels that a connection must have, with the values that each may have"`
 	Change   string         `json:"change,omitzero" jsonschema_description:"How to change the labels: add, set or remove" dv8:"notzero,oneof add|set|remove"`
 	Labels   SocketLabels   `json:"labels,omitzero" jsonschema_description:"Labels to change"`
-	Revision int            `json:"revision,omitzero" jsonschema_description:"Number of the change at the replica that calls"`
 }
 
 type RelabelSocketsOut struct { // MARKER: RelabelSockets

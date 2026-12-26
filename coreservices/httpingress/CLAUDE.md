@@ -868,36 +868,43 @@ with an error.
 
 The new connection has the labels of the old one by the time that it opens, so its client goes on as if nothing happened, and does
 not ask the application for them again. The client names the old one as it opens the new one, at
-`/sockets/connect?key=<key>&replaces=<address>`. The replica that it connects to asks the one that holds the old connection for the
-labels (`HandOverSocket`) before it accepts the upgrade (`takeOver`), and tells them to the client with the address, in
-`/connected`.
+`/sockets/connect?key=<key>&replaces=<address>`. Before the replica that it connects to accepts the upgrade (`takeOver`):
+
+1. It asks the replica that holds the old connection to hand it over (`HandOverSocket`).
+2. That one gives the labels to the new connection (`InheritSocketLabels`), which has them once it answers.
+3. If the labels of the old connection changed meanwhile, it gives them again. If not, it has the new connection get later changes too,
+   under the same lock, and answers.
+
+`/connected` then tells the client the labels with the address.
 
 - **They go to the same client only.** `hostname`, `clientKey` and `sub` have to be those of the old connection. An address alone
   gives no one the labels of another, and a page whose user signed in since starts over.
-- **The new one gets later changes too.** A multicast reaches the two replicas at different moments: that of the new connection
-  can have handled it before the connection was there, and that of the old one after it gave its labels. So a replica that gets
-  a change by a selector has the replicas that hold the successors of its connections make it too, with the same selector
-  (`RelabelSockets`), whether or not it changed anything of its own. They judge by the labels that the new connections have by
-  then. Do not judge by those of the old one, which can name a room that the client has left. It is one call to each such
-  replica, and not one for each connection, of which a replica that shuts down has many. A change is lost only if one replica
-  lags the other by more than the overlap.
-- **Labels have one owner at a time.** It is the old connection until it gives them, and the new one from then on. Until the new
-  one has them, it makes no change, and keeps only those that the replica of the old one has it make
-  (`socketCatalog.inheriting`). A change that it gets otherwise reaches the old one too. Do not have it make a change as it
-  arrives, nor keep all of them to make later: an older change then undoes a newer one that the labels include already.
-- **A replica numbers the changes that it gets,** under the lock under which it makes them, and the labels that it gives have
-  the number of the last one (`revision`). It has other replicas make a change for all of its connections at once, so one can
-  reach the new connection before the old one gave its labels, and is dropped by its number.
-- **Changes of which each is made once the one before it was answered take effect in this order,** also while a connection is
-  being replaced (`TestHTTPIngress_HandOverSocket`, `changes_in_order`). Changes that overlap can take effect in any order.
-- **An answer that does not come is an error,** other than `socket_gone`, which tells that the attempt to replace the connection
-  failed. A replica that does not take the call may hold the new connection all the same, and the caller can make the change
-  again.
+- **The new connection has the labels before the old one passes a change on.** So no change arrives ahead of them. Do not return the
+  labels as the answer to a request for them instead. The old one then does not know when the new one has them, and a change that it
+  passes on can arrive first. To make those changes later, the new one has to tell which of them the labels include, and an older
+  change that it makes again undoes a newer one.
+- **A change by a selector is passed on whether or not it changed the old connection.** A multicast reaches the two replicas at
+  different moments: that of the new connection can have handled it before the connection had the labels, and that of the old one
+  after it handed over. So a replica that gets such a change has those that hold the successors of its connections make it too, with
+  the same selector (`RelabelSockets`). They judge by the labels that the new connections have by then, and not by those of the old
+  ones, which can name a room that the client has left. It is one call to each such replica, and not one for each connection, of
+  which a replica that shuts down has many. It is only for connections that took over from the replica that calls.
+- **The old connection goes on to change its own labels as well.** The new one can fail to reach the client, which then stays on the
+  old one.
+- **Changes of which each is made once the one before it was answered by every replica take effect in this order,** also while a
+  connection is being replaced (`TestHTTPIngress_HandOverSocket`, `changes_in_order`). Changes that overlap can take effect in any
+  order, and one that a connection gets both ways can be made again after another one, so that each label has the value of one of
+  them. A change is lost only if one replica lags the other by more than the overlap.
+- **A change that cannot be passed on is an error,** other than by `socket_gone`, which tells that the attempt to replace the
+  connection failed. A replica that does not take the call may hold the new connection all the same, and the caller can make the
+  change again. This is about what a replica passes on. Of the replicas that a multicast is to reach, the caller does not learn
+  which one did not get it.
 - **A call to `LabelSocket` with the old address labels the new connection too,** for as long as the old one takes calls. The
   client may have sent it just before it moved.
 - **Nothing else depends on the handover.** The old connection goes on as before, whether or not the new one opens, and the next
-  attempt takes the labels anew. Until then, changes go to the one that failed as well, which does no harm. The client gives up
-  the old connection only once it heard of the new one.
+  attempt gets the labels anew. An attempt that the client gave up can go on after the next one, so the old connection keeps the
+  addresses of all of them and passes changes on to each. The client gives up the old connection only once it heard of the new
+  one.
 - **A connection that cannot have the labels opens without them,** such as when the old one is gone, and `/connected` says so by
   leaving them out. Its client then takes itself for disconnected, and starts over. Do not refuse the upgrade instead: a browser does
   not tell a page why a WebSocket failed, so a client whose old connection is dead, but that did not notice, would try for as long as

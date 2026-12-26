@@ -91,10 +91,24 @@ func TestHttpingress_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockHandOverSocket(func(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (labels httpingressapi.SocketLabels, revision int, err error) {
+		_local.mock.MockHandOverSocket(func(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error) {
 			return
 		})
-		_, _, err := _local.mock.HandOverSocket(ctx, _sublocal.in.Address, _sublocal.in.Successor, _sublocal.in.Owner)
+		err := _local.mock.HandOverSocket(ctx, _sublocal.in.Address, _sublocal.in.Successor, _sublocal.in.Owner)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("inherit_socket_labels", func(t *testing.T) { // MARKER: InheritSocketLabels
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.InheritSocketLabelsIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockInheritSocketLabels(func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) {
+			return
+		})
+		err := _local.mock.InheritSocketLabels(ctx, _sublocal.in.Address, _sublocal.in.Labels)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -105,10 +119,10 @@ func TestHttpingress_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockRelabelSockets(func(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels, revision int) (err error) {
+		_local.mock.MockRelabelSockets(func(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) {
 			return
 		})
-		err := _local.mock.RelabelSockets(ctx, _sublocal.in.Selector, _sublocal.in.Change, _sublocal.in.Labels, _sublocal.in.Revision)
+		err := _local.mock.RelabelSockets(ctx, _sublocal.in.Selector, _sublocal.in.Change, _sublocal.in.Labels)
 		_sublocal.assert.NoError(err)
 	})
 
