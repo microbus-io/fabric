@@ -297,12 +297,12 @@ func TestHTTPIngress_PageReconnects(t *testing.T) {
 	t.Run("dropped", func(t *testing.T) {
 		assert := testarossa.For(t)
 		old := onlySocket(t, f.svc)
-		assert.Equal(old.host, page.run("client.address"))
+		assert.Equal(old.address, page.run("client.address"))
 		old.terminate("dropped by the test")
 		page.expect("disconnected")
 		assert.Equal("", page.run("client.address"))
 		page.expectRetrying("connected")
-		assert.Equal(onlySocket(t, f.svc).host, page.run("client.address"))
+		assert.Equal(onlySocket(t, f.svc).address, page.run("client.address"))
 		assert.Equal([]string{`200 {"pong":true}`}, f.callPage(f.ctx, "a", "/ping", nil))
 	})
 
@@ -374,7 +374,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 			f.endOverlap(old)
 		}
 		receiveSocketFixture(t, f.ctx, old.done)
-		assert.Equal(onlySocket(t, f.svc).host, page.run("client.address"))
+		assert.Equal(onlySocket(t, f.svc).address, page.run("client.address"))
 		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil))
 		page.expectNothing()
 	}
@@ -384,7 +384,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		held := f.startCallPage(f.ctx, "a", "/hold")
 		page.expect("held")
 		old := replace(t)
-		assert.Equal(newest(old).host, page.run("client.address"))
+		assert.Equal(newest(old).address, page.run("client.address"))
 		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil)) // It gets the call on both, and answers once
 		f.endOverlap(old)
 		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil))
@@ -445,7 +445,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		resume()
 		f.waitReplaced(old)
 		// A call from just before the page heard of it
-		page.run(`joinTab("a", "` + old.host + `").then(() => record("moved"))`)
+		page.run(`joinTab("a", "` + old.address + `").then(() => record("moved"))`)
 		page.expect("moved")
 		assert.Equal([]string{"a"}, f.labelsOf(newest(old).id)["tab"])
 		ends(t, old)
@@ -471,7 +471,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 				f.endOverlap(second)
 			}
 			receiveSocketFixture(t, f.ctx, second.done)
-			assert.Equal(newest(first).host, page.run("client.address"))
+			assert.Equal(newest(first).address, page.run("client.address"))
 			assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil))
 			page.run("release()")
 			assert.Equal([]string{`200 {"held":true}`}, receiveSocketFixture(t, f.ctx, held))
@@ -500,7 +500,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		old := onlySocket(t, f.svc)
 		old.drain()
 		receiveSocketFixture(t, f.ctx, accepted)
-		assert.Equal(old.host, page.run("client.address")) // The new one is not open yet
+		assert.Equal(old.address, page.run("client.address")) // The new one is not open yet
 		old.terminate("dropped by the test")
 		page.expect("disconnected")
 		assert.Equal("", page.run("client.address"))
@@ -547,7 +547,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		}
 		page.stall.Store(false)
 		page.run("advance(10_000)") // It gives it up
-		assert.Equal(old.host, page.run("client.address"))
+		assert.Equal(old.address, page.run("client.address"))
 		assert.Equal(pong, f.callPage(f.ctx, "a", "/ping", nil))
 		page.run("advanceToFetch()")
 		f.waitReplaced(old)
@@ -668,7 +668,7 @@ func TestHTTPIngress_PageAsksForLabels(t *testing.T) {
 			}
 		}
 		page.expect("connected")
-		assert.Equal(onlySocket(t, f.svc).host, page.run("client.address"))
+		assert.Equal(onlySocket(t, f.svc).address, page.run("client.address"))
 		assert.Equal(int64(0), page.run("timers.size"))
 	})
 }

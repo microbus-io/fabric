@@ -52,7 +52,7 @@ type socket struct {
 	svc         *Service
 	conn        *websocket.Conn // Set by attach once the handshake completes
 	id          string
-	host        string // ext-<id>.id-<ingress>.http.ingress.core, which addresses the connection on the bus
+	address     string // ext-<id>.id-<ingress>.http.ingress.core, which addresses the connection on the bus
 	hostname    string // That the client acts as
 	connectedAt time.Time
 	ctx         context.Context
@@ -100,7 +100,7 @@ func newSocket(svc *Service, labels map[string][]string) *socket {
 // name gives the connection an ID of its own, by which it is addressed, before anyone knows of it.
 func (s *socket) name() {
 	s.id = strings.ToLower(utils.RandomIdentifier(20))
-	s.host = "ext-" + s.id + "." + s.svc.ID() + "." + s.svc.Hostname()
+	s.address = "ext-" + s.id + "." + s.svc.ID() + "." + s.svc.Hostname()
 }
 
 // attach gives the socket the connection that the handshake accepted. One that was dropped during the handshake is closed at once.
@@ -471,7 +471,7 @@ func (s *socket) writeLoop() {
 // and reports whether it succeeded.
 func (s *socket) writeConnected() bool {
 	body, _ := json.Marshal(map[string]any{
-		"address":      s.host,
+		"address":      s.address,
 		"hasTakenOver": s.svc.sockets.hasTakenOver(s),
 	})
 	call := s.controlCall(utils.RandomIdentifier(22), "/connected", body)

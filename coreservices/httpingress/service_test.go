@@ -4274,7 +4274,7 @@ func TestHTTPIngress_LabelSocket(t *testing.T) { // MARKER: LabelSocket
 			t.Fatal(err)
 		}
 		for _, socket := range found {
-			addresses = append(addresses, socket.Host)
+			addresses = append(addresses, socket.Address)
 		}
 		return addresses
 	}
@@ -4803,7 +4803,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 				found, err := f.findWebSockets(httpingressapi.SocketSelector{"clientKey": key})
 				assert.NoError(err)
 				if assert.Len(found, 1) {
-					assert.Equal(old.Address, found[0].Host)
+					assert.Equal(old.Address, found[0].Address)
 				}
 				responses := f.fireOnMessage(httpingressapi.Select("clientKey", key))
 				m := f.read(old.conn)
@@ -5007,7 +5007,7 @@ func TestHTTPIngress_RelabelSockets(t *testing.T) { // MARKER: RelabelSockets
 			found, err := f.findWebSockets(httpingressapi.SocketSelector{"room": "lobby"})
 			assert.NoError(err)
 			if assert.Len(found, tc.want, "%+v", tc) && tc.want > 0 {
-				assert.Equal(successor, found[0].Host) // The other one gets a change by itself
+				assert.Equal(successor, found[0].Address) // The other one gets a change by itself
 			}
 		}
 	})

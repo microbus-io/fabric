@@ -206,7 +206,7 @@ func (svc *Service) renderOne(ctx context.Context, job string) (string, error) {
 	})
 workers:
 	for _, socket := range sockets {
-		for r := range workerapi.NewMulticastTrigger(svc).ForHost(socket.Host).
+		for r := range workerapi.NewMulticastTrigger(svc).ForHost(socket.Address).
 			WithOptions(pub.Unicast()).Render(ctx, job) {
 			result, err := r.Get()
 			if errors.FaultCode(err) == "socket_gone" {
@@ -222,7 +222,7 @@ workers:
 - Nothing keeps two callers from picking the same worker. Have a worker that is busy say so, such as with a result `busy`, and try the
   next one then too.
 - `ForHost` has no effect on an event with a hostname in its route, such as `//chatroom.remote:435/render`. Without `Select` it fails,
-  and with it every worker does the job. Call `RelayToSocket` of `httpingressapi.NewClient(svc).ForHost(socket.Host)` in its place.
+  and with it every worker does the job. Call `RelayToSocket` of `httpingressapi.NewClient(svc).ForHost(socket.Address)` in its place.
 
 ### What Can Go Wrong
 
@@ -230,7 +230,7 @@ workers:
 | --- | --- |
 | An error with no fault code | The client replied with it, whatever the status, or it is a `504` because the client did not reply in time |
 | `severed`, a `410` | The connection closed after the client got the request. It may have done the work, so repeat only what is safe to |
-| `socket_gone`, a `410` | Only when calling the host of a connection, or labeling one: it is closed, and the client did not get the request. An event leaves such a client out |
+| `socket_gone`, a `410` | Only when calling the address of a connection, or labeling one: it is closed, and the client did not get the request. An event leaves such a client out |
 | `undelivered`, a `404` | No replica acked the unicast in time, or the client had nothing to answer. Retry only what is safe to repeat |
 | A `400` | The event was fired without `httpingressapi.Select` |
 

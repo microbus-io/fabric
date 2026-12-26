@@ -355,7 +355,7 @@ func (f *socketFixture) dial() (conn *websocket.Conn, host string, id string) {
 	if err != nil || len(found) != 1 {
 		f.t.Fatalf("connection with clientKey %s: %+v, %v", clientKey, found, err)
 	}
-	return conn, found[0].Host, found[0].ID
+	return conn, found[0].Address, found[0].ID
 }
 
 type fixtureFrame struct {

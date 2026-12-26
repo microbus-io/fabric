@@ -780,7 +780,7 @@ and `Publish` copies the actor, the baggage and the client IP from the context's
 would carry the client's own headers past the middleware that strips and rewrites them.
 
 The connection ID is 20 random lowercase letters and digits, about 100 bits. It identifies nothing but the connection:
-the replica is named by the `id-` segment of the connection's host. It must never collide, and no one may guess it, since whoever
+the replica is named by the `id-` segment of the connection's address. It must never collide, and no one may guess it, since whoever
 has the address of a connection without a `sub` can label it. It need not be kept from the application, which lists connections
 through the catalog anyway.
 
@@ -799,9 +799,9 @@ to secure. It bought little: a browser page that authenticates with an `HttpOnly
 message, so it sent its authenticated calls with `fetch` anyway. Without it, a client is a small server that answers
 requests by their ID, with no map of its own calls awaiting replies.
 
-A client has two names. The address is that of one connection, `Socket.Host`, and `clientKey` that of the client, which can have
-several connections, one after the other and two for a moment. A call over HTTP does not say which connection its client holds, so
-the client passes one of the two.
+A client has two names. The address is that of one connection, `Socket.Address`, and `clientKey` that of the client,
+which can have several connections, one after the other and two for a moment. A call over HTTP does not say which
+connection its client holds, so the client passes one of the two.
 
 The address is for labeling, with `LabelSocket`. The ingress posts it to the client as the first message on a connection
 (`/connected`). Any replica takes the call, checks that the address is that of a connection, and passes the call on to the
@@ -935,7 +935,7 @@ so that a gateway can pass over a connection that a shutdown may cut off in the 
 connection takes no new calls, `FindSockets` leaves it out, and the writer closes it with `1001` once no call is pending,
 which it checks as each call completes, so no timer polls it. Do not close it while calls are pending: the reply of a
 worker's long task comes back on the connection that sent it, so the call would fail with `severed`, and the foreman would
-run the step again, for every long task at every reconnect. A caller that still holds the old host gets `socket_gone`, and
+run the step again, for every long task at every reconnect. A caller that still holds the old address gets `socket_gone`, and
 looks the client up again.
 
 A client that does not reply within a minute (`socketReplaceTimeout`), or by the deadline of a shutdown if that is sooner,
@@ -943,8 +943,8 @@ such as a page that is frozen, loses the connection, with the calls pending on i
 `go-away` from staying connected longer than its credentials are good for. Once the client has replied, only a shutdown
 cuts off the calls that are pending.
 
-A connection is addressed by a host of its own, `ext-<conn>.id-<ingress>.http.ingress.core`, which the catalog
-reports as `Socket.Host`. The connector routes the request to the ingress replica by its `id-` segment and
+A connection has an address of its own, the host `ext-<conn>.id-<ingress>.http.ingress.core`, which the catalog
+reports as `Socket.Address`. The connector routes the request to the ingress replica by its `id-` segment and
 drops the `ext-` segment, and the relay reads the connection ID from that segment of the `Host`
 (`connector/CLAUDE.md`, "`ext-` segments carry data past routing"). The whole path and query are the client's, so a
 request needs no subscription per connection, and a `..` in the path cannot reach another connection, since the
@@ -962,8 +962,8 @@ declared where it is fired and served elsewhere, and so has no handler, no requi
 own. Who may send it is for the wrapper's own endpoints to say, such as a function with required claims that fires the
 event. The port marks the event as one for remote clients, and keeps its traffic apart on dashboards. The path that a
 client serves is the event's route as declared, with nothing rewritten, so an event `OnAreYouBusy` that is to reach
-`/are-you-busy` declares that route. A request to one connection whose host is known goes through the generated
-`RelayToSocket`, with `ForHost(host)`.
+`/are-you-busy` declares that route. A request to one connection whose address is known goes through the generated
+`RelayToSocket`, with `ForHost(address)`.
 
 The wrapper fires an event with its generated multicast trigger, and the option `httpingressapi.Select` names the labels
 of the clients that it is for. The selector travels in a header, encoded as a query, since a header holds only ASCII and
@@ -974,8 +974,8 @@ only its own reply. Do not move the selection into the connector, such as by hav
 every connector would then know of the ingress and its labels, and with the relay on `:888`, where a control endpoint
 has to be, every microservice could send to every user's browser.
 
-- **Every reply names its client,** by `Microbus-On-Behalf-Of`, the host of the connection, an error included, since an
-  error of one client says nothing of the others. The caller can call that host. The header is set by the ingress, whose
+- **Every reply names its client,** by `Microbus-On-Behalf-Of`, the address of the connection, an error included, since an
+  error of one client says nothing of the others. The caller can call that address. The header is set by the ingress, whose
   reply it is, and one that a client sends is stripped.
 - **A client that is gone is left out,** told by `socket_gone`, since the event did not reach it. After `severed`, the
   client may have done the work, so the caller gets the error. A replica whose clients all do not match, or are gone,
@@ -991,7 +991,7 @@ has to be, every microservice could send to every user's browser.
   application from the client. Do not have the replicas tell each other of a client's connections instead: an event
   could reach the old connection while the word was on its way.
 - **The ingress does not pick one of many clients,** such as a worker for a step. A caller that sends work to one finds
-  them with `FindSockets`, picks one, and calls its host. Returning after the first reply of an event is not that: every
+  them with `FindSockets`, picks one, and calls its address. Returning after the first reply of an event is not that: every
   client got the event, and does the work.
 - **An event is for the clients that act as its host.** The relay adds the `hostname` of the event to the selector, and refuses
   the event if the sender gave another one. A client serves paths and has labels that mean something to its own wrapper only, and a page can
@@ -1206,7 +1206,7 @@ A call that the client does not answer fails with a fault code that tells the ca
 the work may have run:
 
 - `socket_gone`, a `410`: the request did not reach the client. The connection is unknown, closed, or closed before
-  the ingress started writing the request's last chunk. A connection's host never comes back, since a client that
+  the ingress started writing the request's last chunk. A connection's address never comes back, since a client that
   reconnects gets another, so sending the request to it again cannot succeed: the caller looks for the client's new
   connection, or for another client. It is the ingress's own code.
 - `severed`, a `410`: the connection closed once the ingress had started writing the last chunk, before the reply. The

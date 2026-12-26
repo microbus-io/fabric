@@ -349,7 +349,7 @@ func TestHTTPIngress_WebSocketClientLabels(t *testing.T) {
 	if err != nil || len(found) != 1 {
 		t.Fatalf("connections of mallory: %+v, %v", found, err)
 	}
-	probe := f.send(f.ctx, found[0].Host, "/probe", nil)
+	probe := f.send(f.ctx, found[0].Address, "/probe", nil)
 	m := f.read(mallory)
 	if m.path != "/probe" {
 		t.Fatalf("mallory got %s", m.path)
@@ -425,7 +425,7 @@ func findDuringStartup(ctx context.Context, svc *Service) error {
 			frame.HeaderOpCode + ": " + frame.OpCodeResponse + "\r\nContent-Length: 2\r\n\r\nok"
 		_ = conn.Write(ctx, websocket.MessageBinary, []byte(reply))
 	}()
-	relayed, err := httpingressapi.NewClient(svc).ForHost(found[0].Host).RelayToSocket(ctx, "POST", "/during-startup", nil)
+	relayed, err := httpingressapi.NewClient(svc).ForHost(found[0].Address).RelayToSocket(ctx, "POST", "/during-startup", nil)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -711,7 +711,7 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	}
 	// The draining connection is found by its labels and takes calls, as the catalog stays on the bus
 	listed, err := f.findWebSockets(httpingressapi.SocketSelector{"audience": "fixture"})
-	if err != nil || len(listed) != 1 || listed[0].Host != host || !listed[0].Draining {
+	if err != nil || len(listed) != 1 || listed[0].Address != host || !listed[0].Draining {
 		t.Fatalf("list during drain: %+v, %v", listed, err)
 	}
 	during := f.fireOnMessage(httpingressapi.Select("audience", "fixture"))
@@ -930,7 +930,7 @@ func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 		t.Fatalf("relay to an ID rather than a host: %v", result.err)
 	}
 	listed, err := f.findWebSockets(httpingressapi.SocketSelector{"audience": "fixture"})
-	if err != nil || len(listed) != 1 || listed[0].ID != id || listed[0].Host != host {
+	if err != nil || len(listed) != 1 || listed[0].ID != id || listed[0].Address != host {
 		t.Fatalf("list connections: %+v, %v", listed, err)
 	}
 	// A path that starts with // would name another host and port, here the fixture's echo endpoint
@@ -1113,7 +1113,7 @@ func TestHTTPIngress_WebSocketTwoReplicas(t *testing.T) {
 		if err != nil || len(found) != 1 {
 			t.Fatalf("connection to replica %d: %+v, %v", i, found, err)
 		}
-		hosts[i], ids[i] = found[0].Host, found[0].ID
+		hosts[i], ids[i] = found[0].Address, found[0].ID
 		if !strings.Contains(hosts[i], "."+replicas[i].ID()+".") {
 			t.Fatalf("connection to replica %d is addressed at %s", i, hosts[i])
 		}

@@ -99,8 +99,8 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 			if len(list) != 1 || list[0].ID != id {
 				t.Fatalf("catalog: %+v", list)
 			}
-			if list[0].Host != host || list[0].Host != "ext-"+id+"."+f.svc.ID()+"."+httpingressapi.Hostname {
-				t.Fatalf("connection host: %s", list[0].Host)
+			if list[0].Address != host || list[0].Address != "ext-"+id+"."+f.svc.ID()+"."+httpingressapi.Hostname {
+				t.Fatalf("connection host: %s", list[0].Address)
 			}
 			if !slices.Equal(list[0].Labels.Values("audience"), []string{"fixture"}) {
 				t.Fatalf("labels: %v", list[0].Labels)

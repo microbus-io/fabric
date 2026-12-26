@@ -21,7 +21,7 @@ import "time"
 // Socket describes a live WebSocket connection.
 type Socket struct {
 	ID          string       `json:"id,omitzero" jsonschema_description:"Ingress-assigned connection ID"`
-	Host        string       `json:"host,omitzero" jsonschema_description:"Address of the connection, a hostname that reaches it on the bus"`
+	Address     string       `json:"address,omitzero" jsonschema_description:"Address of the connection, which its client is told too, and which ForHost takes to call that client"`
 	ConnectedAt time.Time    `json:"connectedAt,omitzero" jsonschema_description:"Time the connection opened"`
 	Labels      SocketLabels `json:"labels,omitzero" jsonschema_description:"Labels of the connection, clientKey and sub among them"`
 	Draining    bool         `json:"draining,omitzero" jsonschema_description:"The client is replacing the connection, which takes calls until then"`

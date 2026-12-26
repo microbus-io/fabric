@@ -332,7 +332,7 @@ func (svc *Service) takeOver(s *socket, replaced string) (ok bool) {
 	svc.seams.Checkpoint(s.ctx, checkpointSocketTakeOver)
 	ctx, cancel := context.WithTimeout(s.ctx, socketHandshakeTimeout) // Not that of the request, which has headers of the client
 	defer cancel()
-	err := httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).HandOverSocket(ctx, replaced, s.host, owner)
+	err := httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).HandOverSocket(ctx, replaced, s.address, owner)
 	if err != nil {
 		svc.LogInfo(s.ctx, "Replacing a WebSocket connection without its labels", "conn", s.id, "error", err)
 	}
@@ -452,7 +452,7 @@ func (svc *Service) relayEvent(w http.ResponseWriter, r *http.Request, path stri
 			if err == nil {
 				err = httpx.Copy(w, res)
 			}
-			frame.Of(w).SetOnBehalfOf(s.host)
+			frame.Of(w).SetOnBehalfOf(s.address)
 			// The caller learns of an answer that fails, and the others go on
 			if err != nil {
 				_ = answerer.AnswerError(err)

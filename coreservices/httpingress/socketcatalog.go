@@ -247,7 +247,7 @@ func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.Soc
 		}
 		result = append(result, httpingressapi.Socket{
 			ID:          s.id,
-			Host:        s.host,
+			Address:     s.address,
 			ConnectedAt: s.connectedAt,
 			Labels:      apiLabelsOf(s.labels),
 			Draining:    phase != phaseOpen,

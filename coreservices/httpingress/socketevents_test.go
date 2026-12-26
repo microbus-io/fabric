@@ -181,13 +181,13 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 		found, err := f.findWebSockets(httpingressapi.SocketSelector{"clientKey": key})
 		assert.NoError(err)
 		assert.Len(found, 1)
-		olderHost := found[0].Host
+		olderHost := found[0].Address
 		newer := f.connect(key, httpingressapi.SocketLabels{"tab": "newer"})
 		found, err = f.findWebSockets(httpingressapi.SocketSelector{"clientKey": key})
 		assert.NoError(err)
 		assert.Len(found, 2)
-		found = slices.DeleteFunc(found, func(s httpingressapi.Socket) bool { return s.Host == olderHost })
-		newerHost, newerID := found[0].Host, found[0].ID
+		found = slices.DeleteFunc(found, func(s httpingressapi.Socket) bool { return s.Address == olderHost })
+		newerHost, newerID := found[0].Address, found[0].ID
 		responses := f.fireOnMessage(httpingressapi.Select("clientKey", key))
 		first, second := f.read(older), f.read(newer) // Until the client gives up one of them
 		id := first.h.Get(frame.HeaderMsgId)

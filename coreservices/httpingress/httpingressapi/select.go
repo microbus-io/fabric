@@ -52,13 +52,13 @@ fails with a 400 if another hostname is given.
 See [SocketSelector] for the labels that the ingress sets itself.
 
 Each client that matches gets the event, and its reply is a response of its own, whose frame tells which client it is
-from. Its OnBehalfOf is the host of the client's connection, which can be given to [Client.ForHost] to call
+from. Its OnBehalfOf is the address of the client's connection, which can be given to [Client.ForHost] to call
 [Client.RelayToSocket]. An error that the client replies with is an error with its status. A client that is gone is left out. The
 replies of all are awaited, so limit the time with [pub.Timeout] if a client may not reply: it then yields a 504. If no client
 matches, there are no responses.
 
 To send work to one of many clients, such as a step to a worker, find them with [MulticastClient.FindSockets], pick one, and
-call its host.
+call its address.
 
 The event fails before it is sent if a name or a value is not valid, or if there is none.
 */

@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 455
+const Version = 456
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -428,12 +428,12 @@ RelayToSocket relays the requests to port :435 of every host to remote clients, 
 returns their replies.
 An event that a microservice defines on port :435 and fires with the option Select goes to every client whose labels match. That
 is how to reach clients by who they are, rather than to call this endpoint. An event without the option is refused with a 400.
-A request to the Host of a Socket, which ForHost sets, goes to that connection alone.
+A request to the Address of a Socket, which ForHost sets, goes to that connection alone.
 
 An error that the client replies with is returned as an error, with its status and no fault code.
 A call to a connection that the client does not answer fails with one of these:
-- socket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The host does not
-come back, so find the client's new connection, or another client.
+- socket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The address does
+not come back, so find the client's new connection, or another client.
 - severed, a 410: the connection closed after the request was sent and before the reply. The client may have done the work.
 - a 504: the client did not reply in time.
 A request with more than 32KB of headers fails with a 431.
