@@ -24,7 +24,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,9 +42,6 @@ const (
 	maxSocketErrorBody    = 1 << 20
 	maxSocketErrorMessage = 16 << 10
 )
-
-// messageIDPattern is the form of the ID of a message of a client.
-var messageIDPattern = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
 
 // socketReply is a message of the client: its reply to a call, or one chunk of it.
 type socketReply struct {
@@ -93,7 +89,7 @@ func parseSocketReply(data []byte) (*socketReply, error) {
 		count:    1,
 		response: res,
 	}
-	if len(res.Header.Values(frame.HeaderMsgId)) != 1 || !messageIDPattern.MatchString(reply.id) {
+	if len(res.Header.Values(frame.HeaderMsgId)) != 1 || reply.id == "" {
 		return nil, errors.New("invalid WebSocket message ID")
 	}
 	opCode := frame.Of(res).OpCode()
@@ -194,9 +190,10 @@ func socketPublicHeaders(source http.Header) http.Header {
 			h.Del(strings.TrimSpace(name))
 		}
 	}
+	microbusPrefix := strings.ToLower(frame.HeaderPrefix)
 	for name := range h {
 		lower := strings.ToLower(name)
-		if strings.HasPrefix(lower, "microbus-") || strings.HasPrefix(lower, "sec-websocket-") ||
+		if strings.HasPrefix(lower, microbusPrefix) || strings.HasPrefix(lower, "sec-websocket-") ||
 			strings.HasPrefix(lower, "x-forwarded-") {
 			delete(h, name)
 		}

@@ -44,7 +44,7 @@ var reservedLabels = []string{labelHostname, labelClientKey, labelSub}
 
 // socketLabelsOf returns the values of each label as text, as validated input has them. An invalid value has none, so
 // that a selector with one matches nothing.
-func socketLabelsOf[M ~map[string]any](labels M) map[string][]string {
+func socketLabelsOf(labels map[string]any) map[string][]string {
 	result := make(map[string][]string, len(labels))
 	for name := range labels {
 		result[name] = httpingressapi.SocketLabels(labels).Values(name)

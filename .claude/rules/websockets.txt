@@ -146,6 +146,7 @@ err = svc.Go(ctx, func(ctx context.Context) (err error) {
   a value that can be empty, such as the `sub` of a user.
 - Define the event with `POST`, and without an `httpRequestBody` beside other arguments. `client.js` takes arguments in the body only.
 - JavaScript rounds an integer above 2^53. Send such an ID as a `string`.
+- The headers `Authorization` and `Cookie` do not reach a client. Pass what it needs as an argument.
 - Set a short `pub.Timeout`, since a page may be frozen or on a slow network. A client that does not reply in time is a `504`.
 - Name what the clients were selected by in the call, such as the room, and have the client check it. A call can be on its way
   while the client moves to another room.

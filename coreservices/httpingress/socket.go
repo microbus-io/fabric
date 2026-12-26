@@ -383,6 +383,7 @@ func (s *socket) request(
 	ctx context.Context, id string, method string, path string, h http.Header, body []byte,
 ) (*http.Response, error) {
 	headers := socketPublicHeaders(h)
+	// The caller may have copied these from the request of its own user, who is not that of the client
 	headers.Del("Authorization")
 	headers.Del("Cookie")
 	headers.Set("Host", s.id)
