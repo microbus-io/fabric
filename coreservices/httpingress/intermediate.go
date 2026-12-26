@@ -55,7 +55,7 @@ type ToDo interface {
 	AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)               // MARKER: AddSocketLabels
 	SetSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)               // MARKER: SetSocketLabels
 	RemoveSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)            // MARKER: RemoveSocketLabels
-	CloseSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                                      // MARKER: CloseSockets
+	KillSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                                       // MARKER: KillSockets
 	ClientJS(w http.ResponseWriter, r *http.Request) (err error)                                                                               // MARKER: ClientJS
 	RelayToSocket(w http.ResponseWriter, r *http.Request) (err error)                                                                          // MARKER: RelayToSocket
 	OnChangedPorts(ctx context.Context) (err error)                                                                                            // MARKER: Ports
@@ -119,7 +119,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 			httpingressapi.AddSocketLabelsIn{},     // MARKER: AddSocketLabels
 			httpingressapi.SetSocketLabelsIn{},     // MARKER: SetSocketLabels
 			httpingressapi.RemoveSocketLabelsIn{},  // MARKER: RemoveSocketLabels
-			httpingressapi.CloseSocketsIn{},        // MARKER: CloseSockets
+			httpingressapi.KillSocketsIn{},         // MARKER: KillSockets
 		)
 	})
 
@@ -221,15 +221,16 @@ labels hostname, clientKey and sub itself, so they cannot be removed. Call it wi
 		sub.Manual(),
 		sub.Function(httpingressapi.RemoveSocketLabelsIn{}, httpingressapi.RemoveSocketLabelsOut{}),
 	)
-	svc.Subscribe( // MARKER: CloseSockets
-		httpingressapi.CloseSockets.Name, svc.doCloseSockets,
-		sub.At(httpingressapi.CloseSockets.Method, httpingressapi.CloseSockets.Route),
-		sub.Description(`CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
-reconnect. It misses a connection that is just being opened, such as that of a client that replaces its own. To end the connections
-of a user, call the clients with an event, and have them close. Call it with the multicast client to wait for every replica.`),
+	svc.Subscribe( // MARKER: KillSockets
+		httpingressapi.KillSockets.Name, svc.doKillSockets,
+		sub.At(httpingressapi.KillSockets.Method, httpingressapi.KillSockets.Route),
+		sub.Description(`KillSockets drops the connections of every replica whose labels match the selector, at once, along with the calls that are pending
+on them. A client that is still there connects again, for which the application has to accept it anew. It misses a connection that is
+just being opened, such as that of a client that replaces its own. If the clients are to stay away, or to do anything first, call them
+with an event instead. Call KillSockets with the multicast client to wait for every replica.`),
 		sub.NoQueue(),
 		sub.Manual(),
-		sub.Function(httpingressapi.CloseSocketsIn{}, httpingressapi.CloseSocketsOut{}),
+		sub.Function(httpingressapi.KillSocketsIn{}, httpingressapi.KillSocketsOut{}),
 	)
 	svc.Subscribe( // MARKER: ClientJS
 		httpingressapi.ClientJS.Name, svc.ClientJS,
@@ -591,12 +592,12 @@ func (svc *Intermediate) doRemoveSocketLabels(w http.ResponseWriter, r *http.Req
 	return err // No trace
 }
 
-// doCloseSockets handles marshaling for CloseSockets.
-func (svc *Intermediate) doCloseSockets(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: CloseSockets
-	var in httpingressapi.CloseSocketsIn
-	var out httpingressapi.CloseSocketsOut
-	err = marshalFunction(w, r, httpingressapi.CloseSockets.Route, &in, &out, func(_ any, _ any) error {
-		err = svc.CloseSockets(r.Context(), in.Selector)
+// doKillSockets handles marshaling for KillSockets.
+func (svc *Intermediate) doKillSockets(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: KillSockets
+	var in httpingressapi.KillSocketsIn
+	var out httpingressapi.KillSocketsOut
+	err = marshalFunction(w, r, httpingressapi.KillSockets.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.KillSockets(r.Context(), in.Selector)
 		return err // No trace
 	})
 	return err // No trace

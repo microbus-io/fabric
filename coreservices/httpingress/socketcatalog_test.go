@@ -185,19 +185,19 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 				t.Fatalf("removing %s: %v", name, err)
 			}
 		}
-	case "close":
+	case "kill":
 		f.readAddress(conn)
-		err := f.api.CloseSockets(f.ctx, one)
+		err := f.api.KillSockets(f.ctx, one)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if f.isListed(id) || !f.isListed(otherID) {
-			t.Fatal("closed the wrong connections")
+			t.Fatal("killed the wrong connections")
 		}
-		// A deliberate close tells the client so, with a normal closure rather than a dropped connection
+		// Its client sees a dropped connection, after which it connects again
 		_, _, err = conn.Read(f.ctx)
-		if websocket.CloseStatus(err) != websocket.StatusNormalClosure {
-			t.Fatalf("client's view of the close: %v", err)
+		if err == nil || websocket.CloseStatus(err) != -1 {
+			t.Fatalf("client's view of the kill: %v", err)
 		}
 		other.CloseNow()
 	}

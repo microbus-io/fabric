@@ -4100,18 +4100,18 @@ func TestHTTPIngress_RemoveSocketLabels(t *testing.T) { // MARKER: RemoveSocketL
 	testWebSocketCatalog(t, "remove")
 }
 
-func TestHTTPIngress_CloseSockets(t *testing.T) { // MARKER: CloseSockets
+func TestHTTPIngress_KillSockets(t *testing.T) { // MARKER: KillSockets
 	/*
 		HINT: Fill in test cases using the following pattern
 
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			err := client.CloseSockets(ctx, selector)
+			err := client.KillSockets(ctx, selector)
 			assert.NoError(err)
 		})
 	*/
-	testWebSocketCatalog(t, "close")
+	testWebSocketCatalog(t, "kill")
 }
 
 func TestHTTPIngress_OnChangedWebSocketsEnabled(t *testing.T) { // MARKER: WebSocketsEnabled
@@ -4801,7 +4801,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 		}
 	})
 
-	t.Run("its_former_room_is_closed", func(t *testing.T) {
+	t.Run("its_former_room_is_killed", func(t *testing.T) {
 		for _, first := range []int{0, 1} {
 			assert := testarossa.For(t)
 			old := open(t, 0, key, "", "")
@@ -4813,7 +4813,7 @@ func TestHTTPIngress_HandOverSocket(t *testing.T) { // MARKER: HandOverSocket
 				assert.NoError(err)
 			}
 			for _, replica := range []int{first, 1 - first} {
-				err := at(replica).CloseSockets(f.ctx, inLobby)
+				err := at(replica).KillSockets(f.ctx, inLobby)
 				assert.NoError(err)
 			}
 			resume()

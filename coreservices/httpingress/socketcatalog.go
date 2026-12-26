@@ -25,7 +25,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/coder/websocket"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/lru"
@@ -440,8 +439,8 @@ func (c *socketCatalog) clearLocked(s *socket) {
 	c.relabelLocked(s, socketLabelsOf(given), changeRemove)
 }
 
-// close closes the connections whose labels match the selector, with a normal closure.
-func (c *socketCatalog) close(selector map[string][]string) error {
+// kill drops the connections whose labels match the selector.
+func (c *socketCatalog) kill(selector map[string][]string) error {
 	c.mu.Lock()
 	matched, err := c.matchLocked(selector)
 	c.mu.Unlock()
@@ -449,7 +448,7 @@ func (c *socketCatalog) close(selector map[string][]string) error {
 		return errors.Trace(err)
 	}
 	for _, s := range matched {
-		s.closeWith("closed_by_gateway", websocket.StatusNormalClosure)
+		s.terminate("killed")
 	}
 	return nil
 }

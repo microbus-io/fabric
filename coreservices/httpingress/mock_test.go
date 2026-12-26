@@ -196,17 +196,17 @@ func TestHttpingress_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("close_sockets", func(t *testing.T) { // MARKER: CloseSockets
+	t.Run("kill_sockets", func(t *testing.T) { // MARKER: KillSockets
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     httpingressapi.CloseSocketsIn
+			in     httpingressapi.KillSocketsIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockCloseSockets(func(ctx context.Context, selector httpingressapi.SocketSelector) (err error) {
+		_local.mock.MockKillSockets(func(ctx context.Context, selector httpingressapi.SocketSelector) (err error) {
 			return
 		})
-		err := _local.mock.CloseSockets(ctx, _sublocal.in.Selector)
+		err := _local.mock.KillSockets(ctx, _sublocal.in.Selector)
 		_sublocal.assert.NoError(err)
 	})
 

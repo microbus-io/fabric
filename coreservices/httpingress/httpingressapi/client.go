@@ -569,39 +569,41 @@ func (_c MulticastClient) RemoveSocketLabels(ctx context.Context, selector Socke
 }
 
 /*
-CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
-reconnect. It misses a connection that is just being opened, such as that of a client that replaces its own. To end the connections
-of a user, call the clients with an event, and have them close. Call it with the multicast client to wait for every replica.
+KillSockets drops the connections of every replica whose labels match the selector, at once, along with the calls that are pending
+on them. A client that is still there connects again, for which the application has to accept it anew. It misses a connection that is
+just being opened, such as that of a client that replaces its own. If the clients are to stay away, or to do anything first, call them
+with an event instead. Call KillSockets with the multicast client to wait for every replica.
 */
-func (_c Client) CloseSockets(ctx context.Context, selector SocketSelector) (err error) { // MARKER: CloseSockets
-	_in := CloseSocketsIn{Selector: selector}
-	_out := CloseSocketsOut{}
-	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, CloseSockets.Method, CloseSockets.Route, &_in, &_out)
+func (_c Client) KillSockets(ctx context.Context, selector SocketSelector) (err error) { // MARKER: KillSockets
+	_in := KillSocketsIn{Selector: selector}
+	_out := KillSocketsOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, KillSockets.Method, KillSockets.Route, &_in, &_out)
 	return err // No trace
 }
 
-// CloseSocketsResponse packs the response of CloseSockets.
-type CloseSocketsResponse multicastResponse // MARKER: CloseSockets
+// KillSocketsResponse packs the response of KillSockets.
+type KillSocketsResponse multicastResponse // MARKER: KillSockets
 
-// Get unpacks the return arguments of CloseSockets.
-func (_res *CloseSocketsResponse) Get() (err error) { // MARKER: CloseSockets
+// Get unpacks the return arguments of KillSockets.
+func (_res *KillSocketsResponse) Get() (err error) { // MARKER: KillSockets
 	return _res.err
 }
 
 /*
-CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
-reconnect. It misses a connection that is just being opened, such as that of a client that replaces its own. To end the connections
-of a user, call the clients with an event, and have them close. Call it with the multicast client to wait for every replica.
+KillSockets drops the connections of every replica whose labels match the selector, at once, along with the calls that are pending
+on them. A client that is still there connects again, for which the application has to accept it anew. It misses a connection that is
+just being opened, such as that of a client that replaces its own. If the clients are to stay away, or to do anything first, call them
+with an event instead. Call KillSockets with the multicast client to wait for every replica.
 */
-func (_c MulticastClient) CloseSockets(ctx context.Context, selector SocketSelector) iter.Seq[*CloseSocketsResponse] { // MARKER: CloseSockets
-	_in := CloseSocketsIn{Selector: selector}
-	_out := CloseSocketsOut{}
-	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, CloseSockets.Method, CloseSockets.Route, &_in, &_out)
-	return func(yield func(*CloseSocketsResponse) bool) {
+func (_c MulticastClient) KillSockets(ctx context.Context, selector SocketSelector) iter.Seq[*KillSocketsResponse] { // MARKER: KillSockets
+	_in := KillSocketsIn{Selector: selector}
+	_out := KillSocketsOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, KillSockets.Method, KillSockets.Route, &_in, &_out)
+	return func(yield func(*KillSocketsResponse) bool) {
 		for _r := range _queue {
 			_clone := _out
 			_r.data = &_clone
-			if !yield((*CloseSocketsResponse)(_r)) {
+			if !yield((*KillSocketsResponse)(_r)) {
 				return
 			}
 		}

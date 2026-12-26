@@ -40,7 +40,7 @@ type Mock struct {
 	mockAddSocketLabels                       func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                // MARKER: AddSocketLabels
 	mockSetSocketLabels                       func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                // MARKER: SetSocketLabels
 	mockRemoveSocketLabels                    func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                // MARKER: RemoveSocketLabels
-	mockCloseSockets                          func(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                                    // MARKER: CloseSockets
+	mockKillSockets                           func(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                                    // MARKER: KillSockets
 	mockClientJS                              func(w http.ResponseWriter, r *http.Request) (err error)                                                                         // MARKER: ClientJS
 	mockRelayToSocket                         func(w http.ResponseWriter, r *http.Request) (err error)                                                                         // MARKER: RelayToSocket
 	mockOnChangedPorts                        func(ctx context.Context) (err error)                                                                                            // MARKER: Ports
@@ -74,7 +74,7 @@ func NewMock() *Mock {
 			httpingressapi.AddSocketLabels.Name,
 			httpingressapi.SetSocketLabels.Name,
 			httpingressapi.RemoveSocketLabels.Name,
-			httpingressapi.CloseSockets.Name,
+			httpingressapi.KillSockets.Name,
 		)
 		return errors.Trace(err)
 	}
@@ -90,7 +90,7 @@ func NewMock() *Mock {
 			httpingressapi.AddSocketLabels.Name,
 			httpingressapi.SetSocketLabels.Name,
 			httpingressapi.RemoveSocketLabels.Name,
-			httpingressapi.CloseSockets.Name,
+			httpingressapi.KillSockets.Name,
 		)
 		return errors.Trace(err)
 	}
@@ -250,16 +250,16 @@ func (svc *Mock) RemoveSocketLabels(ctx context.Context, selector httpingressapi
 	return errors.Trace(err)
 }
 
-// MockCloseSockets sets up a mock handler for CloseSockets.
-func (svc *Mock) MockCloseSockets(handler func(ctx context.Context, selector httpingressapi.SocketSelector) (err error)) *Mock { // MARKER: CloseSockets
-	svc.mockCloseSockets = handler
+// MockKillSockets sets up a mock handler for KillSockets.
+func (svc *Mock) MockKillSockets(handler func(ctx context.Context, selector httpingressapi.SocketSelector) (err error)) *Mock { // MARKER: KillSockets
+	svc.mockKillSockets = handler
 	return svc
 }
 
-// CloseSockets executes the mock handler.
-func (svc *Mock) CloseSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error) { // MARKER: CloseSockets
-	if svc.mockCloseSockets != nil {
-		err = svc.mockCloseSockets(ctx, selector)
+// KillSockets executes the mock handler.
+func (svc *Mock) KillSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error) { // MARKER: KillSockets
+	if svc.mockKillSockets != nil {
+		err = svc.mockKillSockets(ctx, selector)
 	}
 	return errors.Trace(err)
 }

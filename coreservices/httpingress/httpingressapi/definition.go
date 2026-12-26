@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 449
+const Version = 450
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -510,19 +510,20 @@ type RemoveSocketLabelsOut struct { // MARKER: RemoveSocketLabels
 }
 
 /*
-CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
-reconnect. It misses a connection that is just being opened, such as that of a client that replaces its own. To end the connections
-of a user, call the clients with an event, and have them close. Call it with the multicast client to wait for every replica.
+KillSockets drops the connections of every replica whose labels match the selector, at once, along with the calls that are pending
+on them. A client that is still there connects again, for which the application has to accept it anew. It misses a connection that is
+just being opened, such as that of a client that replaces its own. If the clients are to stay away, or to do anything first, call them
+with an event instead. Call KillSockets with the multicast client to wait for every replica.
 */
-var CloseSockets = define.Function{ // MARKER: CloseSockets
-	Name: "CloseSockets",
-	Host: Hostname, Method: "POST", Route: ":444/close-sockets", LoadBalancing: define.None, Manual: true,
-	In: CloseSocketsIn{}, Out: CloseSocketsOut{},
+var KillSockets = define.Function{ // MARKER: KillSockets
+	Name: "KillSockets",
+	Host: Hostname, Method: "POST", Route: ":444/kill-sockets", LoadBalancing: define.None, Manual: true,
+	In: KillSocketsIn{}, Out: KillSocketsOut{},
 }
 
-type CloseSocketsIn struct { // MARKER: CloseSockets
+type KillSocketsIn struct { // MARKER: KillSockets
 	Selector SocketSelector `json:"selector,omitzero" jsonschema_description:"Labels that a connection must have, with the values that each may have"`
 }
 
-type CloseSocketsOut struct { // MARKER: CloseSockets
+type KillSocketsOut struct { // MARKER: KillSockets
 }

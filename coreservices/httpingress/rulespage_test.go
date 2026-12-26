@@ -386,6 +386,10 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 	})
 	t.Run("signed_out_while_the_connection_is_replaced", func(t *testing.T) {
 		assert := testarossa.For(t)
+		hold()
+		page.run(`pickRoom("general")`)
+		page.expect("clear", noNotice)
+		pick := next(t, "general")
 		old := onlySocket(t, f.svc)
 		reached := f.svc.seams.Waiter(checkpointSocketTakeOver)
 		f.svc.seams.Break(checkpointSocketTakeOver)
@@ -410,6 +414,8 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 			}
 			time.Sleep(time.Millisecond)
 		}
+		pick.answer <- http.StatusForbidden // It does not matter any more
+		page.settle()
 		page.run("advance(60_000)")
 		quiet(t) // It does not connect again
 	})

@@ -79,7 +79,7 @@ export class HTTPError extends Error {
  * @param {function(): void} [options.onDisconnected] The page has no connection, and gets no events until onConnected. The client goes
  * on trying to connect.
  * @param {function({status: number|undefined, message: string}): void} [options.onClosed] The client no longer tries. The
- * function at the URL refused it, with a status, or the server closed the connection. Not called after close().
+ * function at the URL refused it, with a status, or connArgs failed. Not called after close().
  * @returns {{key: string, address: string, close: function(): void}} The key that tells this page apart; the address of its
  * connection, which the client replaces from time to time, or "" if there is none; and a function to disconnect the page.
  */
@@ -177,7 +177,7 @@ class Client {
 			}
 			socket = new Socket(socketKey, this, this.address)
 			this.#sockets.add(socket)
-			socket.onEnded = (code) => this.#ended(socket, attempt, code)
+			socket.onEnded = () => this.#ended(socket, attempt)
 			await within(attempt, new Promise((resolve) => { socket.onConnected = resolve }))
 		} catch (err) {
 			if (this.#dialing === attempt) {
@@ -273,13 +273,11 @@ class Client {
 	}
 
 	// ended is called when a connection closes, other than by the client.
-	#ended(socket, attempt, code) {
+	#ended(socket, attempt) {
 		this.#sockets.delete(socket)
 		const isOpening = this.#dialing === attempt
 		if (!isOpening && this.#current !== socket) { // It was replaced, so how it closes does not matter
 			this.#replace()
-		} else if (code === 1000) {
-			this.#end({ message: "closed by the server" })
 		} else if (isOpening) {
 			this.#failed(socket, new Error("the connection dropped"))
 		} else {
@@ -437,9 +435,9 @@ class Socket {
 				this.#receive(new Uint8Array(event.data)).catch((err) => console.error(err))
 			}
 		}
-		this.#ws.onclose = (event) => {
+		this.#ws.onclose = () => {
 			this.#forget()
-			this.onEnded(event.code)
+			this.onEnded()
 		}
 	}
 

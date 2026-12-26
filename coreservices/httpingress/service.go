@@ -1229,16 +1229,17 @@ func (svc *Service) RemoveSocketLabels(ctx context.Context, selector httpingress
 }
 
 /*
-CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
-reconnect. It misses a connection that is just being opened, such as that of a client that replaces its own. To end the connections
-of a user, call the clients with an event, and have them close. Call it with the multicast client to wait for every replica.
+KillSockets drops the connections of every replica whose labels match the selector, at once, along with the calls that are pending
+on them. A client that is still there connects again, for which the application has to accept it anew. It misses a connection that is
+just being opened, such as that of a client that replaces its own. If the clients are to stay away, or to do anything first, call them
+with an event instead. Call KillSockets with the multicast client to wait for every replica.
 */
-func (svc *Service) CloseSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error) { // MARKER: CloseSockets
+func (svc *Service) KillSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error) { // MARKER: KillSockets
 	catalog := svc.sockets.Load()
 	if catalog == nil {
 		return nil
 	}
-	return errors.Trace(catalog.close(socketLabelsOf(selector)))
+	return errors.Trace(catalog.kill(socketLabelsOf(selector)))
 }
 
 /*

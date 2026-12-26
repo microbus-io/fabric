@@ -219,10 +219,10 @@ what must not be lost, such as the messages of a room, in a database, and have t
 A task that returns `severed` is run again by the foreman. `socket_gone` fails its step, so a task that needs a worker, and
 finds none, arms `flow.Retry`.
 
-## Changing Labels, and Closing Connections
+## Changing Labels, and Dropping Connections
 
 A client labels its own connection, with `LabelSocket`. To act on the connections of others, such as to take a user out of a room
-on all their pages, use `AddSocketLabels`, `SetSocketLabels`, `RemoveSocketLabels`, `CloseSockets` and `FindSockets` of
+on all their pages, use `AddSocketLabels`, `SetSocketLabels`, `RemoveSocketLabels`, `KillSockets` and `FindSockets` of
 `httpingressapi`. They act on every connection that a `SocketSelector` matches, whoever calls them. Call them with
 `httpingressapi.NewMulticastClient(svc)`, and range over the responses, so that every replica of the ingress acts. A replica that
 does not get the call in time is left out, and nothing tells you. A `503` means that a connection may have missed the change as its
@@ -231,8 +231,11 @@ client replaced it. Make the call again, as you may after an error of `LabelSock
 A selector matches the connections that have all the labels that it names, those of other wrappers included. Add the `hostname`
 to it if another wrapper may use the same label, such as `room`.
 
-`CloseSockets` closes the connections that are open, and their clients do not connect again by themselves. It misses one that is just
-being opened, such as while a page replaces its own. To sign a user out, call the pages instead.
+`KillSockets` drops the connections, along with the calls that are pending on them. A client that is still there connects again within a
+second or so, by the function that accepts clients, which decides whether it may, and then asks for its labels anew. It is for a client
+that does not do as it is told. To sign a user out, call the pages first. `KillSockets` misses a connection that is just being opened,
+such as while a page replaces its own. If that matters, look for connections that are left with `FindSockets` a minute later, by when all
+that were being opened are open, and kill those.
 
 ## Long Calls and Deployments
 
@@ -364,6 +367,7 @@ async function pickRoom(name) {
 
 async function signOut() {
 	client.close()
+	session = null // The outcome of a call to join does not matter any more
 	showStatus("Signed out")
 	await fetch("/auth.example/logout", { method: "POST" }) // It clears the cookie, which the page cannot
 }
@@ -405,7 +409,7 @@ function showMessage({ id, user, text }) {
   `client.key` is the `clientKey`, which stays the same until the page is loaded again.
 - `onDisconnected` runs when the page has no connection. It gets no events until the next `onConnected`. The client goes on
   trying by itself.
-- `onClosed` runs when the client no longer tries, because the function refused the page, or the server closed the connection.
+- `onClosed` runs when the client no longer tries, because the function refused the page.
   After the page called `client.close()`, the client calls nothing.
 
 ## Writing Another Client

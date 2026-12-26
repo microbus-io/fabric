@@ -465,10 +465,10 @@ func (f *socketFixture) findWebSockets(selector httpingressapi.SocketSelector) (
 	return connections, nil
 }
 
-// closeConn closes a connection with CloseSockets, by its clientKey, which no other connection of the fixture has.
-func (f *socketFixture) closeConn(id string) error {
+// kill drops a connection with KillSockets, by its clientKey, which no other connection of the fixture has.
+func (f *socketFixture) kill(id string) error {
 	f.t.Helper()
-	return f.api.CloseSockets(f.ctx, httpingressapi.SocketSelector{"clientKey": f.labelsOf(id)["clientKey"]})
+	return f.api.KillSockets(f.ctx, httpingressapi.SocketSelector{"clientKey": f.labelsOf(id)["clientKey"]})
 }
 
 // isListed reports whether the catalog lists the connection, which it does not once the connection drains or closes.

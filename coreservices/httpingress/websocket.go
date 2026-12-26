@@ -77,22 +77,21 @@ var socketSubscriptions = []string{
 	httpingressapi.AddSocketLabels.Name,
 	httpingressapi.SetSocketLabels.Name,
 	httpingressapi.RemoveSocketLabels.Name,
-	httpingressapi.CloseSockets.Name,
+	httpingressapi.KillSockets.Name,
 }
 
 // Seams for tests
 const (
-	checkpointListening        = "listening"        // OnStartup, once the listeners are open
-	checkpointSocketTakeOver   = "socketTakeOver"   // takeOver, before it asks for the labels of the connection to replace
-	checkpointSocketHandOver   = "socketHandOver"   // HandOverSocket, once the successor has the labels, before it checks that they did not change
-	checkpointSocketTookOver   = "socketTookOver"   // takeOver, once the handover succeeded or failed, before the connection is cataloged
-	checkpointSocketAccepted   = "socketAccepted"   // serveWebSocket, after Accept sent the 101, before the connection is attached
-	checkpointSocketEvent      = "socketEvent"      // relayEvent, before it picks the clients of the event
-	checkpointSocketChunk      = "socketChunk"      // writeChunk, before a chunk is marked sent and written
-	checkpointSocketCloseFrame = "socketCloseFrame" // closeGracefully, before the close frame is sent
-	faultPanicAfterAccept      = "panicAfterAccept"
-	faultPanicTookOver         = "panicTookOver"  // takeOver, before the connection is cataloged
-	faultHandOverAnswer        = "handOverAnswer" // HandOverSocket fails at the end
+	checkpointListening      = "listening"      // OnStartup, once the listeners are open
+	checkpointSocketTakeOver = "socketTakeOver" // takeOver, before it asks for the labels of the connection to replace
+	checkpointSocketHandOver = "socketHandOver" // HandOverSocket, once the successor has the labels, before it checks that they did not change
+	checkpointSocketTookOver = "socketTookOver" // takeOver, once the handover succeeded or failed, before the connection is cataloged
+	checkpointSocketAccepted = "socketAccepted" // serveWebSocket, after Accept sent the 101, before the connection is attached
+	checkpointSocketEvent    = "socketEvent"    // relayEvent, before it picks the clients of the event
+	checkpointSocketChunk    = "socketChunk"    // writeChunk, before a chunk is marked sent and written
+	faultPanicAfterAccept    = "panicAfterAccept"
+	faultPanicTookOver       = "panicTookOver"  // takeOver, before the connection is cataloged
+	faultHandOverAnswer      = "handOverAnswer" // HandOverSocket fails at the end
 )
 
 // socketCall is a request sent to the client that awaits its reply.

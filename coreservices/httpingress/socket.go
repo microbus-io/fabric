@@ -58,8 +58,6 @@ type socket struct {
 	successors []string // The addresses of the connections that are taking its place, or that failed to
 	labelsFrom string   // The ID of the replica that holds the connection whose labels it has, or is about to have
 
-	closeStatus websocket.StatusCode // The status of a deliberate close, set with reason under mu
-
 	mu          sync.Mutex
 	reason      string
 	goAwayID    string      // The ID of the go-away request, once the connection drains
@@ -78,7 +76,7 @@ func (s *socket) name() {
 }
 
 // terminate closes the connection at once, and records the reason it ended unless one was recorded already. It also
-// cuts short a deliberate close that closeWith began, as when the drain's deadline arrives.
+// cuts short the close that closeDrained began, as when the drain's deadline arrives.
 func (s *socket) terminate(reason string) {
 	s.mu.Lock()
 	if s.reason == "" {
@@ -93,23 +91,22 @@ func (s *socket) terminate(reason string) {
 	}
 }
 
-// closeWith closes the connection with a close frame of the given status, telling the client that the close is
-// deliberate, and records the reason. Only the first reason is kept. A connection not yet attached is closed so once
-// it is.
-func (s *socket) closeWith(reason string, status websocket.StatusCode) {
+// closeDrained closes the connection, which its client has replaced, with a close frame. It cancels the connection's context once the
+// client answers with its own, or after the WebSocket library's timeout if it does not.
+func (s *socket) closeDrained() {
 	s.mu.Lock()
 	if s.reason != "" {
 		s.mu.Unlock()
 		return
 	}
-	s.reason = reason
-	s.closeStatus = status
+	s.reason = "drain"
 	s.beginClosingLocked()
-	conn := s.conn
 	s.mu.Unlock()
-	if conn != nil {
-		s.closeGracefully(conn, status, reason)
-	}
+	go func() {
+		// The context is canceled only after the close frame is sent, as a canceled read would close the connection
+		_ = s.conn.Close(websocket.StatusGoingAway, "drain")
+		s.cancel()
+	}()
 }
 
 // beginClosingLocked marks the connection as closing, which ends its pending calls and takes it out of the catalog's
@@ -120,29 +117,14 @@ func (s *socket) beginClosingLocked() {
 	}
 }
 
-// closeGracefully sends the close frame in the background, and cancels the connection's context once the client
-// answers with its own, or after the WebSocket library's timeout if it does not.
-func (s *socket) closeGracefully(conn *websocket.Conn, status websocket.StatusCode, reason string) {
-	go func() {
-		s.svc.seams.Checkpoint(s.ctx, checkpointSocketCloseFrame)
-		// The context is canceled only after the close frame is sent, as a canceled read would close the connection
-		_ = conn.Close(status, reason)
-		s.cancel()
-	}()
-}
-
-// attach gives the socket the connection that the handshake accepted. A connection closed during the handshake is
-// closed as it was asked to be: with its close frame if closeWith asked, or at once if terminate did.
+// attach gives the socket the connection that the handshake accepted. One that was dropped during the handshake is closed at once.
 func (s *socket) attach(conn *websocket.Conn) {
 	s.mu.Lock()
 	s.conn = conn
-	reason, status, forced := s.reason, s.closeStatus, s.ctx.Err() != nil
+	isDropped := s.ctx.Err() != nil
 	s.mu.Unlock()
-	switch {
-	case forced:
+	if isDropped {
 		_ = conn.CloseNow()
-	case status != 0:
-		s.closeGracefully(conn, status, reason)
 	}
 }
 
@@ -320,7 +302,7 @@ func (s *socket) writeLoop() {
 			drained := s.retired && len(s.pending) == 0
 			s.mu.Unlock()
 			if drained {
-				s.closeWith("drain", websocket.StatusGoingAway)
+				s.closeDrained()
 				return
 			}
 			select {

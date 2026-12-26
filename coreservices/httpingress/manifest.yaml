@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-26T03:03:03Z"
+  modifiedAt: "2026-12-26T03:20:17Z"
 
 configs:
   TimeBudget:
@@ -287,14 +287,15 @@ functions:
     method: POST
     route: :444/remove-socket-labels
     loadBalancing: none
-  CloseSockets:
-    signature: CloseSockets(selector SocketSelector)
+  KillSockets:
+    signature: KillSockets(selector SocketSelector)
     description: |-
-      CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
-      reconnect. It misses a connection that is just being opened, such as that of a client that replaces its own. To end the connections
-      of a user, call the clients with an event, and have them close. Call it with the multicast client to wait for every replica.
+      KillSockets drops the connections of every replica whose labels match the selector, at once, along with the calls that are pending
+      on them. A client that is still there connects again, for which the application has to accept it anew. It misses a connection that is
+      just being opened, such as that of a client that replaces its own. If the clients are to stay away, or to do anything first, call them
+      with an event instead. Call KillSockets with the multicast client to wait for every replica.
     method: POST
-    route: :444/close-sockets
+    route: :444/kill-sockets
     loadBalancing: none
 
 webs:

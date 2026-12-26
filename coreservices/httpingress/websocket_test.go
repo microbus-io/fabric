@@ -282,7 +282,7 @@ func TestHTTPIngress_WebSocketClosedBeforeSent(t *testing.T) {
 	// A call whose request was never written is reported as gone, safe to send to another, when its connection closes
 	call := f.send(f.ctx, host, "/never-written", nil)
 	f.waitPending(id, 1)
-	err := f.closeConn(id)
+	err := f.kill(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,11 +291,11 @@ func TestHTTPIngress_WebSocketClosedBeforeSent(t *testing.T) {
 		t.Fatalf("call closed before it was sent: %v", result.err)
 	}
 
-	// The close asked for before the connection was attached is made with its status once it is
+	// The connection is dropped as it is attached
 	f.svc.seams.Resume(checkpointSocketAccepted)
 	_, _, err = conn.Read(f.ctx)
-	if websocket.CloseStatus(err) != websocket.StatusNormalClosure {
-		t.Fatalf("client's view of a close before attachment: %v", err)
+	if err == nil {
+		t.Fatal("open after it was dropped before attachment")
 	}
 }
 
@@ -344,7 +344,7 @@ func TestHTTPIngress_WebSocketClientLabels(t *testing.T) {
 		!slices.Equal(labels["hostname"], []string{chatroomHost}) {
 		t.Fatalf("labels: %v", labels)
 	}
-	err = f.closeConn(found[0].ID)
+	err = f.kill(found[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -467,18 +467,14 @@ func TestHTTPIngress_WebSocketClosedWhileWriting(t *testing.T) {
 	writing := f.svc.seams.Waiter(checkpointSocketChunk)
 	f.svc.seams.Break(checkpointSocketChunk)
 	defer f.svc.seams.Resume(checkpointSocketChunk)
-	closing := f.svc.seams.Waiter(checkpointSocketCloseFrame)
-	f.svc.seams.Break(checkpointSocketCloseFrame)
-	defer f.svc.seams.Resume(checkpointSocketCloseFrame)
 
-	// The writer holds the last chunk while the connection closes, and its close frame is not sent yet
+	// The writer holds the last chunk while the connection closes
 	call := f.send(f.ctx, host, "/would-run", nil)
 	receiveSocketFixture(t, f.ctx, writing)
-	err := f.closeConn(id)
+	err := f.kill(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	receiveSocketFixture(t, f.ctx, closing)
 	result := receiveSocketFixture(t, f.ctx, call)
 	if !isSocketGone(result.err) {
 		t.Fatalf("call closed before its last chunk: %v", result.err)
@@ -487,9 +483,8 @@ func TestHTTPIngress_WebSocketClosedWhileWriting(t *testing.T) {
 	// The call was reported as gone, so its request must not reach the client
 	f.svc.seams.Resume(checkpointSocketChunk)
 	time.Sleep(100 * time.Millisecond) // Time for the writer to write, were it to
-	f.svc.seams.Resume(checkpointSocketCloseFrame)
 	_, data, err := conn.Read(f.ctx)
-	if websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+	if err == nil {
 		t.Fatalf("client's view of the close: %q, %v", data, err)
 	}
 }
@@ -673,10 +668,10 @@ func TestHTTPIngress_WebSocketForcedCloseDuringHandshake(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A forced close, as at the drain's deadline, cuts short a deliberate close that waits on the client
-	err = f.closeConn(id)
-	if err != nil {
-		t.Fatal(err)
+	// A forced close, as at the drain's deadline, cuts short a close that waits on the client
+	s.retire()
+	for !s.closing.Load() {
+		time.Sleep(time.Millisecond)
 	}
 	s.terminate("drain")
 	select {
@@ -854,7 +849,7 @@ func TestHTTPIngress_WebSocketDrainingTakesCalls(t *testing.T) {
 		t.Fatalf("client's view of the close once no call is pending: %v", err)
 	}
 
-	// A draining connection can be closed
+	// A draining connection can be killed
 	conn, _, id = f.dial()
 	s, err = f.svc.socketPeer(id)
 	if err != nil {
@@ -862,13 +857,13 @@ func TestHTTPIngress_WebSocketDrainingTakesCalls(t *testing.T) {
 	}
 	s.drain()
 	f.read(conn)
-	err = f.closeConn(id)
+	err = f.kill(id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, _, err = conn.Read(f.ctx)
-	if websocket.CloseStatus(err) != websocket.StatusNormalClosure {
-		t.Fatalf("client's view of the close: %v", err)
+	if err == nil || websocket.CloseStatus(err) != -1 {
+		t.Fatalf("client's view of the kill: %v", err)
 	}
 }
 

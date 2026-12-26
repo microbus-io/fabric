@@ -307,11 +307,13 @@ func TestHTTPIngress_PageReconnects(t *testing.T) {
 		f.waitLabeled("hostname", chatroomHost, 1)
 	})
 
-	t.Run("closed_by_the_server", func(t *testing.T) {
+	t.Run("killed", func(t *testing.T) {
 		assert := testarossa.For(t)
-		err := f.api.CloseSockets(f.ctx, httpingressapi.SocketSelector{"hostname": chatroomHost})
+		err := f.api.KillSockets(f.ctx, httpingressapi.SocketSelector{"hostname": chatroomHost})
 		assert.NoError(err)
-		page.expect("closed undefined closed by the server")
+		page.expect("disconnected")
+		page.expectRetrying("connected") // It was accepted anew
+		f.waitLabeled("tab", "a", 1)
 	})
 }
 
@@ -470,12 +472,12 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		ends(t, old)
 	})
 
-	t.Run("the_server_closes_the_old_one", func(t *testing.T) {
+	t.Run("the_old_one_is_killed", func(t *testing.T) {
 		assert := testarossa.For(t)
 		old := replace(t)
 		page.run(`joinTab("b").then(() => record("moved"))`)
 		page.expect("moved")
-		err := f.api.CloseSockets(f.ctx, httpingressapi.SocketSelector{"tab": "a"}) // Which the page has left
+		err := f.api.KillSockets(f.ctx, httpingressapi.SocketSelector{"tab": "a"}) // Which the page has left
 		assert.NoError(err)
 		receiveSocketFixture(t, f.ctx, old.done)
 		page.run(`joinTab("a").then(() => record("moved"))`)
@@ -723,17 +725,18 @@ func TestHTTPIngress_PageRefused(t *testing.T) {
 		f.svc.seams.Resume(checkpointSocketAccepted)
 		page.expectRetrying("connected")
 	})
-	t.Run("closed_by_the_server_during_the_handshake", func(t *testing.T) {
+	t.Run("killed_during_the_handshake", func(t *testing.T) {
 		assert := testarossa.For(t)
 		accepted := f.svc.seams.Waiter(checkpointSocketAccepted)
 		f.svc.seams.Break(checkpointSocketAccepted)
 		page := newTestPage(t, f.ctx, f.base)
 		page.run(connectScript("/connect", ""))
 		receiveSocketFixture(t, f.ctx, accepted)
-		err := f.api.CloseSockets(f.ctx, httpingressapi.SocketSelector{"clientKey": page.run("client.key").(string)})
+		err := f.api.KillSockets(f.ctx, httpingressapi.SocketSelector{"clientKey": page.run("client.key").(string)})
 		assert.NoError(err)
 		f.svc.seams.Resume(checkpointSocketAccepted)
-		page.expect("closed undefined closed by the server")
+		page.expect("disconnected")
+		page.expectRetrying("connected")
 	})
 	t.Run("closed_during_the_handshake", func(t *testing.T) {
 		assert := testarossa.For(t)

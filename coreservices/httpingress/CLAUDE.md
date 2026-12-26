@@ -763,9 +763,8 @@ switch went off is not yet in the catalog that the drain walks, so it would othe
 The edge adds the connection to the catalog before it accepts the upgrade, and attaches the accepted connection to the
 entry once `websocket.Accept` returns. A client acts on a connection as soon as it receives the `101`, for example by
 calling a handler that finds the connection by its labels, so an entry added after the `101` could be missing when the
-handler looks. Until the connection is attached, calls to it wait in its queue, since its writer has not started. A
-close through the catalog in that window is carried out as the connection is attached: with its close frame and status
-if `CloseSockets` asked for one, or at once if a failure did. Until `run` owns the connection, a deferred
+handler looks. Until the connection is attached, calls to it wait in its queue, since its writer has not started. If it is
+dropped in that window, such as by `KillSockets`, it is closed as it is attached. Until `run` owns the connection, a deferred
 cleanup removes the entry, closes its `done` channel and closes the accepted connection if the handshake fails or
 panics, so `ServeHTTP`'s recovery of a panic cannot leave a dead connection in the catalog for the drain to wait on.
 
@@ -874,12 +873,12 @@ not ask the application for them again. The client names the old one as it opens
   it before: a label that the application sets on it would be replaced by those of the old one. Nothing is missed, as the old
   one has every change in the labels or passes it on, and gets the events. It is cataloged under the lock under which it ceases
   to be awaiting, also if it could not have the labels.
-- **`CloseSockets` misses it.** Do not have it look among the connections that are being opened, or among the reservations, or
-  have the replicas pass a close on. A reservation has no labels of the application, and a connection that waits for its labels
-  has them only in part, so this would work for some selectors and not for others, and each of these lists adds an order of
-  events in which it fails. An application that is to end the connections of a user calls the clients with an event, and they
-  close. An event also reaches a client on its old connection, for the 2 seconds after it moved. A connection grants nothing by
-  itself: a client makes its calls over HTTP, and is accepted anew each time that it connects.
+- **`KillSockets` misses it.** Do not have it look among the connections that are being opened, or among the reservations, or
+  have the replicas pass it on. A reservation has no labels of the application, and a connection that waits for its labels has
+  them only in part, so this would work for some selectors and not for others, and each of these lists adds an order of events
+  in which it fails. An application that is to end the connections of a user calls the clients with an event, and they close. An
+  event also reaches a client on its old connection, for the 2 seconds after it moved. A connection grants nothing by itself: a
+  client makes its calls over HTTP, and is accepted anew each time that it connects.
 - **The new connection has the labels before the old one passes a change on.** So no change arrives ahead of them. Do not return
   the labels as the answer to a request for them instead. The old one then does not know when the new one has them, and a change
   that it passes on can arrive first. To make those changes later, the new one has to tell which of them the labels include, and
@@ -1000,7 +999,7 @@ rather than their connections, which can be gone by the time it acts. Every repl
 acts on its own connections, so a gateway calls it with the multicast client to wait for all of them, and treats a
 replica that fails to answer as an incomplete list rather than as missing connections. The unicast client returns once
 the first replica answers, while the others may still be at work. A selector that names no label is refused, since every
-connection would match it, and `CloseSockets` with it would close them all. Nothing reports the number of connections
+connection would match it, and `KillSockets` with it would drop them all. Nothing reports the number of connections
 changed: a replica that does not answer in time is left out of it, and the two connections of a client that reconnects
 count twice, so it would be a lower bound that callers took for an exact count.
 
@@ -1117,7 +1116,7 @@ means the same: start nothing new on this connection, open another, and let what
 
 A client serves only those two ports, which keeps remote clients simple. A caller reaches the default one through the
 `:435` relay, which passes on the path but never a port, and only the ingress sends to `:888`. A control action that an
-application wants on a connection is an endpoint of the ingress, as `CloseSockets` is, rather than a request a
+application wants on a connection is an endpoint of the ingress, as `KillSockets` is, rather than a request a
 gateway relays to the client.
 
 The ingress does not limit the load a connection brings. Nothing caps the connections, the requests in flight on a
@@ -1138,17 +1137,21 @@ full, so the heartbeat still closes it. Whether a call is too slow is its time b
 The chunk size (64 KiB), the ping interval (30 seconds), the pong timeout (10 seconds) and the handshake timeout (10
 seconds) are constants rather than configs, because no deployment is expected to tune them.
 
-A close the ingress means, a drain that has finished or a gateway's `CloseSockets`, sends a close frame with a status:
-`1001` going away for a drain, which asks the client to reconnect, and `1000` normal closure for `CloseSockets`, which asks
-it not to. A failure, a missed heartbeat or a drain forced at its deadline closes without one, which the client sees
-as `1006`, a dropped connection. The close runs on a goroutine of its own, because the WebSocket library waits up to
-five seconds for the client's own close frame, and the client sends it only while it reads. The connection's context
-is canceled only once the frame is sent, since a read whose context is canceled closes the connection without it. So
-the start of a close is marked apart from the context: a `closing` flag, by which the catalog stops reporting the
-connection, and a `closed` channel, which ends the calls pending on it, both set at once. The writer writes nothing
-after that, not even a queued chunk behind the close frame. A forced close, `terminate`, is not held back by a
-deliberate one already under way: it keeps the first reason but always cancels and closes the connection, so the
-drain's deadline cuts short a client that never answers its close frame.
+A connection that its client has replaced is closed with a close frame, of the status `1001` (`closeDrained`). Any other
+close comes without one, which the client sees as `1006`, a dropped connection: a failure, a missed heartbeat, a drain
+forced at its deadline, or `KillSockets`. The closing handshake runs on a goroutine of its own, because the WebSocket
+library waits up to five seconds for the client's own close frame, and the client sends it only while it reads. The
+connection's context is canceled only once the frame is sent, since a read whose context is canceled closes the
+connection without it. So the start of a close is marked apart from the context: a `closing` flag, by which the catalog
+stops reporting the connection, and a `closed` channel, which ends the calls pending on it, both set at once. The writer
+writes nothing after that. A forced close, `terminate`, is not held back by a closing handshake under way: it keeps the
+first reason but always cancels and closes the connection, so the drain's deadline cuts short a client that never
+answers the close frame.
+
+`KillSockets` does not tell a client whether to come back. The client connects again, and the function of the
+application that accepts it decides, as it does each time. Do not have a status, such as `1000`, tell the client to stay
+away: one that is dropped by a label which it has just left would be gone for good. Nor send a `go-away` first, by which
+a client keeps its labels, and goes on as if nothing happened.
 
 A connection stays open at most `WebSocketMaxLifetime`, an hour by default, at the end of which the ingress drains it alone,
 as it drains them all at shutdown. A timer of each connection, started as it opens, sends the `go-away`, and the drain
@@ -1231,10 +1234,9 @@ answer a call that it was sent.
 Clients do not acknowledge requests, so the attempt to write the last chunk is the ingress's boundary between "did not
 reach the client" and "may have run". The call is marked once the chunk is encoded and before it is written, since a
 client can reply before the write returns. It is marked under the lock that marks the connection closing, and no chunk is
-written once the connection is closing: the close frame goes out in the background, so a chunk written before it would
-reach the client after its call was reported as `socket_gone` (`TestHTTPIngress_WebSocketClosedWhileWriting`). A close
-that comes after the mark finds the call sent, and reports it as `severed`, whether the chunk then goes out before the
-close frame or not. The boundary is not exact in either direction: a write that fails may still have delivered some of
+written once the connection is closing, since it could reach the client after its call was reported as `socket_gone`
+(`TestHTTPIngress_WebSocketClosedWhileWriting`). A close that comes after the mark finds the call sent, and reports it as
+`severed`, whether the chunk then goes out or not. The boundary is not exact in either direction: a write that fails may still have delivered some of
 its bytes, and one that succeeds does not prove that the client read them, so both are reported as "may have run". Asking
 clients for acks, as bus responders send, would make it exact, at the cost of an ack timer and its state in every client
 library.
@@ -1254,8 +1256,8 @@ above:
   gives too. If the WebSocket fails, or anything else, try again after a while.
 - Wait for the `POST /connected` of the new connection, and take its address from it. The connection is the client's from then
   on. Pass the address with each call of the application that is to label the client.
-- Reconnect when the connection drops, but not after `1000` normal closure, which a gateway sends to end the connection
-  on purpose. How a connection closes that was replaced does not matter. A gateway can close it by a label that the
+- Reconnect when the connection drops, whatever the status. The function that accepts the client decides whether it may
+  come back. How a connection closes that was replaced does not matter. The application can drop it by a label that the
   client has left.
 - To replace a connection, add `&replaces=<address>` with its address to the URL of the WebSocket. If `/connected` says
   `hasTakenOver`, the new connection has the labels of the old one, and the client goes on. If not, or after a drop,
