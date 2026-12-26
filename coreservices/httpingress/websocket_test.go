@@ -152,12 +152,21 @@ func TestHTTPIngress_WebSocketKey(t *testing.T) {
 	})
 
 	t.Run("on_another_path", func(t *testing.T) {
-		// Served as an ordinary request, so that no other endpoint can open a connection, whatever it answers
-		_, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/echo?key="+allocate(t), &websocket.DialOptions{
-			Subprotocols: []string{webSocketProtocol},
-		})
-		if err == nil || res.StatusCode != http.StatusOK {
-			t.Fatalf("upgrade: %v, %v", res, err)
+		// The key alone tells whether the client may connect
+		for _, path := range []string{"/", "/socket.fixture/echo"} {
+			conn, res, err := websocket.Dial(f.ctx, f.base+path+"?key="+allocate(t), &websocket.DialOptions{
+				Subprotocols: []string{webSocketProtocol},
+			})
+			if err != nil {
+				t.Fatalf("upgrade at %s: %v, %v", path, res, err)
+			}
+			_ = conn.CloseNow()
+			_, res, err = websocket.Dial(f.ctx, f.base+path, &websocket.DialOptions{
+				Subprotocols: []string{webSocketProtocol},
+			})
+			if err == nil || res == nil || res.StatusCode != http.StatusBadRequest {
+				t.Fatalf("upgrade without a key at %s: %v, %v", path, res, err)
+			}
 		}
 	})
 

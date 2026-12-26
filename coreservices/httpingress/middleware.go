@@ -72,8 +72,8 @@ func (svc *Service) defaultMiddleware() *middleware.Chain {
 		return svc.secure443.Load()
 	}))
 	m.Append(CORS, middleware.Cors(svc.corsAllowedOrigin))
-	m.Append(WebSocketConnect, middleware.WebSocketConnect(func(r *http.Request) bool {
-		return svc.WebSocketsEnabled() && isSocketUpgrade(r)
+	m.Append(WebSocketConnect, middleware.WebSocketConnect(func() bool {
+		return svc.WebSocketsEnabled()
 	}))
 	m.Append(RootPath, middleware.RootPath("/root"))
 	m.Append(RequestEncoding, middleware.RequestEncoding())

@@ -488,8 +488,8 @@ The chain reads `... -> RootPath -> RequestEncoding -> RequestBody -> Timeout ->
 `RequestBody` reads the whole body into memory before `Timeout` starts the time budget, so the budget is the time a
 request gets once it has arrived, and a slow upload takes none of it from the microservice
 (`TestHTTPIngress_RequestBody`). The upload is bounded by `ReadTimeout` instead, and a body still being read past it is
-the client's `408`. `serveHTTP` forwards `r.Body` as it finds it. Reading the body and bounding the memory it takes are
-`RequestBody`'s job, and a middleware after it that replaces the body bounds what it puts there; the middleware
+the client's `408`. `serveInternal` forwards `r.Body` as it finds it. Reading the body and bounding the memory it takes
+are `RequestBody`'s job, and a middleware after it that replaces the body bounds what it puts there; the middleware
 package's `CLAUDE.md` gives the rules of the read.
 
 `RequestEncoding` refuses a body with a `Content-Encoding` other than `identity` with a `415`, so no compressed body
@@ -520,10 +520,11 @@ The cost is that everything from `Ready` on runs after the upload. A middleware 
 claims refuses it after the body is read and `100 Continue` is sent. That protects little: the ingress refuses nothing
 by claims itself, `requiredClaims` are checked downstream, after the upload whatever the order, and an anonymous client
 can make the ingress read a body up to the limit by sending it to any URL, including one on a hostname that does not
-exist. What protects the memory shared by the requests in flight is `RequestMemoryLimit` and `ReadTimeout`, not
-claims. `mem.BodiesLimit` gives how much of it the bodies may take, and why. A middleware that must refuse before the upload goes before `RequestBody`, where the actor is not yet known.
-Likewise, the internal-port firewall in `serveHTTP` runs after the upload, so a request to a blocked port has its body
-read before its `404`, as one to a hostname that does not exist does.
+exist. What protects the memory shared by the requests in flight is `RequestMemoryLimit` and `ReadTimeout`, not claims.
+`mem.BodiesLimit` gives how much of it the bodies may take, and why. A middleware that must refuse before the upload
+goes before `RequestBody`, where the actor is not yet known. Likewise, the internal-port firewall in `serveInternal`
+runs after the upload, so a request to a blocked port has its body read before its `404`, as one to a hostname that does
+not exist does.
 
 `WriteTimeout` runs from before the upload: HTTP/1.1 starts it when the header is read, and HTTP/2 when the stream
 opens. A request can be forwarded at the end of an upload that took up to `ReadTimeout`, so `WriteTimeout` should be
@@ -537,11 +538,11 @@ per server.
 
 Three other designs were tried and dropped:
 
-- **The budget covering the upload,** with the body read in `serveHTTP`. An upload that took most of the budget left a
-  sliver for the microservice and failed downstream with a `504`. `serveHTTP` had to tell a budget spent during the
-  read, the client's `408`, from one spent before it, a `504`, and it could not end a stalled read at the budget without
-  `ServeHTTP` reading the `TimeBudget` config.
-- **Pausing the clock.** `serveHTTP` pushed the deadline back by the time the read took. That moves the context's
+- **The budget covering the upload,** with the body read in `serveInternal`. An upload that took most of the budget left
+  a sliver for the microservice and failed downstream with a `504`. `serveInternal` had to tell a budget spent during
+  the read, the client's `408`, from one spent before it, a `504`, and it could not end a stalled read at the budget
+  without `ServeHTTP` reading the `TimeBudget` config.
+- **Pausing the clock.** `serveInternal` pushed the deadline back by the time the read took. That moves the context's
   deadline, but not what was set from it before the read: the access token, minted with the budget then left, expired
   during a long upload and the request was refused with a `401`, and a middleware's own deadline, which a pause cannot
   tell from the budget's, was pushed back with it.
@@ -745,15 +746,18 @@ Then it opens the connection at `/sockets/connect?key=`, with the key that it go
   over. `ClaimSocket` is a manual subscription, so that the reservations of a replica that shuts down can be claimed until it
   has drained.
 
-`WebSocketsEnabled` turns this on, on the same listeners that serve REST. The edge, `serveWebSocket`, owns the upgrade
-from start to end, because only the edge holds the client's connection: the middleware chain writes into a recorder. It
-runs a copy of the request through the chain, so that the logs, `Hosts` and what a project adds, such as a rate limit,
-see an upgrade as any request. The chain says only whether the upgrade may go on. `WebSocketConnect` ends it there with
-a `101`, on which the edge claims the key and opens the connection, and any other answer goes to the client. Do not
-claim the key in the chain, which has no way to hand the labels to the edge other than a value in the context, against
-the rules of the middleware package. An upgrade on any other path is served as an ordinary request, and so are all
-upgrades with `WebSocketsEnabled` off, so the client's handshake fails on the answer. The refusals before the chain, of
-a malformed handshake and of a replica that is draining, are not logged, as other malformed requests are not.
+`WebSocketsEnabled` turns this on, on the same listeners that serve REST. An upgrade goes through the middleware chain
+as any request, so that the logs, `Hosts` and what a project adds, such as a rate limit, see it. The chain says only
+whether it may go on. `WebSocketConnect` ends it there with a `101`, and is the one place that tells an upgrade from
+other requests. On a `101`, `serveRequest` leaves the rest to `serveSocketUpgrade`, which checks the handshake, claims
+the key and opens the connection, since only the edge holds the client's connection: the chain writes into a recorder.
+Any other answer goes to the client. With `WebSocketsEnabled` off, an upgrade is served as an ordinary request, so the
+client's handshake fails on the answer. Do not claim the key in the chain, which has no way to hand the labels to the
+edge other than a value in the context, against the rules of the middleware package.
+
+The ingress takes an upgrade on any path, since it is the key that lets a client connect. Clients use
+`/sockets/connect`, by which a proxy or a log can tell them. A microservice that answers with a `101` opens nothing, as
+its client gets a `400` for having made no handshake, or sent no key.
 
 `WebSocketConnect` comes right after `CORS`, since nothing after it is of use to an upgrade, which has no body and gets
 no response of a microservice. `Authorization` in particular would exchange the user's cookie for a token that no one
@@ -781,11 +785,9 @@ handshake there, and a fault panics there. The ingress creates its `Seamster` in
 on the calling goroutine's stack, and `OnStartup` runs on the application's goroutine rather than the test's. A test that
 holds the startup itself sets one before, since `NewService` is generated.
 
-`ServeHTTP` traces and meters an upgrade like any other request, with the status the client gets. `serveWebSocket` runs the
-chain on a clone of the request, because the middleware strips headers that `websocket.Accept` still reads from the original,
-and it gives the clone a context with the clone's own frame. `ServeHTTP` puts the original request's frame in the context,
-and `Publish` copies the actor, the baggage and the client IP from the context's frame, so a clone left with that context
-would carry the client's own headers past the middleware that strips and rewrites them.
+`ServeHTTP` traces and meters an upgrade like any other request, with the status the client gets. `serveRequest` puts
+back the `Connection` header, which `InternalHeaders` strips, for the handshake. The call that claims the key has a
+frame of its own, without the headers of the client.
 
 The connection ID is 20 random lowercase letters and digits, about 100 bits. It identifies nothing but the connection:
 the replica is named by the `id-` segment of the connection's address. It must never collide, and no one may guess it, since whoever

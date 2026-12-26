@@ -48,12 +48,11 @@ const (
 	socketPongTimeout      = 10 * time.Second
 	socketUnpingedMax      = 2 // Pings in a row that are left out for what was written to the client
 	socketHandshakeTimeout = 10 * time.Second
-	socketConnectPath      = "/sockets/connect" // Where a client opens the connection that its key reserves
-	socketReserveTimeout   = 30 * time.Second   // How long a connection is reserved for
-	socketReservedMax      = 64 << 10           // Connections that a replica reserves at a time, at most
-	socketReplaceTimeout   = time.Minute        // How long a client has to replace a draining connection
-	socketOverlap          = 2 * time.Second    // How long a connection takes calls once its client has replaced it
-	socketLifetimeMin      = time.Minute        // The least lifetime of a connection outside LOCAL and TESTING
+	socketReserveTimeout   = 30 * time.Second // How long a connection is reserved for
+	socketReservedMax      = 64 << 10         // Connections that a replica reserves at a time, at most
+	socketReplaceTimeout   = time.Minute      // How long a client has to replace a draining connection
+	socketOverlap          = 2 * time.Second  // How long a connection takes calls once its client has replaced it
+	socketLifetimeMin      = time.Minute      // The least lifetime of a connection outside LOCAL and TESTING
 )
 
 // socketSubscriptions are the relay, the catalog and the reservations. They are live from OnStartup until the connections have drained in
@@ -78,7 +77,7 @@ const (
 	checkpointSocketTakeOver = "socketTakeOver" // takeOverSocketLabels, before it asks for the labels of the connection to replace
 	checkpointSocketHandOver = "socketHandOver" // HandOverSocketLabels, once the successor has the labels, before it checks that they did not change
 	checkpointSocketTookOver = "socketTookOver" // takeOverSocketLabels, once the handover succeeded or failed, before the connection is cataloged
-	checkpointSocketAccepted = "socketAccepted" // serveWebSocket, after Accept sent the 101, before the connection is attached
+	checkpointSocketAccepted = "socketAccepted" // serveSocketUpgrade, after Accept sent the 101, before the connection is attached
 	checkpointSocketEvent    = "socketEvent"    // relayEvent, before it picks the clients of the event
 	checkpointSocketChunk    = "socketChunk"    // writeChunk, before a chunk is marked sent and written
 	faultPanicAfterAccept    = "panicAfterAccept"
@@ -147,14 +146,9 @@ func (svc *Service) ownSocket(address string) (conn string, err error) {
 	return conn, nil
 }
 
-// isSocketUpgrade reports whether r asks to open a WebSocket connection.
-func isSocketUpgrade(r *http.Request) bool {
-	return r.URL.Path == socketConnectPath && httpguts.HeaderValuesContainsToken(r.Header.Values("Upgrade"), "websocket")
-}
-
-// serveWebSocket runs an upgrade through the middleware chain, claims the connection that the key of the client reserves, and
-// upgrades the connection. It returns the status code and the size of the body it wrote.
-func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (statusCode int, bodyBytes int, err error) {
+// serveSocketUpgrade claims the connection that the key of the client reserves, and upgrades the client's connection to it. It returns
+// the status code and the size of the body it wrote.
+func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (statusCode int, bodyBytes int, err error) {
 	refuse := func(statusCode int, message string) (int, int, error) {
 		http.Error(w, message, statusCode)
 		return statusCode, len(message) + 1, nil // http.Error appends a newline
@@ -174,15 +168,6 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 		return refuse(http.StatusServiceUnavailable, "WebSocket connection unavailable")
 	}
 
-	// The middleware strips headers that websocket.Accept reads, so the chain gets a copy of the request, with a frame of its own
-	chained := r.Clone(r.Context())
-	chained = chained.WithContext(frame.ContextWithFrameOf(chained.Context(), chained))
-	answer := httpx.NewResponseRecorder()
-	err = svc.handler(answer, chained)
-	if err != nil || answer.StatusCode() != http.StatusSwitchingProtocols { // A middleware refused it
-		statusCode, bodyBytes = svc.writeRecorded(w, r, answer)
-		return statusCode, bodyBytes, err // No trace
-	}
 	labels, err := svc.claimSocket(r.Context(), r.URL.Query().Get("key"))
 	if err != nil {
 		log := svc.LogInfo

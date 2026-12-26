@@ -231,6 +231,9 @@ func joinSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.Req
 	return errors.Trace(err)
 }
 
+// socketConnectPath is where clients open their connections, though the ingress takes any path.
+const socketConnectPath = "/sockets/connect"
+
 // openSocket opens the connection that a key reserves, at the ingress at the base URL.
 func openSocket(ctx context.Context, base string, socketKey string) (*websocket.Conn, *http.Response, error) {
 	conn, res, err := websocket.Dial(ctx, base+socketConnectPath+"?key="+socketKey, &websocket.DialOptions{

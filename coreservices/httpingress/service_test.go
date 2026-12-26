@@ -2317,6 +2317,7 @@ func TestHTTPIngress_InvalidStatusCode(t *testing.T) {
 	for _, code := range []string{"50", "99", "100", "103", "199"} {
 		assert.Equal(http.StatusInternalServerError, sendWithHost("GET", base+"/error/"+code, "app.example"), code)
 	}
+	assert.Equal(http.StatusBadRequest, sendWithHost("GET", base+"/write/101", "app.example")) // Not a request to open a WebSocket
 	assert.Equal(299, sendWithHost("GET", base+"/write/299", "app.example"))
 	assert.Equal(http.StatusConflict, sendWithHost("GET", base+"/error/409", "app.example"))
 }

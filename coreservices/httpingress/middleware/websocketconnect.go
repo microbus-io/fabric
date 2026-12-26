@@ -20,14 +20,15 @@ import (
 	"net/http"
 
 	"github.com/microbus-io/fabric/connector"
+	"golang.org/x/net/http/httpguts"
 )
 
-// WebSocketConnect returns a middleware that ends the chain for requests to open a WebSocket, as told by the predicate.
+// WebSocketConnect returns a middleware that ends the chain for requests to open a WebSocket, while WebSockets are enabled.
 // It responds to them with a 101 status, on which the ingress goes on to open the connection.
-func WebSocketConnect(isConnect func(r *http.Request) bool) Middleware {
+func WebSocketConnect(isEnabled func() bool) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) error {
-			if isConnect(r) {
+			if isEnabled() && httpguts.HeaderValuesContainsToken(r.Header.Values("Upgrade"), "websocket") {
 				w.WriteHeader(http.StatusSwitchingProtocols)
 				return nil
 			}

@@ -28,20 +28,21 @@ func TestWebSocketConnect(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	handler := WebSocketConnect(func(r *http.Request) bool {
-		return r.URL.Path == "/connect"
-	})(func(w http.ResponseWriter, r *http.Request) error {
+	enabled := true
+	handler := WebSocketConnect(func() bool { return enabled })(func(w http.ResponseWriter, r *http.Request) error {
 		w.WriteHeader(http.StatusTeapot)
 		return nil
 	})
-	for path, expected := range map[string]int{
-		"/connect": http.StatusSwitchingProtocols,
-		"/other":   http.StatusTeapot,
-	} {
+	status := func(upgrade string) int {
 		w := httpx.NewResponseRecorder()
-		r, _ := http.NewRequest("GET", path, nil)
+		r, _ := http.NewRequest("GET", "/", nil)
+		r.Header.Set("Upgrade", upgrade)
 		err := handler(w, r)
 		assert.NoError(err)
-		assert.Equal(expected, w.StatusCode())
+		return w.StatusCode()
 	}
+	assert.Equal(http.StatusSwitchingProtocols, status("websocket"))
+	assert.Equal(http.StatusTeapot, status("h2c"))
+	enabled = false
+	assert.Equal(http.StatusTeapot, status("websocket"))
 }

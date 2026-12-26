@@ -548,7 +548,6 @@ func drainHTTPServer(ctx context.Context, server *http.Server) (graceful bool, e
 }
 
 // ServeHTTP implements the http.Handler interface of the listeners, tracing and metering each request.
-// It serves a WebSocket upgrade with serveWebSocket when WebSockets are enabled, and any other request with serveHTTP.
 func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := svc.Lifetime()
 	handlerStartTime := time.Now()
@@ -608,11 +607,7 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		returned := false
 		err = errors.CatchPanic(func() (err error) {
-			if svc.WebSocketsEnabled() && isSocketUpgrade(r) {
-				statusCode, bodyBytes, err = svc.serveWebSocket(w, r)
-			} else {
-				statusCode, bodyBytes, err = svc.serveHTTP(w, r)
-			}
+			statusCode, bodyBytes, err = svc.serveRequest(w, r)
 			returned = true
 			return err
 		})
@@ -730,11 +725,16 @@ func requestSpanName(deployment string, port string, path string) string {
 	return ":" + port
 }
 
-// serveHTTP runs a request through the middleware chain, which ends at serveInternal.
-// It returns the status code and the size of the body it wrote.
-func (svc *Service) serveHTTP(w http.ResponseWriter, r *http.Request) (statusCode int, bodyBytes int, err error) {
+// serveRequest runs a request through the middleware chain, which ends at serveInternal, and opens a WebSocket if the chain
+// responds with a 101. It returns the status code and the size of the body it wrote.
+func (svc *Service) serveRequest(w http.ResponseWriter, r *http.Request) (statusCode int, bodyBytes int, err error) {
 	ww := httpx.NewResponseRecorder() // This recorder allows modifying the response after it was written
+	connection := r.Header["Connection"]
 	err = svc.handler(ww, r)
+	if err == nil && ww.StatusCode() == http.StatusSwitchingProtocols {
+		r.Header["Connection"] = connection // The middleware strips it, and the handshake needs it
+		return svc.serveSocketUpgrade(w, r)
+	}
 	statusCode, bodyBytes = svc.writeRecorded(w, r, ww)
 	return statusCode, bodyBytes, err // No trace
 }
