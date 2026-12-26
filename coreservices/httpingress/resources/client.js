@@ -52,12 +52,16 @@ const decoder = new TextDecoder()
 export class HTTPError extends Error {
 	/**
 	 * @param {string} message
-	 * @param {number} statusCode
+	 * @param {number} [statusCode]
+	 * @param {object} [properties] What else the caller is to know, by name, in JSON. An external client of the caller is shown those
+	 * alone whose names end with a bang, without it.
 	 */
-	constructor(message, statusCode = 500) {
+	constructor(message, statusCode = 500, properties = {}) {
 		super(message)
 		this.name = "HTTPError"
 		this.statusCode = statusCode
+		this.properties = properties
+		JSON.stringify(properties) // Fails here, rather than as it is sent
 	}
 }
 
@@ -395,12 +399,14 @@ class Client {
 			const result = "httpResponseBody" in out ? out.httpResponseBody ?? null : out
 			return { opCode: "Res", status, body: status === 204 || status === 304 ? "" : JSON.stringify(result) }
 		} catch (err) {
-			if (!(err instanceof HTTPError)) {
+			const isHTTPError = err instanceof HTTPError
+			if (!isHTTPError) {
 				console.error(err)
 			}
-			const isStatus = err instanceof HTTPError && err.statusCode >= 400 && err.statusCode <= 599
-			const status = isStatus ? Math.trunc(err.statusCode) : 500
-			return { opCode: "Err", status, body: JSON.stringify({ err: { error: String(err?.message ?? err), statusCode: status } }) }
+			const status = isHTTPError && err.statusCode >= 400 && err.statusCode <= 599 ? Math.trunc(err.statusCode) : 500
+			const properties = isHTTPError ? err.properties : {}
+			const body = { err: { ...properties, error: String(err?.message ?? err), statusCode: status } }
+			return { opCode: "Err", status, body: JSON.stringify(body) }
 		}
 	}
 }

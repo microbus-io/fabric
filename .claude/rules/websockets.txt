@@ -408,9 +408,11 @@ function showMessage({ id, user, text }) {
 - The URL names the function of the wrapper that accepts the page. Its arguments besides `clientKey` go in `connArgs`.
 - A page that holds its token in script, and not in a cookie, gives it in `connHeaders`. Give a function, since the client asks again
   for every new connection, such as `connHeaders: async () => ({ Authorization: "Bearer " + await getToken() })`.
-- `functions` are what the page serves, by path. One gets the arguments of the event, and `{ signal }`, which fires when its time
-  budget runs out. It returns the results, of which `httpStatusCode` sets the status, or throws, such as an `HTTPError` that it
-  imports from the client too.
+- `functions` are what the page serves, by path. One gets the arguments of the event, and `{ signal }`, which fires when its
+  time budget runs out. It returns the results, of which `httpStatusCode` sets the status, or throws, such as an `HTTPError`
+  that it imports from the client too: `new HTTPError("too long", 413, { "maxLength!": 1000 })`. The properties are optional,
+  and reach the caller with the error. As with `errors.New`, an external client of the caller is shown only those whose names
+  end with a bang.
 - `onConnected` runs when the page is connected, at first and after each `onDisconnected`. Have it ask for the labels of the
   connection, whose `address` it gets, and return its promise. If it throws, the client disconnects the page, which runs
   `onDisconnected`, and connects again, at most every 30 seconds. So throw if a call may succeed later, and handle one that will

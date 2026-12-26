@@ -144,6 +144,9 @@ func TestHTTPIngress_PageServes(t *testing.T) {
 			"/nothing": () => {},
 			"/muted": () => { throw new HTTPError("muted", 403) },
 			"/broken": () => { throw new Error("oops") },
+			"/muted-for": () => { throw new HTTPError("muted", 403, { reason: "spam", "minutes!": 5, error: "mine", statusCode: 200 }) },
+			"/not-ours": () => { throw Object.assign(new Error("oops"), { properties: { secret: 1 } }) },
+			"/cyclic-error": () => { const a = {}; a.a = a; throw new HTTPError("muted", 403, a) },
 			"/odd": () => { throw Object.assign(new Error("odd"), { statusCode: 409 }) },
 			"/list": () => [1, 2],
 			"/body": () => ({ httpResponseBody: [1, 2], httpStatusCode: 201 }),
@@ -188,6 +191,24 @@ func TestHTTPIngress_PageServes(t *testing.T) {
 			assert.Equal([]string{tc.want}, f.callPage(f.ctx, "a", tc.path, nil))
 		})
 	}
+
+	t.Run("properties_of_an_error", func(t *testing.T) {
+		assert := testarossa.For(t)
+		fail := func(path string) *errors.TracedError {
+			_, err := f.api.ForHost(page.run("client.address").(string)).RelayToSocket(f.ctx, "POST", path, nil)
+			assert.Error(err)
+			return errors.Convert(err)
+		}
+		err := fail("/muted-for")
+		assert.Equal("muted", err.Error())
+		assert.Equal(http.StatusForbidden, err.StatusCode)
+		assert.Equal(map[string]any{"reason": "spam", "minutes!": 5.0}, err.Properties)
+		err = fail("/not-ours")
+		assert.Equal("oops", err.Error())
+		assert.Len(err.Properties, 0)
+		err = fail("/cyclic-error") // It fails as it is made
+		assert.Equal(http.StatusInternalServerError, err.StatusCode)
+	})
 
 	t.Run("result_that_is_not_json", func(t *testing.T) {
 		assert := testarossa.For(t)
