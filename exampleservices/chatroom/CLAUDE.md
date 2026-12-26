@@ -35,10 +35,10 @@ one whose window is frozen, is left out.
 page can miss a list or get the older of two last. It would then show the wrong users until the next change, since the
 microservice, comparing with what it sent, finds nothing to correct.
 
-**The page makes one call to join at a time,** in a queue that starts anew when the page is connected anew, since calls
-for different connections cannot get in each other's way. Each call is for the room that the page shows by then. Calls
-that overlap can take effect in any order, and the page would then be labeled with another room than it shows, ignore
-all that it gets, and not know.
+**The page makes one call to join at a time,** each for the room that the page shows by then. Calls that overlap can
+take effect in any order, and the page would then be labeled with another room than it shows, ignore all that it gets,
+and not know. When the connection drops, the page aborts the call that is under way. It can only label the connection
+that is gone, and would hold up the call for the next one, for as long as the network is stuck.
 
 **The status and the notice are apart.** The status says whether the page is connected, and only the callbacks of the client set it. A
 call that ends after the connection dropped would otherwise show "Online". Errors of calls go to the notice.

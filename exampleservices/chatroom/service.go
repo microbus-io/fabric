@@ -191,21 +191,27 @@ func (svc *Service) RefreshUsers(ctx context.Context) (err error) { // MARKER: R
 	jobs := make([]func(ctx context.Context) error, len(rooms))
 	for i, room := range rooms {
 		jobs[i] = func(ctx context.Context) error {
-			pages := pub.Options(httpingressapi.Select("room", room), pub.Timeout(2*time.Second))
-			var users []string
-			for r := range chatroomapi.NewMulticastTrigger(svc).WithOptions(pages).Introduce(ctx, room) {
-				user, err := r.Get() // A page that is frozen, gone or in another room by now is left out
-				user = strings.TrimSpace(user)
-				if err == nil && user != "" && utf8.RuneCountInString(user) <= maxUserLen { // A page can answer anything
-					users = append(users, user)
-				}
-			}
-			slices.Sort(users)
-			for range chatroomapi.NewMulticastTrigger(svc).WithOptions(pages).ShowUsers(ctx, room, users) {
-				// Wait for the pages, since the call ends with ctx
-			}
+			svc.refreshRoom(ctx, room)
 			return nil
 		}
 	}
 	return errors.Trace(svc.Parallel(ctx, jobs...))
+}
+
+// refreshRoom asks the pages in a room who their users are, and shows the list in them.
+func (svc *Service) refreshRoom(ctx context.Context, room string) {
+	pages := pub.Options(httpingressapi.Select("room", room), pub.Timeout(2*time.Second))
+	var users []string
+	for r := range chatroomapi.NewMulticastTrigger(svc).WithOptions(pages).Introduce(ctx, room) {
+		user, err := r.Get()
+		user = strings.TrimSpace(user)
+		if err != nil || user == "" || utf8.RuneCountInString(user) > maxUserLen {
+			continue // The page is frozen, gone or in another room by now, or did not answer with a name
+		}
+		users = append(users, user)
+	}
+	slices.Sort(users)
+	for range chatroomapi.NewMulticastTrigger(svc).WithOptions(pages).ShowUsers(ctx, room, users) {
+		// Wait for the pages, since the call ends with ctx
+	}
 }

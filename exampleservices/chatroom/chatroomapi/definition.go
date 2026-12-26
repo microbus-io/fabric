@@ -31,7 +31,7 @@ const Hostname = "chatroom.example"
 const Name = "Chatroom"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 8
+const Version = 9
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Chatroom is a chat with rooms, whose page gets the messages of its room over a WebSocket.`

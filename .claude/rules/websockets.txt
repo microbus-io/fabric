@@ -315,7 +315,8 @@ import { connect } from "/sockets/client.js"
 // The room that the page shows, the last message that it loaded, and those that it shows. The page shows a room first, and then has the
 // server send its messages, so that it misses none
 let room = { name: "general", loadedID: 0, shownIDs: new Set() }
-let session = { joining: Promise.resolve() } // Replaced each time that the page is connected anew
+let joining = Promise.resolve() // The last call to join a room
+let dropped = new AbortController() // Aborted when the connection drops, and then replaced
 
 const client = connect("https://chatroom.example/connect", {
 	functions: {
@@ -330,35 +331,37 @@ const client = connect("https://chatroom.example/connect", {
 	},
 	onConnected: () => {
 		showStatus("Online")
-		session = { joining: Promise.resolve() }
 		return joinRoom()
 	},
-	onDisconnected: () => showStatus("Offline"),
+	onDisconnected: () => {
+		showStatus("Offline")
+		dropped.abort() // The call that is under way, which is of no use to the next connection, and is not to hold it up
+		dropped = new AbortController()
+	},
 	onClosed: ({ message }) => showStatus(`Closed: ${message}`),
 })
 
 // joinRoom has the server send the messages of the room to the page from now on, and shows those that are new. It makes one call at a
 // time, for the room that the page shows by then, since calls that overlap can take effect in any order.
 function joinRoom() {
-	const current = session
-	current.joining = current.joining.catch(() => {}).then(() => callJoinRoom(current))
-	return current.joining
+	joining = joining.catch(() => {}).then(callJoinRoom)
+	return joining
 }
 
-async function callJoinRoom(current) {
-	if (current !== session) {
-		return // The page was connected anew, and joined then
+async function callJoinRoom() {
+	if (!client.address) {
+		return // onConnected joins it
 	}
 	const joined = room
 	const res = await fetch("/chatroom.example/join-room", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({ address: client.address, room: joined.name, sinceID: joined.loadedID }),
-		signal: AbortSignal.timeout(30_000), // The network may be stuck
+		signal: AbortSignal.any([dropped.signal, AbortSignal.timeout(30_000)]), // The network may be stuck
 	})
 	const { messages = [] } = res.ok ? await res.json() : {} // An empty list is left out
-	if (joined !== room || current !== session) {
-		return // The page shows another one by now, or was connected anew, and has a later call for it
+	if (joined !== room) {
+		return // The page shows another one by now, and has a later call for it
 	}
 	if (res.status === 403) {
 		showNotice(`No access to ${room.name}. Pick another room`)
@@ -375,17 +378,13 @@ async function callJoinRoom(current) {
 }
 
 async function pickRoom(name) {
-	const picked = room = { name, loadedID: 0, shownIDs: new Set() }
+	room = { name, loadedID: 0, shownIDs: new Set() }
 	clearMessages()
 	showNotice("")
-	if (!client.address) {
-		return // onConnected joins it
-	}
-	const current = session
 	try {
 		await joinRoom()
 	} catch {
-		if (picked === room && current === session) { // Or it was joined since, or is not wanted any more
+		if (client.address && room.name === name) { // Or onConnected joins it, or it is not wanted any more
 			showNotice(`Not in ${name}. Pick it again`)
 		}
 	}
@@ -393,7 +392,7 @@ async function pickRoom(name) {
 
 async function signOut() {
 	client.close()
-	session = null // The outcome of a call to join does not matter any more
+	dropped.abort() // The outcome of a call to join does not matter any more
 	showStatus("Signed out")
 	await fetch("/auth.example/logout", { method: "POST" }) // It clears the cookie, which the page cannot
 }
@@ -431,8 +430,9 @@ function showMessage({ id, user, text }) {
 - Make one call that changes a label at a time, whether the user, the backend or `onConnected` is the reason, such as with the
   queue of the example. Calls that overlap can take effect in any order. The label could then name another room than the page
   shows, which ignores all that it gets, and nothing tells.
-- Do not cancel such a call to make way for another one, since the server may still carry it out. Do limit its time, to more than
-  the 20 seconds that the ingress gives a request by default.
+- Do not cancel such a call to make way for another one, since the server may still carry it out. Do limit its time, to
+  more than the 20 seconds that the ingress gives a request by default. Once the connection drops, do cancel it, as the
+  example does: it can only label the connection that is gone, and would hold up the call for the next one.
 - Show whether the page is connected from `onConnected`, `onDisconnected` and `onClosed` only. A call that ends late does not know.
 - `client.address` is the address of the page's connection, or `""` if there is none. It is for a call that labels the page at
   any other time, such as when the user picks a room. It changes when the connection is replaced, so read it for each call.

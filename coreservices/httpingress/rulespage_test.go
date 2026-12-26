@@ -189,6 +189,7 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 			const showNotice = (notice) => record("notice " + notice)
 			const userName = () => "ann"
 			AbortSignal.timeout = () => new AbortSignal()
+			AbortSignal.any = (signals) => signals[0]
 		` + script)
 		page.expect("Online")
 		page.expect(general...)

@@ -53,8 +53,9 @@
 
 		// The room that the page shows, and the last message that it loaded. The page shows it first, and then has the server send its
 		// messages, so that it misses none.
-		let room = { name: roomButtons[0].dataset.room, loadedID: 0 }
-		let session = { joining: Promise.resolve() } // Replaced each time that the page is connected anew
+		let room = { name: roomButtons[0].dataset.room, loadedID: 0, messages: new Map() }
+		let joining = Promise.resolve() // The last call to join a room
+		let dropped = new AbortController() // Aborted when the connection drops, and then replaced
 
 		const client = connect("https://chatroom.example/connect", {
 			functions: {
@@ -72,29 +73,32 @@
 			},
 			onConnected: () => {
 				showStatus("Online")
-				session = { joining: Promise.resolve() }
 				return joinRoom()
 			},
-			onDisconnected: () => showStatus("Offline, connecting..."),
+			onDisconnected: () => {
+				showStatus("Offline, connecting...")
+				dropped.abort() // The call that is under way, which is of no use to the next connection, and is not to hold it up
+				dropped = new AbortController()
+			},
 			onClosed: ({ message }) => showStatus(`Disconnected: ${message}`),
 		})
 
 		// joinRoom has the server send the messages of the room to the page from now on, and shows those that are new. It makes one call
 		// at a time, for the room that the page shows by then, since calls that overlap can take effect in any order.
 		function joinRoom() {
-			const current = session
-			current.joining = current.joining.catch(() => {}).then(() => callJoinRoom(current))
-			return current.joining
+			joining = joining.catch(() => {}).then(callJoinRoom)
+			return joining
 		}
 
-		async function callJoinRoom(current) {
-			if (current !== session) {
-				return // The page was connected anew, and joined then
+		async function callJoinRoom() {
+			if (!client.address) {
+				return // onConnected joins it
 			}
 			const joined = room
-			const { messages = [] } = await call("join-room", { address: client.address, room: joined.name, sinceID: joined.loadedID })
-			if (joined !== room || current !== session) {
-				return // The page shows another one by now, or was connected anew, and has a later call for it
+			const args = { address: client.address, room: joined.name, sinceID: joined.loadedID }
+			const { messages = [] } = await call("join-room", args, dropped.signal)
+			if (joined !== room) {
+				return // The page shows another one by now, and has a later call for it
 			}
 			for (const message of messages) {
 				showMessage(message)
@@ -105,35 +109,30 @@
 
 		async function pickRoom(name) {
 			showRoom(name)
-			if (!client.address) {
-				return // onConnected joins it
-			}
-			const picked = room
-			const current = session
 			try {
 				await joinRoom()
 			} catch (err) {
-				if (picked === room && current === session) { // Or it was joined since, or is not wanted any more
+				if (client.address && room.name === name) { // Or onConnected joins it, or it is not wanted any more
 					showNotice(`Not in #${name}, pick it again: ${err.message}`)
 				}
 			}
 		}
 
 		function showRoom(name) {
-			room = { name, loadedID: 0 }
+			room = { name, loadedID: 0, messages: new Map() }
 			element("messages").replaceChildren()
 			element("present").textContent = ""
 			showNotice("")
 			roomButtons.forEach((button) => button.classList.toggle("current", button.dataset.room === name))
 		}
 
-		// call calls an endpoint of this microservice.
-		async function call(path, args) {
+		// call calls an endpoint of this microservice, until the signal aborts, if any.
+		async function call(path, args, signal = new AbortController().signal) {
 			const res = await fetch(path, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(args),
-				signal: AbortSignal.timeout(30_000), // The network may be stuck
+				signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]), // The network may be stuck
 			})
 			const body = await res.json()
 			if (!res.ok) {
@@ -142,24 +141,21 @@
 			return body
 		}
 
-		// showMessage shows a message in its place, unless it is there: one can come both on its own and among those loaded.
-		function showMessage({ id, user, text }) {
-			if (element(`message-${id}`)) {
-				return
-			}
+		// showMessage shows a message among the others, in the order of their IDs. One can come both on its own and among those loaded.
+		function showMessage(message) {
+			room.messages.set(message.id, message)
+			const latest = [...room.messages.values()].sort((a, b) => a.id - b.id).slice(-100) // As many as the server returns
+			element("messages").replaceChildren(...latest.map(messageLine))
+			element("messages").scrollTop = element("messages").scrollHeight
+		}
+
+		function messageLine({ user, text }) {
 			const name = document.createElement("b")
 			name.textContent = user
 			const line = document.createElement("div")
-			line.id = `message-${id}`
 			line.className = user === element("user").value ? "message mine" : "message"
 			line.append(name, text)
-			const list = element("messages")
-			const next = [...list.children].find((other) => Number(other.id.slice("message-".length)) > id)
-			list.insertBefore(line, next ?? null)
-			while (list.children.length > 100) { // As many as the server returns
-				list.firstElementChild.remove()
-			}
-			list.scrollTop = list.scrollHeight
+			return line
 		}
 
 		// showStatus shows whether the page is connected. Only the callbacks of the client know, and not a call that ends late.
