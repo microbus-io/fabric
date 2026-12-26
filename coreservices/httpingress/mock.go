@@ -35,6 +35,7 @@ type Mock struct {
 	mockHandOverSocket                        func(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error)                       // MARKER: HandOverSocket
 	mockInheritSocketLabels                   func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                        // MARKER: InheritSocketLabels
 	mockRelabelSockets                        func(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) // MARKER: RelabelSockets
+	mockCloseSuccessors                       func(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                                    // MARKER: CloseSuccessors
 	mockLabelSocket                           func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                        // MARKER: LabelSocket
 	mockFindSockets                           func(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error)                   // MARKER: FindSockets
 	mockAddSocketLabels                       func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)                // MARKER: AddSocketLabels
@@ -68,6 +69,7 @@ func NewMock() *Mock {
 			httpingressapi.HandOverSocket.Name,
 			httpingressapi.InheritSocketLabels.Name,
 			httpingressapi.RelabelSockets.Name,
+			httpingressapi.CloseSuccessors.Name,
 			httpingressapi.LabelSocket.Name,
 			httpingressapi.RelayToSocket.Name,
 			httpingressapi.FindSockets.Name,
@@ -84,6 +86,7 @@ func NewMock() *Mock {
 			httpingressapi.HandOverSocket.Name,
 			httpingressapi.InheritSocketLabels.Name,
 			httpingressapi.RelabelSockets.Name,
+			httpingressapi.CloseSuccessors.Name,
 			httpingressapi.LabelSocket.Name,
 			httpingressapi.RelayToSocket.Name,
 			httpingressapi.FindSockets.Name,
@@ -176,6 +179,20 @@ func (svc *Mock) MockRelabelSockets(handler func(ctx context.Context, selector h
 func (svc *Mock) RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) { // MARKER: RelabelSockets
 	if svc.mockRelabelSockets != nil {
 		err = svc.mockRelabelSockets(ctx, selector, change, labels)
+	}
+	return errors.Trace(err)
+}
+
+// MockCloseSuccessors sets up a mock handler for CloseSuccessors.
+func (svc *Mock) MockCloseSuccessors(handler func(ctx context.Context, selector httpingressapi.SocketSelector) (err error)) *Mock { // MARKER: CloseSuccessors
+	svc.mockCloseSuccessors = handler
+	return svc
+}
+
+// CloseSuccessors executes the mock handler.
+func (svc *Mock) CloseSuccessors(ctx context.Context, selector httpingressapi.SocketSelector) (err error) { // MARKER: CloseSuccessors
+	if svc.mockCloseSuccessors != nil {
+		err = svc.mockCloseSuccessors(ctx, selector)
 	}
 	return errors.Trace(err)
 }

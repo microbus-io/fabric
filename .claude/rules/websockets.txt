@@ -87,9 +87,9 @@ func (svc *Service) JoinRoom(ctx context.Context, address string, room string, s
   and connect again. The connection of a client that is not signed in is labeled for whoever has its address.
 - Give the address to `LabelSocket` only. Do not pass it to `ForHost`, since a client could then have you call any microservice.
 
-A client is not told of its labels. It knows those that it asked for. If the backend changes one on its own, such as to move users
-to another room, define a function that the clients serve for it, such as `SwitchRoom`, and call it. Have the page then join the
-room itself, as when its user picks it, so that a page that missed the call stays in the room that it shows.
+A client is not told of its labels. It knows those that it asked for. If the backend is to move users to another room, define a
+function that the clients serve for it, such as `SwitchRoom`, and call it. Have the page then join the room itself, as when its user
+picks it, rather than change the label from the backend. A page that missed the call then stays in the room that it shows.
 
 A client that must not go without its labels, such as a worker, can ask for them again every minute or so. If they did not change,
 nothing happens, and if one was lost, for whatever reason, the client has it again.
@@ -268,7 +268,7 @@ import { connect } from "/sockets/client.js"
 // The room that the page shows, the last message that it loaded, and those that it shows. The page shows a room first, and then has the
 // server send its messages, so that it misses none
 let room = { name: "general", loadedID: 0, shownIDs: new Set() }
-let joins = 0 // Calls to join a room that are under way
+let session = { joining: Promise.resolve() } // Replaced each time that the page is connected anew
 
 const client = connect("https://chatroom.example/connect", {
 	functions: {
@@ -278,62 +278,63 @@ const client = connect("https://chatroom.example/connect", {
 			}
 		},
 		"/introduce": (asked) => asked.room === room.name ? { user: userName() } : {},
+		"/switch-room": (asked) => { pickRoom(asked.room) }, // The backend moves the page
 	},
-	onConnected: ({ address }) => {
+	onConnected: () => {
 		showStatus("Online")
-		return joinRoom(address)
+		session = { joining: Promise.resolve() }
+		return joinRoom()
 	},
 	onDisconnected: () => showStatus("Offline"),
 	onClosed: ({ message }) => showStatus(`Closed: ${message}`),
 })
 
-// joinRoom has the server send the messages of the room to the page from now on, and shows those that are new. The user can pick no
-// other room meanwhile, since calls that overlap can take effect in any order.
-async function joinRoom(address) {
-	joins++
-	allowPicks(false)
+// joinRoom has the server send the messages of the room to the page from now on, and shows those that are new. It makes one call at a
+// time, for the room that the page shows by then, since calls that overlap can take effect in any order.
+function joinRoom() {
+	const current = session
+	current.joining = current.joining.catch(() => {}).then(() => current === session && callJoinRoom())
+	return current.joining
+}
+
+async function callJoinRoom() {
 	const joined = room
-	try {
-		const res = await fetch("/chatroom.example/join-room", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ address, room: joined.name, sinceID: joined.loadedID }),
-			signal: AbortSignal.timeout(30_000), // The network may be stuck
-		})
-		const { messages = [] } = res.ok ? await res.json() : {} // An empty list is left out
-		if (joined !== room) {
-			return // The page shows another one by now, such as after the backend moved it
-		}
-		if (res.status === 403) {
-			showNotice(`No access to ${room.name}. Pick another room`)
-			return
-		}
-		if (!res.ok) {
-			throw new Error(`join-room: ${res.status}`) // The client connects again, if onConnected made the call
-		}
-		for (const message of messages) {
-			showMessage(message)
-			room.loadedID = message.id
-		}
-		showNotice("")
-	} finally {
-		joins--
-		allowPicks(joins === 0)
+	const res = await fetch("/chatroom.example/join-room", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ address: client.address, room: joined.name, sinceID: joined.loadedID }),
+		signal: AbortSignal.timeout(30_000), // The network may be stuck
+	})
+	const { messages = [] } = res.ok ? await res.json() : {} // An empty list is left out
+	if (joined !== room) {
+		return // The page shows another one by now, and joins it next
 	}
+	if (res.status === 403) {
+		showNotice(`No access to ${room.name}. Pick another room`)
+		return
+	}
+	if (!res.ok) {
+		throw new Error(`join-room: ${res.status}`) // The client connects again, if onConnected made the call
+	}
+	for (const message of messages) {
+		showMessage(message)
+		room.loadedID = message.id
+	}
+	showNotice("")
 }
 
 async function pickRoom(name) {
-	room = { name, loadedID: 0, shownIDs: new Set() }
+	const picked = room = { name, loadedID: 0, shownIDs: new Set() }
 	clearMessages()
 	showNotice("")
-	const address = client.address
-	if (!address) {
+	if (!client.address) {
 		return // onConnected joins it
 	}
+	const current = session
 	try {
-		await joinRoom(address)
+		await joinRoom()
 	} catch {
-		if (address === client.address) { // Or onConnected joined it since
+		if (picked === room && current === session) { // Or it was joined since, or is not wanted any more
 			showNotice(`Not in ${name}. Pick it again`)
 		}
 	}
@@ -352,19 +353,22 @@ function showMessage({ id, user, text }) {
   budget runs out. It returns the results, of which `httpStatusCode` sets the status, or throws, such as an `HTTPError` that it
   imports from the client too.
 - `onConnected` runs when the page is connected, at first and after each `onDisconnected`. Have it ask for the labels of the
-  connection at the `address` that it gets, and return its promise. If it throws, the client disconnects the page, which runs
-  `onDisconnected`, and connects again, at most every 30 seconds. So throw if a call may succeed later, and handle one that will not,
-  such as a `403`, without throwing. The page then stays connected, without the labels.
-- If the connection drops before `onConnected` finished, `onDisconnected` runs, and then `onConnected` for the next connection, while
-  the first one may still run. The client ignores how that one ends, and its address is of no use by then.
-- About once an hour, and when a replica of the ingress shuts down, the client replaces the connection. The page is not told, as it
-  keeps its labels and misses no events. If the labels cannot be kept, `onDisconnected` and `onConnected` run.
+  connection, whose `address` it gets, and return its promise. If it throws, the client disconnects the page, which runs
+  `onDisconnected`, and connects again, at most every 30 seconds. So throw if a call may succeed later, and handle one that will
+  not, such as a `403`, without throwing. The page then stays connected, without the labels.
+- If the connection drops before `onConnected` finished, `onDisconnected` runs, and then `onConnected` for the next connection,
+  while the first one may still run. The client ignores how that one ends. If it is to make another call, have it use the
+  `address` that it got, or make none, as the example does, since `client.address` is that of the next connection by then.
+- About once an hour, and when a replica of the ingress shuts down, the client replaces the connection. The new one has the
+  labels of the old one, so the page is not told, and `onConnected` does not run. If it cannot have them, `onDisconnected` and
+  `onConnected` run.
 - Check each event against what the page shows, and ignore one that does not match. The event is true, and was sent before the
   page changed.
 - Show the new room first, and then ask the server to join it. The page then takes the messages of the new room as soon as they
   come, and ignores those of the old one.
-- Make one call that changes a label at a time, such as by disabling the buttons until it ends. Calls that overlap can take effect
-  in any order. The label could then name another room than the page shows, which ignores all that it gets, and nothing tells.
+- Make one call that changes a label at a time, whether the user, the backend or `onConnected` is the reason, such as with the
+  queue of the example. Calls that overlap can take effect in any order. The label could then name another room than the page
+  shows, which ignores all that it gets, and nothing tells.
 - Do not cancel such a call to make way for another one, since the server may still carry it out. Do limit its time, to more than
   the 20 seconds that the ingress gives a request by default.
 - Show whether the page is connected from `onConnected`, `onDisconnected` and `onClosed` only. A call that ends late does not know.

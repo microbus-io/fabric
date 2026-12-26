@@ -877,6 +877,12 @@ not ask the application for them again. The client names the old one as it opens
 - **`CloseSockets` closes it nonetheless,** by its `hostname`, `clientKey` and `sub`, or a user who is signed out at this moment
   would stay connected. It does not go by the other labels, which are those of the old connection at some moment, and can name a
   room that the client has left.
+- **`CloseSockets` is passed on as changes of labels are** (`CloseSuccessors`), for the same reason: the replica of the new
+  connection can have closed its own before that one was there. The client ignores how the old one closes once it has the new
+  one. A connection that is closed is not replaced either. Its successor is closed too, by the fault code `socket_closed`
+  (`replaceableLocked`), since its client may not have read of the close yet.
+- **`CloseSockets` cancels reservations,** which are good for 30 seconds, or a client could open a connection after its user was
+  signed out.
 - **The new connection has the labels before the old one passes a change on.** So no change arrives ahead of them. Do not return
   the labels as the answer to a request for them instead. The old one then does not know when the new one has them, and a change
   that it passes on can arrive first. To make those changes later, the new one has to tell which of them the labels include, and

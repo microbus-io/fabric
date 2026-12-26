@@ -246,7 +246,13 @@ func (page *testPage) expectRetrying(events ...string) {
 // settle waits until the page awaits no response, and is done with those it got.
 func (page *testPage) settle() {
 	page.t.Helper()
-	for page.run("fetching") != int64(0) {
+	page.settleBut(0)
+}
+
+// settleBut waits until the page awaits the given number of responses, and is done with those it got.
+func (page *testPage) settleBut(count int64) {
+	page.t.Helper()
+	for page.run("fetching") != count {
 		time.Sleep(5 * time.Millisecond)
 	}
 	page.run("0")

@@ -109,7 +109,11 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 	}
 
 	page := newTestPage(t, f.ctx, f.base)
+	var isUnreachable atomic.Bool // For the next call to join a room
 	page.target = func(url string) string {
+		if strings.HasSuffix(url, "/join-room") && isUnreachable.CompareAndSwap(true, false) {
+			return "http://127.0.0.1:1"
+		}
 		if strings.HasPrefix(url, "/") {
 			return f.base + url
 		}
@@ -167,16 +171,13 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 	}
 	general, random := []string{"ann: one", "cat: three"}, []string{"bob: two"}
 	const noNotice = "notice "
-	canPick := func() bool { return page.run("canPick").(bool) }
 
 	t.Run("joins", func(t *testing.T) {
 		page.run(`
-			let canPick = true
 			const appendMessage = (user, text) => record(user + ": " + text)
 			const clearMessages = () => record("clear")
 			const showStatus = (status) => record(status)
 			const showNotice = (notice) => record("notice " + notice)
-			const allowPicks = (value) => { canPick = value }
 			const userName = () => "ann"
 			AbortSignal.timeout = () => new AbortSignal()
 		` + script)
@@ -186,12 +187,10 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 	})
 
 	t.Run("moves", func(t *testing.T) {
-		assert := testarossa.For(t)
 		release := hold()
 		page.run(`pickRoom("random")`)
 		page.expect("clear", noNotice)
 		join := next(t, "random")
-		assert.False(canPick()) // One at a time
 		push(t, message{4, "random", "ann", "four"}, "hostname", chatroomHost)
 		page.expect("ann: four") // Before the call ends
 		push(t, message{5, "general", "ann", "late"}, "room", "general")
@@ -200,11 +199,27 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		page.expect(random...)
 		page.expect(noNotice)
 		quiet(t)
-		assert.True(canPick())
 		push(t, message{4, "random", "ann", "four"}, "room", "random") // It is shown once
 		push(t, message{6, "random", "ann", "six"}, "room", "random")
 		page.expect("ann: six")
 		quiet(t)
+	})
+
+	t.Run("moves_several_times", func(t *testing.T) {
+		assert := testarossa.For(t)
+		release := hold()
+		page.run(`pickRoom("general")`)
+		first := next(t, "general")
+		page.run(`pickRoom("help"); pickRoom("random")`)
+		page.expect("clear", noNotice, "clear", noNotice, "clear", noNotice)
+		page.settleBut(1)
+		assert.Len(calls, 0) // One at a time
+		release()
+		first.answer <- 0
+		page.expect(random...) // For the last one alone, and again for each pick
+		page.expect(noNotice, noNotice)
+		quiet(t)
+		f.waitLabeled("room", "random", 1)
 	})
 
 	t.Run("replaces_its_connection", func(t *testing.T) {
@@ -243,19 +258,23 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 	})
 
 	t.Run("pick_fails", func(t *testing.T) {
-		assert := testarossa.For(t)
-		release := hold()
-		page.run(`pickRoom("random")`)
-		page.expect("clear", noNotice)
-		next(t, "random").answer <- http.StatusInternalServerError
-		page.expect("notice Not in random. Pick it again")
-		quiet(t)
-		assert.True(canPick())
-		release()
-		page.run(`pickRoom("random")`)
-		page.expect("clear", noNotice)
-		page.expect(random...)
-		page.expect(noNotice)
+		for _, isReplaced := range []bool{false, true} { // The connection meanwhile
+			release := hold()
+			page.run(`pickRoom("random")`)
+			page.expect("clear", noNotice)
+			pick := next(t, "random")
+			if isReplaced {
+				replace(t)()
+			}
+			pick.answer <- http.StatusInternalServerError
+			page.expect("notice Not in random. Pick it again")
+			quiet(t)
+			release()
+			page.run(`pickRoom("random")`)
+			page.expect("clear", noNotice)
+			page.expect(random...)
+			page.expect(noNotice)
+		}
 	})
 
 	t.Run("pick_is_refused", func(t *testing.T) {
@@ -283,34 +302,65 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 
 	t.Run("connection_drops_during_a_pick", func(t *testing.T) {
 		assert := testarossa.For(t)
-		release := hold()
-		page.run(`pickRoom("general")`)
-		page.expect("clear", noNotice)
-		pick := next(t, "general")
-		reconnect(t)
-		rejoin := next(t, "general")
-		rejoin.answer <- 0
-		page.expect(general...)
-		page.expect(noNotice)
-		assert.False(canPick()) // The first call is not over
-		pick.answer <- http.StatusInternalServerError
-		quiet(t) // It does not matter any more
-		assert.True(canPick())
-		release()
-		f.waitLabeled("room", "general", 1)
+		for _, picks := range []int{1, 2} {
+			release := hold()
+			page.run(`pickRoom("general")`)
+			page.expect("clear", noNotice)
+			pick := next(t, "general")
+			if picks == 2 {
+				page.run(`pickRoom("general")`)
+				page.expect("clear", noNotice)
+			}
+			reconnect(t)
+			rejoin := next(t, "general") // It does not wait for the call of the connection before
+			rejoin.answer <- 0
+			page.expect(general...)
+			page.expect(noNotice)
+			pick.answer <- http.StatusInternalServerError
+			quiet(t)             // It does not matter any more
+			assert.Len(calls, 0) // Nor is the one after it made
+			release()
+			f.waitLabeled("room", "general", 1)
+		}
 	})
 
-	t.Run("moved_by_the_backend_meanwhile", func(t *testing.T) {
-		release := hold()
-		reconnect(t)
-		rejoin := next(t, "general")
-		release()
-		page.run(`pickRoom("random")`) // As a function would that the page serves
+	t.Run("pick_fails_before_a_later_one", func(t *testing.T) {
+		isUnreachable.Store(true)
+		page.run(`pickRoom("help"); pickRoom("general")`)
+		page.expect("clear", noNotice, "clear", noNotice)
+		page.expect(general...)
+		page.expect(noNotice)
+		quiet(t) // The first one is not wanted any more
+	})
+
+	t.Run("moved_by_the_backend_as_it_joins", func(t *testing.T) {
+		for _, status := range []int{0, http.StatusForbidden, http.StatusInternalServerError} {
+			release := hold()
+			reconnect(t)
+			rejoin := next(t, "general")
+			for r := range f.gateway.Publish(f.ctx, pub.POST("https://"+chatroomHost+":435/switch-room"),
+				pub.Body(map[string]string{"room": "random"}), httpingressapi.Select("hostname", chatroomHost)) {
+				_, err := r.Get()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			page.expect("clear", noNotice)
+			release()
+			rejoin.answer <- status
+			page.expect(random...)
+			page.expect(noNotice)
+			quiet(t)
+			f.waitLabeled("room", "random", 1) // As it shows
+			page.run(`pickRoom("general")`)
+			page.expect("clear", noNotice)
+			page.expect(general...)
+			page.expect(noNotice)
+		}
+		page.run(`pickRoom("random")`)
 		page.expect("clear", noNotice)
 		page.expect(random...)
 		page.expect(noNotice)
-		rejoin.answer <- http.StatusForbidden
-		quiet(t)
 	})
 
 	t.Run("rejoin_fails", func(t *testing.T) {

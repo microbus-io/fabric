@@ -11,7 +11,6 @@
 		.bar label { font-size: 0.95em; color: #555; }
 		.bar input { padding: 8px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; }
 		#rooms button { padding: 8px 16px; background: #e8e8e8; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; cursor: pointer; }
-		#rooms button:disabled { cursor: default; }
 		#rooms button.current { background: #1976d2; border-color: #1976d2; color: white; }
 		#status { margin-left: auto; font-size: 0.9em; color: #666; }
 		#messages { background: white; border: 1px solid #ddd; border-radius: 8px; padding: 20px; height: 360px; overflow-y: auto; margin-bottom: 16px; }
@@ -55,7 +54,7 @@
 		// The room that the page shows, and the last message that it loaded. The page shows it first, and then has the server send its
 		// messages, so that it misses none.
 		let room = { name: roomButtons[0].dataset.room, loadedID: 0 }
-		let joins = 0 // Calls to join a room that are under way
+		let session = { joining: Promise.resolve() } // Replaced each time that the page is connected anew
 
 		const client = connect("https://chatroom.example/connect", {
 			functions: {
@@ -71,46 +70,47 @@
 					}
 				},
 			},
-			onConnected: ({ address }) => {
+			onConnected: () => {
 				showStatus("Online")
-				return joinRoom(address)
+				session = { joining: Promise.resolve() }
+				return joinRoom()
 			},
 			onDisconnected: () => showStatus("Offline, connecting..."),
 			onClosed: ({ message }) => showStatus(`Disconnected: ${message}`),
 		})
 
-		// joinRoom has the server send the messages of the room to the page from now on, and shows those that are new. No other room can
-		// be picked meanwhile, since calls that overlap can take effect in any order.
-		async function joinRoom(address) {
-			roomButtons.forEach((button) => { button.disabled = true })
-			joins++
+		// joinRoom has the server send the messages of the room to the page from now on, and shows those that are new. It makes one call
+		// at a time, for the room that the page shows by then, since calls that overlap can take effect in any order.
+		function joinRoom() {
+			const current = session
+			current.joining = current.joining.catch(() => {}).then(() => current === session && callJoinRoom())
+			return current.joining
+		}
+
+		async function callJoinRoom() {
 			const joined = room
-			try {
-				const { messages = [] } = await call("join-room", { address, room: joined.name, sinceID: joined.loadedID })
-				if (joined !== room) {
-					return // The page shows another one by now
-				}
-				for (const message of messages) {
-					showMessage(message)
-					joined.loadedID = message.id
-				}
-				showNotice("")
-			} finally {
-				joins--
-				roomButtons.forEach((button) => { button.disabled = joins > 0 })
+			const { messages = [] } = await call("join-room", { address: client.address, room: joined.name, sinceID: joined.loadedID })
+			if (joined !== room) {
+				return // The page shows another one by now, and joins it next
 			}
+			for (const message of messages) {
+				showMessage(message)
+				room.loadedID = message.id
+			}
+			showNotice("")
 		}
 
 		async function pickRoom(name) {
 			showRoom(name)
-			const address = client.address
-			if (!address) {
+			if (!client.address) {
 				return // onConnected joins it
 			}
+			const picked = room
+			const current = session
 			try {
-				await joinRoom(address)
+				await joinRoom()
 			} catch (err) {
-				if (address === client.address) { // Or onConnected joined it since
+				if (picked === room && current === session) { // Or it was joined since, or is not wanted any more
 					showNotice(`Not in #${name}, pick it again: ${err.message}`)
 				}
 			}

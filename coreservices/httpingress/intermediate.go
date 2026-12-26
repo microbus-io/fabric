@@ -50,6 +50,7 @@ type ToDo interface {
 	HandOverSocket(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error)                       // MARKER: HandOverSocket
 	InheritSocketLabels(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                   // MARKER: InheritSocketLabels
 	RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) // MARKER: RelabelSockets
+	CloseSuccessors(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                                   // MARKER: CloseSuccessors
 	LabelSocket(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                           // MARKER: LabelSocket
 	FindSockets(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error)                      // MARKER: FindSockets
 	AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)               // MARKER: AddSocketLabels
@@ -114,6 +115,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 			httpingressapi.HandOverSocketIn{},      // MARKER: HandOverSocket
 			httpingressapi.InheritSocketLabelsIn{}, // MARKER: InheritSocketLabels
 			httpingressapi.RelabelSocketsIn{},      // MARKER: RelabelSockets
+			httpingressapi.CloseSuccessorsIn{},     // MARKER: CloseSuccessors
 			httpingressapi.LabelSocketIn{},         // MARKER: LabelSocket
 			httpingressapi.FindSocketsIn{},         // MARKER: FindSockets
 			httpingressapi.AddSocketLabelsIn{},     // MARKER: AddSocketLabels
@@ -167,6 +169,15 @@ labels of a connection to the replica that calls. The change is add, set or remo
 that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.`),
 		sub.Manual(),
 		sub.Function(httpingressapi.RelabelSocketsIn{}, httpingressapi.RelabelSocketsOut{}),
+	)
+	svc.Subscribe( // MARKER: CloseSuccessors
+		httpingressapi.CloseSuccessors.Name, svc.doCloseSuccessors,
+		sub.At(httpingressapi.CloseSuccessors.Method, httpingressapi.CloseSuccessors.Route),
+		sub.Description(`CloseSuccessors closes the WebSocket connections whose labels match the selector, of those of this replica that have the labels of a
+connection to the replica that calls, or are about to. A replica that is to close connections calls it at those that hold the
+connections which are taking the place of its own, since these may not have been there yet as their replica closed its own.`),
+		sub.Manual(),
+		sub.Function(httpingressapi.CloseSuccessorsIn{}, httpingressapi.CloseSuccessorsOut{}),
 	)
 	svc.Subscribe( // MARKER: LabelSocket
 		httpingressapi.LabelSocket.Name, svc.doLabelSocket,
@@ -225,7 +236,8 @@ labels hostname, clientKey and sub itself, so they cannot be removed. Call it wi
 		httpingressapi.CloseSockets.Name, svc.doCloseSockets,
 		sub.At(httpingressapi.CloseSockets.Method, httpingressapi.CloseSockets.Route),
 		sub.Description(`CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
-reconnect. Call it with the multicast client to wait for every replica.`),
+reconnect. A client that was accepted, and is yet to open its connection, has to be accepted again. Call it with the multicast client
+to wait for every replica.`),
 		sub.NoQueue(),
 		sub.Manual(),
 		sub.Function(httpingressapi.CloseSocketsIn{}, httpingressapi.CloseSocketsOut{}),
@@ -530,6 +542,17 @@ func (svc *Intermediate) doRelabelSockets(w http.ResponseWriter, r *http.Request
 	var out httpingressapi.RelabelSocketsOut
 	err = marshalFunction(w, r, httpingressapi.RelabelSockets.Route, &in, &out, func(_ any, _ any) error {
 		err = svc.RelabelSockets(r.Context(), in.Selector, in.Change, in.Labels)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doCloseSuccessors handles marshaling for CloseSuccessors.
+func (svc *Intermediate) doCloseSuccessors(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: CloseSuccessors
+	var in httpingressapi.CloseSuccessorsIn
+	var out httpingressapi.CloseSuccessorsOut
+	err = marshalFunction(w, r, httpingressapi.CloseSuccessors.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.CloseSuccessors(r.Context(), in.Selector)
 		return err // No trace
 	})
 	return err // No trace

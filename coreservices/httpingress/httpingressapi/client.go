@@ -360,6 +360,46 @@ func (_c MulticastClient) RelabelSockets(ctx context.Context, selector SocketSel
 }
 
 /*
+CloseSuccessors closes the WebSocket connections whose labels match the selector, of those of this replica that have the labels of a
+connection to the replica that calls, or are about to. A replica that is to close connections calls it at those that hold the
+connections which are taking the place of its own, since these may not have been there yet as their replica closed its own.
+*/
+func (_c Client) CloseSuccessors(ctx context.Context, selector SocketSelector) (err error) { // MARKER: CloseSuccessors
+	_in := CloseSuccessorsIn{Selector: selector}
+	_out := CloseSuccessorsOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, CloseSuccessors.Method, CloseSuccessors.Route, &_in, &_out)
+	return err // No trace
+}
+
+// CloseSuccessorsResponse packs the response of CloseSuccessors.
+type CloseSuccessorsResponse multicastResponse // MARKER: CloseSuccessors
+
+// Get unpacks the return arguments of CloseSuccessors.
+func (_res *CloseSuccessorsResponse) Get() (err error) { // MARKER: CloseSuccessors
+	return _res.err
+}
+
+/*
+CloseSuccessors closes the WebSocket connections whose labels match the selector, of those of this replica that have the labels of a
+connection to the replica that calls, or are about to. A replica that is to close connections calls it at those that hold the
+connections which are taking the place of its own, since these may not have been there yet as their replica closed its own.
+*/
+func (_c MulticastClient) CloseSuccessors(ctx context.Context, selector SocketSelector) iter.Seq[*CloseSuccessorsResponse] { // MARKER: CloseSuccessors
+	_in := CloseSuccessorsIn{Selector: selector}
+	_out := CloseSuccessorsOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, CloseSuccessors.Method, CloseSuccessors.Route, &_in, &_out)
+	return func(yield func(*CloseSuccessorsResponse) bool) {
+		for _r := range _queue {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*CloseSuccessorsResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
+/*
 LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
 a page joins a room. Its other labels stay. The ingress tells a client the address of its connection when it opens, and the
 client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
@@ -570,7 +610,8 @@ func (_c MulticastClient) RemoveSocketLabels(ctx context.Context, selector Socke
 
 /*
 CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
-reconnect. Call it with the multicast client to wait for every replica.
+reconnect. A client that was accepted, and is yet to open its connection, has to be accepted again. Call it with the multicast client
+to wait for every replica.
 */
 func (_c Client) CloseSockets(ctx context.Context, selector SocketSelector) (err error) { // MARKER: CloseSockets
 	_in := CloseSocketsIn{Selector: selector}
@@ -589,7 +630,8 @@ func (_res *CloseSocketsResponse) Get() (err error) { // MARKER: CloseSockets
 
 /*
 CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
-reconnect. Call it with the multicast client to wait for every replica.
+reconnect. A client that was accepted, and is yet to open its connection, has to be accepted again. Call it with the multicast client
+to wait for every replica.
 */
 func (_c MulticastClient) CloseSockets(ctx context.Context, selector SocketSelector) iter.Seq[*CloseSocketsResponse] { // MARKER: CloseSockets
 	_in := CloseSocketsIn{Selector: selector}

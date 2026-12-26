@@ -208,6 +208,13 @@ func (s *socket) replaced() {
 	s.retireTimer = time.AfterFunc(socketOverlap, s.retire)
 }
 
+// isClosedOnPurpose reports whether the connection is closing since the application had it closed.
+func (s *socket) isClosedOnPurpose() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closeStatus == websocket.StatusNormalClosure
+}
+
 // isRetired reports whether the connection takes no new calls, since its client has another one.
 func (s *socket) isRetired() bool {
 	s.mu.Lock()
