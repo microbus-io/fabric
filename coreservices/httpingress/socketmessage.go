@@ -225,7 +225,7 @@ func socketResult(res *http.Response) (*http.Response, error) {
 }
 
 // socketReplyError returns the error that a client replied with, in the form in which a microservice replies with one. It
-// takes the message, the status if it is a 4xx or a 5xx, or else a 500, and the properties, other than the public ones,
+// takes the message, the status if it is a 4xx or a 5xx, or else a 500, and the properties, also the public ones,
 // whose names end with a bang. The rest is not the client's to set.
 func socketReplyError(res *http.Response) error {
 	var envelope struct {
@@ -244,7 +244,7 @@ func socketReplyError(res *http.Response) error {
 	replyErr.Properties = envelope.Err.Properties
 	maps.DeleteFunc(replyErr.Properties, func(name string, _ any) bool {
 		// encoding/json ignores the case of names, so a property such as FaultCode would be read as the fault code upstream
-		return strings.HasSuffix(name, "!") || slices.ContainsFunc(
+		return slices.ContainsFunc(
 			[]string{"error", "statusCode", "faultCode", "stack", "trace"},
 			func(reserved string) bool { return strings.EqualFold(name, reserved) },
 		)

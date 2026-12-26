@@ -1235,13 +1235,15 @@ gets it as it does that of a microservice: from a typed call, and passed on by a
 error from the status or the body of a reply. A `404` can be the answer that a caller asked for, and every caller would
 have to guess alike. A reply with the op code `Res` is an ordinary response, whatever its status.
 
-The relay builds the error from what the client sent rather than return it as it is (`socketReplyError`), since the client is
-not trusted. It leaves out the fault code, for the reason above, and the properties whose names end with a bang, which the
-ingress would show to an external client of the caller. `encoding/json` ignores the case of names, so a property named
-`FaultCode` would be read as the fault code by the caller's connector, and is left out too. The status is a 4xx or a
-5xx, and the size is bounded, to that of the errors which Dwarf reads over HTTP. The status comes from the body alone, and
-is a `500` when the body has none, as on the bus, where the caller's connector reads an error's status from its body and
-not from the status line. Falling back to the status line would make two places to look for it.
+The relay builds the error from what the client sent rather than return it as it is (`socketReplyError`), since the
+client is not trusted. It leaves out the fault code, for the reason above. `encoding/json` ignores the case of names, so
+a property named `FaultCode` would be read as the fault code by the caller's connector, and is left out too. The public
+properties, whose names end with a bang, are kept, though the ingress shows them to an external client of the caller:
+that one sees the message of a 4xx of the client too, and none of them can pose as the message, the status or the fault
+code of the error. The status is a 4xx or a 5xx, and the size is bounded, to that of the errors which Dwarf reads over
+HTTP. The status comes from the body alone, and is a `500` when the body has none, as on the bus, where the caller's
+connector reads an error's status from its body and not from the status line. Falling back to the status line would make
+two places to look for it.
 
 A client's 5xx is logged as an error and forces a trace, as that of a microservice does. It tells of a failure, and PROD
 exports the spans of a failed step only if its trace is forced. A client cannot set it off on its own, since it can only

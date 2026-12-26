@@ -336,7 +336,7 @@ func TestHTTPIngress_WebSocketErrorReply(t *testing.T) {
 		})
 	}
 
-	// Properties reach the caller, other than those that an external client of the caller would be shown
+	// Properties reach the caller, also those that an external client of the caller is shown
 	pending := f.send(f.ctx, host, "/fail", nil)
 	f.write(conn, "HTTP/1.1 500 Internal Server Error", f.read(conn).h.Get(frame.HeaderMsgId),
 		http.Header{frame.HeaderOpCode: []string{frame.OpCodeError}},
@@ -344,7 +344,7 @@ func TestHTTPIngress_WebSocketErrorReply(t *testing.T) {
 	)
 	result := receiveSocketFixture(t, f.ctx, pending)
 	properties := errors.Convert(result.err).Properties
-	if properties["retryAfter"] != "5s" || len(properties) != 1 {
+	if properties["retryAfter"] != "5s" || properties["shown!"] != "x" || len(properties) != 2 {
 		t.Fatalf("properties: %v", properties)
 	}
 
