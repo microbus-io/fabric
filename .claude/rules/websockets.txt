@@ -215,6 +215,8 @@ workers:
 
 A client that is offline misses what is sent meanwhile, a message can be lost on the bus, and nothing tells the sender. Keep
 what must not be lost, such as the messages of a room, in a database, and have the client load what it missed when it is labeled.
+A client is labeled when it connects, and not when its connection is replaced, so it can go for hours without loading anything. If
+missing an event matters, have it also load what is new from time to time.
 
 A task that returns `severed` is run again by the foreman. `socket_gone` fails its step, so a task that needs a worker, and
 finds none, arms `flow.Retry`.
