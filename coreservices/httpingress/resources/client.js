@@ -69,6 +69,9 @@ export class HTTPError extends Error {
  * @param {object} [options]
  * @param {object|function(): object} [options.connArgs] What else the function at the URL needs to tell whether the page may
  * connect. A function is called for every new connection, also the one that replaces another about once an hour.
+ * @param {object|function(): (object|Promise<object>)} [options.connHeaders] Headers for the call to the function at the URL, such as
+ * the Authorization of a page that holds its token in script, and not in a cookie. A function is called for every new connection. If it
+ * fails, the client tries again after a while.
  * @param {Object<string, function(object, {signal: AbortSignal}): (object|Promise<object>|void)>} [options.functions]
  * What the page serves, by path. A function gets the arguments of the call, and a signal that fires when its time budget
  * runs out. It returns the results, of which httpStatusCode sets the status, or throws, such as an {@link HTTPError}.
@@ -171,7 +174,7 @@ class Client {
 		this.#dialing = attempt
 		let socket = null
 		try {
-			const socketKey = await within(attempt, allocate(this.#url, args, attempt.signal))
+			const socketKey = await within(attempt, allocate(this.#url, this.#options.connHeaders, args, attempt.signal))
 			if (this.#dialing !== attempt) {
 				return
 			}
@@ -611,10 +614,11 @@ async function within(attempt, step) {
 
 // allocate has the function at the URL accept the page, and returns the key of the connection that it reserves. It throws a Refusal
 // if there is no point in trying again.
-async function allocate(url, args, signal) {
+async function allocate(url, connHeaders, args, signal) {
+	const headers = typeof connHeaders === "function" ? await connHeaders() : connHeaders
 	const res = await fetch(url, {
 		method: "POST",
-		headers: { "Content-Type": "application/json" },
+		headers: { ...headers, "Content-Type": "application/json" },
 		body: args,
 		credentials: "include",
 		redirect: "manual",

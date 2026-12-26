@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-26T03:20:17Z"
+  modifiedAt: "2026-12-26T03:43:04Z"
 
 configs:
   TimeBudget:
@@ -196,6 +196,25 @@ configs:
       opened together do not reconnect together. Clients that reconnect now and then spread over the replicas of the ingress.
     validation: dur [1s,24h]
     default: 1h
+
+metrics:
+  OpenSockets:
+    signature: OpenSockets(value int, hostname string)
+    description: |-
+      OpenSockets is the number of WebSocket connections that are open, by the hostname that their clients act as. A client has two for a
+      moment while one replaces the other.
+    kind: gauge
+    otelName: microbus_websocket_open_connections
+    observable: true
+  ClosedSockets:
+    signature: ClosedSockets(value int, hostname string, reason string)
+    description: |-
+      ClosedSockets counts the WebSocket connections that closed, by the hostname that their clients act as, and the reason: "replaced" if
+      the client had moved to another connection, as it does about once an hour; "not_replaced" if it was asked to and did not; "closed" if
+      the client closed it, or it dropped; "heartbeat" if the client did not answer; "write_failed" if a message could not be written;
+      "killed" by KillSockets; and "shutdown" if it was still open at the deadline of a shutdown.
+    kind: counter
+    otelName: microbus_websocket_closed_connections
 
 functions:
   AllocateSocket:

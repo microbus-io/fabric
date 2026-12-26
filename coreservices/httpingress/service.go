@@ -226,6 +226,7 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 		}
 	}
 	socketsDrained.Wait()
+	_ = svc.OnObserveOpenSockets(ctx) // The metrics were last observed before the drain
 	errs = append(errs, svc.DeactivateSubscription(ctx, socketSubscriptions...))
 	return errors.Trace(errors.Join(errs...))
 }
@@ -1455,4 +1456,31 @@ func (svc *Service) LabelSocket(ctx context.Context, address string, labels http
 		}
 	}
 	return errors.Trace(svc.Parallel(ctx, jobs...))
+}
+
+/*
+OnObserveOpenSockets emits the observed value of the OpenSockets metric.
+
+OpenSockets is the number of WebSocket connections that are open, by the hostname that their clients act as. A client has two for a
+moment while one replaces the other.
+*/
+func (svc *Service) OnObserveOpenSockets(ctx context.Context) (err error) { // MARKER: OpenSockets
+	catalog := svc.sockets.Load()
+	if catalog == nil {
+		return nil
+	}
+	for hostname, count := range catalog.countByHostname() {
+		err = svc.RecordOpenSockets(ctx, count, hostname)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		// Each counter is there before it first counts, or that would not show as an increase
+		for _, reason := range socketCloseReasons {
+			err = svc.IncrementClosedSockets(ctx, 0, hostname, reason)
+			if err != nil {
+				return errors.Trace(err)
+			}
+		}
+	}
+	return nil
 }

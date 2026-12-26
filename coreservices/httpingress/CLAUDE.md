@@ -592,8 +592,7 @@ client must not be able to give them unbounded values (`TestHTTPIngress_RequestS
   the traces it selects.
 - The span's path, in `url.path` and in its name, needs no cutting or cleaning, since a request whose path is too long
   or not valid UTF-8 is refused before the span starts (below). The path is percent-decoded, so `/%FF` would put a
-  byte in it that is not UTF-8, and the protobuf encoding of OTLP refuses such a string, failing the export of the
-  whole batch of spans it belongs to.
+  byte in it that is not UTF-8.
 - `server.address` is recorded by `Hosts`, once the host is known to be served, so the span of a refused request does
   not carry a name the client made up. It is recorded without a trailing dot, so a fully qualified `app.example.`
   groups with `app.example`, as `Hosts` and the certificate store already treat them alike.
@@ -1026,6 +1025,13 @@ application normalizes the text that users type. Their `Validate` method is the 
 values live: `dv8` calls it on the input of every catalog endpoint, and the relay and the edge call it themselves.
 Inside the ingress, labels are `map[string][]string`, indexed by name and value, and a lookup starts with the smallest
 bucket of the selector's names.
+
+The metrics of the connections have the hostname that the client acts as for a label, which the application gives to
+`AllocateSocket`, and no other label of the application, whose values can be without number, such as `room`. A gauge keeps
+its last value, so the ingress goes on recording a `0` for a hostname whose clients are all gone (`countByHostname`), and
+once more after the drain of a shutdown. A counter that appears with a `1` shows no increase in Prometheus, so the ingress
+has each reason for which a connection can close start from `0`. The dashboard `setup/grafana/dashboards/websocket-overview.json`
+reads these, and for the calls to clients, the requests that the connector counts on port `:435`.
 
 The ingress announces no connects or disconnects. A client is treated like a microservice, which does not
 announce going online or offline either, and the catalog is the source of truth for which connections exist.

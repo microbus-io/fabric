@@ -673,7 +673,7 @@ func TestHTTPIngress_WebSocketForcedCloseDuringHandshake(t *testing.T) {
 	for !s.closing.Load() {
 		time.Sleep(time.Millisecond)
 	}
-	s.terminate("drain")
+	s.terminate("shutdown")
 	select {
 	case <-s.done:
 	case <-time.After(2 * time.Second):

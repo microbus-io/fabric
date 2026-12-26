@@ -31,6 +31,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/coreservices/httpingress/resources"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/mtr"
 	"github.com/microbus-io/fabric/sub"
 )
 
@@ -58,6 +59,7 @@ type ToDo interface {
 	KillSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                                       // MARKER: KillSockets
 	ClientJS(w http.ResponseWriter, r *http.Request) (err error)                                                                               // MARKER: ClientJS
 	RelayToSocket(w http.ResponseWriter, r *http.Request) (err error)                                                                          // MARKER: RelayToSocket
+	OnObserveOpenSockets(ctx context.Context) (err error)                                                                                      // MARKER: OpenSockets
 	OnChangedPorts(ctx context.Context) (err error)                                                                                            // MARKER: Ports
 	OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error)                                                                       // MARKER: AllowedCredentialedOrigins
 	OnChangedAllowedUncredentialedOrigins(ctx context.Context) (err error)                                                                     // MARKER: AllowedUncredentialedOrigins
@@ -262,6 +264,12 @@ request that no microservice takes, which means the same as socket_gone.`),
 		sub.Manual(),
 		sub.Web(),
 	)
+	svc.DescribeGauge(httpingressapi.OpenSockets.OTelName, `OpenSockets is the number of WebSocket connections that are open, by the hostname that their clients act as. A client has two for a
+moment while one replaces the other.`, mtr.OnObserve(svc.OnObserveOpenSockets)) // MARKER: OpenSockets
+	svc.DescribeCounter(httpingressapi.ClosedSockets.OTelName, `ClosedSockets counts the WebSocket connections that closed, by the hostname that their clients act as, and the reason: "replaced" if
+the client had moved to another connection, as it does about once an hour; "not_replaced" if it was asked to and did not; "closed" if
+the client closed it, or it dropped; "heartbeat" if the client did not answer; "write_failed" if a message could not be written;
+"killed" by KillSockets; and "shutdown" if it was still open at the deadline of a shutdown.`) // MARKER: ClosedSockets
 	svc.DefineConfig( // MARKER: TimeBudget
 		httpingressapi.TimeBudget.Name,
 		cfg.Description(`TimeBudget specifies the timeout for handling a request, after it has been read.`),
@@ -601,6 +609,29 @@ func (svc *Intermediate) doKillSockets(w http.ResponseWriter, r *http.Request) (
 		return err // No trace
 	})
 	return err // No trace
+}
+
+/*
+OpenSockets is the number of WebSocket connections that are open, by the hostname that their clients act as. A client has two for a
+moment while one replaces the other.
+*/
+func (svc *Intermediate) RecordOpenSockets(ctx context.Context, value int, hostname string) (err error) { // MARKER: OpenSockets
+	return svc.RecordGauge(ctx, httpingressapi.OpenSockets.OTelName, float64(value),
+		"hostname", hostname,
+	)
+}
+
+/*
+ClosedSockets counts the WebSocket connections that closed, by the hostname that their clients act as, and the reason: "replaced" if
+the client had moved to another connection, as it does about once an hour; "not_replaced" if it was asked to and did not; "closed" if
+the client closed it, or it dropped; "heartbeat" if the client did not answer; "write_failed" if a message could not be written;
+"killed" by KillSockets; and "shutdown" if it was still open at the deadline of a shutdown.
+*/
+func (svc *Intermediate) IncrementClosedSockets(ctx context.Context, value int, hostname string, reason string) (err error) { // MARKER: ClosedSockets
+	return svc.IncrementCounter(ctx, httpingressapi.ClosedSockets.OTelName, float64(value),
+		"hostname", hostname,
+		"reason", reason,
+	)
 }
 
 /*

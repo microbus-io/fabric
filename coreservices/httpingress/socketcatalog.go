@@ -18,6 +18,7 @@ package httpingress
 
 import (
 	"context"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"slices"
@@ -51,6 +52,7 @@ type socketCatalog struct {
 
 	replaced map[*socket]bool   // The connections that gave their labels to another one
 	awaiting map[string]*socket // The connections that are about to have the labels of another one, which no one else knows of, by ID
+	counts   map[string]int     // The last result of countByHostname
 }
 
 func newSocketCatalog() *socketCatalog {
@@ -61,6 +63,7 @@ func newSocketCatalog() *socketCatalog {
 
 		replaced: make(map[*socket]bool),
 		awaiting: make(map[string]*socket),
+		counts:   make(map[string]int),
 	}
 }
 
@@ -453,6 +456,21 @@ func (c *socketCatalog) kill(selector map[string][]string) error {
 	return nil
 }
 
+// countByHostname returns the number of open connections of the clients of each hostname, which is 0 for one that had some before.
+func (c *socketCatalog) countByHostname() map[string]int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for hostname := range c.counts {
+		c.counts[hostname] = 0
+	}
+	for _, s := range c.entries {
+		if !s.closing.Load() { // Such as one that the drain just dropped at its deadline
+			c.counts[s.hostname]++
+		}
+	}
+	return maps.Clone(c.counts)
+}
+
 // all returns the cataloged connections.
 func (c *socketCatalog) all() []*socket {
 	c.mu.Lock()
@@ -486,7 +504,7 @@ func (c *socketCatalog) drain(ctx context.Context) {
 		case <-s.done:
 		case <-ctx.Done():
 			for _, s := range entries {
-				s.terminate("drain")
+				s.terminate("shutdown")
 			}
 			return
 		}

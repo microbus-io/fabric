@@ -822,6 +822,57 @@ func TestHTTPIngress_PageArguments(t *testing.T) {
 	assert.True(validClientKey(key))
 }
 
+// A page gives headers for the call that asks for its connection, such as a token that it holds in script.
+func TestHTTPIngress_PageHeaders(t *testing.T) {
+	f := newSocketFixture(t, true)
+	var token atomic.Value
+	token.Store("Bearer t1")
+	err := f.gateway.Subscribe("ConnectWithToken", func(w http.ResponseWriter, r *http.Request) error {
+		if r.Header.Get("Authorization") != token.Load() || r.Header.Get("Content-Type") != "application/json" {
+			return errors.New("not signed in", http.StatusUnauthorized)
+		}
+		return acceptSocket(f.gateway, w, r)
+	}, sub.At("POST", "/connect-with-token"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("object", func(t *testing.T) {
+		page := newTestPage(t, f.ctx, f.base)
+		page.run(connectScript("/connect-with-token", `connHeaders: { Authorization: "Bearer t1" },`))
+		page.expect("connected")
+	})
+
+	t.Run("function", func(t *testing.T) {
+		page := newTestPage(t, f.ctx, f.base)
+		page.run(`let asked = 0`)
+		page.run(connectScript("/connect-with-token", `connHeaders: async () => {
+			record("asked " + ++asked)
+			if (asked === 2) { throw new Error("no token now") }
+			return { authorization: "Bearer t" + asked }
+		},`))
+		page.expect("asked 1", "connected")
+		token.Store("Bearer t3")
+		for r := range httpingressapi.NewMulticastClient(f.gateway).KillSockets(f.ctx, httpingressapi.SocketSelector{"clientKey": page.run("client.key")}) {
+			err := r.Get()
+			if err != nil {
+				t.Error(err)
+			}
+		}
+		page.expect("disconnected")
+		page.run("advance(1_000)")
+		page.expect("asked 2") // It fails, and the client tries again
+		page.run("advance(2_000)")
+		page.expect("asked 3", "connected")
+	})
+
+	t.Run("refused", func(t *testing.T) {
+		page := newTestPage(t, f.ctx, f.base)
+		page.run(connectScript("/connect-with-token", `connHeaders: () => ({ Authorization: "Bearer old" }),`))
+		page.expect("closed 401 not signed in")
+	})
+}
+
 // Two replicas of the ingress handle one event at different moments, while a page moves from one to the other. The page gets the
 // event, and once.
 func TestHTTPIngress_PageMovesBetweenReplicas(t *testing.T) {

@@ -383,6 +383,8 @@ function showMessage({ id, user, text }) {
 ```
 
 - The URL names the function of the wrapper that accepts the page. Its arguments besides `clientKey` go in `connArgs`.
+- A page that holds its token in script, and not in a cookie, gives it in `connHeaders`. Give a function, since the client asks again
+  for every new connection, such as `connHeaders: async () => ({ Authorization: "Bearer " + await getToken() })`.
 - `functions` are what the page serves, by path. One gets the arguments of the event, and `{ signal }`, which fires when its time
   budget runs out. It returns the results, of which `httpStatusCode` sets the status, or throws, such as an `HTTPError` that it
   imports from the client too.

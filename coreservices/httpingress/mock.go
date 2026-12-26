@@ -43,6 +43,7 @@ type Mock struct {
 	mockKillSockets                           func(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                                    // MARKER: KillSockets
 	mockClientJS                              func(w http.ResponseWriter, r *http.Request) (err error)                                                                         // MARKER: ClientJS
 	mockRelayToSocket                         func(w http.ResponseWriter, r *http.Request) (err error)                                                                         // MARKER: RelayToSocket
+	mockOnObserveOpenSockets                  func(ctx context.Context) (err error)                                                                                            // MARKER: OpenSockets
 	mockOnChangedPorts                        func(ctx context.Context) (err error)                                                                                            // MARKER: Ports
 	mockOnChangedAllowedCredentialedOrigins   func(ctx context.Context) (err error)                                                                                            // MARKER: AllowedCredentialedOrigins
 	mockOnChangedAllowedUncredentialedOrigins func(ctx context.Context) (err error)                                                                                            // MARKER: AllowedUncredentialedOrigins
@@ -288,6 +289,20 @@ func (svc *Mock) MockRelayToSocket(handler func(w http.ResponseWriter, r *http.R
 func (svc *Mock) RelayToSocket(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: RelayToSocket
 	if svc.mockRelayToSocket != nil {
 		err = svc.mockRelayToSocket(w, r)
+	}
+	return errors.Trace(err)
+}
+
+// MockOnObserveOpenSockets sets up a mock handler for OnObserveOpenSockets.
+func (svc *Mock) MockOnObserveOpenSockets(handler func(ctx context.Context) (err error)) *Mock { // MARKER: OpenSockets
+	svc.mockOnObserveOpenSockets = handler
+	return svc
+}
+
+// OnObserveOpenSockets executes the mock handler.
+func (svc *Mock) OnObserveOpenSockets(ctx context.Context) (err error) { // MARKER: OpenSockets
+	if svc.mockOnObserveOpenSockets != nil {
+		err = svc.mockOnObserveOpenSockets(ctx)
 	}
 	return errors.Trace(err)
 }

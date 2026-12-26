@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 450
+const Version = 451
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -526,4 +526,27 @@ type KillSocketsIn struct { // MARKER: KillSockets
 }
 
 type KillSocketsOut struct { // MARKER: KillSockets
+}
+
+/*
+OpenSockets is the number of WebSocket connections that are open, by the hostname that their clients act as. A client has two for a
+moment while one replaces the other.
+*/
+var OpenSockets = define.Metric{ // MARKER: OpenSockets
+	Name: "OpenSockets",
+	Kind: define.Gauge, Value: int(0), Labels: []string{"hostname"},
+	OTelName:   "microbus_websocket_open_connections",
+	Observable: true,
+}
+
+/*
+ClosedSockets counts the WebSocket connections that closed, by the hostname that their clients act as, and the reason: "replaced" if
+the client had moved to another connection, as it does about once an hour; "not_replaced" if it was asked to and did not; "closed" if
+the client closed it, or it dropped; "heartbeat" if the client did not answer; "write_failed" if a message could not be written;
+"killed" by KillSockets; and "shutdown" if it was still open at the deadline of a shutdown.
+*/
+var ClosedSockets = define.Metric{ // MARKER: ClosedSockets
+	Name: "ClosedSockets",
+	Kind: define.Counter, Value: int(0), Labels: []string{"hostname", "reason"},
+	OTelName: "microbus_websocket_closed_connections",
 }

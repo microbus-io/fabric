@@ -227,6 +227,7 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 		svc:         svc,
 		catalog:     catalog,
 		connectedAt: time.Now().UTC(),
+		hostname:    strings.Join(upgrade.labels[labelHostname], ""),
 		labels:      upgrade.labels,
 		ctx:         ctx,
 		cancel:      cancel,

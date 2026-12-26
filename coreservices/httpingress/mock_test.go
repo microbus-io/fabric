@@ -236,6 +236,19 @@ func TestHttpingress_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
+	t.Run("on_observe_open_sockets", func(t *testing.T) { // MARKER: OpenSockets
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockOnObserveOpenSockets(func(ctx context.Context) (err error) {
+			return
+		})
+		err := _local.mock.OnObserveOpenSockets(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
 	t.Run("on_changed_ports", func(t *testing.T) { // MARKER: Ports
 		_sublocal := struct {
 			assert *testarossa.Asserter

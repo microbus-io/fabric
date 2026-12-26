@@ -5040,3 +5040,103 @@ func TestHTTPIngress_InheritSocketLabels(t *testing.T) { // MARKER: InheritSocke
 		assert.Len(found, 0)
 	})
 }
+
+func TestHTTPIngress_OnObserveOpenSockets(t *testing.T) { // MARKER: OpenSockets
+	// No parallel - Setting envars
+	env.Push("MICROBUS_PROMETHEUS_EXPORTER", "1")
+	defer env.Pop("MICROBUS_PROMETHEUS_EXPORTER")
+	f := newSocketFixture(t, true)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			err := svc.OnObserveOpenSockets(ctx)
+			assert.NoError(err)
+		})
+	*/
+
+	// metric returns the value of a metric that has the labels, or "" if there is none
+	metric := func(t *testing.T, name string, labels string) string {
+		t.Helper()
+		res, err := controlapi.NewClient(f.gateway).ForHost(Hostname).Metrics(f.ctx, "GET", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for line := range strings.SplitSeq(string(body), "\n") {
+			if strings.HasPrefix(line, name+"{") && strings.Contains(line, `hostname="`+chatroomHost+`"`) && strings.Contains(line, labels) {
+				return line[strings.LastIndex(line, " ")+1:]
+			}
+		}
+		return ""
+	}
+	open := func(t *testing.T) string { return metric(t, "microbus_websocket_open_connections", "") }
+	closed := func(t *testing.T, reason string) string {
+		return metric(t, "microbus_websocket_closed_connections_total", `reason="`+reason+`"`)
+	}
+	peer := func(t *testing.T, id string) *socket {
+		t.Helper()
+		s, err := f.svc.socketPeer(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	t.Run("open_and_closed", func(t *testing.T) {
+		assert := testarossa.For(t)
+		assert.Equal("", open(t))
+		conn1, _, id1 := f.dial()
+		_, _, id2 := f.dial()
+		s1, s2 := peer(t, id1), peer(t, id2)
+		assert.Equal("2", open(t))
+		for _, reason := range socketCloseReasons {
+			assert.Equal("0", closed(t, reason))
+		}
+		conn1.CloseNow()
+		receiveSocketFixture(t, f.ctx, s1.done)
+		assert.Equal("1", open(t))
+		assert.Equal("1", closed(t, "closed"))
+		err := f.kill(id2)
+		assert.NoError(err)
+		receiveSocketFixture(t, f.ctx, s2.done)
+		assert.Equal("0", open(t)) // And not the last value
+		assert.Equal("1", closed(t, "killed"))
+	})
+
+	t.Run("closing", func(t *testing.T) {
+		assert := testarossa.For(t)
+		_, _, id := f.dial()
+		s := peer(t, id)
+		assert.Equal("1", open(t))
+		s.mu.Lock()
+		s.beginClosingLocked() // As one that the drain drops at its deadline, which then does not wait
+		s.mu.Unlock()
+		assert.Equal("0", open(t))
+		s.terminate("shutdown")
+		receiveSocketFixture(t, f.ctx, s.done)
+		assert.Equal("1", closed(t, "shutdown"))
+	})
+
+	t.Run("replaced", func(t *testing.T) {
+		assert := testarossa.For(t)
+		conn, _, id := f.dial()
+		f.readAddress(conn)
+		s := peer(t, id)
+		s.drain()
+		m := f.read(conn)
+		f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, nil)
+		f.endOverlap(s)
+		_, _, err := conn.Read(f.ctx)
+		assert.Equal(websocket.StatusGoingAway, websocket.CloseStatus(err))
+		receiveSocketFixture(t, f.ctx, s.done)
+		assert.Equal("1", closed(t, "replaced"))
+		assert.Equal("1", closed(t, "killed"))
+	})
+}

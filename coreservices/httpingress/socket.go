@@ -43,6 +43,7 @@ type socket struct {
 	catalog     *socketCatalog
 	id          string // Set by name
 	host        string // ext-<id>.id-<ingress>.http.ingress.core, which addresses the connection on the bus
+	hostname    string // That the client acts as
 	connectedAt time.Time
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -68,6 +69,9 @@ type socket struct {
 	queue       list.List
 	pending     map[string]*socketCall
 }
+
+// socketCloseReasons are the reasons for which a connection that was open can end, as ClosedSockets counts them.
+var socketCloseReasons = []string{"closed", "heartbeat", "killed", "not_replaced", "replaced", "shutdown", "write_failed"}
 
 // name gives the connection an ID of its own, by which it is addressed, before anyone knows of it.
 func (s *socket) name() {
@@ -99,12 +103,12 @@ func (s *socket) closeDrained() {
 		s.mu.Unlock()
 		return
 	}
-	s.reason = "drain"
+	s.reason = "replaced"
 	s.beginClosingLocked()
 	s.mu.Unlock()
 	go func() {
 		// The context is canceled only after the close frame is sent, as a canceled read would close the connection
-		_ = s.conn.Close(websocket.StatusGoingAway, "drain")
+		_ = s.conn.Close(websocket.StatusGoingAway, "replaced")
 		s.cancel()
 	}()
 }
@@ -219,6 +223,7 @@ func (s *socket) run() {
 	tasks.Wait()
 	s.catalog.remove(s)
 	s.mu.Lock()
+	reason := s.reason
 	s.queue.Init()
 	for _, timer := range []*time.Timer{s.drainTimer, s.retireTimer} {
 		if timer != nil {
@@ -226,6 +231,7 @@ func (s *socket) run() {
 		}
 	}
 	s.mu.Unlock()
+	_ = s.svc.IncrementClosedSockets(s.svc.Lifetime(), 1, s.hostname, reason)
 	close(s.done)
 }
 
