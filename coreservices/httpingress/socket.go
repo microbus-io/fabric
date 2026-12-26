@@ -57,6 +57,7 @@ type socket struct {
 	id          string
 	address     string // ext-<id>.id-<ingress>.http.ingress.core, which addresses the connection on the bus
 	hostname    string // That the client acts as
+	sub         string // The subject of the actor to whom it was allocated, for whom alone it is labeled, or empty
 	connectedAt time.Time
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -84,10 +85,11 @@ type socket struct {
 }
 
 // newSocket returns a connection with the labels that the ingress gives it, which is yet to be cataloged and accepted.
-func newSocket(svc *Service, labels map[string][]string) *socket {
+func newSocket(svc *Service, labels map[string][]string, sub string) *socket {
 	s := &socket{
 		svc:         svc,
 		hostname:    strings.Join(labels[labelHostname], ""),
+		sub:         sub,
 		connectedAt: time.Now().UTC(),
 		done:        make(chan struct{}),
 		closed:      make(chan struct{}),

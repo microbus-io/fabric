@@ -52,8 +52,8 @@ func (svc *Service) Connect(ctx context.Context, clientKey string) (allocation s
 - Set `requiredClaims`, or check the actor, to say who may connect. The client calls the function again about once an hour, by
   `WebSocketMaxLifetime`, so a user who may no longer connect is cut off by then.
 - Pass the `Hostname` of the wrapper, which is that of the events that it defines.
-- The ingress gives the connection three labels, which an application cannot give: `hostname`; `clientKey`, a random key that
-  the client makes up, the same for all its connections; and `sub`, the subject of the actor, if any.
+- The ingress gives the connection two labels, which an application cannot give: `hostname`, and `clientKey`, a random
+  key that the client makes up, the same for all its connections.
 
 ## Labeling a Client
 
@@ -81,9 +81,13 @@ func (svc *Service) JoinRoom(ctx context.Context, address string, room string, s
 - The client calls the function when it is connected, at first and after a drop, since a new connection has no labels.
   When the ingress has it replace its connection, about once an hour, the new one has the labels of the old one, and the
   application does not hear of it. So a user can keep the label of a room that they lost access to.
-- The connection of a user who is signed in is labeled for that user only. The call fails with a `403` for any other actor, so
-  call it with the `ctx` of the client's own request. If a page lets its user change without a reload, have it close its client
-  and connect again. The connection of a client that is not signed in is labeled for whoever has its address.
+- The connection of a user who is signed in is labeled for that user only. The call fails with a `403` for any other
+  actor, so call it with the `ctx` of the client's own request. If a page lets its user change without a reload, have it
+  close its client and connect again. The connection of a client that is not signed in is labeled for whoever has its
+  address.
+- To reach the connections of a user later, such as to sign them out, give them a label for the user in the same call,
+  with the ID by which the application knows the user: `SocketLabels{"room": room, "user": userID}`. No one else can
+  give that connection another one.
 - Give the address to `LabelSocket` only. Do not pass it to `ForHost`, since a client could then have you call any
   microservice.
 - Do not return a `Socket`, or its address or `clientKey`, to a client. Whoever has the address can label the connection
@@ -159,7 +163,7 @@ What to know about the calls:
 - Events that are sent without waiting for the replies can arrive in another order, such as the parts of a text that an LLM writes. Number
   what depends on the order, or wait for the replies of one before you send the next.
 - `Select` fails the event before it is sent if a value is empty or not valid. If no one iterates over the replies, nothing tells. Check
-  a value that can be empty, such as the `sub` of a user.
+  a value that can be empty, such as the ID of a user.
 - Define the event with `POST`, and without an `httpRequestBody` beside other arguments. `client.js` takes arguments in the body only.
 - JavaScript rounds an integer above 2^53. Send such an ID as a `string`.
 - The headers `Authorization` and `Cookie` do not reach a client. Pass what it needs as an argument.
@@ -171,11 +175,11 @@ What to know about the calls:
 - Do not trust what a client replies any more than the input of an external request.
 - Expose the call as a function of the wrapper, such as `Send(room, text)`, with the `requiredClaims` of whoever may send.
 
-To reach the one page that made a request, whichever connection it has by then, have it pass its `clientKey` with the request, and
-select by it, and by the `sub` of the actor if the user is signed in:
+To reach the one page that made a request, whichever connection it has by then, have it pass its `clientKey` with the
+request, and select by it, and by the label for the user if the user is signed in:
 
 ```go
-httpingressapi.Select("clientKey", clientKey, "sub", actor.Sub)
+httpingressapi.Select("clientKey", clientKey, "user", userID)
 ```
 
 ### Finding Who Is Connected
@@ -183,19 +187,29 @@ httpingressapi.Select("clientKey", clientKey, "sub", actor.Sub)
 Nothing tells the application that a client connected or went away. To show who is there, ask the clients from a ticker,
 such as every 10 seconds, and leave out those that do not reply.
 
+### Taking a Right Away
+
+To take a user out of a room while they have pages open in it:
+
+1. Store the change, so that the functions that check access refuse the user.
+2. Remove the label from their connections, so that they get no more of the room. Call
+   `RemoveSocketLabels(ctx, SocketSelector{"user": userID}, SocketLabels{"room": room})` with the multicast client, and range
+   over the responses.
+3. Fire an event to their pages, such as `AccessChanged`, on which a page joins its room again, is refused, and removes what
+   it shows.
+
+A page that is offline is refused when it connects again.
+
 ### Signing a User Out
 
-Have the pages of the user do it, as they move to another room when asked. First have the application refuse the user,
-both in calls over HTTP and in the function that accepts clients. Clearing the cookie does not end a bearer token. To
-refuse a user whose tokens are still valid, follow A User Who Was Deleted in `.claude/rules/auth.txt`. Then fire an
-event of the wrapper, such as `SignOut`, to all the user's pages:
+Have the pages of the user do it. First have the application refuse the user, both in calls over HTTP and in the
+function that accepts clients. Clearing the cookie is not enough, since a bearer token is valid until it expires,
+wherever else it is, and the framework does not keep track of tokens that are to be refused before. Then fire an event
+of the wrapper, such as `SignOut`, to all the user's pages:
 
 ```go
-httpingressapi.Select("sub", sub)
+httpingressapi.Select("user", userID)
 ```
-
-The value is the claim `sub` in the user's token, and not another ID, such as `uid`. One that no client has is not an
-error: the event then reaches no one.
 
 The page closes its connection, and calls the endpoint that clears the cookie. That endpoint is not to fire the event
 again.
@@ -260,10 +274,15 @@ workers:
 | `undelivered`, a `404` | No replica acked the unicast in time, or the client had nothing to answer. Retry only what is safe to repeat |
 | A `400` | The event was fired without `httpingressapi.Select` |
 
-A client that is offline misses what is sent meanwhile, a message can be lost on the bus, and nothing tells the sender. Keep
-what must not be lost, such as the messages of a room, in a database, and have the client load what it missed when it is labeled.
-A client is labeled when it connects, and not when its connection is replaced, so it can go for hours without loading anything. If
-missing an event matters, have it also load what is new from time to time.
+A client that is offline misses what is sent meanwhile, a message can be lost on the bus, and nothing tells the sender.
+Keep what must not be lost, such as the messages of a room, in a database, and have the client load what it missed when
+it is labeled. A client is labeled when it connects, and not when its connection is replaced, so it can go for hours
+without loading anything. If missing an event matters, or failing to load what a signal told of, have it also load what
+is new from time to time.
+
+The ID of the last item tells what is new only among items that never change, such as messages. For others, such as
+tickets that have a status, give each item a number that grows with every change of any item, and load those with a
+higher one.
 
 A task that returns `severed` is run again by the foreman. `socket_gone` fails its step, so a task that needs a worker, and
 finds none, arms `flow.Retry`.
@@ -294,10 +313,12 @@ The old one takes calls until shortly after the client has the new one, and stay
 complete. A client that does not open a new one within a minute is cut off. So are the calls that are still pending at
 the end of the ingress's part of a shutdown, which fail with `severed`.
 
-For calls of up to N seconds, set `MICROBUS_SHUTDOWN_TIME_BUDGET` to at least `4 * (N + 4)` seconds, and Kubernetes'
-`terminationGracePeriodSeconds` above it. The default of 28 seconds is enough for calls of 3 seconds. This is for an
-ingress that is added to the application last, so that it shuts down first, and that starts to drain the WebSockets at
-once. It first completes calls to its own endpoints that are under way, so if that can take a while, add twice as long.
+For calls of up to N seconds, and clients that take up to R seconds to reconnect, set `MICROBUS_SHUTDOWN_TIME_BUDGET` to
+at least `4 * (N + R + 3)` seconds, and Kubernetes' `terminationGracePeriodSeconds` above it. The default of 28 seconds
+is enough if N and R are 4 seconds together, such as for calls of 3 seconds and clients that reconnect within one. A
+client on a poor network can take several seconds, or longer if its first attempt fails. This is for an ingress that is
+added to the application last, so that it shuts down first, and that starts to drain the WebSockets at once. It first
+completes calls to its own endpoints that are under way, so if that can take a while, add twice as long.
 
 With a single replica of the ingress, the clients have no other one to go to, so each shutdown waits for the ingress's
 whole part of the budget while a client is connected. In `LOCAL` it waits a second only.
@@ -395,6 +416,7 @@ async function callJoinRoom() {
 		return // The page shows another one by now, and has a later call for it
 	}
 	if (res.status === 403) {
+		clearMessages() // The user may have lost access while the page showed the room
 		showNotice(`No access to ${room.name}. Pick another room`)
 		return
 	}
@@ -480,8 +502,9 @@ function showMessage({ id, user, text }) {
   `client.key` is the `clientKey`, which stays the same until the page is loaded again.
 - `onDisconnected` runs when the page has no connection. It gets no events until the next `onConnected`. The client goes on
   trying by itself.
-- `onClosed` runs when the client no longer tries, because the function refused the page.
-  After the page called `client.close()`, the client calls nothing.
+- `onClosed` runs when the client no longer tries, because the function refused the page. It gets the `status` and the
+  `message` of the refusal. After a `401`, go to the login page. After the page called `client.close()`, the client
+  calls nothing.
 
 ## Writing Another Client
 

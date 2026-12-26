@@ -327,9 +327,9 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 
 	t.Run("pick_is_refused", func(t *testing.T) {
 		page.run(`pickRoom("secret")`)
-		page.expect("clear", noNotice, "notice No access to secret. Pick another room")
+		page.expect("clear", noNotice, "clear", "notice No access to secret. Pick another room")
 		reconnect(t)
-		page.expect("notice No access to secret. Pick another room") // The page stays connected
+		page.expect("clear", "notice No access to secret. Pick another room") // The page stays connected
 		quiet(t)
 		page.run(`pickRoom("general")`)
 		page.expect("clear", noNotice)

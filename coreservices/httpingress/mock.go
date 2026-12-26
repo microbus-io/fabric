@@ -31,8 +31,8 @@ import (
 type Mock struct {
 	*Intermediate
 	mockAllocateSocket                        func(ctx context.Context, hostname string, clientKey string) (allocation string, err error)                                      // MARKER: AllocateSocket
-	mockClaimSocket                           func(ctx context.Context, allocation string) (labels httpingressapi.SocketLabels, err error)                                     // MARKER: ClaimSocket
-	mockHandOverSocketLabels                  func(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error)                       // MARKER: HandOverSocketLabels
+	mockClaimSocket                           func(ctx context.Context, allocation string) (labels httpingressapi.SocketLabels, sub string, err error)                         // MARKER: ClaimSocket
+	mockHandOverSocketLabels                  func(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels, sub string) (err error)           // MARKER: HandOverSocketLabels
 	mockInheritSocketLabels                   func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                        // MARKER: InheritSocketLabels
 	mockRelabelSockets                        func(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) // MARKER: RelabelSockets
 	mockLabelSocket                           func(ctx context.Context, hostname string, address string, labels httpingressapi.SocketLabels) (err error)                       // MARKER: LabelSocket
@@ -126,29 +126,29 @@ func (svc *Mock) AllocateSocket(ctx context.Context, hostname string, clientKey 
 }
 
 // MockClaimSocket sets up a mock handler for ClaimSocket.
-func (svc *Mock) MockClaimSocket(handler func(ctx context.Context, allocation string) (labels httpingressapi.SocketLabels, err error)) *Mock { // MARKER: ClaimSocket
+func (svc *Mock) MockClaimSocket(handler func(ctx context.Context, allocation string) (labels httpingressapi.SocketLabels, sub string, err error)) *Mock { // MARKER: ClaimSocket
 	svc.mockClaimSocket = handler
 	return svc
 }
 
 // ClaimSocket executes the mock handler.
-func (svc *Mock) ClaimSocket(ctx context.Context, allocation string) (labels httpingressapi.SocketLabels, err error) { // MARKER: ClaimSocket
+func (svc *Mock) ClaimSocket(ctx context.Context, allocation string) (labels httpingressapi.SocketLabels, sub string, err error) { // MARKER: ClaimSocket
 	if svc.mockClaimSocket != nil {
-		labels, err = svc.mockClaimSocket(ctx, allocation)
+		labels, sub, err = svc.mockClaimSocket(ctx, allocation)
 	}
-	return labels, errors.Trace(err)
+	return labels, sub, errors.Trace(err)
 }
 
 // MockHandOverSocketLabels sets up a mock handler for HandOverSocketLabels.
-func (svc *Mock) MockHandOverSocketLabels(handler func(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error)) *Mock { // MARKER: HandOverSocketLabels
+func (svc *Mock) MockHandOverSocketLabels(handler func(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels, sub string) (err error)) *Mock { // MARKER: HandOverSocketLabels
 	svc.mockHandOverSocketLabels = handler
 	return svc
 }
 
 // HandOverSocketLabels executes the mock handler.
-func (svc *Mock) HandOverSocketLabels(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels) (err error) { // MARKER: HandOverSocketLabels
+func (svc *Mock) HandOverSocketLabels(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels, sub string) (err error) { // MARKER: HandOverSocketLabels
 	if svc.mockHandOverSocketLabels != nil {
-		err = svc.mockHandOverSocketLabels(ctx, address, successor, owner)
+		err = svc.mockHandOverSocketLabels(ctx, address, successor, owner, sub)
 	}
 	return errors.Trace(err)
 }

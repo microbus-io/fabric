@@ -4223,9 +4223,10 @@ func TestHTTPIngress_ClaimSocket(t *testing.T) { // MARKER: ClaimSocket
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			labels, err := client.ClaimSocket(ctx, allocation)
+			labels, sub, err := client.ClaimSocket(ctx, allocation)
 			assert.Expect(
 				labels, expectedLabels,
+				sub, expectedSub,
 				err, nil,
 			)
 		})
@@ -4247,14 +4248,14 @@ func TestHTTPIngress_LabelSocket(t *testing.T) { // MARKER: LabelSocket
 		})
 	*/
 
-	as := func(subject string) pub.Option {
+	as := func(subject any) pub.Option {
 		if subject == "" {
 			return pub.Options()
 		}
 		return pub.Actor(map[string]any{"sub": subject})
 	}
 	// connect opens a connection of the user to the first replica, and returns its address
-	connect := func(t *testing.T, subject string) (conn *websocket.Conn, address string) {
+	connect := func(t *testing.T, subject any) (conn *websocket.Conn, address string) {
 		t.Helper()
 		allocation, err := f.api.WithOptions(as(subject)).AllocateSocket(f.ctx, chatroomHost, "")
 		if err != nil {
@@ -4334,9 +4335,13 @@ func TestHTTPIngress_LabelSocket(t *testing.T) { // MARKER: LabelSocket
 		assert := testarossa.For(t)
 
 		for _, tc := range []struct {
-			owner, caller string
+			owner, caller any
 			status        int
 		}{
+			{12345, 12345, 0}, // The claim can be of any type
+			{12345, 54321, http.StatusForbidden},
+			{12345, "", http.StatusForbidden},
+			{"a\nb", "", http.StatusForbidden},
 			{"alice", "alice", 0},
 			{"alice", "mallory", http.StatusForbidden},
 			{"alice", "", http.StatusForbidden},
@@ -4345,7 +4350,7 @@ func TestHTTPIngress_LabelSocket(t *testing.T) { // MARKER: LabelSocket
 		} {
 			_, address := connect(t, tc.owner)
 			for _, replica := range replicas {
-				room := "of-" + tc.owner + "-by-" + tc.caller + "-at-" + replica.ID()
+				room := url.QueryEscape(fmt.Sprintf("of-%v-by-%v-at-%s", tc.owner, tc.caller, replica.ID()))
 				client := f.api.ForHost(replica.ID() + "." + httpingressapi.Hostname).WithOptions(as(tc.caller))
 				err := client.LabelSocket(f.ctx, chatroomHost, address, httpingressapi.SocketLabels{"room": room})
 				if tc.status != 0 {
@@ -4437,7 +4442,7 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			err := client.HandOverSocketLabels(ctx, address, successor, owner)
+			err := client.HandOverSocketLabels(ctx, address, successor, owner, sub)
 			assert.NoError(err)
 		})
 	*/
@@ -4977,11 +4982,11 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 		owner := httpingressapi.SocketLabels{"hostname": chatroomHost, "clientKey": key}
 		client := httpingressapi.NewClient(replicas[1])
 		first, second := client.ForHost(replicas[0].ID()+"."+httpingressapi.Hostname), client.ForHost(replicas[1].ID()+"."+httpingressapi.Hostname)
-		err := second.HandOverSocketLabels(f.ctx, old.Address, old.Address, owner) // Of another replica
+		err := second.HandOverSocketLabels(f.ctx, old.Address, old.Address, owner, "") // Of another replica
 		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
-		err = first.HandOverSocketLabels(f.ctx, old.Address, "x", owner)
+		err = first.HandOverSocketLabels(f.ctx, old.Address, "x", owner, "")
 		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
-		err = first.HandOverSocketLabels(f.ctx, old.Address, old.Address, nil)
+		err = first.HandOverSocketLabels(f.ctx, old.Address, old.Address, nil, "")
 		assert.Equal(http.StatusForbidden, errors.StatusCode(err))
 	})
 }
@@ -5049,7 +5054,7 @@ func TestHTTPIngress_RelabelSockets(t *testing.T) { // MARKER: RelabelSockets
 		}{
 			{here, "replace", httpingressapi.SocketLabels{"room": "lobby"}},
 			{here, "", httpingressapi.SocketLabels{"room": "lobby"}},
-			{here, "set", httpingressapi.SocketLabels{"sub": "alice"}},
+			{here, "set", httpingressapi.SocketLabels{"clientKey": "Another012345678"}},
 			{nil, "set", httpingressapi.SocketLabels{"room": "lobby"}},
 		} {
 			err := second.RelabelSockets(f.ctx, tc.selector, tc.change, tc.labels)
@@ -5093,7 +5098,7 @@ func TestHTTPIngress_InheritSocketLabels(t *testing.T) { // MARKER: InheritSocke
 		}{
 			{0, address, lobby, http.StatusGone},
 			{1, address, lobby, http.StatusBadRequest},
-			{0, address, httpingressapi.SocketLabels{"sub": "alice"}, http.StatusBadRequest},
+			{0, address, httpingressapi.SocketLabels{"hostname": "other.example"}, http.StatusBadRequest},
 			{0, "ext-gone." + suffix, lobby, http.StatusGone},
 		} {
 			client := httpingressapi.NewClient(replicas[1]).ForHost(replicas[tc.replica].ID() + "." + httpingressapi.Hostname)

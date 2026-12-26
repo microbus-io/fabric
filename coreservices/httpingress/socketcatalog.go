@@ -36,11 +36,10 @@ import (
 const (
 	labelHostname  = "hostname"
 	labelClientKey = "clientKey"
-	labelSub       = "sub"
 )
 
 // reservedLabels are the labels that an application cannot give.
-var reservedLabels = []string{labelHostname, labelClientKey, labelSub}
+var reservedLabels = []string{labelHostname, labelClientKey}
 
 // socketLabelsOf returns the values of each label as text, as validated input has them. An invalid value has none, so
 // that a selector with one matches nothing.
@@ -77,13 +76,19 @@ type socketLabel struct {
 	value string
 }
 
+// socketAllocation is a connection that a client may open.
+type socketAllocation struct {
+	labels httpingressapi.SocketLabels
+	sub    string
+}
+
 // socketCatalog holds the connections of this ingress replica and indexes them by label. It is empty until it is opened.
 type socketCatalog struct {
 	mu        sync.Mutex
 	stopping  bool
 	entries   map[string]*socket
 	index     map[socketLabel]map[string]bool
-	allocated *lru.Cache[string, httpingressapi.SocketLabels] // The labels of connections yet to open, by allocation
+	allocated *lru.Cache[string, socketAllocation] // The connections yet to open, by the allocation that the client has
 
 	handedTo map[string]time.Time // When a replica, by ID, last got a connection with the labels of one of this replica
 	awaiting map[string]*socket   // The connections that are about to have the labels of another one, which no one else knows of, by ID
@@ -96,19 +101,19 @@ func (c *socketCatalog) open() {
 	defer c.mu.Unlock()
 	c.entries = make(map[string]*socket)
 	c.index = make(map[socketLabel]map[string]bool)
-	c.allocated = lru.New[string, httpingressapi.SocketLabels](socketAllocationsMax, socketAllocationTimeout)
+	c.allocated = lru.New[string, socketAllocation](socketAllocationsMax, socketAllocationTimeout)
 	c.handedTo = make(map[string]time.Time)
 	c.awaiting = make(map[string]*socket)
 	c.counts = make(map[string]int)
 }
 
-// claim returns the labels of the connection of an allocation, which are nil if there is none, and forgets them.
-func (c *socketCatalog) claim(allocation string) (labels httpingressapi.SocketLabels) {
+// claim returns the connection of an allocation, and forgets it. It returns false if there is none.
+func (c *socketCatalog) claim(allocation string) (allocated socketAllocation, ok bool) {
 	c.mu.Lock() // So that two claims do not both load it
 	defer c.mu.Unlock()
-	labels, _ = c.allocated.Load(allocation)
+	allocated, ok = c.allocated.Load(allocation)
 	c.allocated.Delete(allocation)
-	return labels
+	return allocated, ok
 }
 
 // isStopping reports whether the catalog is draining and refuses new connections.
@@ -366,7 +371,7 @@ func (c *socketCatalog) label(id string, hostname string, sub string, labels map
 	if hostname != s.hostname {
 		return nil, errors.New("the client of the WebSocket connection does not act as '%s'", hostname, http.StatusForbidden)
 	}
-	if owner := s.labels[labelSub]; len(owner) > 0 && !slices.Contains(owner, sub) {
+	if s.sub != "" && s.sub != sub {
 		return nil, errors.New("the WebSocket connection is of another user", http.StatusForbidden)
 	}
 	c.relabelLocked(s, labels, changeSet)
@@ -384,12 +389,17 @@ func (c *socketCatalog) takingCallsLocked(id string) (*socket, error) {
 
 // labelsFor returns the labels that the application gave to a connection, for one that is to take its place, and whose reserved labels
 // are those of the owner. The version tells whether they change later.
-func (c *socketCatalog) labelsFor(id string, owner map[string][]string) (labels httpingressapi.SocketLabels, version int, err error) {
+func (c *socketCatalog) labelsFor(
+	id string, owner map[string][]string, sub string,
+) (labels httpingressapi.SocketLabels, version int, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s, err := c.takingCallsLocked(id)
 	if err != nil {
 		return nil, 0, errors.Trace(err)
+	}
+	if s.sub != sub {
+		return nil, 0, errors.New("the WebSocket connection is of another user", http.StatusForbidden)
 	}
 	labels = apiLabelsOf(s.labels)
 	for _, name := range reservedLabels {

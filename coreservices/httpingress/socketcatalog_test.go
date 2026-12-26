@@ -67,7 +67,7 @@ func testSocketAllocation(t *testing.T, operation string) {
 		}
 	case "claim":
 		replica := httpingressapi.NewClient(f.svc)
-		claimed, err := replica.ClaimSocket(f.ctx, allocation)
+		claimed, _, err := replica.ClaimSocket(f.ctx, allocation)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -75,7 +75,7 @@ func testSocketAllocation(t *testing.T, operation string) {
 			!slices.Equal(claimed.Values("hostname"), []string{chatroomHost}) {
 			t.Fatalf("labels: %v", claimed)
 		}
-		_, err = replica.ClaimSocket(f.ctx, allocation)
+		_, _, err = replica.ClaimSocket(f.ctx, allocation)
 		if errors.StatusCode(err) != http.StatusNotFound {
 			t.Fatalf("claimed twice: %v", err)
 		}

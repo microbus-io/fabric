@@ -288,8 +288,8 @@ func TestHTTPIngress_WebSocketClosedBeforeSent(t *testing.T) {
 	}
 }
 
-// TestHTTPIngress_WebSocketClientLabels checks the labels that the ingress gives a connection: the clientKey that the client
-// gives, or one of its own, and the sub of the actor, and that an application cannot assign them.
+// TestHTTPIngress_WebSocketClientLabels checks the labels that the ingress gives a connection: the hostname, and the clientKey that the
+// client gives, or one of its own. The sub of the actor is not one of them.
 func TestHTTPIngress_WebSocketClientLabels(t *testing.T) {
 	f := newDeployedSocketFixture(t, true, connector.TESTING, func(svc *Service) {
 		// The actor of a request is the subject that the client names, as a token would
@@ -321,7 +321,7 @@ func TestHTTPIngress_WebSocketClientLabels(t *testing.T) {
 		return conn
 	}
 
-	// The ingress labels a connection with the host that its client acts as, its clientKey, and the sub, whatever its script
+	// The ingress labels a connection with the host that its client acts as, and its clientKey
 	const key = "Key0123456789abcdef"
 	dial(key, "jos\u00e9")
 	found, err := f.findWebSockets(httpingressapi.SocketSelector{"clientKey": key})
@@ -329,8 +329,7 @@ func TestHTTPIngress_WebSocketClientLabels(t *testing.T) {
 		t.Fatalf("connection of %s: %+v, %v", key, found, err)
 	}
 	labels := f.labelsOf(found[0].ID)
-	if len(labels) != 3 || !slices.Equal(labels["clientKey"], []string{key}) || !slices.Equal(labels["sub"], []string{"jos\u00e9"}) ||
-		!slices.Equal(labels["hostname"], []string{chatroomHost}) {
+	if len(labels) != 2 || !slices.Equal(labels["clientKey"], []string{key}) || !slices.Equal(labels["hostname"], []string{chatroomHost}) {
 		t.Fatalf("labels: %v", labels)
 	}
 	err = f.kill(found[0].ID)
@@ -338,27 +337,34 @@ func TestHTTPIngress_WebSocketClientLabels(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A client that gives no clientKey is a client of its own, and one without an actor has no sub
+	// A client that gives no clientKey is a client of its own
 	dial("", "")
 	found, err = f.findWebSockets(httpingressapi.SocketSelector{"hostname": chatroomHost})
 	if err != nil || len(found) != 1 {
 		t.Fatalf("connection without a clientKey: %+v, %v", found, err)
 	}
 	labels = f.labelsOf(found[0].ID)
-	if !slices.Equal(labels["clientKey"], []string{found[0].ID}) || labels["sub"] != nil {
+	if !slices.Equal(labels["clientKey"], []string{found[0].ID}) {
 		t.Fatalf("labels without a clientKey: %v", labels)
 	}
 
-	// A page that gives the clientKey of another user's client has a sub of its own, by which a selector tells the two apart
+	// A page that gives the clientKey of another user's client is told apart by a label for the user that the application gives
 	alice, mallory := dial("shared0123456789", "alice"), dial("shared0123456789", "mallory")
-	responses := f.fireOnMessage(httpingressapi.Select("clientKey", "shared0123456789", "sub", "alice"))
+	for user, conn := range map[string]*websocket.Conn{"alice": alice, "mallory": mallory} {
+		err := f.api.WithOptions(pub.Actor(map[string]any{"sub": user})).
+			LabelSocket(f.ctx, chatroomHost, f.readAddress(conn), httpingressapi.SocketLabels{"user": user})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	responses := f.fireOnMessage(httpingressapi.Select("clientKey", "shared0123456789", "user", "alice"))
 	f.reply(alice, f.read(alice), "ok")
 	replies := repliesOf(t, responses)
 	if len(replies) != 1 {
 		t.Fatalf("replies: %v", replies)
 	}
 	// Mallory got nothing before a request sent to them directly
-	found, err = f.findWebSockets(httpingressapi.SocketSelector{"clientKey": "shared0123456789", "sub": "mallory"})
+	found, err = f.findWebSockets(httpingressapi.SocketSelector{"clientKey": "shared0123456789", "user": "mallory"})
 	if err != nil || len(found) != 1 {
 		t.Fatalf("connections of mallory: %+v, %v", found, err)
 	}
@@ -486,8 +492,8 @@ func holdUpgrade(entered, release chan struct{}) func(svc *Service) {
 		svc.Middleware().InsertBefore(WebSocketConnect, "HoldUpgrade", func(next connector.HTTPHandler) connector.HTTPHandler {
 			return func(w http.ResponseWriter, r *http.Request) error {
 				err := next(w, r)
-				labels, ok := svc.sockets.allocated.Load(r.URL.Query().Get("alloc"))
-				if ok && labels[labelClientKey] == heldClientKey {
+				allocated, ok := svc.sockets.allocated.Load(r.URL.Query().Get("alloc"))
+				if ok && allocated.labels[labelClientKey] == heldClientKey {
 					close(entered)
 					<-release
 				}
@@ -1223,9 +1229,9 @@ func TestHTTPIngress_WebSocketForReplicasOnly(t *testing.T) {
 	f.readAddress(conn)
 	lobby := httpingressapi.SocketLabels{"room": "lobby"}
 
-	_, err = f.api.ClaimSocket(f.ctx, allocation)
+	_, _, err = f.api.ClaimSocket(f.ctx, allocation)
 	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
-	err = f.api.HandOverSocketLabels(f.ctx, address, address, httpingressapi.SocketLabels{"hostname": chatroomHost})
+	err = f.api.HandOverSocketLabels(f.ctx, address, address, httpingressapi.SocketLabels{"hostname": chatroomHost}, "")
 	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
 	assert.Contains(err.Error(), "only a replica")
 	err = f.api.InheritSocketLabels(f.ctx, address, lobby)

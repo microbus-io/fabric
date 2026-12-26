@@ -158,9 +158,9 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 /*
 AllocateSocket allocates a WebSocket connection to a client that acts as a microservice at the hostname, and returns the allocation,
 with which the client opens it at /sockets/connect?alloc=. The allocation opens the connection once, and within 30 seconds, for
-whoever has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
-if the client passes one; and sub, the subject of the actor of the call, if any. The hostname is where the events that are for
-the client go, such as that of the microservice that defines them.
+whoever has it, so return it to the client only. The connection has two labels, which the ingress sets itself: hostname, and
+clientKey, which is one of its own if the client passes none. The hostname is where the events that are for the client go, such as that
+of the microservice that defines them. If the call has an actor, the connection is labeled for that one only, by the claim sub.
 */
 func (_c Client) AllocateSocket(ctx context.Context, hostname string, clientKey string) (allocation string, err error) { // MARKER: AllocateSocket
 	_in := AllocateSocketIn{Hostname: hostname, ClientKey: clientKey}
@@ -181,9 +181,9 @@ func (_res *AllocateSocketResponse) Get() (allocation string, err error) { // MA
 /*
 AllocateSocket allocates a WebSocket connection to a client that acts as a microservice at the hostname, and returns the allocation,
 with which the client opens it at /sockets/connect?alloc=. The allocation opens the connection once, and within 30 seconds, for
-whoever has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
-if the client passes one; and sub, the subject of the actor of the call, if any. The hostname is where the events that are for
-the client go, such as that of the microservice that defines them.
+whoever has it, so return it to the client only. The connection has two labels, which the ingress sets itself: hostname, and
+clientKey, which is one of its own if the client passes none. The hostname is where the events that are for the client go, such as that
+of the microservice that defines them. If the call has an actor, the connection is labeled for that one only, by the claim sub.
 */
 func (_c MulticastClient) AllocateSocket(ctx context.Context, hostname string, clientKey string) iter.Seq[*AllocateSocketResponse] { // MARKER: AllocateSocket
 	_in := AllocateSocketIn{Hostname: hostname, ClientKey: clientKey}
@@ -202,29 +202,29 @@ func (_c MulticastClient) AllocateSocket(ctx context.Context, hostname string, c
 
 /*
 ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the labels of the
-connection. The replica to which a client connects calls it.
+connection, and the sub of the actor to whom it was allocated, if any. The replica to which a client connects calls it.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
-func (_c Client) ClaimSocket(ctx context.Context, allocation string) (labels SocketLabels, err error) { // MARKER: ClaimSocket
+func (_c Client) ClaimSocket(ctx context.Context, allocation string) (labels SocketLabels, sub string, err error) { // MARKER: ClaimSocket
 	_in := ClaimSocketIn{Allocation: allocation}
 	_out := ClaimSocketOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, ClaimSocket.Method, ClaimSocket.Route, &_in, &_out)
-	return _out.Labels, err // No trace
+	return _out.Labels, _out.Sub, err // No trace
 }
 
 // ClaimSocketResponse packs the response of ClaimSocket.
 type ClaimSocketResponse multicastResponse // MARKER: ClaimSocket
 
 // Get unpacks the return arguments of ClaimSocket.
-func (_res *ClaimSocketResponse) Get() (labels SocketLabels, err error) { // MARKER: ClaimSocket
+func (_res *ClaimSocketResponse) Get() (labels SocketLabels, sub string, err error) { // MARKER: ClaimSocket
 	_d := _res.data.(*ClaimSocketOut)
-	return _d.Labels, _res.err
+	return _d.Labels, _d.Sub, _res.err
 }
 
 /*
 ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the labels of the
-connection. The replica to which a client connects calls it.
+connection, and the sub of the actor to whom it was allocated, if any. The replica to which a client connects calls it.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
@@ -246,13 +246,13 @@ func (_c MulticastClient) ClaimSocket(ctx context.Context, allocation string) it
 /*
 HandOverSocketLabels has the WebSocket connection at the address give the labels that the application gave it to the connection at the
 successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
-too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
-connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+too. The owner is the labels hostname and clientKey of the successor, and sub the subject of its actor. The call fails with a 403 if they
+are not those of the connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
-func (_c Client) HandOverSocketLabels(ctx context.Context, address string, successor string, owner SocketLabels) (err error) { // MARKER: HandOverSocketLabels
-	_in := HandOverSocketLabelsIn{Address: address, Successor: successor, Owner: owner}
+func (_c Client) HandOverSocketLabels(ctx context.Context, address string, successor string, owner SocketLabels, sub string) (err error) { // MARKER: HandOverSocketLabels
+	_in := HandOverSocketLabelsIn{Address: address, Successor: successor, Owner: owner, Sub: sub}
 	_out := HandOverSocketLabelsOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, HandOverSocketLabels.Method, HandOverSocketLabels.Route, &_in, &_out)
 	return err // No trace
@@ -269,13 +269,13 @@ func (_res *HandOverSocketLabelsResponse) Get() (err error) { // MARKER: HandOve
 /*
 HandOverSocketLabels has the WebSocket connection at the address give the labels that the application gave it to the connection at the
 successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
-too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
-connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+too. The owner is the labels hostname and clientKey of the successor, and sub the subject of its actor. The call fails with a 403 if they
+are not those of the connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
-func (_c MulticastClient) HandOverSocketLabels(ctx context.Context, address string, successor string, owner SocketLabels) iter.Seq[*HandOverSocketLabelsResponse] { // MARKER: HandOverSocketLabels
-	_in := HandOverSocketLabelsIn{Address: address, Successor: successor, Owner: owner}
+func (_c MulticastClient) HandOverSocketLabels(ctx context.Context, address string, successor string, owner SocketLabels, sub string) iter.Seq[*HandOverSocketLabelsResponse] { // MARKER: HandOverSocketLabels
+	_in := HandOverSocketLabelsIn{Address: address, Successor: successor, Owner: owner, Sub: sub}
 	_out := HandOverSocketLabelsOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, HandOverSocketLabels.Method, HandOverSocketLabels.Route, &_in, &_out)
 	return func(yield func(*HandOverSocketLabelsResponse) bool) {
@@ -291,7 +291,7 @@ func (_c MulticastClient) HandOverSocketLabels(ctx context.Context, address stri
 
 /*
 InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
-They take the place of those that it has other than hostname, clientKey and sub. The replica that holds the other one calls it.
+They take the place of those that it has other than hostname and clientKey. The replica that holds the other one calls it.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
@@ -312,7 +312,7 @@ func (_res *InheritSocketLabelsResponse) Get() (err error) { // MARKER: InheritS
 
 /*
 InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
-They take the place of those that it has other than hostname, clientKey and sub. The replica that holds the other one calls it.
+They take the place of those that it has other than hostname and clientKey. The replica that holds the other one calls it.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
@@ -381,9 +381,9 @@ a page joins a room. A label that is given an empty list is removed. The other l
 client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
 connection label it.
 
-The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
+The connection of a user who is signed in is labeled only for that user, whom the claim sub tells: a call with another actor, or
 with none, fails with a 403. So does one with another hostname than that which the client acts as, so that an application labels
-the clients of another one only if it means to. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the client
+the clients of another one only if it means to. The ingress sets the labels hostname and clientKey itself, so they cannot be set. If the client
 is replacing the connection, the call labels the new one too. If the connection is closed, or was replaced a while ago, the call
 fails with a 410 and the fault code socket_gone.
 */
@@ -408,9 +408,9 @@ a page joins a room. A label that is given an empty list is removed. The other l
 client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
 connection label it.
 
-The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
+The connection of a user who is signed in is labeled only for that user, whom the claim sub tells: a call with another actor, or
 with none, fails with a 403. So does one with another hostname than that which the client acts as, so that an application labels
-the clients of another one only if it means to. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the client
+the clients of another one only if it means to. The ingress sets the labels hostname and clientKey itself, so they cannot be set. If the client
 is replacing the connection, the call labels the new one too. If the connection is closed, or was replaced a while ago, the call
 fails with a 410 and the fault code socket_gone.
 */
@@ -472,7 +472,7 @@ func (_c MulticastClient) FindSockets(ctx context.Context, selector SocketSelect
 
 /*
 AddSocketLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
-hostname, clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
+hostname and clientKey itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
 func (_c Client) AddSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) (err error) { // MARKER: AddSocketLabels
 	_in := AddSocketLabelsIn{Selector: selector, Labels: labels}
@@ -491,7 +491,7 @@ func (_res *AddSocketLabelsResponse) Get() (err error) { // MARKER: AddSocketLab
 
 /*
 AddSocketLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
-hostname, clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
+hostname and clientKey itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
 func (_c MulticastClient) AddSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) iter.Seq[*AddSocketLabelsResponse] { // MARKER: AddSocketLabels
 	_in := AddSocketLabelsIn{Selector: selector, Labels: labels}
@@ -512,7 +512,7 @@ func (_c MulticastClient) AddSocketLabels(ctx context.Context, selector SocketSe
 SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
 they have for these labels, such as to move a page from one room to another. A label that is given an empty list is removed. Their
 other labels stay. The ingress sets the
-labels hostname, clientKey and sub itself, so they cannot be set. Call it with the multicast client to wait for every replica.
+labels hostname and clientKey itself, so they cannot be set. Call it with the multicast client to wait for every replica.
 */
 func (_c Client) SetSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) (err error) { // MARKER: SetSocketLabels
 	_in := SetSocketLabelsIn{Selector: selector, Labels: labels}
@@ -533,7 +533,7 @@ func (_res *SetSocketLabelsResponse) Get() (err error) { // MARKER: SetSocketLab
 SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
 they have for these labels, such as to move a page from one room to another. A label that is given an empty list is removed. Their
 other labels stay. The ingress sets the
-labels hostname, clientKey and sub itself, so they cannot be set. Call it with the multicast client to wait for every replica.
+labels hostname and clientKey itself, so they cannot be set. Call it with the multicast client to wait for every replica.
 */
 func (_c MulticastClient) SetSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) iter.Seq[*SetSocketLabelsResponse] { // MARKER: SetSocketLabels
 	_in := SetSocketLabelsIn{Selector: selector, Labels: labels}
@@ -552,7 +552,7 @@ func (_c MulticastClient) SetSocketLabels(ctx context.Context, selector SocketSe
 
 /*
 RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
-labels hostname, clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
+labels hostname and clientKey itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
 func (_c Client) RemoveSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) (err error) { // MARKER: RemoveSocketLabels
 	_in := RemoveSocketLabelsIn{Selector: selector, Labels: labels}
@@ -571,7 +571,7 @@ func (_res *RemoveSocketLabelsResponse) Get() (err error) { // MARKER: RemoveSoc
 
 /*
 RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
-labels hostname, clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
+labels hostname and clientKey itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
 func (_c MulticastClient) RemoveSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) iter.Seq[*RemoveSocketLabelsResponse] { // MARKER: RemoveSocketLabels
 	_in := RemoveSocketLabelsIn{Selector: selector, Labels: labels}

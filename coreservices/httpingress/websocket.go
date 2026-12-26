@@ -19,6 +19,7 @@ package httpingress
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -163,7 +164,7 @@ func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (
 		return refuse(http.StatusServiceUnavailable, "WebSocket connection unavailable")
 	}
 
-	labels, err := svc.claimSocket(r.Context(), r.URL.Query().Get("alloc"))
+	labels, sub, err := svc.claimSocket(r.Context(), r.URL.Query().Get("alloc"))
 	if err != nil {
 		log := svc.LogInfo
 		if errors.StatusCode(err) >= 500 {
@@ -173,7 +174,7 @@ func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (
 		statusCode, bodyBytes = svc.writeError(w, r, err)
 		return statusCode, bodyBytes, nil
 	}
-	socket := newSocket(svc, labels)
+	socket := newSocket(svc, labels, sub)
 	// Until run owns the connection, a handshake that fails or panics takes it out of the catalog
 	var conn *websocket.Conn
 	attached := false
@@ -214,24 +215,24 @@ func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (
 	return http.StatusSwitchingProtocols, 0, nil
 }
 
-// claimSocket claims an allocation from the replica that holds it, and returns the labels of the connection.
-func (svc *Service) claimSocket(ctx context.Context, allocation string) (labels map[string][]string, err error) {
+// claimSocket claims an allocation from the replica that holds it, and returns the labels of the connection, and the sub of its actor.
+func (svc *Service) claimSocket(ctx context.Context, allocation string) (labels map[string][]string, sub string, err error) {
 	replicaID, ok := replicaOfAllocation(allocation)
 	if !ok {
-		return nil, errors.New("invalid socket allocation", http.StatusBadRequest)
+		return nil, "", errors.New("invalid socket allocation", http.StatusBadRequest)
 	}
 	ctx = frame.ContextWithFrameOf(ctx, http.Header{}) // Not the frame of the request, which has headers of the client
-	claimed, err := httpingressapi.NewClient(svc).
+	claimed, sub, err := httpingressapi.NewClient(svc).
 		ForHost(svc.replicaHost(replicaID)).
 		WithOptions(pub.Timeout(socketHandshakeTimeout)).
 		ClaimSocket(ctx, allocation)
 	if errors.FaultCode(err) == "undelivered" {
-		return nil, errAllocationNotFound() // The replica is gone, and the allocation with it
+		return nil, "", errAllocationNotFound() // The replica is gone, and the allocation with it
 	}
 	if err != nil {
-		return nil, errors.Trace(err)
+		return nil, "", errors.Trace(err)
 	}
-	return socketLabelsOf(claimed), nil
+	return socketLabelsOf(claimed), sub, nil
 }
 
 // errAllocationNotFound is the error of an allocation that no replica holds, such as one that was used or is too old.
@@ -242,21 +243,16 @@ func errAllocationNotFound() error {
 // clientKeyPattern is the form of the key that a client gives.
 var clientKeyPattern = regexp.MustCompile(`^[a-zA-Z0-9]{16,64}$`)
 
-// actorSubject returns the sub claim of the actor of the call, or "" if there is none, or if it is not usable, since it cannot be the
-// value of a label.
-func actorSubject(ctx context.Context) (sub string, isUsable bool) {
+// actorSubject returns the sub claim of the actor of the call as text, or "" if there is none.
+func actorSubject(ctx context.Context) (sub string) {
 	var actor struct {
 		Sub any `json:"sub"`
 	}
 	ok, err := frame.Of(ctx).ParseActor(&actor)
 	if !ok || err != nil || actor.Sub == nil {
-		return "", true
+		return ""
 	}
-	sub, _ = actor.Sub.(string)
-	if len(httpingressapi.SocketLabels{labelSub: sub}.Values(labelSub)) == 0 {
-		return "", false
-	}
-	return sub, true
+	return fmt.Sprint(actor.Sub)
 }
 
 // changeSocketLabels changes labels of the connections of this replica that match the selector. It has the replicas that hold the
@@ -310,7 +306,7 @@ func (svc *Service) takeOverSocketLabels(s *socket, replaced string) {
 	err := httpingressapi.NewClient(svc).
 		ForHost(svc.replicaHost(replicaID)).
 		WithOptions(pub.Timeout(socketHandshakeTimeout)).
-		HandOverSocketLabels(s.ctx, replaced, s.address, owner) // Not the ctx of the request, which has headers of the client
+		HandOverSocketLabels(s.ctx, replaced, s.address, owner, s.sub) // Not the ctx of the request, which has headers of the client
 	if err != nil {
 		svc.LogInfo(s.ctx, "Replacing a WebSocket connection without its labels", "conn", s.id, "error", err)
 		svc.sockets.giveUpLabels(s)

@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 459
+const Version = 460
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -293,9 +293,9 @@ var ClientJS = define.Web{ // MARKER: ClientJS
 /*
 AllocateSocket allocates a WebSocket connection to a client that acts as a microservice at the hostname, and returns the allocation,
 with which the client opens it at /sockets/connect?alloc=. The allocation opens the connection once, and within 30 seconds, for
-whoever has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
-if the client passes one; and sub, the subject of the actor of the call, if any. The hostname is where the events that are for
-the client go, such as that of the microservice that defines them.
+whoever has it, so return it to the client only. The connection has two labels, which the ingress sets itself: hostname, and
+clientKey, which is one of its own if the client passes none. The hostname is where the events that are for the client go, such as that
+of the microservice that defines them. If the call has an actor, the connection is labeled for that one only, by the claim sub.
 */
 var AllocateSocket = define.Function{ // MARKER: AllocateSocket
 	Name: "AllocateSocket",
@@ -314,7 +314,7 @@ type AllocateSocketOut struct { // MARKER: AllocateSocket
 
 /*
 ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the labels of the
-connection. The replica to which a client connects calls it.
+connection, and the sub of the actor to whom it was allocated, if any. The replica to which a client connects calls it.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
@@ -329,14 +329,15 @@ type ClaimSocketIn struct { // MARKER: ClaimSocket
 }
 
 type ClaimSocketOut struct { // MARKER: ClaimSocket
-	Labels SocketLabels `json:"labels,omitzero" jsonschema_description:"Labels of the connection: hostname, clientKey and sub"`
+	Labels SocketLabels `json:"labels,omitzero" jsonschema_description:"Labels of the connection: hostname and clientKey"`
+	Sub    string       `json:"sub,omitzero" jsonschema_description:"Subject of the actor to whom the connection was allocated"`
 }
 
 /*
 HandOverSocketLabels has the WebSocket connection at the address give the labels that the application gave it to the connection at the
 successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
-too. The owner is the labels hostname, clientKey and sub of the successor. The call fails with a 403 if they are not those of the
-connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+too. The owner is the labels hostname and clientKey of the successor, and sub the subject of its actor. The call fails with a 403 if they
+are not those of the connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
@@ -349,7 +350,8 @@ var HandOverSocketLabels = define.Function{ // MARKER: HandOverSocketLabels
 type HandOverSocketLabelsIn struct { // MARKER: HandOverSocketLabels
 	Address   string       `json:"address,omitzero" jsonschema_description:"Address of the connection"`
 	Successor string       `json:"successor,omitzero" jsonschema_description:"Address of the connection that takes its place"`
-	Owner     SocketLabels `json:"owner,omitzero" jsonschema_description:"Labels hostname, clientKey and sub of the successor"`
+	Owner     SocketLabels `json:"owner,omitzero" jsonschema_description:"Labels hostname and clientKey of the successor"`
+	Sub       string       `json:"sub,omitzero" jsonschema_description:"Subject of the actor to whom the successor was allocated"`
 }
 
 type HandOverSocketLabelsOut struct { // MARKER: HandOverSocketLabels
@@ -357,7 +359,7 @@ type HandOverSocketLabelsOut struct { // MARKER: HandOverSocketLabels
 
 /*
 InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
-They take the place of those that it has other than hostname, clientKey and sub. The replica that holds the other one calls it.
+They take the place of those that it has other than hostname and clientKey. The replica that holds the other one calls it.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
@@ -403,9 +405,9 @@ a page joins a room. A label that is given an empty list is removed. The other l
 client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
 connection label it.
 
-The connection of a user who is signed in, which has the label sub, is labeled only for that user: a call with another actor, or
+The connection of a user who is signed in is labeled only for that user, whom the claim sub tells: a call with another actor, or
 with none, fails with a 403. So does one with another hostname than that which the client acts as, so that an application labels
-the clients of another one only if it means to. The ingress sets the labels hostname, clientKey and sub itself, so they cannot be set. If the client
+the clients of another one only if it means to. The ingress sets the labels hostname and clientKey itself, so they cannot be set. If the client
 is replacing the connection, the call labels the new one too. If the connection is closed, or was replaced a while ago, the call
 fails with a 410 and the fault code socket_gone.
 */
@@ -467,7 +469,7 @@ type FindSocketsOut struct { // MARKER: FindSockets
 
 /*
 AddSocketLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
-hostname, clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
+hostname and clientKey itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
 var AddSocketLabels = define.Function{ // MARKER: AddSocketLabels
 	Name: "AddSocketLabels",
@@ -487,7 +489,7 @@ type AddSocketLabelsOut struct { // MARKER: AddSocketLabels
 SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
 they have for these labels, such as to move a page from one room to another. A label that is given an empty list is removed. Their
 other labels stay. The ingress sets the
-labels hostname, clientKey and sub itself, so they cannot be set. Call it with the multicast client to wait for every replica.
+labels hostname and clientKey itself, so they cannot be set. Call it with the multicast client to wait for every replica.
 */
 var SetSocketLabels = define.Function{ // MARKER: SetSocketLabels
 	Name: "SetSocketLabels",
@@ -505,7 +507,7 @@ type SetSocketLabelsOut struct { // MARKER: SetSocketLabels
 
 /*
 RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
-labels hostname, clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
+labels hostname and clientKey itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
 var RemoveSocketLabels = define.Function{ // MARKER: RemoveSocketLabels
 	Name: "RemoveSocketLabels",

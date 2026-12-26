@@ -795,7 +795,7 @@ frame of its own, without the headers of the client.
 
 The connection ID is 20 random lowercase letters and digits, about 100 bits. It identifies nothing but the connection:
 the replica is named by the `id-` segment of the connection's address. It must never collide, and no one may guess it, since whoever
-has the address of a connection without a `sub` can label it. It need not be kept from the application, which lists connections
+has the address of a connection that was allocated without an actor can label it. It need not be kept from the application, which lists connections
 through the catalog anyway.
 
 ### A socket carries requests from the ingress only
@@ -827,10 +827,11 @@ replica in the address, which labels the connection or fails.
   messages. The multicast would also reach every replica for every new connection of every client.
 - **The application never calls `ForHost` with an address that a client gave.** It would let the client choose the microservice
   that is called, and `cmd/gencreds` would have to grant every hostname. The ingress makes that call, to a replica of its own.
-- **The connection of a user is labeled for that user.** The replica that holds the connection compares its `sub` with that of the
-  actor of the call, so an address that leaks is of no use to another user. A connection without a `sub` is protected by its
-  address alone, which has the 100 random bits of the connection ID. The functions that take a selector have no such check, since
-  they are for the backend, which acts on the connections of others.
+- **The connection of a user is labeled for that user.** The replica that holds the connection compares the `sub` claim
+  of the actor of the call with that of the actor to whom it was allocated, so an address that leaks is of no use to
+  another user, and an application can trust a label for the user that it gives. A connection without an actor is
+  protected by its address alone, which has the 100 random bits of the connection ID. The functions that take a selector
+  have no such check, since they are for the backend, which acts on the connections of others.
 - **The call names the hostname that the client acts as,** as `AllocateSocket` does. A client can be connected to several wrappers, and
   could pass the address of one connection to the function of another wrapper, which would then label it by its own rules. A wrapper
   that means to label the client of another one names that one.
@@ -842,16 +843,19 @@ clients with a function that they serve. Do not have the ingress tell them of th
 what it asked for. The page then learns the outcome of a call twice, over HTTP and over the WebSocket, in any order, and each page
 has to reconcile the two.
 
-`clientKey` is for reaching the client, whichever connection it has by then, and for grouping its connections. It is a random key
-that the client makes up when it starts and keeps in memory, and passes each time that it connects. A client that
-passes none is a client of its own, keyed by its connection ID. A key is 16 to 64 letters and digits, the form of a
-connection ID: an anonymous client has no `sub`, so only a key that no one can guess keeps another client from being grouped
-with it, and the minimum rules out keys such as `1`, though it cannot prove that a key is random. `sub` is the subject of the
-actor of the call to `AllocateSocket`, which is that of the client's own request, if any. A handler that is to push to the page
-that called it selects on both, `clientKey` from the call and `sub` from its actor, so a page that passes the key of another
-user's client reaches none of that user's connections. The third label is the `hostname` that the client acts as. None of them
-can be changed through the catalog, which answers a `400`: the relay relies on them to tell clients apart. The labels are
-reserved rather than fields of `Socket`, so that a selector can name them like any other. A `sub` that is not a valid value of a label is left out.
+`clientKey` is for reaching the client, whichever connection it has by then, and for grouping its connections. It is a
+random key that the client makes up when it starts and keeps in memory, and passes each time that it connects. A client
+that passes none is a client of its own, keyed by its connection ID. A key is 16 to 64 letters and digits, the form of a
+connection ID: only a key that no one can guess keeps another client from being grouped with it, and the minimum rules
+out keys such as `1`, though it cannot prove that a key is random. The other label that the ingress gives is the
+`hostname` that the client acts as. Neither can be changed through the catalog, which answers a `400`: the relay relies
+on them to tell clients apart. They are reserved labels rather than fields of `Socket`, so that a selector can name them
+like any other.
+
+The `sub` of the actor is kept in the connection (`socket.sub`), and is not a label. It is there to make an address
+safer, and not for an application to find its users by. Do not make it a label, nor a hash of it: an application would
+come to rely on it, though a `sub` need not be the ID by which it knows the user, and `FindSockets` would tell it to
+every microservice. An application that is to reach a user gives a label of its own, such as `user`.
 
 The bus-only relay, `RelayToSocket` on `//*:435/{path...}`, and the catalog are manual subscriptions
 (`socketSubscriptions`), activated in `OnStartup` and deactivated after the drain. `OnStartup` puts the ingress live,
@@ -883,7 +887,7 @@ happened, and does not ask the application for them again. The client names the 
 
 `/connected` then tells the client that the new connection has them, with the address.
 
-- **They go to the same client only.** `hostname`, `clientKey` and `sub` have to be those of the old connection. An address alone
+- **They go to the same client only.** `hostname`, `clientKey` and the user have to be those of the old connection. An address alone
   gives no one the labels of another, and a page whose user signed in since starts over.
 - **No one else knows the new connection until it has the labels** (`socketCatalog.awaiting`). `FindSockets` does not
   list it, and events and changes of labels do not reach it, other than those that the replica of the old one passes on.
