@@ -32,6 +32,7 @@ type service struct {
 	Dir      string // absolute path of the microservice's directory
 	Calls    []bundle.Call
 	Danger   bool // whether any exposed route (webs, functions, tasks, workflows) is on the trust-root port :666
+	Sockets  bool // whether it defines an outbound event on port :435, which remote clients serve over a WebSocket
 }
 
 // resolveBundle returns the microservices of the application.
@@ -51,6 +52,7 @@ func resolveBundle(mainGo string) (services []service, err error) {
 			Dir:      s.Dir,
 			Calls:    s.Calls,
 			Danger:   hasDangerRoute(s.Manifest),
+			Sockets:  hasSocketEvent(s.Manifest),
 		})
 	}
 	return services, nil
@@ -63,16 +65,26 @@ func resolveBundle(mainGo string) (services []service, err error) {
 // endpoints.
 func hasDangerRoute(m *schema.Manifest) bool {
 	for _, r := range m.ExposedRoutes() {
-		if isPort666(r.Route) {
+		if isPort(r.Route, "666") {
 			return true
 		}
 	}
 	return false
 }
 
-// isPort666 reports whether a route is on port :666, on the microservice's
-// own hostname, such as ":666/path", or on another, such as "//host:666/path".
-func isPort666(route string) bool {
+// hasSocketEvent reports whether any of the manifest's outbound events is on port :435.
+func hasSocketEvent(m *schema.Manifest) bool {
+	for _, r := range m.OutboundEvents {
+		if isPort(r.Route, "435") {
+			return true
+		}
+	}
+	return false
+}
+
+// isPort reports whether a route is on a port, on the microservice's own
+// hostname, such as ":666/path", or on another, such as "//host:666/path".
+func isPort(route string, port string) bool {
 	u, err := httpx.ParseURL(httpx.JoinHostAndPath("self.host", route))
-	return err == nil && httpx.EffectivePort(u) == "666"
+	return err == nil && httpx.EffectivePort(u) == port
 }

@@ -3,7 +3,8 @@
 Renders the application's topology diagram (a Mermaid graph) by walking
 the bundle's source code. For each microservice, detects what other microservices it
 depends on, what events it hooks, whether it touches SQL, and whether
-it makes HTTP egress calls + which external host(s).
+it makes HTTP egress calls + which external host(s), and whether remote
+clients serve functions of it over a WebSocket.
 
 ## Why this tool exists
 
@@ -22,7 +23,7 @@ source code  --(scan: deps + events + sql + cloud)-->  topology.mmd
 ```
 
 `manifest.yaml` is read for the name of a microservice, and for the ports
-of its routes (Trust-root highlighting). Everything else is derived from
+of its routes (trust roots, WebSockets). Everything else is derived from
 the code.
 
 ## Detection signals
@@ -53,12 +54,28 @@ runs as it:
   its generated client and field descriptions are not called.
   - exactly one external host → that hostname
   - zero or multiple → `"various"`
+  - the HTTP egress itself → `"HTTP"`, since it reaches the hosts of all the
+    others
 
   The URL scan reads raw bytes (not the AST) to catch literals in
   composite-literal initializers, string concat, etc. Comments are blanked
   first, so the URL of a license header is not taken for a cloud host. A
   false positive, such as a URL in an error message, widens the cloud to
   `"various"`, which is the safe default.
+
+- **WebSocket** - an outbound event on port `:435` in the manifest gives a
+  microservice a cloud labeled `WS`, for the clients whose functions it
+  defines. As with HTTP egress, the calls go through a core microservice, to
+  which it has an arrow, and the cloud is what is on the other side. A
+  microservice that fires the event of another one has an arrow to that one
+  instead.
+- **Ingress** - the HTTP and SMTP ingresses have a cloud with an arrow into
+  them, labeled `HTTP` or `SMTP`, for where requests enter. The arrow of the HTTP
+  ingress goes both ways if a microservice of the bundle has a `WS` cloud, since
+  the clients are then called back over the connection that they opened. Do not
+  give the ingress a second cloud for this: it would stand for the same clients,
+  and look as if the ingress connected to something outside. Do not label the
+  cloud with the ports: they are a config, which differs between deployments.
 
 ## Filter: only microservices in the bundle
 
@@ -96,7 +113,9 @@ graph LR
     foo.example[Foo<br>foo.example] ---> bar.example[Bar<br>bar.example]
     foo.example --->|danger| trustroot.core[TrustRoot<br>trustroot.core]
     foo.example --- foo.example.db[(SQL)]
-    bar.example --- bar.example.cloud@{shape: cloud, label: "api.example.com"}
+    bar.example --> bar.example.cloud@{shape: cloud, label: "api.example.com"}
+    baz.example --> baz.example.ws@{shape: cloud, label: "WS"}
+    http.ingress.core.clients@{shape: cloud, label: "HTTP"} <--> http.ingress.core
     src.example -..-> sink.example
 
     class foo.example,bar.example,... svc
@@ -104,6 +123,11 @@ graph LR
     class trustroot.core,... danger
     class foo.example.db,bar.example.cloud,... ext
 ```
+
+Mermaid makes an arrow longer with each dash, so `--->` spans two columns, and
+`-->`, as `---`, one. What is outside the application takes the short ones, or
+it is laid out far from its microservice. An arrow is for calls, so a database
+and Python have a line.
 
 Services are ordered by reverse-hostname (`hello.example` →
 `example.hello`) so domain-suffix groups appear adjacent. The first

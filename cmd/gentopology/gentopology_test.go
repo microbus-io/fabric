@@ -97,7 +97,10 @@ func TestRun_RealBundle(t *testing.T) {
 		"bearer.token.core is danger": "bearer.token.core danger",
 		"embedder has Py":             "embedder.example.py[[Py]]",
 		"banksupport runs a subgraph": "banksupport.example ---> llm.core",
-		"cloud from a config default": "claude.llm.core.cloud@{shape: cloud, label: \"api.anthropic.com\"}",
+		"egress reaches any host":     "http.egress.core[HTTPEgress<br>http.egress.core] --> http.egress.core.cloud@{shape: cloud, label: \"HTTP\"}",
+		"requests enter the ingress":  "http.ingress.core.clients@{shape: cloud, label: \"HTTP\"} <--> http.ingress.core", // Chatroom calls clients back
+		"chatroom calls browsers":     "chatroom.example --> chatroom.example.ws@{shape: cloud, label: \"WS\"}",
+		"cloud from a config default": "claude.llm.core --> claude.llm.core.cloud@{shape: cloud, label: \"api.anthropic.com\"}",
 	}
 	for desc, substr := range checks {
 		assert.Contains(got, substr, "%s: missing %q", desc, substr)
@@ -136,6 +139,9 @@ func TestRun_KitchenFixture(t *testing.T) {
 	diagram := string(data)
 	assert.Contains(diagram, "kitchen.fixture[Kitchen<br>kitchen.fixture] --->|danger| weird.fixture")
 	assert.Contains(diagram, "weird.fixture -..-> kitchen.fixture")
+	assert.Contains(diagram, "kitchen.fixture --> kitchen.fixture.ws@{shape: cloud, label: \"WS\"}") // It has an event on :435
+	assert.NotContains(diagram, "weird.fixture.ws")
+	assert.NotContains(diagram, ".clients@") // No ingress in the application
 }
 
 // TestRun_CallsOutsideMicroservice checks that the diagram has the calls that a microservice makes from code outside its
@@ -305,8 +311,24 @@ func TestRun_CheckMode_Dirty(t *testing.T) {
 	}
 }
 
-// TestIsPort666 pins that a trust-root route is recognized in every form that a route takes.
-func TestIsPort666(t *testing.T) {
+// TestRenderMermaid_Ingress checks that the arrow at the HTTP ingress goes both ways only if a microservice calls clients over a WebSocket.
+func TestRenderMermaid_Ingress(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	http := scanned{service: service{Hostname: "http.ingress.core", Name: "HTTPIngress"}}
+	smtp := scanned{service: service{Hostname: "smtp.ingress.core", Name: "SMTPIngress"}}
+	chat := scanned{service: service{Hostname: "chat.example", Name: "Chat", Sockets: true}}
+
+	diagram := string(renderMermaid([]scanned{http, smtp}))
+	assert.Contains(diagram, "label: \"HTTP\"} --> http.ingress.core[")
+	assert.Contains(diagram, "label: \"SMTP\"} --> smtp.ingress.core[")
+	diagram = string(renderMermaid([]scanned{http, smtp, chat}))
+	assert.Contains(diagram, "label: \"HTTP\"} <--> http.ingress.core[")
+	assert.Contains(diagram, "label: \"SMTP\"} --> smtp.ingress.core[")
+}
+
+// TestIsPort pins that the port of a route is recognized in every form that a route takes.
+func TestIsPort(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 	for route, want := range map[string]bool{
@@ -320,6 +342,6 @@ func TestIsPort666(t *testing.T) {
 		":0/x":                        false,
 		"//other.host/x:666":          false,
 	} {
-		assert.Equal(want, isPort666(route), route)
+		assert.Equal(want, isPort(route, "666"), route)
 	}
 }

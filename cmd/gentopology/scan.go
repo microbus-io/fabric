@@ -52,7 +52,7 @@ type scanned struct {
 	Events []string // hostnames of services this one hooks events from
 	DB     string   // "SQL" if database/sql, sequel, or the dwarf engine is imported, else ""
 	Py     string   // "Py" if pyvenv is imported, else ""
-	Cloud  string   // external host (if exactly one), "various" (if >1 or none extractable), or "" if no egress
+	Cloud  string   // external host (if exactly one), "various" (if >1 or none extractable), "HTTP" for the egress itself, or "" if no egress
 }
 
 // scanAll scans every service in the bundle. Bundle-internal hostnames are tracked so cloud detection can filter them
@@ -127,6 +127,9 @@ func scanService(s service, bundleHosts map[string]bool) (scanned, error) {
 			return out, err
 		}
 		out.Cloud = detectCloud(s.Dir, defaults, bundleHosts)
+	}
+	if s.Hostname == "http.egress.core" {
+		out.Cloud = "HTTP" // It reaches the hosts of all the others
 	}
 
 	return out, nil

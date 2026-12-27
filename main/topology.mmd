@@ -6,24 +6,25 @@ graph LR
     classDef ext fill:#e5f4f3,color:#434343,stroke:#32a7c1
 
     configurator.core[Configurator<br>configurator.core]
-    http.egress.core[HTTPEgress<br>http.egress.core] --- http.egress.core.cloud@{shape: cloud, label: "various"}
+    http.egress.core[HTTPEgress<br>http.egress.core] --> http.egress.core.cloud@{shape: cloud, label: "HTTP"}
     foreman.core[Foreman<br>foreman.core] --->|danger| access.token.core[AccessToken<br>access.token.core]
     foreman.core --- foreman.core.db[(SQL)]
     http.ingress.core[HTTPIngress<br>http.ingress.core] --->|danger| access.token.core
     http.ingress.core --->|danger| bearer.token.core[BearerToken<br>bearer.token.core]
+    http.ingress.core.clients@{shape: cloud, label: "HTTP"} <--> http.ingress.core
     llm.core[LLM<br>llm.core]
     chatgpt.llm.core[ChatGPTLLM<br>chatgpt.llm.core] ---> http.egress.core
     llm.core -..-> chatgpt.llm.core
-    chatgpt.llm.core --- chatgpt.llm.core.cloud@{shape: cloud, label: "api.openai.com"}
+    chatgpt.llm.core --> chatgpt.llm.core.cloud@{shape: cloud, label: "api.openai.com"}
     claude.llm.core[ClaudeLLM<br>claude.llm.core] ---> http.egress.core
     llm.core -..-> claude.llm.core
-    claude.llm.core --- claude.llm.core.cloud@{shape: cloud, label: "api.anthropic.com"}
+    claude.llm.core --> claude.llm.core.cloud@{shape: cloud, label: "api.anthropic.com"}
     gemini.llm.core[GeminiLLM<br>gemini.llm.core] ---> http.egress.core
     llm.core -..-> gemini.llm.core
-    gemini.llm.core --- gemini.llm.core.cloud@{shape: cloud, label: "generativelanguage.googleapis.com"}
+    gemini.llm.core --> gemini.llm.core.cloud@{shape: cloud, label: "generativelanguage.googleapis.com"}
     lite.llm.core[LiteLLM<br>lite.llm.core] ---> http.egress.core
     llm.core -..-> lite.llm.core
-    lite.llm.core --- lite.llm.core.cloud@{shape: cloud, label: "localhost"}
+    lite.llm.core --> lite.llm.core.cloud@{shape: cloud, label: "localhost"}
     mcp.core[MCPPortal<br>mcp.core] ---> openapi.core[OpenAPIPortal<br>openapi.core]
     metrics.core[Metrics<br>metrics.core]
     agentstudio.dev[AgentStudio<br>agentstudio.dev] ---> foreman.core
@@ -31,11 +32,12 @@ graph LR
     banksupport.example ---> foreman.core
     banksupport.example ---> llm.core
     browser.example[Browser<br>browser.example] ---> http.egress.core
-    browser.example --- browser.example.cloud@{shape: cloud, label: "various"}
+    browser.example --> browser.example.cloud@{shape: cloud, label: "various"}
     calculator.example[Calculator<br>calculator.example]
     chatbox.example[Chatbox<br>chatbox.example] ---> llm.core
     chatroom.example[Chatroom<br>chatroom.example] ---> http.ingress.core
     chatroom.example --- chatroom.example.db[(SQL)]
+    chatroom.example --> chatroom.example.ws@{shape: cloud, label: "WS"}
     creditflow.example[CreditFlow<br>creditflow.example] ---> foreman.core
     embedder.example[Embedder<br>embedder.example] --- embedder.example.py[[Py]]
     eventsource.example[EventSource<br>eventsource.example] -..-> eventsink.example[EventSink<br>eventsink.example]
@@ -51,4 +53,4 @@ graph LR
     class agentstudio.dev,banksupport.example,browser.example,calculator.example,chatbox.example,chatroom.example,creditflow.example,embedder.example,eventsink.example,eventsource.example,flightbooking.example,hello.example,helloworld.example,login.example,messaging.example,weather.example,yellowpages.example svc
     class configurator.core,http.egress.core,foreman.core,http.ingress.core,llm.core,chatgpt.llm.core,claude.llm.core,gemini.llm.core,lite.llm.core,mcp.core,metrics.core,openapi.core core
     class access.token.core,bearer.token.core danger
-    class http.egress.core.cloud,foreman.core.db,chatgpt.llm.core.cloud,claude.llm.core.cloud,gemini.llm.core.cloud,lite.llm.core.cloud,browser.example.cloud,chatroom.example.db,embedder.example.py,yellowpages.example.db ext
+    class http.egress.core.cloud,foreman.core.db,http.ingress.core.clients,chatgpt.llm.core.cloud,claude.llm.core.cloud,gemini.llm.core.cloud,lite.llm.core.cloud,browser.example.cloud,chatroom.example.db,chatroom.example.ws,embedder.example.py,yellowpages.example.db ext

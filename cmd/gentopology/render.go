@@ -17,9 +17,16 @@ limitations under the License.
 package main
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
+
+// ingresses are the core microservices through which requests enter the application, and what enters.
+var ingresses = map[string]string{
+	"http.ingress.core": "HTTP",
+	"smtp.ingress.core": "SMTP",
+}
 
 // renderMermaid produces the topology .mmd content from the scanned
 // services.
@@ -45,6 +52,9 @@ func renderMermaid(svcs []scanned) []byte {
 			danger[s.Hostname] = true
 		}
 	}
+
+	// Clients that are connected over a WebSocket are called back through the HTTP ingress
+	callsClients := slices.ContainsFunc(svcs, func(s scanned) bool { return s.Sockets })
 
 	// Order services by reverse-hostname so that nodes with the same
 	// suffix group together (e.g. all .core services adjacent).
@@ -134,11 +144,35 @@ func renderMermaid(svcs []scanned) []byte {
 		if s.Cloud != "" {
 			sb.WriteString("    ")
 			sb.WriteString(emitNode(s.Hostname, s.Name))
-			sb.WriteString(" --- ")
+			sb.WriteString(" --> ")
 			sb.WriteString(s.Hostname)
 			sb.WriteString(".cloud@{shape: cloud, label: \"")
 			sb.WriteString(s.Cloud)
 			sb.WriteString("\"}\n")
+			emittedAny = true
+		}
+		if s.Sockets {
+			sb.WriteString("    ")
+			sb.WriteString(emitNode(s.Hostname, s.Name))
+			sb.WriteString(" --> ")
+			sb.WriteString(s.Hostname)
+			sb.WriteString(".ws@{shape: cloud, label: \"WS\"}\n")
+			emittedAny = true
+		}
+		if entry := ingresses[s.Hostname]; entry != "" {
+			// The arrow points into the ingress, since the clients call it. A short one keeps the cloud beside it
+			sb.WriteString("    ")
+			sb.WriteString(s.Hostname)
+			sb.WriteString(".clients@{shape: cloud, label: \"")
+			sb.WriteString(entry)
+			sb.WriteString("\"}")
+			if callsClients && s.Hostname == "http.ingress.core" {
+				sb.WriteString(" <--> ")
+			} else {
+				sb.WriteString(" --> ")
+			}
+			sb.WriteString(emitNode(s.Hostname, s.Name))
+			sb.WriteByte('\n')
 			emittedAny = true
 		}
 		// Standalone services: emit a bare node so they appear in the
@@ -173,6 +207,12 @@ func renderMermaid(svcs []scanned) []byte {
 		}
 		if s.Cloud != "" {
 			extNodes = append(extNodes, s.Hostname+".cloud")
+		}
+		if s.Sockets {
+			extNodes = append(extNodes, s.Hostname+".ws")
+		}
+		if ingresses[s.Hostname] != "" {
+			extNodes = append(extNodes, s.Hostname+".clients")
 		}
 	}
 	if len(svcNodes) > 0 {
