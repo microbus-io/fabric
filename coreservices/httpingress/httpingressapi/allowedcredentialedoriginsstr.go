@@ -34,14 +34,16 @@ func (o AllowedCredentialedOriginsStr) String() string {
 	return string(o)
 }
 
+// Origins returns the origins of the list.
+func (o AllowedCredentialedOriginsStr) Origins() []string {
+	return splitOrigins(string(o))
+}
+
 // Validate returns an error if an entry is not an origin. The wildcard origin and the null origin are refused with
 // errors of their own.
 func (o AllowedCredentialedOriginsStr) Validate() error {
-	for origin := range strings.SplitSeq(string(o), ",") {
-		origin = strings.TrimSpace(origin)
+	for _, origin := range o.Origins() {
 		switch {
-		case origin == "":
-			continue
 		case origin == "*":
 			return errors.New("the wildcard origin cannot be credentialed; list it in AllowedUncredentialedOrigins instead")
 		case strings.EqualFold(origin, "null"):
@@ -53,6 +55,17 @@ func (o AllowedCredentialedOriginsStr) Validate() error {
 		}
 	}
 	return nil
+}
+
+// splitOrigins returns the entries of a comma-separated list, other than empty ones.
+func splitOrigins(list string) (origins []string) {
+	for origin := range strings.SplitSeq(list, ",") {
+		origin = strings.TrimSpace(origin)
+		if origin != "" {
+			origins = append(origins, origin)
+		}
+	}
+	return origins
 }
 
 // checkOrigin returns an error if the value is not an origin that a browser can send: an http or https scheme and a host,

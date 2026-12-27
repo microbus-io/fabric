@@ -214,8 +214,8 @@ Cloudflare's "Flexible" SSL mode is the well-known case. The deployment guide sa
 `Ports`, `AllowedInternalPorts`, `AllowedCredentialedOrigins`, `AllowedUncredentialedOrigins`, `AllowedOrigins` and
 `PortMappings` carry named string types of the api package (`PortsStr` and so on), whose `Validate` method the connector
 calls on every value before it commits it. A value that fails is handled by the connector's uniform rule: a refresh that
-holds it is rejected whole, and startup refuses to start. The parsing is a method of the type, `PortsStr.Entries` and
-`AllowedInternalPortsStr.Ports`, and `Validate` calls the same method, so the check that admits a value and the code
+holds it is rejected whole, and startup refuses to start. The parsing is a method of the type, such as `PortsStr.Entries`
+and `AllowedCredentialedOriginsStr.Origins`, and `Validate` calls the same method, so the check that admits a value and the code
 that applies it parse alike. The values stay plain strings: every deployed value is a plain list, and a JSON value
 would invalidate all of them. Do not check such a value with a regular expression that mirrors its parser: the two
 drift apart unless a test pins them together, which the method makes unnecessary.

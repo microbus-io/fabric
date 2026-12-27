@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,6 +37,7 @@ import (
 	"github.com/microbus-io/fabric/internal/mem"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
+	"github.com/microbus-io/testarossa"
 )
 
 func testWebSocketRoundTrip(t *testing.T) {
@@ -139,22 +141,19 @@ func testWebSocketRoundTrip(t *testing.T) {
 		f := *f
 		f.t = t
 		large := strings.Repeat("x", 30<<10) // Close to the limit, of which the rest is for the other headers
-		done := make(chan *http.Response, 1)
+		done := make(chan socketCallResult, 1)
 		go func() {
 			res, err := f.api.ForHost(host).WithOptions(pub.Header("X-Large", large)).RelayToSocket(f.ctx, "POST", "/headers", nil)
-			if err != nil {
-				t.Error(err)
-			}
-			done <- res
+			done <- socketCallResult{res, err}
 		}()
 		call := f.read(conn)
 		if call.h.Get("X-Large") != large {
 			t.Error("the header did not reach the client")
 		}
 		f.write(conn, "HTTP/1.1 200 OK", call.h.Get(frame.HeaderMsgId), http.Header{"X-Large": []string{large}}, nil)
-		res := receiveSocketFixture(t, f.ctx, done)
-		if res == nil || res.Header.Get("X-Large") != large {
-			t.Error("the header of the reply did not reach the caller")
+		result := receiveSocketFixture(t, f.ctx, done)
+		if result.err != nil || result.res.Header.Get("X-Large") != large {
+			t.Errorf("the header of the reply did not reach the caller: %v", result.err)
 		}
 	})
 
@@ -378,6 +377,29 @@ func TestHTTPIngress_WebSocketDropsUnexpectedMessages(t *testing.T) {
 	if m.path != "/after" || m.host != id {
 		t.Fatalf("call after the dropped messages: %+v", m)
 	}
+	// So is a reply to the call that is not valid
+	reply := func(start string, headers string) string {
+		return start + "\r\n" + frame.HeaderMsgId + ": " + m.h.Get(frame.HeaderMsgId) + "\r\n" +
+			frame.HeaderOpCode + ": " + frame.OpCodeResponse + "\r\n" + headers + "\r\ndropped"
+	}
+	const ok = "HTTP/1.1 200 OK"
+	for _, wire := range []string{
+		reply(ok, "X-Large: "+strings.Repeat("x", socketHeaderLimit)+"\r\n"),
+		reply(ok, "X-Folded: a\r\n b\r\n"),
+		reply(ok, "Transfer-Encoding: chunked\r\n"),
+		reply(ok, "Transfer-Encoding: identity\r\n"),
+		reply(ok, "transfer-encoding: gzip, chunked\r\n"),
+		reply("HTTP/1.0 200 OK", ""),
+		reply("HTTP/1.1 102 Processing", ""),
+		reply("HTTP/1.1 600 Odd", ""),
+		reply("POST / HTTP/1.1", ""),
+		reply(ok, frame.HeaderMsgId+": another\r\n"),
+	} {
+		err := conn.Write(f.ctx, websocket.MessageBinary, []byte(wire))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	// A reply has to say whether it is a response or an error
 	for _, opCodes := range [][]string{nil, {frame.OpCodeAck}, {"X"}, {frame.OpCodeResponse, frame.OpCodeError}} {
 		f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), http.Header{frame.HeaderOpCode: opCodes}, []byte("dropped"))
@@ -555,6 +577,104 @@ func TestHTTPIngress_WebSocketPartialRepliesReleased(t *testing.T) {
 	m := f.read(conn)
 	f.reply(conn, m, "live")
 	f.requireResult(next, 200, "live")
+}
+
+// TestHTTPIngress_WebSocketInvalidChunks checks that chunks that are not valid, or come twice, are dropped, and that the reply is made of
+// the others.
+func TestHTTPIngress_WebSocketInvalidChunks(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host, _ := f.dial()
+	call := f.send(f.ctx, host, "/chunks", nil)
+	id := f.read(conn).h.Get(frame.HeaderMsgId)
+	for _, invalid := range [][]string{{"odd"}, {""}, {"1/1"}, {"2/1"}, {"0/3"}, {"4/3"}, {"-1/3"}, {"1/3", "2/3"}} {
+		f.write(conn, "HTTP/1.1 200 OK", id, http.Header{frame.HeaderFragment: invalid}, []byte("invalid"))
+	}
+	for _, chunk := range [][2]string{{"1/3", "a"}, {"1/3", "x"}, {"2/3", "b"}, {"2/3", "y"}, {"3/4", "z"}, {"3/3", "c"}} {
+		f.write(conn, "HTTP/1.1 200 OK", id, http.Header{frame.HeaderFragment: {chunk[0]}}, []byte(chunk[1]))
+	}
+	f.requireResult(call, 200, "abc")
+}
+
+// TestHTTPIngress_WebSocketReplyBeforeSent checks that a reply to a request that is yet to be written is dropped. The client cannot have
+// seen the request, whatever ID it guessed.
+func TestHTTPIngress_WebSocketReplyBeforeSent(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host, id := f.dial()
+	s := f.socket(id)
+	writing, resume := holdAt(f.svc, checkpointSocketChunk)
+	defer resume()
+	call := f.send(f.ctx, host, "/early", nil)
+	receiveSocketFixture(t, f.ctx, writing)
+	s.mu.Lock()
+	ids := slices.Collect(maps.Keys(s.pending))
+	s.mu.Unlock()
+	if len(ids) != 1 {
+		t.Fatalf("pending: %v", ids)
+	}
+	before := s.lastRead.Load()
+	f.write(conn, "HTTP/1.1 200 OK", ids[0], nil, []byte("early"))
+	f.write(conn, "HTTP/1.1 200 OK", "unknown", nil, nil) // Read once the one before it was handled
+	f.waitUntil("the replies were read", func() bool { return s.lastRead.Load() > before })
+	time.Sleep(20 * time.Millisecond)
+	resume()
+	f.reply(conn, f.read(conn), "late")
+	f.requireResult(call, 200, "late")
+}
+
+// TestHTTPIngress_WebSocketCallGivenUp checks that a request whose caller gave up before it was written is not sent.
+func TestHTTPIngress_WebSocketCallGivenUp(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host, id := f.dial()
+	writing, resume := holdAt(f.svc, checkpointSocketChunk)
+	defer resume()
+	first := f.send(f.ctx, host, "/first", nil)
+	receiveSocketFixture(t, f.ctx, writing) // The writer holds it, so the next ones wait
+	ctx, cancel := context.WithTimeout(f.ctx, 100*time.Millisecond)
+	defer cancel()
+	result := receiveSocketFixture(t, f.ctx, f.send(ctx, host, "/given-up", nil))
+	if errors.StatusCode(result.err) != http.StatusGatewayTimeout {
+		t.Fatalf("call that waited in vain: %v", result.err)
+	}
+	f.waitPending(f.socket(id), 1)
+	last := f.send(f.ctx, host, "/last", nil)
+	f.waitPending(f.socket(id), 2)
+	resume()
+	m := f.read(conn)
+	f.reply(conn, m, m.path)
+	f.requireResult(first, 200, "/first")
+	m = f.read(conn)
+	f.reply(conn, m, m.path)
+	f.requireResult(last, 200, "/last")
+}
+
+// TestHTTPIngress_WebSocketRequestIDs checks that the ID under which a client gets a request tells the senders apart, whose own message
+// IDs are short and can be the same, and that it is the same for the copies of one request.
+func TestHTTPIngress_WebSocketRequestIDs(t *testing.T) {
+	assert := testarossa.For(t)
+	f := newSocketFixture(t, true)
+	conn, _, id := f.dial()
+	idOf := func(host string, replica string, messageID string) string {
+		r := httptest.NewRequest("POST", "/x", nil)
+		frame.Of(r).SetFromHost(host)
+		frame.Of(r).SetFromID(replica)
+		frame.Of(r).SetMessageID(messageID)
+		done := make(chan error, 1)
+		go func() {
+			_, err := f.socket(id).relay(f.ctx, r, "/x", nil)
+			done <- err
+		}()
+		m := f.read(conn)
+		f.reply(conn, m, "")
+		assert.NoError(receiveSocketFixture(t, f.ctx, done))
+		return m.h.Get(frame.HeaderMsgId)
+	}
+	one := idOf("one.example", "id-1", "same")
+	assert.Equal(one, idOf("one.example", "id-1", "same"))
+	seen := map[string]bool{one: true}
+	for _, sender := range [][3]string{{"two.example", "id-1", "same"}, {"one.example", "id-2", "same"}, {"one.example", "id-1", "other"}} {
+		seen[idOf(sender[0], sender[1], sender[2])] = true
+	}
+	assert.Len(seen, 4)
 }
 
 func TestHTTPIngress_WebSocketEncodePooled(t *testing.T) {

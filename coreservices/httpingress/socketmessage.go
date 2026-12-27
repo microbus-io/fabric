@@ -35,7 +35,7 @@ import (
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
-const socketHeaderLimit = 32 << 10 // Same for all ingress and egress microservices
+const socketHeaderLimit = utils.MaxHeaderBytes
 
 // Bounds on the error that a client replies with
 const (
@@ -62,10 +62,6 @@ func parseSocketReply(data []byte) (*socketReply, error) {
 	for line := range bytes.SplitSeq(headerBytes[first+2:], []byte("\r\n")) {
 		if bytes.ContainsAny(line, "\r\n") || len(line) > 0 && (line[0] == ' ' || line[0] == '\t') {
 			return nil, errors.New("invalid WebSocket header line")
-		}
-		name, _, _ := bytes.Cut(line, []byte(":"))
-		if bytes.EqualFold(name, []byte("Transfer-Encoding")) {
-			return nil, errors.New("transfer encoding is unsupported over WebSocket")
 		}
 	}
 	if !bytes.HasPrefix(data, []byte("HTTP/")) {
@@ -99,7 +95,7 @@ func parseSocketReply(data []byte) (*socketReply, error) {
 	}
 	if fragments := len(res.Header.Values(frame.HeaderFragment)); fragments != 0 {
 		reply.index, reply.count = frame.Of(res).Fragment()
-		if fragments != 1 || reply.count < 2 || reply.index < 1 || reply.index > reply.count || len(body) == 0 {
+		if fragments != 1 || reply.count < 2 { // Or it would be taken for a whole reply
 			return nil, errors.New("invalid WebSocket fragment")
 		}
 	}

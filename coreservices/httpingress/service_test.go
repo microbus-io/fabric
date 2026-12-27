@@ -4427,6 +4427,7 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 	type tab struct {
 		conn         *websocket.Conn
 		s            *socket
+		err          error  // Why it did not open
 		Address      string `json:"address"`
 		HasTakenOver bool   `json:"hasTakenOver"`
 	}
@@ -4446,28 +4447,44 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 		}
 		opened := make(chan *tab, 1)
 		go func() {
-			conn, _, err := openSocket(f.ctx, bases[replica], allocation)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			tab := &tab{conn: conn}
-			err = json.Unmarshal(f.readAny(conn).body, tab)
-			if err != nil {
-				t.Error(err)
-			}
-			id, _, _ := strings.Cut(strings.TrimPrefix(tab.Address, "ext-"), ".")
-			tab.s, err = replicas[replica].sockets.find(id)
-			if err != nil {
-				t.Error(err)
-			}
+			tab := &tab{}
+			tab.err = func() (err error) {
+				tab.conn, _, err = openSocket(f.ctx, bases[replica], allocation)
+				if err != nil {
+					return err
+				}
+				_, wire, err := tab.conn.Read(f.ctx)
+				if err != nil {
+					return err
+				}
+				connected, err := parseFixtureFrame(wire)
+				if err != nil {
+					return err
+				}
+				err = json.Unmarshal(connected.body, tab)
+				if err != nil {
+					return err
+				}
+				id, _, _ := strings.Cut(strings.TrimPrefix(tab.Address, "ext-"), ".")
+				tab.s, err = replicas[replica].sockets.find(id)
+				return err
+			}()
 			opened <- tab
 		}()
 		return opened
 	}
+	// await waits for a connection that start opens
+	await := func(t *testing.T, opened <-chan *tab) *tab {
+		t.Helper()
+		tab := receiveSocketFixture(t, f.ctx, opened)
+		if tab.err != nil {
+			t.Fatal(tab.err)
+		}
+		return tab
+	}
 	open := func(t *testing.T, replica int, subject string, replaced string) *tab {
 		t.Helper()
-		tab := receiveSocketFixture(t, f.ctx, start(t, replica, subject, replaced))
+		tab := await(t, start(t, replica, subject, replaced))
 		t.Cleanup(func() { tab.conn.CloseNow() })
 		return tab
 	}
@@ -4632,7 +4649,7 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 				opening = start(t, 1, "", old.Address)
 			}
 			resume()
-			successor := receiveSocketFixture(t, f.ctx, opening)
+			successor := await(t, opening)
 			assert.Equal(map[string][]string{"room": {"lobby"}}, labelsOf(successor), checkpoint)
 			giveUp(old)
 			err = at(0).SetSocketLabels(f.ctx, inLobby, move)
@@ -4718,7 +4735,7 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 						opening, resume := startAndHold(t, replica, old, checkpoint)
 						assert.NoError(tc.change(old))
 						resume()
-						successor := receiveSocketFixture(t, f.ctx, opening)
+						successor := await(t, opening)
 						defer successor.conn.CloseNow()
 						assert.Equal(tc.want, labelsOf(old))
 						assert.Equal(tc.want, labelsOf(successor))
@@ -4764,7 +4781,7 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 		}
 		label(t, old, httpingressapi.SocketLabels{"room": "hall"})
 		resume()
-		successor := receiveSocketFixture(t, f.ctx, opening)
+		successor := await(t, opening)
 		defer successor.conn.CloseNow()
 		assert.Equal(map[string][]string{"room": {"hall"}, "team": {"blue", "red"}}, labelsOf(successor))
 	})
@@ -4800,7 +4817,7 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 				f.reply(old.conn, m, "old")
 				assert.Equal(map[string]string{old.Address: "old"}, repliesOf(t, responses))
 				resume()
-				successor := receiveSocketFixture(t, f.ctx, opening)
+				successor := await(t, opening)
 				found, err = f.findWebSockets(httpingressapi.SocketSelector{"client": key, "room": "lobby"})
 				assert.NoError(err)
 				assert.Len(found, 2)
@@ -4820,7 +4837,7 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 			assert.NoError(err)
 			label(t, old, httpingressapi.SocketLabels{"room": "hall"})
 			resume()
-			successor := receiveSocketFixture(t, f.ctx, opening)
+			successor := await(t, opening)
 			assert.Equal(map[string][]string{"room": {"hall"}, "plan": {"pro"}}, labelsOf(successor))
 			found, err := f.findWebSockets(httpingressapi.SocketSelector{"room": "hall"})
 			assert.NoError(err)
@@ -4845,7 +4862,7 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 				assert.NoError(err)
 			}
 			resume()
-			successor := receiveSocketFixture(t, f.ctx, opening)
+			successor := await(t, opening)
 			assert.Equal(map[string][]string{"room": {"hall"}}, labelsOf(successor))
 			f.send(f.ctx, successor.Address, "/next", nil)
 			assert.Equal("/next", f.read(successor.conn).path) // It is open
@@ -4903,7 +4920,7 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 		attempted := old.s.successors[0]
 		label(t, old, httpingressapi.SocketLabels{"room": "hall"}) // The old one passes it on
 		resume()
-		other := receiveSocketFixture(t, f.ctx, opening)
+		other := await(t, opening)
 		defer other.conn.CloseNow()
 		assert.False(other.HasTakenOver)
 		assert.Len(labelsOf(other), 0) // Its client starts over
@@ -4917,7 +4934,7 @@ func TestHTTPIngress_HandOverSocketLabels(t *testing.T) { // MARKER: HandOverSoc
 		opening, resume := startAndHold(t, 1, old, checkpointSocketHandOver) // The new one has the labels
 		drop(t, old)
 		resume()
-		other := receiveSocketFixture(t, f.ctx, opening)
+		other := await(t, opening)
 		defer other.conn.CloseNow()
 		assert.False(other.HasTakenOver)
 		assert.Len(labelsOf(other), 0)

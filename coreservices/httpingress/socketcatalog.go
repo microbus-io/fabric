@@ -417,7 +417,7 @@ func (c *socketCatalog) inherit(id string, labels map[string][]string, replicaID
 // kill drops the connections whose labels match the selector.
 func (c *socketCatalog) kill(selector map[string][]string) {
 	for _, s := range c.match(selector) {
-		s.terminate("killed")
+		s.terminate(reasonKilled)
 	}
 }
 
@@ -469,7 +469,7 @@ func (c *socketCatalog) drain(ctx context.Context) {
 		case <-s.done:
 		case <-ctx.Done():
 			for _, s := range entries {
-				s.terminate("shutdown")
+				s.terminate(reasonShutdown)
 			}
 			return
 		}

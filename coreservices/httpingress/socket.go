@@ -47,8 +47,22 @@ const (
 	phaseClosing  // It is closed, or about to be, and the calls that were pending have ended
 )
 
+// The reasons for which a connection closes
+const (
+	reasonClosed      = "closed"       // The client closed it, or it dropped
+	reasonHeartbeat   = "heartbeat"    // The client did not answer a ping
+	reasonKilled      = "killed"       // By KillSockets
+	reasonNotReplaced = "not_replaced" // The client did not reply to go-away in time
+	reasonReplaced    = "replaced"     // The client has another one
+	reasonShutdown    = "shutdown"     // It was still open at the end of the drain
+	reasonWriteFailed = "write_failed"
+	reasonHandshake   = "handshake" // It never opened, so it is not counted
+)
+
 // socketCloseReasons are the reasons for which a connection that was open can end, as ClosedSockets counts them.
-var socketCloseReasons = []string{"closed", "heartbeat", "killed", "not_replaced", "replaced", "shutdown", "write_failed"}
+var socketCloseReasons = []string{
+	reasonClosed, reasonHeartbeat, reasonKilled, reasonNotReplaced, reasonReplaced, reasonShutdown, reasonWriteFailed,
+}
 
 // socket is an upgraded WebSocket connection held by this ingress replica.
 type socket struct {
@@ -131,7 +145,7 @@ func (s *socket) run() {
 	tasks.Go(s.writeLoop)
 	tasks.Go(s.pingLoop)
 	s.readLoop()
-	s.terminate("closed")
+	s.terminate(reasonClosed)
 	tasks.Wait()
 	s.svc.sockets.remove(s)
 	s.mu.Lock()
@@ -164,7 +178,7 @@ func (s *socket) drain() {
 // giveUp drops a draining connection, unless its client replied to go-away.
 func (s *socket) giveUp() {
 	if s.phase.Load() == phaseDraining {
-		s.terminate("not_replaced")
+		s.terminate(reasonNotReplaced)
 	}
 }
 
@@ -194,7 +208,7 @@ func (s *socket) retire() {
 // client answers with its own, or after the WebSocket library's timeout if it does not.
 func (s *socket) closeDrained() {
 	s.mu.Lock()
-	ok := s.beginClosingLocked("replaced")
+	ok := s.beginClosingLocked(reasonReplaced)
 	s.mu.Unlock()
 	if !ok {
 		return
@@ -274,7 +288,7 @@ func (s *socket) ping(timeout time.Duration, since time.Time) bool {
 	if err == nil {
 		return true
 	}
-	s.terminate("heartbeat")
+	s.terminate(reasonHeartbeat)
 	return false
 }
 
@@ -329,17 +343,11 @@ func (c *socketCall) prepareChunk() (err error) {
 // assembleLocked collects the chunks of the reply to the call, and returns the reply once complete, or nil until then. The caller holds
 // the lock of the connection.
 func (c *socketCall) assembleLocked(reply *socketReply) (*http.Response, error) {
-	if reply.index == 1 && c.defrag != nil {
-		return nil, errors.New("repeated first chunk")
-	}
 	if reply.count == 1 {
 		return reply.response, nil
 	}
-	if reply.index == 1 {
-		c.defrag = httpx.NewDefragResponse()
-	}
 	if c.defrag == nil {
-		return nil, errors.New("chunk %d of %d without the first", reply.index, reply.count)
+		c.defrag = httpx.NewDefragResponse()
 	}
 	isComplete, err := c.defrag.Add(reply.response)
 	if err != nil || !isComplete {
@@ -489,7 +497,7 @@ func (s *socket) writeConnected() bool {
 	call := s.controlCall(utils.RandomIdentifier(22), "/connected", body)
 	err := call.prepareChunk()
 	if err != nil {
-		s.terminate("write_failed")
+		s.terminate(reasonWriteFailed)
 		return false
 	}
 	return s.writeChunk(call)
@@ -518,7 +526,7 @@ func (s *socket) nextCallLocked() *socketCall {
 func (s *socket) writeChunk(call *socketCall) bool {
 	block, err := call.request.encode(call.written)
 	if err != nil {
-		s.terminate("write_failed")
+		s.terminate(reasonWriteFailed)
 		return false
 	}
 	defer mem.Free(block)
@@ -535,7 +543,7 @@ func (s *socket) writeChunk(call *socketCall) bool {
 	}
 	err = s.conn.Write(s.ctx, websocket.MessageBinary, *block)
 	if err != nil {
-		s.terminate("write_failed")
+		s.terminate(reasonWriteFailed)
 		return false
 	}
 	s.lastWrite.Store(time.Now().UnixNano())

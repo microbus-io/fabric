@@ -16,10 +16,6 @@ limitations under the License.
 
 package httpingressapi
 
-import (
-	"strings"
-)
-
 // AllowedUncredentialedOriginsStr is the value of the AllowedUncredentialedOrigins config: a comma-separated list of
 // CORS origins, each an http or https scheme and a host, with an optional port, such as https://app.example, or * for
 // any origin.
@@ -30,11 +26,15 @@ func (o AllowedUncredentialedOriginsStr) String() string {
 	return string(o)
 }
 
+// Origins returns the origins of the list, of which * stands for any.
+func (o AllowedUncredentialedOriginsStr) Origins() []string {
+	return splitOrigins(string(o))
+}
+
 // Validate returns an error if an entry is neither an origin nor the wildcard origin.
 func (o AllowedUncredentialedOriginsStr) Validate() error {
-	for origin := range strings.SplitSeq(string(o), ",") {
-		origin = strings.TrimSpace(origin)
-		if origin == "" || origin == "*" {
+	for _, origin := range o.Origins() {
+		if origin == "*" {
 			continue
 		}
 		err := checkOrigin(origin)

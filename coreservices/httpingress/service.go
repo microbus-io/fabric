@@ -77,17 +77,18 @@ The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
-	listeners             map[int]*httpListener
-	retiring              map[*http.Server]context.CancelFunc
-	retiringWG            sync.WaitGroup
-	retrying              bool
-	retryCtx              context.Context
-	retryCancel           context.CancelFunc
-	retryDone             chan struct{}
+	mux         sync.Mutex // Guards the listeners, those that are retiring, and the retries
+	listeners   map[int]*httpListener
+	retiring    map[*http.Server]context.CancelFunc
+	retiringWG  sync.WaitGroup
+	retrying    bool
+	retryCtx    context.Context
+	retryCancel context.CancelFunc
+	retryDone   chan struct{}
+
 	certs                 *httpx.CertStore
 	certsCancel           context.CancelFunc
 	certsDone             chan struct{}
-	mux                   sync.Mutex
 	credentialedOrigins   atomic.Pointer[map[string]bool]
 	uncredentialedOrigins atomic.Pointer[map[string]bool]
 	allowedHosts          atomic.Pointer[hostPolicy]
@@ -339,9 +340,6 @@ func (svc *Service) applyHTTPServers(ctx context.Context) (err error) {
 	return nil
 }
 
-// maxRequestHeaderBytes limits the headers of a request. Go allows 4KB more, and answers a 431 past that.
-const maxRequestHeaderBytes = 32 << 10 // Same for all ingress and egress microservices
-
 // startHTTPServer starts an HTTP server listening on the port of the spec.
 func (svc *Service) startHTTPServer(ctx context.Context, spec listenerSpec) (l *httpListener, err error) {
 	// https://pkg.go.dev/net/http?utm_source=godoc#Server
@@ -351,7 +349,7 @@ func (svc *Service) startHTTPServer(ctx context.Context, spec listenerSpec) (l *
 		ReadHeaderTimeout: spec.readHeaderTimeout,
 		ReadTimeout:       spec.readTimeout,
 		WriteTimeout:      spec.writeTimeout,
-		MaxHeaderBytes:    maxRequestHeaderBytes,
+		MaxHeaderBytes:    utils.MaxHeaderBytes, // Go allows 4KB more, and answers a 431 past that
 		ErrorLog:          newHTTPLogger(svc),
 	}
 	if spec.tls {
@@ -837,7 +835,7 @@ When both origin lists are empty (the default), no origin is refused, and browse
 When either list is set, an origin that neither names is refused, except a page's own.
 */
 func (svc *Service) OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error) { // MARKER: AllowedCredentialedOrigins
-	origins := originSet(svc.AllowedCredentialedOrigins().String())
+	origins := originSet(svc.AllowedCredentialedOrigins().Origins())
 	svc.credentialedOrigins.Store(&origins)
 	return nil
 }
@@ -854,7 +852,7 @@ When both origin lists are empty (the default), no origin is refused, and browse
 When either list is set, an origin that neither names is refused, except a page's own.
 */
 func (svc *Service) OnChangedAllowedUncredentialedOrigins(ctx context.Context) (err error) { // MARKER: AllowedUncredentialedOrigins
-	origins := originSet(svc.AllowedUncredentialedOrigins().String())
+	origins := originSet(svc.AllowedUncredentialedOrigins().Origins())
 	svc.uncredentialedOrigins.Store(&origins)
 	return nil
 }
@@ -900,12 +898,12 @@ func (svc *Service) isInternalPortAllowed(port int) bool {
 // hostname, with an optional port written without leading zeros, is a 404, and so is a hostname with a prefix that
 // addresses a replica (id-), a locality (loc-) or something inside a microservice (ext-), which only microservices may
 // use. A path with a segment such as {name}, which publishing the request would fill from its query, is a 400.
-func resolveInternalURL(externalURL *url.URL) (natsURL *url.URL, err error) {
+func resolveInternalURL(externalURL *url.URL) (internalURL *url.URL, err error) {
 	externalURI := externalURL.RequestURI()
 	if !strings.HasPrefix(externalURI, "/") {
 		externalURI = "/" + externalURI
 	}
-	internalURL, err := httpx.ParseURL("https:/" + externalURI) // First part of the URL is the internal host
+	internalURL, err = httpx.ParseURL("https:/" + externalURI) // First part of the URL is the internal host
 	if err != nil {
 		return nil, errors.New("", http.StatusNotFound)
 	}
@@ -1004,7 +1002,8 @@ func (svc *Service) fetchBearerTokenKeys(ctx context.Context, host string, kid s
 	return keys, maxAgeSeconds, false, nil
 }
 
-// exchangeToken validates the external bearer token and returns a corresponding internal access token.
+// exchangeToken returns the internal access token that corresponds to an external bearer token. It is "" without an error if the bearer
+// token is not valid, which leaves the request anonymous.
 func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (accessToken string, err error) {
 	if !utils.LooksLikeJWT(bearerToken) {
 		return "", nil
@@ -1199,11 +1198,11 @@ func (svc *Service) RelayToSocket(w http.ResponseWriter, r *http.Request) (err e
 		return errors.New("invalid WebSocket request path", http.StatusBadRequest)
 	}
 	host, _, _ := strings.Cut(strings.ToLower(r.Host), ":")
-	conn, _, ok := svc.parseSocketAddress(host)
+	id, _, ok := svc.parseSocketAddress(host)
 	if !ok { // An event, which names the host that its clients act as
 		return errors.Trace(svc.relayEvent(w, r, host, path))
 	}
-	s, err := svc.sockets.find(conn)
+	s, err := svc.sockets.find(id)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -1351,14 +1350,14 @@ func (svc *Service) HandOverSocketLabels(ctx context.Context, address string, su
 	if err != nil {
 		return errors.Trace(err)
 	}
-	conn, err := svc.ownSocket(address)
+	id, err := svc.ownSocketID(address)
 	if err != nil {
 		return errors.Trace(err)
 	}
 	replicaID := frame.Of(ctx).FromID() // The one that calls holds the successor
 	// Again if they changed while the successor got them, until it has the current ones
 	for isHandedOver := false; !isHandedOver; {
-		labels, version, err := svc.sockets.labelsFor(conn, sub)
+		labels, version, err := svc.sockets.labelsFor(id, sub)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -1367,7 +1366,7 @@ func (svc *Service) HandOverSocketLabels(ctx context.Context, address string, su
 			return errors.Trace(err)
 		}
 		svc.seams.Checkpoint(ctx, checkpointSocketHandOver)
-		isHandedOver, err = svc.sockets.handOver(conn, successor, replicaID, version)
+		isHandedOver, err = svc.sockets.handOver(id, successor, replicaID, version)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -1389,11 +1388,11 @@ func (svc *Service) InheritSocketLabels(ctx context.Context, address string, lab
 	if err != nil {
 		return errors.Trace(err)
 	}
-	conn, err := svc.ownSocket(address)
+	id, err := svc.ownSocketID(address)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return errors.Trace(svc.sockets.inherit(conn, socketLabelsOf(labels), frame.Of(ctx).FromID()))
+	return errors.Trace(svc.sockets.inherit(id, socketLabelsOf(labels), frame.Of(ctx).FromID()))
 }
 
 /*
@@ -1423,18 +1422,18 @@ with none, fails with a 403. If the client is replacing the connection, the call
 was replaced a while ago, the call fails with a 410 and the fault code socket_gone.
 */
 func (svc *Service) LabelSocket(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) { // MARKER: LabelSocket
-	conn, replicaID, ok := svc.parseSocketAddress(address)
+	id, replicaID, ok := svc.parseSocketAddress(address)
 	if !ok {
 		return errors.New("invalid address of a WebSocket connection", http.StatusBadRequest)
 	}
 	if replicaID != svc.ID() {
 		err = httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).LabelSocket(ctx, address, labels)
 		if errors.FaultCode(err) == "undelivered" {
-			return errSocketGone(conn) // The replica is gone, and the connection with it
+			return errSocketGone(id) // The replica is gone, and the connection with it
 		}
 		return errors.Trace(err)
 	}
-	successors, err := svc.sockets.label(conn, actorSubject(ctx), socketLabelsOf(labels))
+	successors, err := svc.sockets.label(id, actorSubject(ctx), socketLabelsOf(labels))
 	if err != nil {
 		return errors.Trace(err)
 	}

@@ -926,10 +926,52 @@ func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 	if err != nil || len(listed) != 1 || listed[0].ID != id || listed[0].Address != host {
 		t.Fatalf("list connections: %+v, %v", listed, err)
 	}
-	// A path that starts with // would name another host and port, here the fixture's echo endpoint
+	// A path that starts with // could be taken for another host, here the fixture's echo endpoint. The generated client refuses it, and
+	// so does the relay
 	_, err = f.api.ForHost(host).RelayToSocket(f.ctx, "GET", "//socket.fixture/echo", nil)
-	if err == nil {
-		t.Fatal("a path that names another host was not refused")
+	if err == nil || !strings.Contains(err.Error(), "relative URL") {
+		t.Fatalf("a path that names another host, to the client: %v", err)
+	}
+	_, err = f.gateway.Request(f.ctx, pub.POST("https://"+host+":435//socket.fixture/echo"), pub.Body("echo"))
+	if errors.StatusCode(err) != http.StatusBadRequest || !strings.Contains(err.Error(), "invalid WebSocket request path") {
+		t.Fatalf("a path that names another host, to the relay: %v", err)
+	}
+}
+
+// TestHTTPIngress_WebSocketDrainSpread checks that a drain tells the clients to reconnect over the first half of the time that it
+// leaves them, and not all at once.
+func TestHTTPIngress_WebSocketDrainSpread(t *testing.T) {
+	f := newSocketFixture(t, true)
+	var sockets []*socket
+	for range 12 {
+		_, _, id := f.dial()
+		sockets = append(sockets, f.socket(id))
+	}
+	const spread = 600 * time.Millisecond
+	ctx, cancel := context.WithTimeout(f.ctx, 2*spread+socketOverlap)
+	defer cancel()
+	begin := time.Now()
+	drained := make(chan bool, 1)
+	go func() {
+		f.svc.sockets.drain(ctx)
+		drained <- true
+	}()
+	told := make(map[*socket]time.Duration)
+	f.waitUntil("every client was told", func() bool {
+		for _, s := range sockets {
+			_, ok := told[s]
+			if !ok && s.phase.Load() >= phaseDraining {
+				told[s] = time.Since(begin)
+			}
+		}
+		return len(told) == len(sockets)
+	})
+	cancel()
+	receiveSocketFixture(t, f.ctx, drained)
+	moments := slices.Sorted(maps.Values(told))
+	first, last := moments[0], moments[len(moments)-1]
+	if last-first < spread/4 || last > spread+500*time.Millisecond {
+		t.Fatalf("told from %v to %v, of %v", first, last, spread)
 	}
 }
 

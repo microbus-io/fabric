@@ -83,8 +83,8 @@ const (
 )
 
 // errSocketGone is the error of a call that did not reach the client, because its connection is closed or closing.
-func errSocketGone(conn string) error {
-	return errors.New("the WebSocket connection is gone", http.StatusGone, "[socket_gone]", "conn", conn)
+func errSocketGone(id string) error {
+	return errors.New("the WebSocket connection is gone", http.StatusGone, "[socket_gone]", "conn", id)
 }
 
 // isSocketGone reports whether a call did not reach the client, because its connection is closed or closing.
@@ -115,16 +115,16 @@ func replicaOfAllocation(allocation string) (replicaID string, ok bool) {
 }
 
 // parseSocketAddress returns the ID of the connection at the address, and that of the replica that holds it.
-func (svc *Service) parseSocketAddress(address string) (conn string, replicaID string, ok bool) {
+func (svc *Service) parseSocketAddress(address string) (id string, replicaID string, ok bool) {
 	segments := strings.SplitN(address, ".", 3)
 	if len(segments) != 3 || segments[2] != svc.Hostname() {
 		return "", "", false
 	}
-	conn, ok = strings.CutPrefix(segments[0], "ext-")
-	if !ok || httpx.ValidateHostname(conn) != nil || !isReplicaID(segments[1]) {
+	id, ok = strings.CutPrefix(segments[0], "ext-")
+	if !ok || httpx.ValidateHostname(id) != nil || !isReplicaID(segments[1]) {
 		return "", "", false
 	}
-	return conn, segments[1], true
+	return id, segments[1], true
 }
 
 // replicaHost returns the host at which a replica of the ingress is called.
@@ -132,13 +132,13 @@ func (svc *Service) replicaHost(replicaID string) string {
 	return replicaID + "." + svc.Hostname()
 }
 
-// ownSocket returns the ID of the connection at the address, which this replica is to hold.
-func (svc *Service) ownSocket(address string) (conn string, err error) {
-	conn, replicaID, ok := svc.parseSocketAddress(address)
+// ownSocketID returns the ID of the connection at the address, which this replica is to hold.
+func (svc *Service) ownSocketID(address string) (id string, err error) {
+	id, replicaID, ok := svc.parseSocketAddress(address)
 	if !ok || replicaID != svc.ID() {
 		return "", errors.New("not the address of a WebSocket connection to this replica", http.StatusBadRequest)
 	}
-	return conn, nil
+	return id, nil
 }
 
 // serveSocketUpgrade claims the client's allocation, and upgrades the client's connection to a WebSocket. It returns the status code
@@ -163,7 +163,7 @@ func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (
 		return refuse(http.StatusServiceUnavailable, "WebSocket connection unavailable")
 	}
 
-	hostname, sub, err := svc.claimSocket(r.Context(), r.URL.Query().Get("alloc"))
+	hostname, sub, err := svc.claimAllocation(r.Context(), r.URL.Query().Get("alloc"))
 	if err != nil {
 		log := svc.LogInfo
 		if errors.StatusCode(err) >= 500 {
@@ -181,7 +181,7 @@ func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (
 		if attached {
 			return
 		}
-		socket.terminate("handshake")
+		socket.terminate(reasonHandshake)
 		svc.sockets.remove(socket)
 		close(socket.done)
 		if conn != nil {
@@ -214,9 +214,9 @@ func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (
 	return http.StatusSwitchingProtocols, 0, nil
 }
 
-// claimSocket claims an allocation from the replica that holds it, and returns the hostname that its client acts as, and the sub of its
+// claimAllocation claims an allocation from the replica that holds it, and returns the hostname that its client acts as, and the sub of its
 // actor.
-func (svc *Service) claimSocket(ctx context.Context, allocation string) (hostname string, sub string, err error) {
+func (svc *Service) claimAllocation(ctx context.Context, allocation string) (hostname string, sub string, err error) {
 	replicaID, ok := replicaOfAllocation(allocation)
 	if !ok {
 		return "", "", errors.New("invalid socket allocation", http.StatusBadRequest)

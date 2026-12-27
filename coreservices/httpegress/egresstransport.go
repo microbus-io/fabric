@@ -29,12 +29,10 @@ import (
 	"time"
 
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/internal/utils"
 	"golang.org/x/net/http/httpproxy"
 	"golang.org/x/net/idna"
 )
-
-// maxResponseHeaderBytes limits the headers of a response.
-const maxResponseHeaderBytes = 32 << 10 // Same for all ingress and egress microservices
 
 /*
 newEgressTransport creates the transport of an egress client, which sends each request through the proxy that the
@@ -49,7 +47,7 @@ func newEgressTransport(guarded bool, proxy *httpproxy.Config) *http.Transport {
 	transport.DialTLS = nil // Either would be used in place of DialContext for a direct https request
 	transport.DialTLSContext = nil
 	transport.MaxIdleConnsPerHost = cmp.Or(transport.MaxIdleConns, math.MaxInt) // Zero is no limit in all, but 2 per host
-	transport.MaxResponseHeaderBytes = maxResponseHeaderBytes
+	transport.MaxResponseHeaderBytes = utils.MaxHeaderBytes
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	selectProxy := proxy.ProxyFunc()
 	if !guarded {
