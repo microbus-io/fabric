@@ -213,7 +213,7 @@ graph.AddTransition("LowValue", workflow.End)
 Rules the validator enforces:
 
 - `when` is required on every `Switch` transition. Use `"true"` for the default catch-all.
-- A node that uses `Switch` must declare **every** success-path outgoing transition as `Switch`. Mixing `Switch` with `When`, plain `AddTransition`, `AddTransitionForEach`, or `AddTransitionGoto` from the same source is rejected. `AddTransitionOnError` stays allowed because they live on a different axis (error vs. success).
+- A node that uses `Switch` must declare **every** success-path outgoing transition as `Switch`. Mixing `Switch` with `When`, plain `AddTransition` or `AddTransitionForEach` from the same source is rejected. `AddTransitionGoto` and `AddTransitionOnError` stay allowed, since they are taken only when the task calls `flow.Goto` or fails.
 - A `Switch` transition cannot also be a `forEach`, `Goto` or `OnError` transition: each transition is one kind.
 
 If no `Switch` matches at runtime, the flow ends at the source node (no successor is created, the source step completes, and the flow transitions to `completed` via the normal "no next steps" path). To make termination explicit, target `workflow.End` from a final `Switch` with a tail predicate.
@@ -530,7 +530,7 @@ Pure computation can simply recompute its output.
 
 Each task step has an execution time budget enforced by the foreman as an HTTP call timeout. The foreman's `TimeBudget` config is the hard ceiling applied to every task dispatch: it defaults to `2m`, and its validation rejects anything outside `1s`-`15m`. A task endpoint declares its own, shorter budget on its subscription with the framework option `sub.TimeBudget(duration)`; the connector then shortens that task handler's context deadline to the smaller of the caller-provided budget and the declared one, so the task is cancelled at its declared bound. The budget is a property of the task endpoint, not of the workflow graph - the graph carries no timing.
 
-If a task exceeds its budget, the call to it ends with a `504`, which takes the task's `onError` transition or fails the step. If the foreman replica running a step crashes, another runs the step again, after about two minutes or once the step's time budget has passed, whichever is later. A task that intrinsically needs more than 15 minutes to finish must not block the worker - instead, use one of the two patterns below to free the worker between work and completion.
+If a task exceeds its budget, the call to it ends with a `504`, which takes the task's `onError` transition or fails the step. If the foreman replica running a step crashes, another runs the step again, after about two minutes or 30 seconds after the step's time budget ran out, whichever is later. A task that intrinsically needs more than 15 minutes to finish must not block the worker - instead, use one of the two patterns below to free the worker between work and completion.
 
 ### Pattern 1: Interrupt and External Resume
 
@@ -788,7 +788,8 @@ about to wait, so it (or a step just ahead of it) reports "pending" first.
 
 ## Debugging Workflows
 
-- `foremanapi.NewClient(svc).History(ctx, flowID)` - step-by-step execution trace with state snapshots and nested subgraph history
+- `foremanapi.NewClient(svc).History(ctx, flowID)` - the steps of a flow in order, with their status, timing and errors, and nested subgraph history, without their data
+- `foremanapi.NewClient(svc).Step(ctx, stepKey)` - one step with its data: the state that it got and the changes that it made
 - `foremanapi.NewClient(svc).Fork(ctx, stepKey, stateOverrides, opts)` - re-run a closed flow from the chosen step, with modified state, as a new self-contained flow that runs as the actor of the original. With nil `opts`, it keeps the priority, fairness and time budget of the original. The fork copies only what re-running the step needs, so its `History` starts there: read the earlier steps from the original. A fork from a step inside a fan-out branch keeps the other branches as the original ended them, so one that failed is still lost: fork at the fan-out to re-run them all. The original flow is immutable; Fork never mutates it. A terminal flow is recovered only by forking, not by an in-place restart.
 
 ## Listing, Retaining and Removing Flows

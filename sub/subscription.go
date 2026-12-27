@@ -88,7 +88,7 @@ type Subscription struct {
 /*
 NewSubscription creates a new subscription registered by name. The name must be a legal Go-style
 upper-case identifier (e.g. "MyEndpoint2"). Exactly one feature option ([Function], [Web],
-[InboundEvent], [Task], [Graph]) must be supplied. Defaults filled in after options are applied:
+[InboundEvent], [Task], [Workflow]) must be supplied. Defaults filled in after options are applied:
 
   - Method defaults to "ANY".
   - Route defaults to ":<port>/<kebab-name>" with the port determined by the feature type

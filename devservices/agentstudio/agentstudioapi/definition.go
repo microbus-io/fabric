@@ -15,7 +15,7 @@ const Hostname = "agentstudio.dev"
 const Name = "AgentStudio"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 18
+const Version = 19
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `AgentStudio is a developer console for inspecting flows running under the Foreman.`
@@ -50,7 +50,7 @@ var WorkflowDetail = define.Web{ // MARKER: WorkflowDetail
 	Host: Hostname, Method: "ANY", Route: "/workflows/{workflowURL...}",
 }
 
-// RunWorkflow renders a form to create and start a workflow with an initial state and FlowOptions.
+// RunWorkflow renders a form to create and start a workflow with an initial state.
 var RunWorkflow = define.Web{ // MARKER: RunWorkflow
 	Name: "RunWorkflow",
 	Host: Hostname, Method: "ANY", Route: "/run-workflow",

@@ -1120,7 +1120,7 @@ func (svc *Service) Assets(w http.ResponseWriter, r *http.Request) (err error) {
 }
 
 /*
-RunWorkflow renders a form to create and start a workflow with an initial state and FlowOptions.
+RunWorkflow renders a form to create and start a workflow with an initial state.
 */
 func (svc *Service) RunWorkflow(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: RunWorkflow
 	state := wf.StateOf(r)

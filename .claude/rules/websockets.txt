@@ -276,7 +276,7 @@ workers:
 | Error | Meaning |
 | --- | --- |
 | An error with no fault code | The client replied with it, whatever the status, or it is a `504` because the client did not reply in time |
-| `severed`, a `410` | The connection closed after the client got the request. It may have done the work, so repeat only what is safe to |
+| `severed`, a `410` | The connection closed after the request was sent. The client may have done the work, so repeat only what is safe to |
 | `socket_gone`, a `410` | Only when calling the address of a connection, or labeling one: it is closed, and the client did not get the request. An event leaves such a client out |
 | `undelivered`, a `404` | No replica acked the unicast in time, or the client had nothing to answer. Retry only what is safe to repeat |
 | A `400` | The event was fired without `httpingressapi.Select` |

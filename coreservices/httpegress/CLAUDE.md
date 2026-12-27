@@ -48,12 +48,12 @@ nor tracked. The transport therefore drops those that an application gave Go's d
 on such a dialer, such as to pin certificates, so `OnStartup` logs a warning rather than drop it silently. It is not an
 error, since the certificates are still verified.
 
-### Errors leave out the URL in LAB and PROD
+### Errors leave out the URL outside LOCAL and TESTING
 
 An error of Go's HTTP client quotes the URL of the request, whose query, and sometimes path, carries a credential in
 many APIs. The error is logged, recorded on spans and returned to the caller, from where it can leave the application,
-such as in the reply of a failed tool. In LAB and PROD, errors therefore name only the hostname, and the span of the
-request leaves out the path. In LOCAL and TESTING they keep the URL, which a developer needs to see what failed.
+such as in the reply of a failed tool. Errors therefore name only the hostname, and the span of the request leaves out
+the path. In LOCAL and TESTING they keep the URL, which a developer needs to see what failed.
 
 The errors of parsing a proxied request or the `Location` of a redirect quote them too, so `readProxiedRequest` and
 `remoteError` follow the same rule. Only the text of Go's error tells the latter apart, and
@@ -167,7 +167,7 @@ an error. The decoder is created once a byte of the body has arrived, so an empt
 
 ### Destinations are checked where the connection is made, or by the proxy
 
-In PROD and LAB the egress refuses non-public destinations, to keep a caller from using it to reach internal systems or
+In any deployment other than LOCAL and TESTING, the egress refuses non-public destinations, to keep a caller from using it to reach internal systems or
 the cloud metadata endpoint. A connection it dials directly is checked in the dialer's `Control` callback, on the exact
 IP being dialed, which also covers DNS rebinding and redirect targets.
 
@@ -213,7 +213,7 @@ request check and then match the dial exemption (`TestHttpegress_DirectRequestTo
 are parsed from the config the same way the config parses them.
 
 The config silently ignores a proxy address it cannot parse, and sends requests directly instead, so a typo in
-`HTTPS_PROXY` would quietly drop the policy the operator expected the proxy to enforce. In PROD and LAB, `OnStartup`
+`HTTPS_PROXY` would quietly drop the policy the operator expected the proxy to enforce. Other than in LOCAL and TESTING, `OnStartup`
 therefore fails on a non-empty proxy setting that does not parse. The error names the setting but not its value, which
 can carry credentials.
 

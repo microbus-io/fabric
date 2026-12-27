@@ -27,7 +27,8 @@ flows change (9). `frame.Of(ctx).Tenant()` is removed (10). The token services r
 `JWKS` takes the ID of a key (11). The default `BlockedPaths` of the HTTP ingress block other paths (12). `genservice`
 refuses some names of arguments (13). The HTTP egress refuses a response over 4 MB unless its request takes more, and both HTTP
 proxies take less memory (14). A time budget that runs out is a `504`, and the fault codes of undelivered requests change
-(15). `gencreds` and `gentopology` read the whole application (16).
+(15). An incoming email of the SMTP ingress has an envelope (16). `gencreds` and `gentopology` read the whole application (17).
+The user has to restart the whole application at once, and to scale the weights in the foreman's databases (18).
 
 ### 1. Delete the Old Folders of the Skills
 
@@ -152,6 +153,8 @@ A flow that sets no `FairnessKey` no longer gets one from the `tid` or `tenant` 
 tenants, set `FairnessKey` in the options of each `Create` and `Run` that starts a flow for one, from that claim. Otherwise a
 tenant that starts many flows holds up all others, which nothing reports.
 
+The weights that are stored in the foreman's databases have to be multiplied too, which the user does (18).
+
 ### 10. Replace `frame.Of(ctx).Tenant()` (Grep-Guided)
 
 `Tenant` is removed. It returned the `tid` or `tenant` claim as a number, and `0`, with no error, if the claim was missing or not
@@ -188,6 +191,8 @@ which is the lifetime of the token. Remove it from the config files and the code
 grep -rnI --exclude-dir=.git --exclude-dir=vendor --exclude-dir=node_modules --exclude-dir=.claude 'DefaultTokenLifetime' .
 ```
 
+Look in `config.local.yaml` by its path too, here and in step 14, since a search may skip the files that git ignores.
+
 `JWKS` of both token services takes the ID of the key that the caller needs, and `LocalKeys` of `access.token.core` a hash of
 the keys that the caller holds. Find the code that calls or mocks them, which is rare, since only the framework needs them:
 
@@ -215,8 +220,9 @@ grep -rnE --include='definition.go' --exclude-dir=vendor --exclude-dir=.claude \
 ```
 
 Of a microservice whose hostname ends in `.env`, only the root path is blocked. If there are any, set `BlockedPaths` of
-`http.ingress.core` in `config.yaml` to the default, as its `manifest.yaml` has it, without the entry that blocks them. The value
-replaces the default, so it needs the other entries too.
+`http.ingress.core` in `config.yaml` to the default without the entry that blocks them. The value replaces the default, so it needs
+the other entries too. The default is in `coreservices/httpingress/manifest.yaml`, in the directory that
+`go list -m -f '{{.Dir}}' github.com/microbus-io/fabric` prints.
 
 ### 13. Rename the Arguments That `genservice` Refuses
 
@@ -295,6 +301,7 @@ grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude \
   the `onErr` of a task, such as in the condition of a `flow.Retry`. Keep it for the foreman's `Run` and `Await`, which still end
   a wait that ran out with a `408`, for a subgraph whose graph did not load in time, for a `408` that the project returns itself,
   and for one of a remote server that is called through the HTTP egress. Check for both if the code does not tell.
+- Replace `foremanapi.AckTimeouts` with `foremanapi.UndeliveredTasks`.
 - Remove `httpingress.GatewayErrors` and `middleware.GatewayErrors()`, which have nothing left to do. If a middleware of the
   project is inserted before or after it, insert that one after `httpingress.Logger`.
 - The `http.ResponseWriter` of a web handler is now an `*httpx.MultiResponseRecorder`, so `w.(*httpx.ResponseRecorder)` no longer
@@ -316,30 +323,60 @@ endpoint of the project that is on that port, or at that path, elsewhere:
 grep -rnE --include='definition.go' --exclude-dir=vendor --exclude-dir=.claude '":435|:435/|"//sockets/client\.js' .
 ```
 
-### 16. Check the NATS Permissions
+### 16. Update the Handlers of Incoming Emails (Grep-Guided)
+
+`smtpingressapi.Email` was another name of `letters.Email`, and is now a struct that embeds it, along with an `Envelope` of what the
+sending server said about the message. The SMTP ingress no longer adds the headers `Delivered-To` and `Received`, so one of that name
+is now one that the author of the message wrote. Code that reads it compiles, and trusts the author. Find the handlers:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'smtpingressapi\.|letters\.Email|Delivered-To' .
+```
+
+- Have a handler that takes a `*letters.Email` take a `*smtpingressapi.Email`. The fields of the embedded one are read as before.
+- Read the recipients from `email.Envelope.Recipients`, in place of the header `Delivered-To`, which named the first one only, and
+  the IP of the client from `email.Envelope.ClientIP`, in place of `Received`.
+- In a test, write `smtpingressapi.Email{Email: letters.Email{Text: "..."}}` for `smtpingressapi.Email{Text: "..."}`.
+
+### 17. Check the NATS Permissions
 
 `gencreds` and `gentopology` no longer take `--manifests`. Replace it with `--bundle` and the `main.go` of the application, in the
 scripts of the project's deployment too:
 
 ```bash
-grep -rnIE --exclude-dir=.git --exclude-dir=vendor --exclude-dir=node_modules --exclude-dir=.claude '\-\-manifests' .
+grep -rnIE --exclude-dir=.git --exclude-dir=vendor --exclude-dir=node_modules --exclude-dir=.claude -e '-manifests\b' .
 ```
 
 `gencreds` now also sees the calls that a microservice makes from code outside its directory, such as those of a claims
 transformer in `main.go`, which had no permission in production. It warns of a call whose microservice the code does not show,
 such as one kept in a variable or a map, and of a request whose URL is known only at run time, which was silently permitted
-everything. The new options `pub.Grant` and `pub.GrantURL` declare the endpoints of such a request. Run it for each application
-of the project, and resolve its warnings as `.claude/rules/acl.txt` describes:
+everything. The new options `pub.Grant` and `pub.GrantURL` declare the endpoints of such a request. It reads code that compiles, so
+run it after `SKILL.md` regenerated the boilerplate and `go vet` passed. Run it for each application of the project, and resolve its
+warnings as `.claude/rules/acl.txt` describes:
 
 ```bash
 go run github.com/microbus-io/fabric/cmd/gencreds --bundle main/main.go --check
 ```
 
-### 17. Tell the User
+### 18. Tell the User
 
 **Tell the user first that this version cannot run beside the previous one.** The microservices do not agree on the fault codes and
 the statuses above, so that work can run twice while old and new replicas talk to each other. Shut down the whole application, and
 start it with the new version, rather than replace the replicas one after another.
+
+If the project runs workflows, and keeps the databases of its foreman, give the user these statements to run on each shard while
+everything is shut down, one time only. Otherwise the flows that are open get a thousandth of the share of new ones:
+
+```sql
+UPDATE dwarf_flows SET fairness_weight = CASE WHEN fairness_weight >= 1000 THEN 1000000 ELSE fairness_weight * 1000 END;
+UPDATE dwarf_steps SET fairness_weight = CASE WHEN fairness_weight >= 1000 THEN 1000000 ELSE fairness_weight * 1000 END;
+```
+
+A flow that continues or forks an archived one takes over its weight. If the project does that, the first statement is for the
+`dwarf_flows_<day>` tables of the archive too.
+
+If the project has alerts that look for the text of an error of the HTTP servers or of the NATS connection in the message of a log, tell
+the user that the message is now always `HTTP server` or `NATS connection`, and that the text is in the attribute `error`.
 
 Microservices can now call browsers and other clients that keep a WebSocket open to the HTTP ingress, such as to push a message to a
 page. The rules are in `.claude/rules/websockets.txt`, and the skill is `add-websocket-function`. WebSockets are on by default, and

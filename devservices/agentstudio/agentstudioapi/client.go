@@ -271,7 +271,7 @@ func (_c MulticastClient) WorkflowDetail(ctx context.Context, method string, rel
 }
 
 /*
-RunWorkflow renders a form to create and start a workflow with an initial state and FlowOptions.
+RunWorkflow renders a form to create and start a workflow with an initial state.
 */
 func (_c Client) RunWorkflow(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: RunWorkflow
 	if method == "" {
@@ -292,7 +292,7 @@ func (_c Client) RunWorkflow(ctx context.Context, method string, relativeURL str
 }
 
 /*
-RunWorkflow renders a form to create and start a workflow with an initial state and FlowOptions.
+RunWorkflow renders a form to create and start a workflow with an initial state.
 */
 func (_c MulticastClient) RunWorkflow(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: RunWorkflow
 	if method == "" {

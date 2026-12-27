@@ -5,7 +5,7 @@ general:
   hostname: agentstudio.dev
   description: AgentStudio is a developer console for inspecting flows running under the Foreman.
   package: github.com/microbus-io/fabric/devservices/agentstudio
-  modifiedAt: "2026-11-09T01:44:44Z"
+  modifiedAt: "2026-12-27T02:27:32Z"
 
 webs:
   ListFlows:
@@ -29,7 +29,7 @@ webs:
     method: ANY
     route: /workflows/{workflowURL...}
   RunWorkflow:
-    description: RunWorkflow renders a form to create and start a workflow with an initial state and FlowOptions.
+    description: RunWorkflow renders a form to create and start a workflow with an initial state.
     method: ANY
     route: /run-workflow
   ContinueFlow:

@@ -203,7 +203,7 @@ func (svc *Service) LoadREST(ctx context.Context, personKey int) (httpResponseBo
 ```
 
 - **A missing row is an outcome, not an error.** Return `found`, `stored` or `deleted` from the JSON endpoints rather
-  than a 404 error: every error an endpoint returns is logged as one. The REST endpoints turn them into 404s.
+  than a 404 error, which is logged, and which a caller can take for a failure. The REST endpoints turn them into 404s.
 - **Status codes:** 201 on create, 200 with a body on read, 204 on update and delete, 404 when missing, and 409 when
   a conditional update loses to a newer revision (see below) or a unique value is taken. Invalid input is already a 400
   from `dv8` validation.

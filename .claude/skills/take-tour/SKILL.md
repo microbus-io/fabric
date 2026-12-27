@@ -62,6 +62,7 @@ app.Add(
 	chatroom.NewService(),
 	weather.NewService(),
 	flightbooking.NewService(),
+	embedder.NewService(),
 	// LLM core and providers - required by the chatbox, weather, and flight-booking demos
 	llm.NewService(),
 	claudellm.NewService(),
@@ -81,6 +82,7 @@ import (
 	"github.com/microbus-io/fabric/exampleservices/chatroom"
 	"github.com/microbus-io/fabric/exampleservices/creditflow"
 	"github.com/microbus-io/fabric/exampleservices/yellowpages"
+	"github.com/microbus-io/fabric/exampleservices/embedder"
 	"github.com/microbus-io/fabric/exampleservices/eventsink"
 	"github.com/microbus-io/fabric/exampleservices/eventsource"
 	"github.com/microbus-io/fabric/exampleservices/flightbooking"

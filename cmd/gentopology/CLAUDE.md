@@ -52,9 +52,9 @@ runs as it:
   bundle microservices are filtered out, and the result determines the
   cloud value. The rest of the `*api` package is not scanned: the URLs in
   its generated client and field descriptions are not called.
-  - exactly one external host → that hostname
-  - zero or multiple → `"various"`
-  - the HTTP egress itself → `"HTTP"`, since it reaches the hosts of all the
+  - exactly one external host -> that hostname
+  - zero or multiple -> `"various"`
+  - the HTTP egress itself -> `"HTTP"`, since it reaches the hosts of all the
     others
 
   The URL scan reads raw bytes (not the AST) to catch literals in
@@ -140,7 +140,7 @@ A microservice that exposes any endpoint on port `:666` (the trust-root port, su
 `classDef danger` (orange `#f15922`) instead of `svc`/`core`, and every dep edge pointing at it carries a `|danger|`
 label. Event edges into a danger microservice are also labeled.
 
-Detection is manifest-driven: `serviceFromDir` reads `webs`, `functions`, `tasks`, and `workflows` and flags the
+Detection is manifest-driven: `hasDangerRoute` reads `webs`, `functions`, `tasks`, and `workflows` and flags the
 microservice if any route's port is `:666`, on its own hostname or on another (`//host:666/path`). Outbound and inbound
 events are excluded, since those are conventionally on `:417`, and the trust-root capability is about caller-reachable
 RPC/web/task/workflow endpoints, not event subscriptions.

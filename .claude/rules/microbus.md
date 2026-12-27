@@ -402,10 +402,10 @@ With `Get` and `Post`, which take no request, give it as an option of the client
 `httpegressapi.NewClient(svc).WithOptions(pub.Header("Max-Response-Size", strconv.Itoa(500<<20))).Get(ctx, url)`.
 
 A response is held in memory whole, and takes up to four times its size while it is relayed. The responses being read may
-together take a quarter of the egress's `ResponseMemoryLimit` config, which by default is a sixteenth of the memory of the
-process, such as 128MB of 2GB, and one that does not fit is refused with a `502` whatever its header says. An application
-that downloads large files needs the memory for them, or fetches them in parts with the `Range` header, if the server
-supports it.
+together take a quarter of the egress's `ResponseMemoryLimit` config. By default, that quarter is a sixteenth of the memory of
+the process, such as 128MB of 2GB. A response that does not fit is refused with a `502` whatever its header says. An
+application that downloads large files needs the memory for them, or fetches them in parts with the `Range` header, if the
+server supports it.
 
 ### Miscellaneous
 

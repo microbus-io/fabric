@@ -107,7 +107,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: RunWorkflow
 		agentstudioapi.RunWorkflow.Name, svc.RunWorkflow,
 		sub.At(agentstudioapi.RunWorkflow.Method, agentstudioapi.RunWorkflow.Route),
-		sub.Description(`RunWorkflow renders a form to create and start a workflow with an initial state and FlowOptions.`),
+		sub.Description(`RunWorkflow renders a form to create and start a workflow with an initial state.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: ContinueFlow

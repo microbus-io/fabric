@@ -61,10 +61,9 @@ A call is made with something: the argument of `xapi.NewClient(svc)`, `NewMultic
    as in a field, and its calls would be taken for its owner's.
 5. **Anything else is unknown**, and the call gets a warning, never a grant.
 
-Do not follow a microservice through variables, fields, maps or interfaces, nor take it from the code around the call. Three
-reviews of a version that followed names through the syntax each found ways to grant a call to the wrong microservice, `:666`
-included, or to none without a warning: a value taken from a sibling argument, a variable set in another file, a function
-whose known caller hid an unknown one. A guess fails in the worst direction, since a wrong caller takes the warning away.
+Do not follow a microservice through variables, fields, maps or interfaces, nor take it from the code around the call. Following
+names through the syntax grants calls to the wrong microservice, `:666` included, or to none without a warning: a value taken
+from a sibling argument, a variable set in another file, a function whose known caller hides an unknown one. A guess fails in the worst direction, since a wrong caller takes the warning away.
 Following only parameters, by their position, needs no guess: each call site gives the argument.
 
 A function whose calls are made by its callers must have callers that the code shows. One that is used as a value, or a method

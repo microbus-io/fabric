@@ -39,7 +39,7 @@ Redirect after a login with a `303`, as above. On a `307`, the browser sends the
 
 Microbus uses a two-token architecture for authentication and authorization.
 
-A **bearer token** is a long-lived JWT issued by an external identity provider (e.g. Auth0, Okta) or by the built-in `bearer.token.core` service. It identifies the actor (user or system) and is presented to the system via the `Authorization: Bearer <token>` header or an `Authorization` cookie.
+A **bearer token** is a long-lived JWT issued by the built-in `bearer.token.core` service. The ingress accepts no others: if users sign in with an external identity provider (e.g. Auth0, Okta), the authenticator validates the provider's token and calls `Mint` of `bearer.token.core` with the claims to keep. It identifies the actor (user or system) and is presented to the system via the `Authorization: Bearer <token>` header or an `Authorization` cookie.
 
 An **access token** is a short-lived internal JWT minted by the `access.token.core` service. It is signed with ephemeral keys that rotate automatically, and it lives as long as the request it was minted for may take, its time budget, up to `MaxTokenLifetime`, 15 minutes by default. A request on a `ctx` without a deadline, and without a `pub.Timeout`, has the default time budget of 15 minutes, so a token minted for it lives up to that long. Access tokens are not meant to be stored or reused - they are created on-the-fly for each request.
 
@@ -48,7 +48,7 @@ An **access token** is a short-lived internal JWT minted by the `access.token.co
 When the HTTP ingress proxy receives a request with a bearer token, it automatically exchanges it for an access token:
 
 1. The ingress authorization middleware extracts the bearer token from the request
-2. It verifies the bearer token's signature against the issuer's JWKS (JSON Web Key Set)
+2. It verifies the bearer token's signature against the JWKS (JSON Web Key Set) of `bearer.token.core`
 3. It calls `access.token.core` to mint a short-lived access token, passing in the verified claims
 4. The access token service applies any registered claims transformers to enrich the claims (e.g. adding roles, tenant ID, or permissions from a user database)
 5. The access token service sets critical claims (`iss`, `idp`, `iat`, `exp`, `jti`) and signs the token

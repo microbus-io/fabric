@@ -11,8 +11,8 @@ the microservice owns directly, two typed Go endpoints (`Embed`, `Similarity`) t
 via `pyvenv.Venv.Call`, and a demo HTML page that exercises both endpoints from a browser.
 
 It exists primarily as documentation and as a smoke test that the manual-subscription pattern
-works in practice. It is intentionally NOT bundled in `main/main.go` by default. The guided
-tour adds it explicitly so dev environments without Python remain unaffected.
+works in practice. It is bundled in `main/main.go`, which has no effect on an environment without
+Python, since the virtual environment starts only when a user asks for it on the demo page.
 
 ### Why sentence-transformers
 

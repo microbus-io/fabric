@@ -46,7 +46,7 @@ var updateGoldens = flag.Bool("update", false, "rewrite committed nats.acl golde
 // fixtures themselves.
 //
 // Failure here means either:
-//   - A detection regression in scan.go / scan_calls.go, or
+//   - A detection regression in cmd/internal/bundle or scan.go, or
 //   - A subject-construction regression in aclbuild.go / aclencode.go.
 //
 // If the change is intentional, run with `-update` to refresh the

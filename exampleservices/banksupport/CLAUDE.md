@@ -74,7 +74,7 @@ unauthenticated hit on a gated page bounces to `/login`.
 
 ### Structured output by prompt-and-parse
 
-The LLM APIs have no native response-schema option, so structured output is achieved by instructing the model to
+`ChatLoop` has no option for the schema of a response, so structured output is achieved by instructing the model to
 end with a strict JSON object and parsing it (`parseVerdict`, tolerant of code fences and stray prose, clamps risk
 to 0-10 and falls back to treating the whole reply as advice). `RunSupport` parses the `ChatLoop` result this way.
 This is the portable way to get typed output over the bus today.

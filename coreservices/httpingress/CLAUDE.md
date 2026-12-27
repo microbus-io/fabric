@@ -459,7 +459,7 @@ failure is counted once, by the microservice that failed, and `ERROR` marks a fa
 
 ### A time budget that runs out behind the ingress is a `504`
 
-The framework answers a time budget that ran out on the bus with a `504`, as a gateway whose upstream did not answer in
+The framework answers a time budget that ran out on the bus with a `504`, as a gateway does when the server behind it did not answer in
 time, whether it was the ingress's own `TimeBudget` or a microservice's further in, so the ingress passes it on as it is
 (`TestHTTPIngress_DownstreamTimeoutIs504`). A `408` reaches the client only as an answer about the client: a request
 that it was slow to send, which `RequestBody` refuses, or a `408` that a microservice returns as its own answer. To an
@@ -804,17 +804,16 @@ labels. It need not be kept from the application, which lists connections throug
 ### A socket carries requests from the ingress only
 
 The socket carries the ingress's requests to the client and the client's replies, and nothing else. A client makes
-its own calls over HTTP, as any client of the ingress does, with keep-alive or HTTP/2 to keep them cheap. The ingress
+its own calls over HTTP, as any client of the ingress does. The ingress
 drops any message from a client that is not a reply to a call pending on its connection, a request, a malformed
 message or a text frame included, rather than closing the socket, since a reply can arrive after its call gave up.
 
-Requests from the client went over the socket in an earlier version, and were dropped because they made the socket a
-second entry point into the middleware chain. It had to be kept aligned with REST on header limits, `Content-Length`,
-origin checks, credentials and time budgets, and the socket path carried the upgrade's host, TLS state and forwarded
-headers into every request. Each was a place for the two to drift apart, and a second channel into the chain is more
-to secure. It bought little: a browser page that authenticates with an `HttpOnly` cookie cannot put the cookie in a
-message, so it sent its authenticated calls with `fetch` anyway. Without it, a client is a small server that answers
-requests by their ID, with no map of its own calls awaiting replies.
+Do not carry requests from the client over the socket. The socket would be a second entry point into the middleware chain,
+to be kept aligned with REST on header limits, `Content-Length`, origin checks, credentials and time budgets, and to carry
+the upgrade's host, TLS state and forwarded headers into every request. Each is a place for the two to drift apart, and a
+second channel into the chain is more to secure. It would bring little: a browser page that authenticates with an
+`HttpOnly` cookie cannot put the cookie in a message, so it has to send its authenticated calls with `fetch` anyway.
+Without it, a client is a small server that answers requests by their ID, with no map of its own calls awaiting replies.
 
 The address, `Socket.Address`, names one connection, and not its client, which can have several, one after the other and
 two for a moment. The ingress has no name for the client. An application that is to reach one page, whichever connection

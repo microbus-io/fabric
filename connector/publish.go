@@ -1327,7 +1327,7 @@ func (c *Connector) onResponse(msg *transport.Msg) {
 	}
 }
 
-// onResponse is called when a response to an outgoing request is received.
+// handleResponse is called when a response to an outgoing request is received.
 func (c *Connector) handleResponse(msg *transport.Msg) error {
 	var err error
 	response := msg.Response
