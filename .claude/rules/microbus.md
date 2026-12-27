@@ -61,8 +61,9 @@ Start a route with `//` or `https://` to set an absolute path mapped to the root
 ### Ports
 
 The route port selects where a subscription matches. Conventional assignments include `:443` for standard
-endpoints, `:444` for mesh-internal endpoints, `:417` for events, `:428` for tasks, `:888` for management, and
-`:666` for trust roots. A subscription on `:0` matches any port in the ordinary mesh subject namespace.
+endpoints, `:444` for mesh-internal endpoints, `:417` for events, `:428` for tasks, `:435` for events that remote
+clients serve over a WebSocket (see `.claude/rules/websockets.txt`), `:888` for management, and `:666` for trust roots. A
+subscription on `:0` matches any port in the ordinary mesh subject namespace.
 
 The table shows which destination ports the firewall permits for a matching route on a configured HTTP ingress.
 
@@ -71,7 +72,7 @@ The table shows which destination ports the firewall permits for a matching rout
 | `:443` | Allowed | Allowed |
 | `:0` wildcard | Matches allowed destination ports, including `:443` | Matches allowed destination ports, including `:443` |
 | `:666` or `:888` | Blocked | Blocked |
-| Other ports below 1024, including `:444`, `:417`, and `:428` | Allowed | Blocked |
+| Other ports below 1024, including `:444`, `:417`, `:428`, and `:435` | Allowed | Blocked |
 | `:1024` to `:65535` | Allowed | Allowed when listed in `AllowedInternalPorts` |
 
 The table covers the ingress firewall. For broker traffic, check the caller's NATS `PUB` and the receiver's
@@ -527,10 +528,11 @@ A fault code names the cause of an error independent of its status code, so that
 parsing the message. Read it with `errors.FaultCode(err)`. It survives wrapping and the bus, and is not shown to
 external clients outside `LOCAL` and `TESTING`. The framework marks two of the errors it raises:
 
-- `undelivered`: the request did not reach a handler. It is a `503` when the microservice that took the request
-  refused it, because it was shutting down or the body did not arrive in full. It is a `404` when no microservice
-  acked the request in time, which almost always means that none took it, but an ack that is late or lost on the bus
-  can hide one that did, whose handler then runs. So retry after a `404` only what is safe to repeat. Only the
+- `undelivered`: the request did not reach a handler, or none that it reached had an answer. It is a `503` when the
+  microservice that took the request refused it, because it was shutting down or the body did not arrive in full. It is
+  a `404` that says `no answer` when every microservice that acked the request had nothing to answer. It is a `404` too
+  when none acked the request in time, which almost always means that none took it, but an ack that is late or lost on
+  the bus can hide one that did, whose handler then runs. So retry after a `404` only what is safe to repeat. Only the
   microservice that made the request sees the fault code: a handler that returns it replies to its own caller without
   the code, and with a `502` in place of a `404`, so a `404` from a microservice is always its own answer, such as a
   record that does not exist. To answer otherwise when a dependency is missing, check for `undelivered` where the call
@@ -538,7 +540,7 @@ external clients outside `LOCAL` and `TESTING`. The framework marks two of the e
 - `severed`, a `503`: the work was cut off and may run again, because the microservice that took the request shut down
   or went away while it worked on it, its reply was lost on the bus, or a reply sent in fragments stopped arriving. The
   work may have been done, and may still be running. It reaches the callers further up too, since their work was cut
-  off with it.
+  off with it. It is a `410` if what went away is a WebSocket client of the HTTP ingress.
 
 A time budget that runs out is a `504`, with no fault code.
 
@@ -646,6 +648,21 @@ Wrap each remote API (e.g. a third-party web service) in its own microservice. T
 
 Create a functional endpoint or web handler for each operation of the remote API. Use the HTTP egress proxy for making the outbound HTTP requests.
 
+### Calling Browsers and Other Remote Clients
+
+A browser, a worker or another client outside the application can keep a WebSocket open to the HTTP ingress, over which
+microservices call it, such as to push a message to a page. Use it rather than have a client poll for changes, or open
+WebSockets in a microservice of your own.
+
+**IMPORTANT**: If the microservice accepts WebSockets, or calls clients that are connected over them (uses
+`httpingressapi` or port `:435`), or if you write a page or another client that connects, read
+`.claude/rules/websockets.txt` before proceeding.
+
+### Passing Requests On
+
+**IMPORTANT**: Before writing a microservice that passes requests on, such as a proxy that receives the requests to a
+port of every microservice, or whose handler answers one request more than once, read `.claude/rules/proxy.txt`.
+
 ## Conventions
 
 ### Naming Conventions
@@ -725,6 +742,7 @@ The available feature skills are:
 | `add-config` | Configuration property |
 | `add-metric` | Metric |
 | `add-outbound-event` | Outbound event |
+| `add-websocket-function` | Function that browsers and other remote clients serve over a WebSocket |
 | `add-function` | Functional endpoint (RPC) |
 | `add-web` | Web handler endpoint |
 | `add-inbound-event` | Inbound event sink |

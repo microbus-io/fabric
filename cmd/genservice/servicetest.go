@@ -26,6 +26,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/microbus-io/fabric/httpx"
 )
 
 // serviceTestModel is handed to service_test.txt: the ordered scaffolds to render as test functions.
@@ -43,6 +45,7 @@ type scaffoldView struct {
 	SrcPkg   string    // inbound only: the source event's api package alias
 	Claims   string    // the claims that the feature requires, as they can be written in a block comment
 	WebShape string    // web only: the shape of the client's method, as webShape returns it
+	Remote   bool      // an outbound event that remote clients serve, so a mock of the HTTP ingress stands in for them
 	Call     *mockView // the feature's signature, or nil for a kind without In and Out
 
 	imports []importRef // the packages that the compiling part of the scaffold references
@@ -143,7 +146,10 @@ func testScaffoldViews(svc *service, apiPath string, resolveSource func(string) 
 			v.imports = append(v.imports, apiRef)
 		case "Function", "Task", "Workflow", "OutboundEvent":
 			v.Call = standardMock(f.name, f.name, svc.apiPkg, "", false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
-			v.imports = append(v.imports, apiRef)
+			if !isRemote(f) {
+				// The scaffold of a remote event names the api package only in its hint
+				v.imports = append(v.imports, apiRef)
+			}
 			if f.kind == "Workflow" {
 				v.imports = append(v.imports, pathRef(impForeman))
 			}
@@ -156,9 +162,23 @@ func testScaffoldViews(svc *service, apiPath string, resolveSource func(string) 
 			v.Call = standardMock(f.name, f.name, f.srcPkg, "", false, iv.inFields, iv.outFields)
 			v.imports = append(v.imports, f.srcRef)
 		}
+		if isRemote(f) {
+			v.Remote = true
+			v.imports = append(v.imports, pathRef(impIngress))
+		}
 		views = append(views, v)
 	}
 	return views, nil
+}
+
+// isRemote returns whether the feature is an outbound event on port :435, which the remote clients of the HTTP ingress
+// serve over their WebSockets.
+func isRemote(f feature) bool {
+	if f.kind != "OutboundEvent" {
+		return false
+	}
+	u, err := httpx.ParseURL(httpx.JoinHostAndPath("host", attrString(f.attrs, "Route")))
+	return err == nil && u.Port() == "435"
 }
 
 // testFuncName builds the test function name from the decorative service Name const and a suffix, e.g.

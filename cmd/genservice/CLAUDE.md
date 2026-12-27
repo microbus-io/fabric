@@ -746,6 +746,9 @@ single `service.go` output.
 - **The body is a TODO plus a naked return; a workflow gets a `NewGraph` starter** that returns an empty graph,
   which fails `graph.Validate()` at run time until the agent defines it - a loud "not implemented" for the one kind
   where a silent zero return would look valid.
+- **Only an outbound event on `:435` stands for a call to remote clients** (`isRemote`), and it has no handler. A
+  function or a web handler on `:435` is an endpoint of the microservice's own, so it gets the stub and the test of any
+  other.
 - **Append-only, keyed by method existence.** `existingServiceMethods` scans every hand-written `.go` file for
   `*Service` methods; a feature whose handler is defined anywhere is skipped, so a fully implemented microservice
   regenerates to no change and `-check` stays stable. A feature's handler is stubbed exactly once, then owned by the
@@ -782,6 +785,12 @@ godoc sync it is deliberately narrow: it only ever *appends* what is missing.
   used only inside the HINT (a few skill scaffolds omit these and would not compile as-is - the generated form always
   includes them). Imports are computed from the compiling part only (e.g. a workflow scaffold pulls in
   `foreman`/`foremanapi`, everything else stays in the comment).
+- **The test of an outbound event on `:435` does not call it.** Its setup adds a mock of the HTTP ingress, whose
+  `RelayToSocket` gets the event as the ingress does. The HINT has it check the selector with
+  `httpingressapi.SelectorOf` and answer as a remote client, and the agent call the function that fires the event, since
+  that is what the microservice does with it. A mock with no handler answers with an empty response whatever the
+  selector, so the check of the labels is only as good as the HINT that the agent fills in. The scaffold has a tester
+  and no client, since a microservice with events alone has no `Client` to call.
 - **Create vs. append.** When `service_test.go` is absent, `createGoFile` writes a fresh file (package clause, the
   computed imports, the scaffolds) and gofmts it. When it exists, `appendGoDecls` appends the new functions and
   adds only the imports the file lacks, inserting them into the existing import block; the final `format.Source`

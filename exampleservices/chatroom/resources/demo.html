@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Chatroom Demo</title>
+	<style>
+		body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 700px; margin: 40px auto; padding: 0 20px; background: #f5f5f5; }
+		h1 { color: #333; }
+		.bar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+		.bar label { font-size: 0.95em; color: #555; }
+		.bar input { padding: 8px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; }
+		#rooms button { padding: 8px 16px; background: #e8e8e8; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; cursor: pointer; }
+		#rooms button.current { background: #1976d2; border-color: #1976d2; color: white; }
+		#status { margin-left: auto; font-size: 0.9em; color: #666; }
+		#messages { background: white; border: 1px solid #ddd; border-radius: 8px; padding: 20px; height: 360px; overflow-y: auto; margin-bottom: 16px; }
+		.message { margin: 8px 0; padding: 8px 12px; border-radius: 6px; background: #f5f5f5; overflow-wrap: anywhere; }
+		.message.mine { background: #e3f2fd; }
+		.message b { margin-right: 8px; }
+		#notice { min-height: 1.2em; margin-bottom: 4px; font-size: 0.95em; color: #c62828; }
+		#present { min-height: 1.2em; margin-bottom: 12px; font-size: 0.95em; color: #555; }
+		#send { display: flex; gap: 8px; }
+		#send input { flex: 1; padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 16px; }
+		#send button { padding: 10px 24px; background: #1976d2; color: white; border: none; border-radius: 6px; font-size: 16px; cursor: pointer; }
+	</style>
+</head>
+<body>
+	<h1>Chatroom Demo</h1>
+	<p>Open this page in two windows to chat between them. Each gets the messages of its room over a <strong>WebSocket</strong>.</p>
+
+	<div class="bar">
+		<label for="user">Your name:</label>
+		<input id="user" maxlength="32" autocomplete="off">
+		<span id="status">Connecting...</span>
+	</div>
+	<div class="bar" id="rooms">
+		{{range .}}<button type="button" data-room="{{.}}">#{{.}}</button>
+		{{end}}
+	</div>
+	<div id="notice"></div>
+	<div id="present"></div>
+	<div id="messages"></div>
+	<form id="send">
+		<input id="text" maxlength="1000" placeholder="Type a message" autocomplete="off" autofocus>
+		<button>Send</button>
+	</form>
+
+	<script type="module">
+		import { connect } from "../sockets/client.js"
+
+		const element = (id) => document.getElementById(id)
+		const roomButtons = [...element("rooms").querySelectorAll("button")]
+
+		// The room that the page shows, and the last message that it loaded. The page shows it first, and then has the server send its
+		// messages, so that it misses none.
+		let room = { name: roomButtons[0].dataset.room, loadedID: 0, messages: new Map() }
+		let joining = Promise.resolve() // The last call to join a room
+		let dropped = new AbortController() // Aborted when the connection drops, and then replaced
+
+		const client = connect("https://chatroom.example/connect", {
+			functions: {
+				"/message": async (message, { signal }) => {
+					const shown = room
+					if (!message.text) { // Only a signal. The server checks access as it returns the message
+						Object.assign(message, await call("load-message", { room: message.room, id: message.id }, signal))
+					}
+					if (message.room === shown.name && shown === room) { // Or the page left that room, or lost access to it
+						showMessage(message)
+					}
+				},
+				"/introduce": (asked) => asked.room === room.name ? { user: element("user").value } : {},
+				"/show-users": ({ room: shown, users = [] }) => {
+					if (shown === room.name) {
+						element("present").textContent = `Here now: ${users.join(", ")}`
+					}
+				},
+			},
+			onConnected: () => {
+				showStatus("Online")
+				return joinRoom()
+			},
+			onDisconnected: () => {
+				showStatus("Offline, connecting...")
+				dropped.abort() // The call that is under way, which is of no use to the next connection, and is not to hold it up
+				dropped = new AbortController()
+			},
+			onClosed: ({ message }) => showStatus(`Disconnected: ${message}`),
+		})
+
+		// joinRoom has the server send the messages of the room to the page from now on, and shows those that are new. It makes one call
+		// at a time, for the room that the page shows by then, since calls that overlap can take effect in any order.
+		function joinRoom() {
+			joining = joining.catch(() => {}).then(callJoinRoom)
+			return joining
+		}
+
+		async function callJoinRoom() {
+			if (!client.address) {
+				return // onConnected joins it
+			}
+			const joined = room
+			const args = { address: client.address, room: joined.name, sinceID: joined.loadedID }
+			const { messages = [] } = await call("join-room", args, dropped.signal)
+			if (joined !== room) {
+				return // The page shows another one by now, and has a later call for it
+			}
+			for (const message of messages) {
+				showMessage(message)
+				room.loadedID = message.id
+			}
+			showNotice("")
+		}
+
+		async function pickRoom(name) {
+			showRoom(name)
+			try {
+				await joinRoom()
+			} catch (err) {
+				if (client.address && room.name === name) { // Or onConnected joins it, or it is not wanted any more
+					showNotice(`Not in #${name}, pick it again: ${err.message}`)
+				}
+			}
+		}
+
+		function showRoom(name) {
+			room = { name, loadedID: 0, messages: new Map() }
+			element("messages").replaceChildren()
+			element("present").textContent = ""
+			showNotice("")
+			roomButtons.forEach((button) => button.classList.toggle("current", button.dataset.room === name))
+		}
+
+		// call calls an endpoint of this microservice, until the signal aborts, if any.
+		async function call(path, args, signal = new AbortController().signal) {
+			const res = await fetch(path, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(args),
+				signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]), // The network may be stuck
+			})
+			const body = await res.json()
+			if (!res.ok) {
+				throw new Error(body.err.error)
+			}
+			return body
+		}
+
+		// showMessage shows a message among the others, in the order of their IDs. One can come both on its own and among those loaded.
+		function showMessage(message) {
+			room.messages.set(message.id, message)
+			const latest = [...room.messages.values()].sort((a, b) => a.id - b.id).slice(-100) // As many as the server returns
+			element("messages").replaceChildren(...latest.map(messageLine))
+			element("messages").scrollTop = element("messages").scrollHeight
+		}
+
+		function messageLine({ user, text }) {
+			const name = document.createElement("b")
+			name.textContent = user
+			const line = document.createElement("div")
+			line.className = user === element("user").value ? "message mine" : "message"
+			line.append(name, text)
+			return line
+		}
+
+		// showStatus shows whether the page is connected. Only the callbacks of the client know, and not a call that ends late.
+		function showStatus(status) {
+			element("status").textContent = status
+		}
+
+		function showNotice(notice) {
+			element("notice").textContent = notice
+		}
+
+		roomButtons.forEach((button) => button.addEventListener("click", () => pickRoom(button.dataset.room)))
+
+		element("send").addEventListener("submit", async (event) => {
+			event.preventDefault()
+			const text = element("text").value.trim()
+			if (!text) {
+				return
+			}
+			element("text").value = ""
+			showNotice("")
+			try {
+				await call("send", { room: room.name, user: element("user").value, text })
+			} catch (err) {
+				element("text").value ||= text // Unless the user went on to the next one
+				showNotice(`Not sent: ${err.message}`)
+			}
+		})
+
+		// A random name, until the user picks one
+		const names = [
+			"Alice", "Bob", "Brian", "Carol", "Dana", "David", "Emma", "Frank", "Grace", "Henry", "Irene", "Jack", "Karen", "Larry",
+			"Maria", "Nick", "Olivia", "Peter", "Rachel", "Sam", "Tina", "Victor", "Wendy", "Zoe",
+		]
+		const pick = (list) => list[Math.floor(Math.random() * list.length)]
+		element("user").value = `${pick(names)} ${pick("ABCDEFGHIJKLMNOPQRSTUVWXYZ")}`
+		showRoom(room.name)
+	</script>
+</body>
+</html>

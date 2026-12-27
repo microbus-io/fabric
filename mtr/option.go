@@ -43,7 +43,7 @@ func (m *Metric) Apply(options ...Option) error {
 /*
 OnObserve sets the function that records the value of the metric just before the metrics are collected, such as a gauge
 of the size of a queue. The functions of the metrics run in parallel, and one that fails is logged and called again at
-the next collection. It is typically wired by code-generated intermediates rather than by hand.
+the next collection. They are called a last time as the microservice shuts down, before OnShutdown. It is typically wired by code-generated intermediates rather than by hand.
 */
 func OnObserve(fn func(ctx context.Context) error) Option {
 	return func(m *Metric) error {

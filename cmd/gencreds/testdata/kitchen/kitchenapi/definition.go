@@ -32,7 +32,7 @@ const Hostname = "kitchen.fixture"
 const Name = "Kitchen"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 1
+const Version = 2
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Kitchen is a gencreds fixture exercising every detected call pattern.`
@@ -72,6 +72,23 @@ var LatencySeconds = define.Metric{ // MARKER: LatencySeconds
 	Kind: define.Histogram, Value: float64(0),
 	Buckets:  []float64{0.01, 0.05, 0.1, 0.5, 1, 5},
 	OTelName: "kitchen_latency_seconds",
+}
+
+// RoomMessage is served by the remote clients of the HTTP ingress.
+var RoomMessage = define.OutboundEvent{ // MARKER: RoomMessage
+	Name: "RoomMessage",
+	Host: Hostname, Method: "PUT", Route: ":435/rooms/{room}/message",
+	In: RoomMessageIn{}, Out: RoomMessageOut{},
+}
+
+// RoomMessageIn are the input arguments of RoomMessage.
+type RoomMessageIn struct { // MARKER: RoomMessage
+	Room string `json:"room,omitzero"`
+	Text string `json:"text,omitzero"`
+}
+
+// RoomMessageOut are the output arguments of RoomMessage.
+type RoomMessageOut struct { // MARKER: RoomMessage
 }
 
 // OnMyEvent is fired when something happens.

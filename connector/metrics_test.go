@@ -20,9 +20,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -389,6 +391,102 @@ func TestConnector_ObserversDrainBeforeOnShutdown(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestConnector_ObserversRunAtShutdown pins that the last export has what the observers tell after the requests in flight completed
+// and before OnShutdown, and that they are not called if the connector failed to start.
+func TestConnector_ObserversRunAtShutdown(t *testing.T) {
+	// No parallel - Setting envars
+	ctx := t.Context()
+
+	var lock sync.Mutex
+	exported := map[string]float64{}
+	startMetricsCollector(t, time.Hour, func(gauges map[string]float64) {
+		lock.Lock()
+		defer lock.Unlock()
+		maps.Copy(exported, gauges)
+	})
+
+	t.Run("started", func(t *testing.T) {
+		assert := testarossa.For(t)
+		con := New("observers.run.at.shutdown.connector")
+		var depth, observations atomic.Int32
+		var isReleased atomic.Bool
+		con.DescribeGauge("last_depth", "Depth", mtr.OnObserve(func(ctx context.Context) error {
+			observations.Add(1)
+			assert.False(isReleased.Load())
+			assert.NoError(ctx.Err())
+			return con.RecordGauge(ctx, "last_depth", float64(depth.Load()))
+		}))
+		con.SetOnShutdown(func(ctx context.Context) error {
+			isReleased.Store(true)
+			return nil
+		})
+		err := con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		working := make(chan bool)
+		err = con.Go(ctx, func(ctx context.Context) error {
+			close(working)
+			time.Sleep(100 * time.Millisecond) // Into the shutdown
+			depth.Store(7)
+			return nil
+		})
+		assert.NoError(err)
+		<-working
+		err = con.Shutdown(ctx)
+		assert.NoError(err)
+		assert.Equal(int32(1), observations.Load())
+		lock.Lock()
+		defer lock.Unlock()
+		assert.Equal(7.0, exported["last_depth"])
+	})
+
+	t.Run("still_running", func(t *testing.T) {
+		assert := testarossa.For(t)
+		con := New("observers.still.running.connector")
+		var observations atomic.Int32
+		entered, release := make(chan bool, 9), make(chan bool)
+		con.DescribeGauge("last_depth", "Depth", mtr.OnObserve(func(ctx context.Context) error {
+			observations.Add(1)
+			entered <- true
+			<-release // It ignores its context
+			return nil
+		}))
+		err := con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		con.runtimeOps.Add(1)
+		go func() {
+			defer con.runtimeOps.Add(-1)
+			con.observeMetricsJustInTime(con.runtime())
+		}()
+		<-entered
+		shutdownCtx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		err = con.Shutdown(shutdownCtx)
+		assert.NoError(err)
+		assert.Equal(int32(1), observations.Load())
+		close(release)
+	})
+
+	t.Run("failed_to_start", func(t *testing.T) {
+		assert := testarossa.For(t)
+		con := New("observers.failed.to.start.connector")
+		var observations atomic.Int32
+		con.DescribeGauge("last_depth", "Depth", mtr.OnObserve(func(ctx context.Context) error {
+			observations.Add(1)
+			return nil
+		}))
+		con.SetOnStartup(func(ctx context.Context) error {
+			return errors.New("cannot start")
+		})
+		err := con.Startup(ctx)
+		assert.Error(err)
+		assert.Zero(observations.Load())
+	})
 }
 
 func TestConnector_StandardMetrics(t *testing.T) {

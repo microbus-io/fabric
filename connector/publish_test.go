@@ -19,6 +19,7 @@ package connector
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"iter"
 	"net/http"
@@ -5146,10 +5147,15 @@ func TestConnector_AnswersCutOff(t *testing.T) {
 
 	t.Run("lost_answer", func(t *testing.T) {
 		assert := testarossa.For(t)
+		heartbeat := caller.heartbeat
+		caller.heartbeat = time.Second // A silence of 4s, for which a lost answer is not awaited
+		defer func() { caller.heartbeat = heartbeat }()
 		responder.seams.InjectN(faultDropAnswer("Work"), 1)
+		t0 := time.Now()
 		n, err := collect(t.Context(), pub.Timeout(8*time.Second))
 		assert.Equal(0, n)
 		assert.Equal("severed", errors.FaultCode(err))
+		assert.True(time.Since(t0) < 2*time.Second, "took %v", time.Since(t0))
 
 		// A unicast does not take it for a responder with no answer
 		responder.seams.InjectN(faultDropAnswer("Work"), 1)
@@ -5189,6 +5195,56 @@ func TestConnector_AnswersCutOff(t *testing.T) {
 		assert.Equal("severed", errors.FaultCode(err))
 		assert.True(time.Since(t0) < 2*time.Second, "took %v", time.Since(t0))
 	})
+}
+
+// TestConnector_AnswersOfTwoResponders checks that the answers of two responders to one request are told apart.
+func TestConnector_AnswersOfTwoResponders(t *testing.T) {
+	t.Parallel()
+	const hostname = "answers.of.two.responders.connector"
+	replica := func() *Connector {
+		con := New(hostname)
+		con.Subscribe("Answers", func(w http.ResponseWriter, r *http.Request) error {
+			for i := range 2 {
+				fmt.Fprintf(w, "%s/%d", con.ID(), i+1)
+				w.(httpx.Answerer).Answer()
+			}
+			return nil
+		}, sub.At("GET", "answers"), sub.Web(), sub.NoQueue())
+		return con
+	}
+	alpha, beta, client := replica(), replica(), New("client."+hostname)
+	for _, con := range []*Connector{alpha, beta, client} {
+		err := con.Startup(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer con.Shutdown(t.Context())
+	}
+	for _, isLost := range []bool{false, true} {
+		assert := testarossa.For(t)
+		want := []string{alpha.ID() + "/1", alpha.ID() + "/2", beta.ID() + "/1", beta.ID() + "/2"}
+		if isLost {
+			beta.seams.InjectN(faultDropAnswer("Answers"), 1)
+			want[2] = "lost " + want[2]
+		}
+		var got []string
+		for r := range client.Publish(t.Context(), pub.GET("https://"+hostname+"/answers"), pub.Timeout(8*time.Second)) {
+			res, err := r.Get()
+			index, _ := frame.Of(res).Answer()
+			from := fmt.Sprintf("%s/%d", frame.Of(res).FromID(), index)
+			if err != nil {
+				assert.Contains(err, "lost answer")
+				got = append(got, "lost "+from)
+				continue
+			}
+			body, _ := io.ReadAll(res.Body)
+			assert.Equal(from, string(body))
+			got = append(got, from)
+		}
+		slices.Sort(want)
+		slices.Sort(got)
+		assert.Equal(want, got)
+	}
 }
 
 // TestConnector_AnswerStalls checks that an answer whose fragments stop arriving fails alone.
@@ -5334,53 +5390,115 @@ func TestConnector_AnswerErrorOutOfTime(t *testing.T) {
 	assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err))
 }
 
-// TestConnector_AnswerBeforeAck checks that a responder whose ack was lost is awaited until its last answer.
+// TestConnector_AnswerBeforeAck checks that a responder whose first answer came before its ack, or whose ack was lost, is awaited until
+// its last answer, or until it goes silent.
 func TestConnector_AnswerBeforeAck(t *testing.T) {
 	t.Parallel()
-	assert := testarossa.For(t)
 	client := New("answer.before.ack.client")
+	client.heartbeat = 50 * time.Millisecond
 	err := client.Startup(t.Context())
-	if !assert.NoError(err) {
-		return
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer client.Shutdown(t.Context())
 
-	send := func(index int, count int, opCode string) {
+	push := func(res *http.Response) {
+		frame.Of(res).SetFromID("id-responder")
 		for _, box := range client.reqs.Snapshot() {
-			res := textAnswer(strconv.Itoa(index), opCode)
-			frame.Of(res).SetFromID("id-responder")
-			frame.Of(res).SetAnswer(index, count)
 			box.Push(res)
 		}
 	}
-	for _, complete := range []bool{true, false} {
-		closed := client.seams.Visits(checkpointAckTimerFired)
-		ch := client.Publish(t.Context(), pub.GET("https://answer.before.ack.server/x"), pub.Timeout(time.Second))
-		send(1, -1, frame.OpCodeResponse)
-		assert.True(awaitVisits(client, checkpointAckTimerFired, closed+1))
-		send(2, -1, frame.OpCodeResponse)
-		if complete {
-			send(3, 3, frame.OpCodeNop)
-		}
-		var answers []string
-		var failed error
-		for r := range ch {
-			res, err := r.Get()
-			assert.Equal("id-responder", frame.Of(res).FromID())
-			if err != nil {
-				failed = err
-				continue
+	answer := func(index int, count int, opCode string) {
+		res := textAnswer(strconv.Itoa(index), opCode)
+		frame.Of(res).SetAnswer(index, count)
+		frame.Of(res).SetOnBehalfOf("ext-" + strconv.Itoa(index))
+		push(res)
+	}
+	for _, test := range []struct {
+		name string
+		then func() // After two answers
+		want int    // The status of the error for the responder, if any
+	}{
+		{"complete", func() { answer(3, 3, frame.OpCodeNop) }, 0},
+		{"no_ack", func() {}, http.StatusGatewayTimeout},
+		{"late_ack", func() {
+			ack := textAnswer("", frame.OpCodeAck)
+			ack.StatusCode = http.StatusAccepted
+			frame.Of(ack).SetHeartbeat(client.heartbeat)
+			push(ack)
+		}, http.StatusServiceUnavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			closed := client.seams.Visits(checkpointAckTimerFired)
+			ch := client.Publish(t.Context(), pub.GET("https://answer.before.ack.server/x"), pub.Timeout(time.Second))
+			answer(1, -1, frame.OpCodeResponse)
+			assert.True(awaitVisits(client, checkpointAckTimerFired, closed+1))
+			answer(2, -1, frame.OpCodeResponse)
+			test.then()
+			var answers []string
+			var failed error
+			for r := range ch {
+				res, err := r.Get()
+				assert.Equal("id-responder", frame.Of(res).FromID())
+				if err != nil {
+					failed = err
+					assert.Equal("", frame.Of(res).OnBehalfOf()) // It is of the responder, and not of the one that answered first
+					continue
+				}
+				body, _ := io.ReadAll(res.Body)
+				answers = append(answers, string(body))
+				clear(res.Header) // The consumer owns the response
 			}
-			body, _ := io.ReadAll(res.Body)
-			answers = append(answers, string(body))
-			clear(res.Header) // The consumer owns the response
+			assert.Equal([]string{"1", "2"}, answers)
+			if test.want == 0 {
+				assert.NoError(failed)
+			} else {
+				assert.Equal(test.want, errors.StatusCode(failed))
+			}
+		})
+	}
+}
+
+// TestConnector_CancelledAfterAnswerBeforeAck checks that a unicast can be cancelled as soon as it is known who took the request, also
+// if a nop among the answers tells so, ahead of the ack or in place of a lost one.
+func TestConnector_CancelledAfterAnswerBeforeAck(t *testing.T) {
+	t.Parallel()
+	client := New("cancelled.after.answer.before.ack.client")
+	err := client.Startup(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Shutdown(t.Context())
+	client.ackTimeout = 4 * time.Second // The time budget runs out first
+
+	for _, isAckLost := range []bool{false, true} {
+		assert := testarossa.For(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		awaiting := client.seams.Visits(checkpointAwaitingResponses)
+		done := make(chan error, 1)
+		go func() {
+			_, err := client.Request(ctx, pub.GET("https://cancelled.after.answer.before.ack.server/x"), pub.Timeout(time.Second))
+			done <- err
+		}()
+		assert.True(awaitVisits(client, checkpointAwaitingResponses, awaiting+1))
+		nop := textAnswer("", frame.OpCodeNop)
+		frame.Of(nop).SetAnswer(1, -1)
+		messages := []*http.Response{nop, textAnswer("", frame.OpCodeAck)}
+		if isAckLost {
+			messages = messages[:1]
 		}
-		assert.Equal([]string{"1", "2"}, answers)
-		if complete {
-			assert.NoError(failed)
-		} else {
-			assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(failed))
+		for _, box := range client.reqs.Snapshot() {
+			for _, message := range messages {
+				message.StatusCode = http.StatusAccepted
+				frame.Of(message).SetFromID("id-responder")
+				box.Push(message)
+			}
 		}
+		cancel()
+		err := <-done
+		assert.True(errors.Is(err, context.Canceled), "%v", err)
 	}
 }
 
@@ -5409,11 +5527,11 @@ func TestConnector_AnswersAreSignsOfLife(t *testing.T) {
 	assert.Len(got, n)
 }
 
-// TestConnector_NopCancelledInBusyInbox checks that a cancelled unicast whose responders all sent a nop has a result also if
-// other messages keep it from ending with the last nop.
-func TestConnector_NopCancelledInBusyInbox(t *testing.T) {
+// TestConnector_NopInBusyInbox checks that a unicast whose responders all sent a nop fails with no answer also if other messages keep
+// it from ending with the last nop, until it is cancelled or its time budget runs out.
+func TestConnector_NopInBusyInbox(t *testing.T) {
 	t.Parallel()
-	const hostname = "nop.cancelled.in.busy.inbox.connector"
+	const hostname = "nop.in.busy.inbox.connector"
 	release := make(chan struct{})
 	server, client := answersPair(t, hostname, func(w http.ResponseWriter, r *http.Request) error {
 		<-release
@@ -5431,40 +5549,60 @@ func TestConnector_NopCancelledInBusyInbox(t *testing.T) {
 		frame.Of(res).SetFromID(fromID)
 		return res
 	}
-	defer client.seams.Resume(checkpointCallerDone)
-	for range 30 {
-		assert := testarossa.For(t)
-		// The caller is cancelled once the ack window closed, and its budget runs out before the last nop is read
-		ctx, cancel := context.WithCancel(t.Context())
-		closed := client.seams.Visits(checkpointAckTimerFired)
-		client.seams.Break(checkpointCallerDone)
-		budget := 8 * client.networkRoundtrip
-		done := make(chan error, 1)
-		go func() {
-			done <- errors.CatchPanic(func() error {
-				_, err := client.Request(ctx, pub.GET("https://"+hostname+"/answers"), pub.Timeout(budget))
-				return err
-			})
-		}()
-		assert.True(awaitVisits(client, checkpointAckTimerFired, closed+1))
-		cancel()
-		assert.True(client.seams.WaitTimeout(t.Context(), checkpointCallerDone, 8*time.Second))
-		time.Sleep(budget)
-		var wg sync.WaitGroup
-		for _, box := range client.reqs.Snapshot() {
-			box.Push(message(frame.OpCodeNop, server.ID(), http.StatusOK))
-			for range 4 {
-				wg.Go(func() {
-					for box.Push(message(frame.OpCodeAck, "id-other", http.StatusProcessing)) {
-					}
-				})
-			}
+	for _, isCancelled := range []bool{true, false} {
+		// Where the caller is held until its budget ran out, before it reads the last nop
+		checkpoint := checkpointAckTimerFired
+		if isCancelled {
+			checkpoint = checkpointCallerDone
 		}
-		client.seams.Resume(checkpointCallerDone)
-		err := <-done
-		wg.Wait()
-		if !assert.Equal("undelivered", errors.FaultCode(err)) || !assert.Contains(err, "no answer") {
-			break
+		defer client.seams.Resume(checkpoint)
+		for range 10 {
+			assert := testarossa.For(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			closed := client.seams.Visits(checkpointAckTimerFired)
+			client.seams.Break(checkpoint)
+			paused := client.seams.Waiter(checkpoint)
+			budget := 8 * client.networkRoundtrip
+			done := make(chan error, 1)
+			go func() {
+				done <- errors.CatchPanic(func() error {
+					_, err := client.Request(ctx, pub.GET("https://"+hostname+"/answers"), pub.Timeout(budget))
+					return err
+				})
+			}()
+			if isCancelled {
+				assert.True(awaitVisits(client, checkpointAckTimerFired, closed+1))
+				cancel()
+			}
+			select {
+			case <-paused:
+			case err := <-done:
+				// The cancellation came before the caller awaited its replies again, which ends the request at once
+				assert.True(errors.Is(err, context.Canceled))
+				client.seams.Resume(checkpoint)
+				continue
+			}
+			time.Sleep(budget)
+			var wg sync.WaitGroup
+			for _, box := range client.reqs.Snapshot() {
+				box.Push(message(frame.OpCodeNop, server.ID(), http.StatusOK))
+				for range 4 {
+					wg.Go(func() {
+						for range 1000 {
+							if !box.Push(message(frame.OpCodeAck, "id-other", http.StatusProcessing)) {
+								return // The request ended
+							}
+						}
+					})
+				}
+			}
+			client.seams.Resume(checkpoint)
+			err := <-done
+			wg.Wait()
+			if !assert.Equal("undelivered", errors.FaultCode(err)) || !assert.Contains(err, "no answer") {
+				break
+			}
 		}
 	}
 }

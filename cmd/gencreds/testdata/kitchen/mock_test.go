@@ -4,11 +4,8 @@ package kitchen
 
 import (
 	"context"
-	"net/http"
 	"testing"
 
-	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/cmd/gencreds/testdata/kitchen/kitchenapi"
 	"github.com/microbus-io/fabric/cmd/gencreds/testdata/weird/weirdapi"
 	"github.com/microbus-io/fabric/connector"
@@ -19,19 +16,28 @@ func TestKitchen_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	_local := struct {
-		mock   *Mock
-		tester *connector.Connector
-		client kitchenapi.Client
-		app    *application.Application
+		mock *Mock
 	}{}
-
-	// Run the mock in an app, and call it as its callers do
 	_local.mock = NewMock()
-	_local.tester = connector.New("tester.client")
-	_local.client = kitchenapi.NewClient(_local.tester)
-	_local.app = application.New()
-	_local.app.Add(_local.mock, _local.tester)
-	_local.app.RunInTest(t)
+	_local.mock.SetDeployment(connector.TESTING)
+
+	t.Run("on_startup", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnStartup(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("on_shutdown", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnShutdown(ctx)
+		_sublocal.assert.NoError(err)
+	})
 
 	t.Run("my_func", func(t *testing.T) { // MARKER: MyFunc
 		_sublocal := struct {
@@ -43,13 +49,7 @@ func TestKitchen_Mock(t *testing.T) {
 		_local.mock.MockMyFunc(func(ctx context.Context, input string) (output string, err error) {
 			return
 		})
-		_, err := _local.client.MyFunc(ctx, _sublocal.in.Input)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.MyFunc(ctx, _sublocal.in.Input)
+		_, err := _local.mock.MyFunc(ctx, _sublocal.in.Input)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -62,13 +62,7 @@ func TestKitchen_Mock(t *testing.T) {
 		_local.mock.MockSelfPing(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _local.client.SelfPing(ctx)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _local.mock.SelfPing(ctx)
+		err := _local.mock.SelfPing(ctx)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -81,13 +75,7 @@ func TestKitchen_Mock(t *testing.T) {
 		_local.mock.MockAltHostFn(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _local.client.AltHostFn(ctx)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _local.mock.AltHostFn(ctx)
+		err := _local.mock.AltHostFn(ctx)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -101,17 +89,6 @@ func TestKitchen_Mock(t *testing.T) {
 		_local.mock.MockOnSomething(func(ctx context.Context, detail string) (ok bool, err error) {
 			return
 		})
-		_count := 0
-		for _r := range weirdapi.NewMulticastTrigger(_local.tester).OnSomething(ctx, _sublocal.in.Detail) {
-			_, err := _r.Get()
-			if err != nil {
-				_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-			}
-			_count++
-		}
-		_sublocal.assert.Equal(1, _count)
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
 		_, err := _local.mock.OnSomething(ctx, _sublocal.in.Detail)
 		_sublocal.assert.NoError(err)
 	})

@@ -17,14 +17,11 @@ limitations under the License.
 package httpingress
 
 import (
-	"context"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync/atomic"
-	"time"
 
-	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/httpingress/middleware"
 	"github.com/microbus-io/fabric/internal/mem"
@@ -32,26 +29,27 @@ import (
 
 // Middleware names
 const (
-	CharsetUTF8     = "CharsetUTF8"
-	ErrorPrinter    = "ErrorPrinter"
-	InternalHeaders = "InternalHeaders"
-	ClientIP        = "ClientIP"
-	XForwarded      = "XForwarded"
-	BlockedPaths    = "BlockedPaths"
-	Logger          = "Logger"
-	Hosts           = "Hosts"
-	Enter           = "Enter"
-	SecureRedirect  = "SecureRedirect"
-	CORS            = "CORS"
-	RootPath        = "RootPath"
-	RequestEncoding = "RequestEncoding"
-	RequestBody     = "RequestBody"
-	Timeout         = "Timeout"
-	Authorization   = "Authorization"
-	Ready           = "Ready"
-	CacheControl    = "CacheControl"
-	Compress        = "Compress"
-	DefaultFavIcon  = "DefaultFavIcon"
+	CharsetUTF8      = "CharsetUTF8"
+	ErrorPrinter     = "ErrorPrinter"
+	InternalHeaders  = "InternalHeaders"
+	ClientIP         = "ClientIP"
+	XForwarded       = "XForwarded"
+	BlockedPaths     = "BlockedPaths"
+	Logger           = "Logger"
+	Hosts            = "Hosts"
+	Enter            = "Enter"
+	SecureRedirect   = "SecureRedirect"
+	CORS             = "CORS"
+	WebSocketConnect = "WebSocketConnect"
+	RootPath         = "RootPath"
+	RequestEncoding  = "RequestEncoding"
+	RequestBody      = "RequestBody"
+	Timeout          = "Timeout"
+	Authorization    = "Authorization"
+	Ready            = "Ready"
+	CacheControl     = "CacheControl"
+	Compress         = "Compress"
+	DefaultFavIcon   = "DefaultFavIcon"
 )
 
 // defaultMiddleware prepares the default middleware of the ingress proxy.
@@ -67,22 +65,16 @@ func (svc *Service) defaultMiddleware() *middleware.Chain {
 	m.Append(Logger, middleware.Logger(svc))
 	m.Append(Hosts, middleware.Hosts(svc.hostAllowed))
 	m.Append(Enter, middleware.NoOp()) // Marker
-	m.Append(SecureRedirect, middleware.SecureRedirect(func() bool {
-		return svc.secure443.Load()
-	}))
+	m.Append(SecureRedirect, middleware.SecureRedirect(svc.secure443.Load))
 	m.Append(CORS, middleware.Cors(svc.corsAllowedOrigin))
+	m.Append(WebSocketConnect, middleware.WebSocketConnect(svc.WebSocketsEnabled))
 	m.Append(RootPath, middleware.RootPath("/root"))
 	m.Append(RequestEncoding, middleware.RequestEncoding())
 	m.Append(RequestBody, middleware.RequestBody(func() int64 {
 		return mem.BodiesLimit(svc.RequestMemoryLimit())
 	}))
-	m.Append(Timeout, middleware.Timeout(func() time.Duration {
-		return svc.TimeBudget()
-	}))
-	m.Append(Authorization, middleware.Authorization(func(ctx context.Context, bearerToken string) (accessToken string, err error) {
-		accessToken, err = svc.exchangeToken(ctx, bearerToken)
-		return accessToken, errors.Trace(err)
-	}))
+	m.Append(Timeout, middleware.Timeout(svc.TimeBudget))
+	m.Append(Authorization, middleware.Authorization(svc.exchangeToken))
 	m.Append(Ready, middleware.NoOp()) // Marker
 	m.Append(CacheControl, middleware.CacheControl("no-cache, no-store, max-age=0"))
 	m.Append(Compress, middleware.Compress())

@@ -20,6 +20,7 @@ package httpingress
 
 import (
 	"context"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -29,6 +30,9 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/coreservices/httpingress/resources"
+	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/mtr"
+	"github.com/microbus-io/fabric/sub"
 )
 
 const (
@@ -42,16 +46,31 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	OnChangedPorts(ctx context.Context) (err error)                        // MARKER: Ports
-	OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error)   // MARKER: AllowedCredentialedOrigins
-	OnChangedAllowedUncredentialedOrigins(ctx context.Context) (err error) // MARKER: AllowedUncredentialedOrigins
-	OnChangedAllowedHosts(ctx context.Context) (err error)                 // MARKER: AllowedHosts
-	OnChangedTrustedProxies(ctx context.Context) (err error)               // MARKER: TrustedProxies
-	OnChangedAllowedInternalPorts(ctx context.Context) (err error)         // MARKER: AllowedInternalPorts
-	OnChangedReadTimeout(ctx context.Context) (err error)                  // MARKER: ReadTimeout
-	OnChangedWriteTimeout(ctx context.Context) (err error)                 // MARKER: WriteTimeout
-	OnChangedReadHeaderTimeout(ctx context.Context) (err error)            // MARKER: ReadHeaderTimeout
-	OnChangedBlockedPaths(ctx context.Context) (err error)                 // MARKER: BlockedPaths
+	AllocateSocket(ctx context.Context, hostname string) (allocation string, err error)                                                        // MARKER: AllocateSocket
+	ClaimSocket(ctx context.Context, allocation string) (hostname string, sub string, err error)                                               // MARKER: ClaimSocket
+	HandOverSocketLabels(ctx context.Context, address string, successor string, sub string) (err error)                                        // MARKER: HandOverSocketLabels
+	InheritSocketLabels(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                   // MARKER: InheritSocketLabels
+	RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) // MARKER: RelabelSockets
+	LabelSocket(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error)                                           // MARKER: LabelSocket
+	FindSockets(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error)                      // MARKER: FindSockets
+	AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)               // MARKER: AddSocketLabels
+	SetSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)               // MARKER: SetSocketLabels
+	RemoveSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)            // MARKER: RemoveSocketLabels
+	KillSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                                       // MARKER: KillSockets
+	ClientJS(w http.ResponseWriter, r *http.Request) (err error)                                                                               // MARKER: ClientJS
+	RelayToSocket(w http.ResponseWriter, r *http.Request) (err error)                                                                          // MARKER: RelayToSocket
+	OnObserveOpenSockets(ctx context.Context) (err error)                                                                                      // MARKER: OpenSockets
+	OnChangedPorts(ctx context.Context) (err error)                                                                                            // MARKER: Ports
+	OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error)                                                                       // MARKER: AllowedCredentialedOrigins
+	OnChangedAllowedUncredentialedOrigins(ctx context.Context) (err error)                                                                     // MARKER: AllowedUncredentialedOrigins
+	OnChangedAllowedHosts(ctx context.Context) (err error)                                                                                     // MARKER: AllowedHosts
+	OnChangedTrustedProxies(ctx context.Context) (err error)                                                                                   // MARKER: TrustedProxies
+	OnChangedAllowedInternalPorts(ctx context.Context) (err error)                                                                             // MARKER: AllowedInternalPorts
+	OnChangedReadTimeout(ctx context.Context) (err error)                                                                                      // MARKER: ReadTimeout
+	OnChangedWriteTimeout(ctx context.Context) (err error)                                                                                     // MARKER: WriteTimeout
+	OnChangedReadHeaderTimeout(ctx context.Context) (err error)                                                                                // MARKER: ReadHeaderTimeout
+	OnChangedBlockedPaths(ctx context.Context) (err error)                                                                                     // MARKER: BlockedPaths
+	OnChangedWebSocketsEnabled(ctx context.Context) (err error)                                                                                // MARKER: WebSocketsEnabled
 }
 
 // NewService creates a new instance of the microservice.
@@ -89,6 +108,176 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnShutdown(svc.doOnShutdown)
 	svc.SetResFS(resources.FS)
 
+	svc.Connector.Init(func(_ *connector.Connector) (err error) {
+		// Fail startup on a malformed validation directive in an endpoint input type
+		return dv8.Compile(
+			httpingressapi.AllocateSocketIn{},       // MARKER: AllocateSocket
+			httpingressapi.ClaimSocketIn{},          // MARKER: ClaimSocket
+			httpingressapi.HandOverSocketLabelsIn{}, // MARKER: HandOverSocketLabels
+			httpingressapi.InheritSocketLabelsIn{},  // MARKER: InheritSocketLabels
+			httpingressapi.RelabelSocketsIn{},       // MARKER: RelabelSockets
+			httpingressapi.LabelSocketIn{},          // MARKER: LabelSocket
+			httpingressapi.FindSocketsIn{},          // MARKER: FindSockets
+			httpingressapi.AddSocketLabelsIn{},      // MARKER: AddSocketLabels
+			httpingressapi.SetSocketLabelsIn{},      // MARKER: SetSocketLabels
+			httpingressapi.RemoveSocketLabelsIn{},   // MARKER: RemoveSocketLabels
+			httpingressapi.KillSocketsIn{},          // MARKER: KillSockets
+		)
+	})
+
+	svc.Subscribe( // MARKER: AllocateSocket
+		httpingressapi.AllocateSocket.Name, svc.doAllocateSocket,
+		sub.At(httpingressapi.AllocateSocket.Method, httpingressapi.AllocateSocket.Route),
+		sub.Description(`AllocateSocket allocates a WebSocket connection to a client that acts as a microservice at the hostname, and returns the allocation,
+with which the client opens it at /sockets/connect?alloc=. The allocation opens the connection once, and within 30 seconds, for
+whoever has it, so return it to the client only. The client gets the events of that hostname, which is that of the microservice that
+defines them. The connection has no labels until the application gives it some. If the call has an actor, the connection is labeled for
+that one only, by the claim sub.`),
+		sub.Function(httpingressapi.AllocateSocketIn{}, httpingressapi.AllocateSocketOut{}),
+	)
+	svc.Subscribe( // MARKER: ClaimSocket
+		httpingressapi.ClaimSocket.Name, svc.doClaimSocket,
+		sub.At(httpingressapi.ClaimSocket.Method, httpingressapi.ClaimSocket.Route),
+		sub.Description(`ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the hostname that the client
+acts as, and the sub of the actor to whom it was allocated, if any. The replica to which a client connects calls it.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.`),
+		sub.Manual(),
+		sub.Function(httpingressapi.ClaimSocketIn{}, httpingressapi.ClaimSocketOut{}),
+	)
+	svc.Subscribe( // MARKER: HandOverSocketLabels
+		httpingressapi.HandOverSocketLabels.Name, svc.doHandOverSocketLabels,
+		sub.At(httpingressapi.HandOverSocketLabels.Method, httpingressapi.HandOverSocketLabels.Route),
+		sub.Description(`HandOverSocketLabels has the WebSocket connection at the address give its labels to the connection at the successor address, which its
+client is opening in its place. It returns once that one has them. From then on, it gets changes of them too. The sub is the subject of
+the actor of the successor. The call fails with a 403 if it is not that of the connection. The replica to which a client connects calls
+it. The connection goes on as before, until its client gives it up.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.`),
+		sub.Manual(),
+		sub.Function(httpingressapi.HandOverSocketLabelsIn{}, httpingressapi.HandOverSocketLabelsOut{}),
+	)
+	svc.Subscribe( // MARKER: InheritSocketLabels
+		httpingressapi.InheritSocketLabels.Name, svc.doInheritSocketLabels,
+		sub.At(httpingressapi.InheritSocketLabels.Method, httpingressapi.InheritSocketLabels.Route),
+		sub.Description(`InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
+They take the place of those that it has. The replica that holds the other one calls it.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.`),
+		sub.Manual(),
+		sub.Function(httpingressapi.InheritSocketLabelsIn{}, httpingressapi.InheritSocketLabelsOut{}),
+	)
+	svc.Subscribe( // MARKER: RelabelSockets
+		httpingressapi.RelabelSockets.Name, svc.doRelabelSockets,
+		sub.At(httpingressapi.RelabelSockets.Method, httpingressapi.RelabelSockets.Route),
+		sub.Description(`RelabelSockets changes labels of the WebSocket connections whose labels match the selector, of those of this replica that have the
+labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
+that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.`),
+		sub.Manual(),
+		sub.Function(httpingressapi.RelabelSocketsIn{}, httpingressapi.RelabelSocketsOut{}),
+	)
+	svc.Subscribe( // MARKER: LabelSocket
+		httpingressapi.LabelSocket.Name, svc.doLabelSocket,
+		sub.At(httpingressapi.LabelSocket.Method, httpingressapi.LabelSocket.Route),
+		sub.Description(`LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
+a page joins a room. A label that is given an empty list is removed. The other labels stay. The ingress tells a client the address of
+its connection when it opens, and the client passes it to the function of the application that labels it. Any replica takes the call,
+and has the one that holds the connection label it.
+
+The connection of a user who is signed in is labeled only for that user, whom the claim sub tells: a call with another actor, or
+with none, fails with a 403. If the client is replacing the connection, the call labels the new one too. If the connection is closed, or
+was replaced a while ago, the call fails with a 410 and the fault code socket_gone.`),
+		sub.Manual(),
+		sub.Function(httpingressapi.LabelSocketIn{}, httpingressapi.LabelSocketOut{}),
+	)
+	svc.Subscribe( // MARKER: FindSockets
+		httpingressapi.FindSockets.Name, svc.doFindSockets,
+		sub.At(httpingressapi.FindSockets.Method, httpingressapi.FindSockets.Route),
+		sub.Description(`FindSockets finds the connections of this replica whose labels match the selector. A connection that is draining is found for
+the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
+replica.`),
+		sub.NoQueue(),
+		sub.Manual(),
+		sub.Function(httpingressapi.FindSocketsIn{}, httpingressapi.FindSocketsOut{}),
+	)
+	svc.Subscribe( // MARKER: AddSocketLabels
+		httpingressapi.AddSocketLabels.Name, svc.doAddSocketLabels,
+		sub.At(httpingressapi.AddSocketLabels.Method, httpingressapi.AddSocketLabels.Route),
+		sub.Description(`AddSocketLabels adds labels to the connections of every replica whose labels match the selector, whatever hostname their clients act as.
+Call it with the multicast client to wait for every replica.`),
+		sub.NoQueue(),
+		sub.Manual(),
+		sub.Function(httpingressapi.AddSocketLabelsIn{}, httpingressapi.AddSocketLabelsOut{}),
+	)
+	svc.Subscribe( // MARKER: SetSocketLabels
+		httpingressapi.SetSocketLabels.Name, svc.doSetSocketLabels,
+		sub.At(httpingressapi.SetSocketLabels.Method, httpingressapi.SetSocketLabels.Route),
+		sub.Description(`SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
+they have for these labels, such as to move a page from one room to another. A label that is given an empty list is removed. Their
+other labels stay. Call it with the multicast client to wait for every replica.`),
+		sub.NoQueue(),
+		sub.Manual(),
+		sub.Function(httpingressapi.SetSocketLabelsIn{}, httpingressapi.SetSocketLabelsOut{}),
+	)
+	svc.Subscribe( // MARKER: RemoveSocketLabels
+		httpingressapi.RemoveSocketLabels.Name, svc.doRemoveSocketLabels,
+		sub.At(httpingressapi.RemoveSocketLabels.Method, httpingressapi.RemoveSocketLabels.Route),
+		sub.Description(`RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. Call it with the multicast
+client to wait for every replica.`),
+		sub.NoQueue(),
+		sub.Manual(),
+		sub.Function(httpingressapi.RemoveSocketLabelsIn{}, httpingressapi.RemoveSocketLabelsOut{}),
+	)
+	svc.Subscribe( // MARKER: KillSockets
+		httpingressapi.KillSockets.Name, svc.doKillSockets,
+		sub.At(httpingressapi.KillSockets.Method, httpingressapi.KillSockets.Route),
+		sub.Description(`KillSockets drops the connections of every replica whose labels match the selector, at once, along with the calls that are pending
+on them. A client that is still there connects again, for which the application has to accept it anew. It misses a connection that is
+just being opened, such as that of a client that replaces its own. If the clients are to stay away, or to do anything first, call them
+with an event instead. Call KillSockets with the multicast client to wait for every replica.`),
+		sub.NoQueue(),
+		sub.Manual(),
+		sub.Function(httpingressapi.KillSocketsIn{}, httpingressapi.KillSocketsOut{}),
+	)
+	svc.Subscribe( // MARKER: ClientJS
+		httpingressapi.ClientJS.Name, svc.ClientJS,
+		sub.At(httpingressapi.ClientJS.Method, httpingressapi.ClientJS.Route),
+		sub.Description(`ClientJS serves the JavaScript client with which a page connects to the ingress over a WebSocket, and serves the functions that
+microservices call. It is an ES module, which a page imports from /sockets/client.js. It is not found while WebSocketsEnabled is
+off.`),
+		sub.Web(),
+	)
+	svc.Subscribe( // MARKER: RelayToSocket
+		httpingressapi.RelayToSocket.Name, svc.RelayToSocket,
+		sub.At(httpingressapi.RelayToSocket.Method, httpingressapi.RelayToSocket.Route),
+		sub.Description(`RelayToSocket relays the requests to port :435 of every host to remote clients, over their WebSocket connections, and
+returns their replies.
+An event that a microservice defines on port :435 and fires with the option Select goes to every client that acts as its host and
+whose labels match. That is how to reach clients by who they are, rather than to call this endpoint. An event without the option, or
+without any labels in it, is refused with a 400.
+A request to the Address of a Socket, which ForHost sets, goes to that connection alone.
+
+An error that the client replies with is returned as an error, with its status and no fault code.
+A call to a connection that the client does not answer fails with one of these:
+- socket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The address does
+not come back, so find the client's new connection, or another client.
+- severed, a 410: the connection closed after the request was sent and before the reply. The client may have done the work.
+- a 504: the client did not reply in time.
+A request with more than 32KB of headers fails with a 431.
+If the replica of the ingress that holds the connection is gone, the call fails with the fault code undelivered of any
+request that no microservice takes. As with any, an ack that is lost can hide that the request reached the client.`),
+		sub.NoQueue(),
+		sub.Manual(),
+		sub.Web(),
+	)
+	svc.DescribeGauge(httpingressapi.OpenSockets.OTelName, `OpenSockets is the number of WebSocket connections that are open, by the hostname that their clients act as. A client has two for a
+moment while one replaces the other.`, mtr.OnObserve(svc.OnObserveOpenSockets)) // MARKER: OpenSockets
+	svc.DescribeCounter(httpingressapi.ClosedSockets.OTelName, `ClosedSockets counts the WebSocket connections that closed, by the hostname that their clients act as, and the reason: "replaced" if
+the client had moved to another connection, as it does about once an hour; "not_replaced" if it was asked to and did not; "closed" if
+the client closed it, or it dropped; "heartbeat" if the client did not answer; "write_failed" if a message could not be written;
+"killed" by KillSockets; and "shutdown" if it was still open at the deadline of a shutdown.`) // MARKER: ClosedSockets
 	svc.DefineConfig( // MARKER: TimeBudget
 		httpingressapi.TimeBudget.Name,
 		cfg.Description(`TimeBudget specifies the timeout for handling a request, after it has been read.`),
@@ -240,6 +429,23 @@ still be reached in other ways, such as a function that is a tool of the MCP por
 		cfg.DefaultValue(httpingressapi.BlockedPaths.Default),
 		cfg.OnChanged(svc.OnChangedBlockedPaths),
 	)
+	svc.DefineConfig( // MARKER: WebSocketsEnabled
+		httpingressapi.WebSocketsEnabled.Name,
+		cfg.Description(`WebSocketsEnabled lets clients open WebSockets to the HTTP listeners. Each takes an allocation, which only a microservice that calls
+AllocateSocket gives. Turning it off drains the open connections.`),
+		cfg.DefaultValue(httpingressapi.WebSocketsEnabled.Default),
+		cfg.Validation(httpingressapi.WebSocketsEnabled.Validation),
+		cfg.OnChanged(svc.OnChangedWebSocketsEnabled),
+	)
+	svc.DefineConfig( // MARKER: WebSocketMaxLifetime
+		httpingressapi.WebSocketMaxLifetime.Name,
+		cfg.Description(`WebSocketMaxLifetime is the longest a WebSocket connection stays open, from 1 second to 24 hours, and at least a minute
+outside the LOCAL and TESTING deployments. At its end, the ingress asks the client to reconnect. It closes the connection
+once the client has and the calls pending on it complete, or after a minute if the client has not. Each connection's lifetime is shortened by up to a tenth at random, so connections
+opened together do not reconnect together. Clients that reconnect now and then spread over the replicas of the ingress.`),
+		cfg.DefaultValue(httpingressapi.WebSocketMaxLifetime.Default),
+		cfg.Validation(httpingressapi.WebSocketMaxLifetime.Validation),
+	)
 
 	return svc
 }
@@ -268,6 +474,173 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 		}
 	}
 	return svc.OnShutdown(ctx) // No trace
+}
+
+// marshalFunction handles marshaling for functional endpoints.
+func marshalFunction(w http.ResponseWriter, r *http.Request, route string, in any, out any, execute func(in any, out any) error) error {
+	err := httpx.ReadInputPayload(r, route, in)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	// The body is fully decoded into the input, so release it for the duration of the handler
+	r.Body = http.NoBody
+	err = dv8.Validate(r.Context(), in)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	err = execute(in, out)
+	if err != nil {
+		return err // No trace
+	}
+	err = httpx.WriteOutputPayload(w, out)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return nil
+}
+
+// doAllocateSocket handles marshaling for AllocateSocket.
+func (svc *Intermediate) doAllocateSocket(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: AllocateSocket
+	var in httpingressapi.AllocateSocketIn
+	var out httpingressapi.AllocateSocketOut
+	err = marshalFunction(w, r, httpingressapi.AllocateSocket.Route, &in, &out, func(_ any, _ any) error {
+		out.Allocation, err = svc.AllocateSocket(r.Context(), in.Hostname)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doClaimSocket handles marshaling for ClaimSocket.
+func (svc *Intermediate) doClaimSocket(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ClaimSocket
+	var in httpingressapi.ClaimSocketIn
+	var out httpingressapi.ClaimSocketOut
+	err = marshalFunction(w, r, httpingressapi.ClaimSocket.Route, &in, &out, func(_ any, _ any) error {
+		out.Hostname, out.Sub, err = svc.ClaimSocket(r.Context(), in.Allocation)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doHandOverSocketLabels handles marshaling for HandOverSocketLabels.
+func (svc *Intermediate) doHandOverSocketLabels(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: HandOverSocketLabels
+	var in httpingressapi.HandOverSocketLabelsIn
+	var out httpingressapi.HandOverSocketLabelsOut
+	err = marshalFunction(w, r, httpingressapi.HandOverSocketLabels.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.HandOverSocketLabels(r.Context(), in.Address, in.Successor, in.Sub)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doInheritSocketLabels handles marshaling for InheritSocketLabels.
+func (svc *Intermediate) doInheritSocketLabels(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: InheritSocketLabels
+	var in httpingressapi.InheritSocketLabelsIn
+	var out httpingressapi.InheritSocketLabelsOut
+	err = marshalFunction(w, r, httpingressapi.InheritSocketLabels.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.InheritSocketLabels(r.Context(), in.Address, in.Labels)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doRelabelSockets handles marshaling for RelabelSockets.
+func (svc *Intermediate) doRelabelSockets(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: RelabelSockets
+	var in httpingressapi.RelabelSocketsIn
+	var out httpingressapi.RelabelSocketsOut
+	err = marshalFunction(w, r, httpingressapi.RelabelSockets.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.RelabelSockets(r.Context(), in.Selector, in.Change, in.Labels)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doLabelSocket handles marshaling for LabelSocket.
+func (svc *Intermediate) doLabelSocket(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: LabelSocket
+	var in httpingressapi.LabelSocketIn
+	var out httpingressapi.LabelSocketOut
+	err = marshalFunction(w, r, httpingressapi.LabelSocket.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.LabelSocket(r.Context(), in.Address, in.Labels)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doFindSockets handles marshaling for FindSockets.
+func (svc *Intermediate) doFindSockets(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: FindSockets
+	var in httpingressapi.FindSocketsIn
+	var out httpingressapi.FindSocketsOut
+	err = marshalFunction(w, r, httpingressapi.FindSockets.Route, &in, &out, func(_ any, _ any) error {
+		out.Sockets, err = svc.FindSockets(r.Context(), in.Selector)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doAddSocketLabels handles marshaling for AddSocketLabels.
+func (svc *Intermediate) doAddSocketLabels(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: AddSocketLabels
+	var in httpingressapi.AddSocketLabelsIn
+	var out httpingressapi.AddSocketLabelsOut
+	err = marshalFunction(w, r, httpingressapi.AddSocketLabels.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.AddSocketLabels(r.Context(), in.Selector, in.Labels)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doSetSocketLabels handles marshaling for SetSocketLabels.
+func (svc *Intermediate) doSetSocketLabels(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: SetSocketLabels
+	var in httpingressapi.SetSocketLabelsIn
+	var out httpingressapi.SetSocketLabelsOut
+	err = marshalFunction(w, r, httpingressapi.SetSocketLabels.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.SetSocketLabels(r.Context(), in.Selector, in.Labels)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doRemoveSocketLabels handles marshaling for RemoveSocketLabels.
+func (svc *Intermediate) doRemoveSocketLabels(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: RemoveSocketLabels
+	var in httpingressapi.RemoveSocketLabelsIn
+	var out httpingressapi.RemoveSocketLabelsOut
+	err = marshalFunction(w, r, httpingressapi.RemoveSocketLabels.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.RemoveSocketLabels(r.Context(), in.Selector, in.Labels)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doKillSockets handles marshaling for KillSockets.
+func (svc *Intermediate) doKillSockets(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: KillSockets
+	var in httpingressapi.KillSocketsIn
+	var out httpingressapi.KillSocketsOut
+	err = marshalFunction(w, r, httpingressapi.KillSockets.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.KillSockets(r.Context(), in.Selector)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+/*
+OpenSockets is the number of WebSocket connections that are open, by the hostname that their clients act as. A client has two for a
+moment while one replaces the other.
+*/
+func (svc *Intermediate) RecordOpenSockets(ctx context.Context, value int, hostname string) (err error) { // MARKER: OpenSockets
+	return svc.RecordGauge(ctx, httpingressapi.OpenSockets.OTelName, float64(value),
+		"hostname", hostname,
+	)
+}
+
+/*
+ClosedSockets counts the WebSocket connections that closed, by the hostname that their clients act as, and the reason: "replaced" if
+the client had moved to another connection, as it does about once an hour; "not_replaced" if it was asked to and did not; "closed" if
+the client closed it, or it dropped; "heartbeat" if the client did not answer; "write_failed" if a message could not be written;
+"killed" by KillSockets; and "shutdown" if it was still open at the deadline of a shutdown.
+*/
+func (svc *Intermediate) IncrementClosedSockets(ctx context.Context, value int, hostname string, reason string) (err error) { // MARKER: ClosedSockets
+	return svc.IncrementCounter(ctx, httpingressapi.ClosedSockets.OTelName, float64(value),
+		"hostname", hostname,
+		"reason", reason,
+	)
 }
 
 /*
@@ -495,4 +868,36 @@ func (svc *Intermediate) BlockedPaths() (value string) { // MARKER: BlockedPaths
 // SetBlockedPaths sets the value of the configuration property.
 func (svc *Intermediate) SetBlockedPaths(value string) (err error) { // MARKER: BlockedPaths
 	return svc.SetConfig(httpingressapi.BlockedPaths.Name, value)
+}
+
+/*
+WebSocketsEnabled lets clients open WebSockets to the HTTP listeners. Each takes an allocation, which only a microservice that calls
+AllocateSocket gives. Turning it off drains the open connections.
+*/
+func (svc *Intermediate) WebSocketsEnabled() (value bool) { // MARKER: WebSocketsEnabled
+	_val := svc.Config(httpingressapi.WebSocketsEnabled.Name)
+	_b, _ := strconv.ParseBool(_val)
+	return _b
+}
+
+// SetWebSocketsEnabled sets the value of the configuration property.
+func (svc *Intermediate) SetWebSocketsEnabled(value bool) (err error) { // MARKER: WebSocketsEnabled
+	return svc.SetConfig(httpingressapi.WebSocketsEnabled.Name, strconv.FormatBool(value))
+}
+
+/*
+WebSocketMaxLifetime is the longest a WebSocket connection stays open, from 1 second to 24 hours, and at least a minute
+outside the LOCAL and TESTING deployments. At its end, the ingress asks the client to reconnect. It closes the connection
+once the client has and the calls pending on it complete, or after a minute if the client has not. Each connection's lifetime is shortened by up to a tenth at random, so connections
+opened together do not reconnect together. Clients that reconnect now and then spread over the replicas of the ingress.
+*/
+func (svc *Intermediate) WebSocketMaxLifetime() (value time.Duration) { // MARKER: WebSocketMaxLifetime
+	_val := svc.Config(httpingressapi.WebSocketMaxLifetime.Name)
+	_dur, _ := time.ParseDuration(_val)
+	return _dur
+}
+
+// SetWebSocketMaxLifetime sets the value of the configuration property.
+func (svc *Intermediate) SetWebSocketMaxLifetime(value time.Duration) (err error) { // MARKER: WebSocketMaxLifetime
+	return svc.SetConfig(httpingressapi.WebSocketMaxLifetime.Name, value.String())
 }

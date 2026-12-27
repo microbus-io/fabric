@@ -2,10 +2,10 @@
 
 ### Each middleware stands alone, because any of them can be replaced
 
-A project can insert, replace, remove or reorder the ingress's middleware, and can replace one with its own that
-depends on the route, such as a `Timeout` that gives `/upload/` a longer time budget than the rest. So no code may
-depend on how another middleware does its job, or on it being in the chain at all. That holds for every middleware
-in this package, for the ingress's `ServeHTTP` and `serveHTTP`, and for middleware that projects write.
+A project can insert, replace, remove or reorder the ingress's middleware, and can replace one with its own that depends
+on the route, such as a `Timeout` that gives `/upload/` a longer time budget than the rest. So no code may depend on how
+another middleware does its job, or on it being in the chain at all. That holds for every middleware in this package,
+for the ingress's `ServeHTTP`, `serveRequest` and `serveInternal`, and for middleware that projects write.
 
 - **Only a middleware reads the settings of its own job.** A middleware takes what it needs as arguments of its
   constructor, which the ingress fills from its configs, such as `Timeout`'s budget from `TimeBudget`. Nothing else
@@ -47,7 +47,7 @@ shrink the limit for good. A declared empty body is not read and is passed on as
 HTTP/2, where a request without a body still has a body reader.
 
 The body is passed on in an `httpx.BodyReader`, a value held in memory rather than a stream. `pub.Body` takes its
-`Bytes()` as they are, where it reads any other reader into a copy, so `serveHTTP` forwards `r.Body` without copying
+`Bytes()` as they are, where it reads any other reader into a copy, so `serveInternal` forwards `r.Body` without copying
 it, and without knowing which middleware read it, or whether one did. Reading the body does not use it up: the whole
 body is forwarded however much of it a middleware read, and a middleware changes what is forwarded only by replacing
 `r.Body`. That is what `BodyReader` is for, and it makes a middleware that reads the body to check it, and does not put

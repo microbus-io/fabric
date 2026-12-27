@@ -6,7 +6,14 @@
 	// Initialize the microservice under test
 	svc := NewService()
 
-{{if or (eq .Kind "Function") (eq .Kind "Web")}}	// Initialize the tester client
+{{if .Remote}}	// A mock of the HTTP ingress stands in for the remote clients that get the event
+	ingress := httpingress.NewMock()
+
+{{end}}{{if .Remote}}	// Initialize the tester
+	tester := connector.New("tester.client")
+	_ = tester
+
+{{else if or (eq .Kind "Function") (eq .Kind "Web")}}	// Initialize the tester client
 	tester := connector.New("tester.client")
 	client := {{.APIPkg}}.NewClient(tester)
 	_ = client
@@ -38,7 +45,8 @@
 	app.Add(
 		// HINT: Add microservices or mocks required for this test
 		svc,
-{{if eq .Kind "Workflow"}}		foreman.NewService(),
+{{if .Remote}}		ingress,
+{{end}}{{if eq .Kind "Workflow"}}		foreman.NewService(),
 {{end}}{{if .UsesTester}}		tester,
 {{end}}	)
 	app.RunInTest(t)
@@ -47,15 +55,15 @@
 		HINT: Fill in test cases using the following pattern
 {{- if eq .Kind "Task"}}.
 		Use WithOutputFlow to also verify control signals (Goto, Retry, Interrupt, Sleep) if applicable.
-{{- else if eq .Kind "OutboundEvent"}}.
+{{- else if and (eq .Kind "OutboundEvent") (not .Remote)}}.
 		Enter distinct alphanumeric queue names in sub.Queue when hooking multiple times to simulate multiple clients.
 {{- end}}
 
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-{{if .Claims}}			// actor's claims must satisfy: {{.Claims}}
-{{end}}{{if eq .Kind "Function"}}{{template "hintCall" .}}{{/*
+{{if .Remote}}{{template "hintRemote" .}}{{else}}{{if .Claims}}			// actor's claims must satisfy: {{.Claims}}
+{{end}}{{end}}{{if .Remote}}{{else if eq .Kind "Function"}}{{template "hintCall" .}}{{/*
 */}}{{else if eq .Kind "Web"}}{{template "hintWeb" .}}{{/*
 */}}{{else if eq .Kind "Task"}}{{template "hintCall" .}}{{/*
 */}}{{else if eq .Kind "Workflow"}}{{template "hintWorkflow" .}}{{/*
@@ -84,6 +92,18 @@
 {{end}}				err, nil,
 			)
 {{end}}{{end}}
+
+{{- define "hintRemote"}}			ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
+				selector, err := httpingressapi.SelectorOf(r)
+				// Verify the labels of the remote clients that the event is for, such as selector.Values("room")
+				var in {{.APIPkg}}.{{.Marker}}In
+				err = httpx.ReadInputPayload(r, {{.APIPkg}}.{{.Marker}}.Route, &in)
+				// Verify what the remote clients get, and reply as one of them would
+				return httpx.WriteOutputPayload(w, {{.APIPkg}}.{{.Marker}}Out{})
+			})
+			// Have the microservice fire {{.Marker}}, such as by calling the function or the inbound event that fires it, and verify
+			// what it does with the replies
+{{end}}
 
 {{- define "hintWeb"}}			res, err := client{{template "asActor" .}}.{{.Marker}}(ctx, {{if eq .WebShape "any"}}"GET", "", nil{{else if eq .WebShape "body"}}"", nil{{else}}""{{end}})
 			if assert.NoError(err) {

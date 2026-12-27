@@ -59,6 +59,7 @@ app.Add(
 	login.NewService(),
 	creditflow.NewService(),
 	chatbox.NewService(),
+	chatroom.NewService(),
 	weather.NewService(),
 	flightbooking.NewService(),
 	// LLM core and providers - required by the chatbox, weather, and flight-booking demos
@@ -77,6 +78,7 @@ import (
 	"github.com/microbus-io/fabric/exampleservices/petstore"
 	"github.com/microbus-io/fabric/exampleservices/calculator"
 	"github.com/microbus-io/fabric/exampleservices/chatbox"
+	"github.com/microbus-io/fabric/exampleservices/chatroom"
 	"github.com/microbus-io/fabric/exampleservices/creditflow"
 	"github.com/microbus-io/fabric/exampleservices/yellowpages"
 	"github.com/microbus-io/fabric/exampleservices/eventsink"
@@ -161,6 +163,7 @@ When the user picks an item, read its file under `references/` in this skill's d
 11. Embedder       - A Go microservice using a real Python library for its compute.
 12. Weather        - An LLM agent built as a durable workflow, chaining two tools to answer a question.
 13. Flight Booking - An agentic workflow with a real human-in-the-loop pause (Interrupt/Resume) and a subgraph.
+14. Chatroom       - Microservices that call the pages of browsers over WebSockets.
 0.  End the tour.
 ```
 
@@ -179,6 +182,7 @@ When the user picks an item, read its file under `references/` in this skill's d
 | 11 | `references/embedder.md` |
 | 12 | `references/weather.md` |
 | 13 | `references/flight-booking.md` |
+| 14 | `references/chatroom.md` |
 
 #### Step 6: Telemetry
 

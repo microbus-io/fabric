@@ -532,15 +532,27 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 				)
 			}
 		}
+		// allReplied tells if every responder that is known to have taken the request sent all its replies
+		allReplied := func() bool {
+			return countResponses > 0 && countResponses == len(seenIDs)
+		}
 		// completed tells if the request has all its replies, and ends it, unless a message already delivered is from a
 		// responder outside the known responders. It is checked after every message, a heartbeat included, which can be
 		// the last in the inbox
 		completed := func() bool {
-			if !doneWaitingForAcks || countResponses == 0 || countResponses != len(seenIDs) || box.Len() != 0 {
+			if !doneWaitingForAcks || !allReplied() || box.Len() != 0 {
 				return false
 			}
 			endReplied()
 			return true
+		}
+		// recordAck records that a responder took the request, before any of its replies is the last
+		recordAck := func(fromID string, ack *http.Response) {
+			seenIDs[fromID] = frame.OpCodeAck
+			firstAcks = append(firstAcks, firstAck{fromID: fromID, ack: ack})
+			if !req.Multicast {
+				doneWaitingForAcks = true
+			}
 		}
 		// recordAnswer records one of the several answers of a responder, before its consumer gets it, and tells if it is a
 		// duplicate and if it completes the answers of the responder
@@ -568,16 +580,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 				return false, true
 			}
 			if seenIDs[fromID] == "" {
-				// An answer that came before the ack stands for it
-				seenIDs[fromID] = frame.OpCodeAck
-				firstAcks = append(firstAcks, firstAck{
-					fromID: fromID,
-					ack: &http.Response{
-						StatusCode: http.StatusAccepted,
-						Header:     response.Header.Clone(),
-						Body:       http.NoBody,
-					},
-				})
+				recordAck(fromID, ackOf(response)) // An answer that came before the ack tells as much
 			}
 			if count > 0 {
 				// The last reply came before some of the answers, which are on their way or lost
@@ -671,24 +674,22 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 						"host", host,
 						"port", port,
 					)
-					seenIDs[fromID] = frame.OpCodeAck
-					firstAcks = append(firstAcks, firstAck{fromID: fromID, ack: response})
-					if !req.Multicast {
-						doneWaitingForAcks = true
+					recordAck(fromID, response)
+				}
+
+				// The ack names the interval of the heartbeats that the responder sends, if any. It can come after the first answer
+				interval := frame.Of(response).Heartbeat()
+				if heartbeat > 0 && interval > 0 && seenIDs[fromID] == frame.OpCodeAck && beats[fromID] == nil {
+					if beats == nil {
+						beats = map[string]*beating{}
 					}
-					// The ack names the interval of the heartbeats that the responder sends, if any
-					if interval := frame.Of(response).Heartbeat(); heartbeat > 0 && interval > 0 {
-						if beats == nil {
-							beats = map[string]*beating{}
-						}
-						beats[fromID] = &beating{
-							silence:  heartbeatSilence * interval,
-							lastSeen: time.Now(),
-							ack:      response,
-							lost:     "lost heartbeat",
-						}
-						rearm = true
+					beats[fromID] = &beating{
+						silence:  heartbeatSilence * interval,
+						lastSeen: time.Now(),
+						ack:      response,
+						lost:     "lost heartbeat",
 					}
+					rearm = true
 				}
 
 				// Send additional fragments (if there are any) to all those who ack'ed
@@ -773,7 +774,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 				if last {
 					seenIDs[fromID] = opCode
 					countResponses++
-					if !req.Multicast && ackWindowOpen && countResponses == len(seenIDs) {
+					if !req.Multicast && ackWindowOpen && allReplied() {
 						// No one that acked has an answer, but another responder may still ack
 						doneWaitingForAcks = false
 					}
@@ -837,18 +838,17 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 				"msg", msgID,
 				"subject", subject,
 			)
-			failed := failOutstanding(func() error {
+			if allReplied() {
+				endReplied() // A message that followed the last reply kept it from ending the request
+				return
+			}
+			failOutstanding(func() error {
 				return errors.New(
 					"cancelled: %s", req.Canonical(),
 					context.Canceled,
 					c.Span(ctx).TraceID(),
 				)
 			})
-			if failed == 0 && !req.Multicast {
-				// Every responder sent a nop, but a message that followed the last one kept it from ending the request
-				endReplied()
-				return
-			}
 			// Every ack is in, so a multicast learns its responders as one that completes does
 			if req.Multicast && c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) && c.logDebug {
 				c.LogDebug(ctx, "Caching responders",
@@ -860,6 +860,10 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		}
 		// endTimedOut ends a request whose time budget ran out
 		endTimedOut := func() {
+			if doneWaitingForAcks && allReplied() {
+				endReplied() // A message that followed the last reply kept it from ending the request
+				return
+			}
 			c.LogDebug(ctx, "Request timeout",
 				"msg", msgID,
 				"subject", subject,
@@ -983,8 +987,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 				}
 				return true
 			}
-			if countResponses == len(seenIDs) {
-				// All responses have been received
+			if allReplied() {
 				endReplied()
 				return true
 			}
@@ -1070,6 +1073,23 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		awaitResponses()
 		return pub.NewSoloResponseQueue(soloResponse)
 	}
+}
+
+// ackOf returns an ack of the responder that sent a response, in place of its own.
+func ackOf(response *http.Response) (ack *http.Response) {
+	ack = &http.Response{
+		StatusCode: http.StatusAccepted,
+		Header:     http.Header{},
+		Body:       http.NoBody,
+	}
+	from, to := frame.Of(response), frame.Of(ack)
+	to.SetOpCode(frame.OpCodeAck)
+	to.SetMessageID(from.MessageID())
+	to.SetFromHost(from.FromHost())
+	to.SetFromID(from.FromID())
+	to.SetQueue(from.Queue())
+	to.SetLocality(from.Locality())
+	return ack
 }
 
 // deliverResponseError delivers an error in place of a response that cannot be assembled from its fragments, to the

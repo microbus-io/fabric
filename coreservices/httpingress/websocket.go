@@ -1,0 +1,359 @@
+/*
+Copyright (c) 2023-2026 Microbus LLC and various contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package httpingress
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
+	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/pub"
+	"golang.org/x/net/http/httpguts"
+)
+
+const (
+	webSocketProtocol       = "microbus.v1"                        // Versioned subprotocol for HTTP messages over WebSocket
+	socketChunkBytes        = 64 * 1024                            // Body bytes per WebSocket message that the ingress sends
+	socketMessageLimit      = socketChunkBytes + socketHeaderLimit // Bytes of a WebSocket message that a client sends, at most
+	socketPingInterval      = 30 * time.Second
+	socketPongTimeout       = 10 * time.Second
+	socketUnpingedMax       = 2 // Pings in a row that are left out for what was written to the client
+	socketHandshakeTimeout  = 10 * time.Second
+	socketAllocationTimeout = 30 * time.Second // How long an allocation is good for
+	socketAllocationsMax    = 64 << 10         // Allocations that a replica holds at a time, at most
+	socketReplaceTimeout    = time.Minute      // How long a client has to replace a draining connection
+	socketOverlap           = 2 * time.Second  // How long a connection takes calls once its client has replaced it
+	socketLifetimeMin       = time.Minute      // The least lifetime of a connection outside LOCAL and TESTING
+)
+
+// socketSubscriptions are the relay, the catalog and the allocations. They are live from OnStartup until the connections have drained in
+// OnShutdown, since a connection is to be found and reached for as long as it takes calls.
+var socketSubscriptions = []string{
+	httpingressapi.ClaimSocket.Name,
+	httpingressapi.HandOverSocketLabels.Name,
+	httpingressapi.InheritSocketLabels.Name,
+	httpingressapi.RelabelSockets.Name,
+	httpingressapi.LabelSocket.Name,
+	httpingressapi.RelayToSocket.Name,
+	httpingressapi.FindSockets.Name,
+	httpingressapi.AddSocketLabels.Name,
+	httpingressapi.SetSocketLabels.Name,
+	httpingressapi.RemoveSocketLabels.Name,
+	httpingressapi.KillSockets.Name,
+}
+
+// Seams for tests
+const (
+	checkpointListening      = "listening"      // OnStartup, once the listeners are open
+	checkpointSocketTakeOver = "socketTakeOver" // takeOverSocketLabels, before it asks for the labels of the connection to replace
+	checkpointSocketHandOver = "socketHandOver" // HandOverSocketLabels, once the successor has the labels, before it checks that they did not change
+	checkpointSocketTookOver = "socketTookOver" // takeOverSocketLabels, once the handover succeeded or failed, before the connection is cataloged
+	checkpointSocketAccepted = "socketAccepted" // serveSocketUpgrade, after Accept sent the 101, before the connection is attached
+	checkpointSocketEvent    = "socketEvent"    // relayEvent, before it picks the clients of the event
+	checkpointSocketChunk    = "socketChunk"    // writeChunk, before a chunk is marked sent and written
+	faultPanicAfterAccept    = "panicAfterAccept"
+	faultPanicTookOver       = "panicTookOver"  // takeOverSocketLabels, before the connection is cataloged
+	faultHandOverAnswer      = "handOverAnswer" // HandOverSocketLabels fails at the end
+)
+
+// errSocketGone is the error of a call that did not reach the client, because its connection is closed or closing.
+func errSocketGone(conn string) error {
+	return errors.New("the WebSocket connection is gone", http.StatusGone, "[socket_gone]", "conn", conn)
+}
+
+// isSocketGone reports whether a call did not reach the client, because its connection is closed or closing.
+func isSocketGone(err error) bool {
+	return errors.StatusCode(err) == http.StatusGone && errors.FaultCode(err) == "socket_gone"
+}
+
+// isReplicaID reports whether a text that a client sent has the form of the ID of a replica.
+func isReplicaID(id string) bool {
+	name, ok := strings.CutPrefix(id, "id-")
+	return ok && !strings.Contains(name, ".") && httpx.ValidateHostname(name) == nil
+}
+
+// replicaOfAllocation returns the ID of the replica that made the allocation.
+func replicaOfAllocation(allocation string) (replicaID string, ok bool) {
+	if allocation == "" {
+		return "", false
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(allocation)
+	if err != nil {
+		return "", false
+	}
+	_, replicaID, _ = strings.Cut(string(decoded), "@")
+	if !isReplicaID(replicaID) {
+		return "", false
+	}
+	return replicaID, true
+}
+
+// parseSocketAddress returns the ID of the connection at the address, and that of the replica that holds it.
+func (svc *Service) parseSocketAddress(address string) (conn string, replicaID string, ok bool) {
+	segments := strings.SplitN(address, ".", 3)
+	if len(segments) != 3 || segments[2] != svc.Hostname() {
+		return "", "", false
+	}
+	conn, ok = strings.CutPrefix(segments[0], "ext-")
+	if !ok || httpx.ValidateHostname(conn) != nil || !isReplicaID(segments[1]) {
+		return "", "", false
+	}
+	return conn, segments[1], true
+}
+
+// replicaHost returns the host at which a replica of the ingress is called.
+func (svc *Service) replicaHost(replicaID string) string {
+	return replicaID + "." + svc.Hostname()
+}
+
+// ownSocket returns the ID of the connection at the address, which this replica is to hold.
+func (svc *Service) ownSocket(address string) (conn string, err error) {
+	conn, replicaID, ok := svc.parseSocketAddress(address)
+	if !ok || replicaID != svc.ID() {
+		return "", errors.New("not the address of a WebSocket connection to this replica", http.StatusBadRequest)
+	}
+	return conn, nil
+}
+
+// serveSocketUpgrade claims the client's allocation, and upgrades the client's connection to a WebSocket. It returns the status code
+// and the size of the body it wrote.
+func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (statusCode int, bodyBytes int, err error) {
+	refuse := func(statusCode int, message string) (int, int, error) {
+		http.Error(w, message, statusCode)
+		return statusCode, len(message) + 1, nil // http.Error appends a newline
+	}
+
+	key, err := base64.StdEncoding.DecodeString(r.Header.Get("Sec-WebSocket-Key"))
+	if r.Method != http.MethodGet || r.ProtoMajor != 1 || r.ProtoMinor != 1 ||
+		!httpguts.HeaderValuesContainsToken(r.Header.Values("Connection"), "upgrade") ||
+		r.Header.Get("Sec-WebSocket-Version") != "13" ||
+		err != nil || len(key) != 16 || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		return refuse(http.StatusBadRequest, "invalid WebSocket upgrade")
+	}
+	if !httpguts.HeaderValuesContainsToken(r.Header.Values("Sec-WebSocket-Protocol"), webSocketProtocol) {
+		return refuse(http.StatusBadRequest, "WebSocket subprotocol required")
+	}
+	if svc.sockets.isStopping() {
+		return refuse(http.StatusServiceUnavailable, "WebSocket connection unavailable")
+	}
+
+	hostname, sub, err := svc.claimSocket(r.Context(), r.URL.Query().Get("alloc"))
+	if err != nil {
+		log := svc.LogInfo
+		if errors.StatusCode(err) >= 500 {
+			log = svc.LogError
+		}
+		log(r.Context(), "Refusing WebSocket", "error", err)
+		statusCode, bodyBytes = svc.writeError(w, r, err)
+		return statusCode, bodyBytes, nil
+	}
+	socket := newSocket(svc, hostname, sub)
+	// Until run owns the connection, a handshake that fails or panics takes it out of the catalog
+	var conn *websocket.Conn
+	attached := false
+	defer func() {
+		if attached {
+			return
+		}
+		socket.terminate("handshake")
+		svc.sockets.remove(socket)
+		close(socket.done)
+		if conn != nil {
+			_ = conn.CloseNow()
+		}
+	}()
+	svc.takeOverSocketLabels(socket, r.URL.Query().Get("replaces"))
+	// Cataloged before the client learns that the connection is open, so that it can be found as soon as the client acts.
+	// Check WebSocketsEnabled only after that: turning it off drains the connections in the catalog, and would miss this one
+	if !svc.sockets.add(socket) || !svc.WebSocketsEnabled() {
+		return refuse(http.StatusServiceUnavailable, "WebSocket connection unavailable")
+	}
+	// Bounds the sending of the 101 only, since Accept clears it
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(socketHandshakeTimeout))
+	conn, err = websocket.Accept(w, r, &websocket.AcceptOptions{
+		Subprotocols:       []string{webSocketProtocol},
+		InsecureSkipVerify: true, // The allocation authorizes the client, whatever its origin
+	})
+	if err != nil {
+		// Accept has answered the client itself, which usually means the client left mid-handshake
+		return http.StatusBadRequest, 0, nil
+	}
+	if svc.seams.IsFault(faultPanicAfterAccept) {
+		panic("injected after the WebSocket upgrade was accepted")
+	}
+	svc.seams.Checkpoint(r.Context(), checkpointSocketAccepted)
+	socket.attach(conn)
+	attached = true
+	go socket.run()
+	return http.StatusSwitchingProtocols, 0, nil
+}
+
+// claimSocket claims an allocation from the replica that holds it, and returns the hostname that its client acts as, and the sub of its
+// actor.
+func (svc *Service) claimSocket(ctx context.Context, allocation string) (hostname string, sub string, err error) {
+	replicaID, ok := replicaOfAllocation(allocation)
+	if !ok {
+		return "", "", errors.New("invalid socket allocation", http.StatusBadRequest)
+	}
+	ctx = frame.ContextWithFrameOf(ctx, http.Header{}) // Not the frame of the request, which has headers of the client
+	hostname, sub, err = httpingressapi.NewClient(svc).
+		ForHost(svc.replicaHost(replicaID)).
+		WithOptions(pub.Timeout(socketHandshakeTimeout)).
+		ClaimSocket(ctx, allocation)
+	if errors.FaultCode(err) == "undelivered" {
+		return "", "", errAllocationNotFound() // The replica is gone, and the allocation with it
+	}
+	if err != nil {
+		return "", "", errors.Trace(err)
+	}
+	return hostname, sub, nil
+}
+
+// errAllocationNotFound is the error of an allocation that no replica holds, such as one that was used or is too old.
+func errAllocationNotFound() error {
+	return errors.New("socket allocation not found", http.StatusNotFound)
+}
+
+// actorSubject returns the sub claim of the actor of the call as text, or "" if there is none.
+func actorSubject(ctx context.Context) (sub string) {
+	var actor struct {
+		Sub any `json:"sub"`
+	}
+	ok, err := frame.Of(ctx).ParseActor(&actor)
+	if !ok || err != nil || actor.Sub == nil {
+		return ""
+	}
+	return fmt.Sprint(actor.Sub)
+}
+
+// changeSocketLabels changes labels of the connections of this replica that match the selector. It has the replicas that hold the
+// connections which are taking the place of some of its own do so too. They judge by the labels that those have by then.
+func (svc *Service) changeSocketLabels(
+	ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels, change string,
+) error {
+	svc.sockets.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, svc.ID(), false)
+	var jobs []func(ctx context.Context) error
+	for _, replicaID := range svc.sockets.successorReplicas() {
+		if replicaID == svc.ID() {
+			continue
+		}
+		jobs = append(jobs, func(ctx context.Context) error {
+			err := httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).RelabelSockets(ctx, selector, change, labels)
+			if err != nil {
+				return errors.New("connections that take the place of others may not be labeled", http.StatusServiceUnavailable, err)
+			}
+			return nil
+		})
+	}
+	return errors.Trace(svc.Parallel(ctx, jobs...))
+}
+
+// checkFromReplica returns an error unless the call comes from a replica of the ingress.
+func (svc *Service) checkFromReplica(ctx context.Context) error {
+	from := frame.Of(ctx).FromHost()
+	if from != svc.Hostname() {
+		return errors.New("only a replica of the ingress may call this, and not '%s'", from, http.StatusForbidden)
+	}
+	return nil
+}
+
+// takeOverSocketLabels has a connection that is yet to be cataloged get the labels of the one that its client replaces, if
+// any. If it cannot have them, such as because that one is gone, it is to open without, and its client starts over.
+func (svc *Service) takeOverSocketLabels(s *socket, replaced string) {
+	_, replicaID, ok := svc.parseSocketAddress(replaced)
+	if !ok {
+		return
+	}
+	svc.sockets.awaitLabels(s, replicaID)
+	svc.seams.Checkpoint(s.ctx, checkpointSocketTakeOver)
+	err := httpingressapi.NewClient(svc).
+		ForHost(svc.replicaHost(replicaID)).
+		WithOptions(pub.Timeout(socketHandshakeTimeout)).
+		HandOverSocketLabels(s.ctx, replaced, s.address, s.sub) // Not the ctx of the request, which has headers of the client
+	if err != nil {
+		svc.LogInfo(s.ctx, "Replacing a WebSocket connection without its labels", "conn", s.id, "error", err)
+		svc.sockets.giveUpLabels(s)
+	}
+	svc.seams.Checkpoint(s.ctx, checkpointSocketTookOver)
+	if svc.seams.IsFault(faultPanicTookOver) {
+		panic("injected before the connection is cataloged")
+	}
+}
+
+// socketLifetime returns the maximum lifetime of a new connection, at least a minute outside LOCAL and TESTING, where a
+// shorter one is for trying out reconnects.
+func (svc *Service) socketLifetime() time.Duration {
+	lifetime := svc.WebSocketMaxLifetime()
+	if svc.Deployment() == connector.LOCAL || svc.Deployment() == connector.TESTING {
+		return lifetime
+	}
+	return max(lifetime, socketLifetimeMin)
+}
+
+// relayEvent relays a request to each connection to this replica that its selector matches, and whose client acts as the hostname. It
+// answers with the reply of each.
+func (svc *Service) relayEvent(w http.ResponseWriter, r *http.Request, hostname string, path string) error {
+	selector, err := httpingressapi.SelectorOf(r)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	answerer := w.(httpx.Answerer)
+	answerer.AnswerNothing() // Unless a client replies, other than that it got the event on another connection
+	svc.seams.Checkpoint(r.Context(), checkpointSocketEvent)
+	sockets := svc.sockets.match(socketLabelsOf(selector))
+	sockets = slices.DeleteFunc(sockets, func(s *socket) bool { return s.hostname != hostname })
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	var answering sync.Mutex // The writer holds one answer at a time
+	jobs := make([]func(ctx context.Context) error, len(sockets))
+	for i, s := range sockets {
+		jobs[i] = func(ctx context.Context) error {
+			res, err := s.relay(ctx, r, path, body)
+			if isSocketGone(err) {
+				return nil
+			}
+			answering.Lock()
+			defer answering.Unlock()
+			if err == nil {
+				err = httpx.Copy(w, res)
+			}
+			frame.Of(w).SetOnBehalfOf(s.address)
+			// The caller learns of an answer that fails, and the others go on
+			if err != nil {
+				_ = answerer.AnswerError(err)
+			} else {
+				_ = answerer.Answer()
+			}
+			return nil
+		}
+	}
+	return svc.Parallel(r.Context(), jobs...)
+}

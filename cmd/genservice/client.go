@@ -52,6 +52,8 @@ const (
 	impApplication = "github.com/microbus-io/fabric/application"
 	impDefine      = "github.com/microbus-io/fabric/define"
 	impForeman     = "github.com/microbus-io/fabric/coreservices/foreman"
+	impIngress     = "github.com/microbus-io/fabric/coreservices/httpingress"
+	impIngressAPI  = "github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 )
 
 // clientModel is the in-memory tree handed to client.txt: the package, computed imports,

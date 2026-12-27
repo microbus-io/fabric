@@ -20,9 +20,12 @@ package httpingress
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -50,6 +53,199 @@ func TestHttpingress_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 		err := _local.mock.OnShutdown(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("allocate_socket", func(t *testing.T) { // MARKER: AllocateSocket
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.AllocateSocketIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockAllocateSocket(func(ctx context.Context, hostname string) (allocation string, err error) {
+			return
+		})
+		_, err := _local.mock.AllocateSocket(ctx, _sublocal.in.Hostname)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("claim_socket", func(t *testing.T) { // MARKER: ClaimSocket
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.ClaimSocketIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockClaimSocket(func(ctx context.Context, allocation string) (hostname string, sub string, err error) {
+			return
+		})
+		_, _, err := _local.mock.ClaimSocket(ctx, _sublocal.in.Allocation)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("hand_over_socket_labels", func(t *testing.T) { // MARKER: HandOverSocketLabels
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.HandOverSocketLabelsIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockHandOverSocketLabels(func(ctx context.Context, address string, successor string, sub string) (err error) {
+			return
+		})
+		err := _local.mock.HandOverSocketLabels(ctx, _sublocal.in.Address, _sublocal.in.Successor, _sublocal.in.Sub)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("inherit_socket_labels", func(t *testing.T) { // MARKER: InheritSocketLabels
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.InheritSocketLabelsIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockInheritSocketLabels(func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) {
+			return
+		})
+		err := _local.mock.InheritSocketLabels(ctx, _sublocal.in.Address, _sublocal.in.Labels)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("relabel_sockets", func(t *testing.T) { // MARKER: RelabelSockets
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.RelabelSocketsIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockRelabelSockets(func(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) {
+			return
+		})
+		err := _local.mock.RelabelSockets(ctx, _sublocal.in.Selector, _sublocal.in.Change, _sublocal.in.Labels)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("label_socket", func(t *testing.T) { // MARKER: LabelSocket
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.LabelSocketIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockLabelSocket(func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) {
+			return
+		})
+		err := _local.mock.LabelSocket(ctx, _sublocal.in.Address, _sublocal.in.Labels)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("find_sockets", func(t *testing.T) { // MARKER: FindSockets
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.FindSocketsIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockFindSockets(func(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error) {
+			return
+		})
+		_, err := _local.mock.FindSockets(ctx, _sublocal.in.Selector)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("add_socket_labels", func(t *testing.T) { // MARKER: AddSocketLabels
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.AddSocketLabelsIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockAddSocketLabels(func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) {
+			return
+		})
+		err := _local.mock.AddSocketLabels(ctx, _sublocal.in.Selector, _sublocal.in.Labels)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("set_socket_labels", func(t *testing.T) { // MARKER: SetSocketLabels
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.SetSocketLabelsIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockSetSocketLabels(func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) {
+			return
+		})
+		err := _local.mock.SetSocketLabels(ctx, _sublocal.in.Selector, _sublocal.in.Labels)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("remove_socket_labels", func(t *testing.T) { // MARKER: RemoveSocketLabels
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.RemoveSocketLabelsIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockRemoveSocketLabels(func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) {
+			return
+		})
+		err := _local.mock.RemoveSocketLabels(ctx, _sublocal.in.Selector, _sublocal.in.Labels)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("kill_sockets", func(t *testing.T) { // MARKER: KillSockets
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.KillSocketsIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockKillSockets(func(ctx context.Context, selector httpingressapi.SocketSelector) (err error) {
+			return
+		})
+		err := _local.mock.KillSockets(ctx, _sublocal.in.Selector)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("client_j_s", func(t *testing.T) { // MARKER: ClientJS
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockClientJS(func(w http.ResponseWriter, r *http.Request) (err error) {
+			return nil
+		})
+		err := _local.mock.ClientJS(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("relay_to_socket", func(t *testing.T) { // MARKER: RelayToSocket
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
+			return nil
+		})
+		err := _local.mock.RelayToSocket(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("on_observe_open_sockets", func(t *testing.T) { // MARKER: OpenSockets
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockOnObserveOpenSockets(func(ctx context.Context) (err error) {
+			return
+		})
+		err := _local.mock.OnObserveOpenSockets(ctx)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -180,6 +376,19 @@ func TestHttpingress_Mock(t *testing.T) {
 			return
 		})
 		err := _local.mock.OnChangedBlockedPaths(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("on_changed_web_sockets_enabled", func(t *testing.T) { // MARKER: WebSocketsEnabled
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockOnChangedWebSocketsEnabled(func(ctx context.Context) (err error) {
+			return
+		})
+		err := _local.mock.OnChangedWebSocketsEnabled(ctx)
 		_sublocal.assert.NoError(err)
 	})
 

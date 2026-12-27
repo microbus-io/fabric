@@ -48,7 +48,14 @@ returns `nil`, and the engine sends the step again as it stands. It reads the fa
   minute.
 - `severed` of the task, raised at any depth: a microservice shut down or went silent, or a reply was lost. The task may
   still run until its deadline, so the step waits for that, plus 30 seconds of padding, before its backoff, and two runs
-  do not overlap unless the first ignores its context.
+  do not overlap unless the first ignores its context. The HTTP ingress raises it too, when a WebSocket client that took
+  a request disconnects before its reply.
+
+The foreman does not read `socket_gone`, which the HTTP ingress raises when a WebSocket client is gone before the work
+reached it. Whether that is a failure is the task's to say: a task that notifies a browser whose tab may be closed has
+done its job, and one that passes its work to a worker that is not there arms `flow.Retry` itself. Sending such a step
+again on its own would have run a task that charges a card and then notifies its user once per redelivery while the
+user stays offline, for as long as the horizon.
 
 Anything else is the task's answer, a `504` included: a task that ran past its deadline while its microservice kept
 sending heartbeats is too slow or does not end, and another run would most likely end the same way and hold back the

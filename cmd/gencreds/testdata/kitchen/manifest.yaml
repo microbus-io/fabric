@@ -5,7 +5,7 @@ general:
   hostname: kitchen.fixture
   description: Kitchen is a gencreds fixture exercising every detected call pattern.
   package: github.com/microbus-io/fabric/cmd/gencreds/testdata/kitchen
-  modifiedAt: "2026-12-11T13:47:36Z"
+  modifiedAt: "2026-12-24T08:07:05Z"
 
 configs:
   ApiKey:
@@ -38,6 +38,11 @@ metrics:
     otelName: kitchen_latency_seconds
 
 outboundEvents:
+  RoomMessage:
+    signature: RoomMessage(room string, text string)
+    description: RoomMessage is served by the remote clients of the HTTP ingress.
+    method: PUT
+    route: :435/rooms/{room}/message
   OnMyEvent:
     signature: OnMyEvent(note string) (ok bool)
     description: OnMyEvent is fired when something happens.

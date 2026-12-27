@@ -33,6 +33,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -42,6 +43,7 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/accesstoken/accesstokenapi"
 	"github.com/microbus-io/fabric/coreservices/bearertoken/bearertokenapi"
+	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/coreservices/httpingress/middleware"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
@@ -49,18 +51,23 @@ import (
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/trc"
+	"github.com/microbus-io/seamster"
 	"go.opentelemetry.io/otel/propagation"
 )
 
 // maxRequestPathLen is the length of the longest path the ingress forwards, escaped as in a URL, in bytes.
 const maxRequestPathLen = 960 // Leaves room for the rest of the subject, which the connector limits to 1024
 
-// shutdownReserve is the most of the ingress's shutdown budget that draining the HTTP servers leaves to the rest of its
-// shutdown. It is capped at half of what remains.
+// shutdownReserve is the most of the ingress's shutdown budget that draining the HTTP servers and the WebSocket
+// connections leaves to the rest of its shutdown. It is capped at half of what remains.
 const shutdownReserve = 4 * time.Second
 
-// drainTimeoutNoDeadline bounds the drain of the HTTP servers when the shutdown context has no deadline.
-const drainTimeoutNoDeadline = 20 * time.Second
+// drainTimeoutNoDeadline bounds the drain of the HTTP servers and the WebSocket connections when the shutdown context
+// has no deadline.
+const drainTimeoutNoDeadline = time.Minute
+
+// socketDrainTimeoutLocal bounds the drain of the WebSocket connections in LOCAL.
+const socketDrainTimeoutLocal = time.Second
 
 /*
 Service implements the http.ingress.core microservice.
@@ -86,15 +93,24 @@ type Service struct {
 	allowedHosts          atomic.Pointer[hostPolicy]
 	trustedProxies        atomic.Pointer[[]netip.Prefix]
 	allowedInternalPorts  atomic.Pointer[map[int]bool]
+	sockets               socketCatalog
+	pingInterval          time.Duration // socketPingInterval, unless a test shortens it
 	secure443             atomic.Bool
 	blockedPaths          atomic.Pointer[map[string]bool]
 	middleware            *middleware.Chain
 	handler               connector.HTTPHandler
 	bearerKeys            *keystore.Store
+	seams                 *seamster.Seamster
 }
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.seams == nil { // A test may have set its own, to hold the startup
+		svc.seams = seamster.New(testing.Testing())
+	}
+	if svc.pingInterval == 0 {
+		svc.pingInterval = socketPingInterval
+	}
 	err = svc.OnChangedAllowedCredentialedOrigins(ctx)
 	if err != nil {
 		return errors.Trace(err)
@@ -121,7 +137,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	)
 
 	// Setup the middleware chain
-	svc.handler = svc.serveHTTP
+	svc.handler = svc.serveInternal
 	mwHandlers := svc.Middleware().Handlers()
 	for h := len(mwHandlers) - 1; h >= 0; h-- {
 		svc.handler = mwHandlers[h](svc.handler)
@@ -132,6 +148,17 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	svc.certs.OnReload(svc.warnHostsWithoutCert)
 	svc.certs.Load(ctx)
 
+	// Live before the listeners open, so that a connection can be found and reached once its client has the 101
+	svc.sockets.open()
+	err = svc.ActivateSubscription(socketSubscriptions...)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	err = svc.ActivateAutomaticSubscriptions()
+	if err != nil {
+		return errors.Trace(err)
+	}
+
 	svc.mux.Lock()
 	svc.retryCtx, svc.retryCancel = context.WithCancel(svc.Lifetime())
 	svc.listeners = map[int]*httpListener{}
@@ -141,6 +168,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	if err != nil {
 		return errors.Trace(err)
 	}
+	svc.seams.Checkpoint(ctx, checkpointListening)
 	var certsCtx context.Context
 	certsCtx, svc.certsCancel = context.WithCancel(svc.Lifetime())
 	certsDone := make(chan struct{})
@@ -168,6 +196,17 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 
 // OnShutdown is called when the microservice is shut down.
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
+	// The WebSocket connections drain beside the HTTP servers, to the same deadline or sooner
+	drainCtx, cancel := drainContext(ctx)
+	defer cancel()
+	if svc.Deployment() == connector.LOCAL {
+		drainCtx, cancel = context.WithTimeout(drainCtx, socketDrainTimeoutLocal)
+		defer cancel()
+	}
+	var socketsDrained sync.WaitGroup
+	socketsDrained.Go(func() {
+		svc.sockets.drain(drainCtx)
+	})
 	svc.mux.Lock()
 	if svc.retryCancel != nil {
 		svc.retryCancel()
@@ -177,7 +216,7 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	if svc.certsCancel != nil {
 		svc.certsCancel()
 	}
-	err = svc.stopHTTPServers(ctx)
+	errs := []error{svc.stopHTTPServers(ctx)}
 	// The retries and the certificate store's watch observe the cancellation once a step in progress completes
 	for _, done := range []chan struct{}{retryDone, svc.certsDone} {
 		if done == nil {
@@ -188,14 +227,15 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 		case <-ctx.Done():
 		}
 	}
-	if err != nil {
-		return errors.Trace(err)
-	}
-	return nil
+	socketsDrained.Wait()
+	_ = svc.OnObserveOpenSockets(ctx) // The metrics were last observed before the drain
+	errs = append(errs, svc.DeactivateSubscription(ctx, socketSubscriptions...))
+	return errors.Trace(errors.Join(errs...))
 }
 
 // Middleware returns the middleware chain set for the ingress proxy.
 // The chain is initialized to a default that can be customized.
+// Requests to open a WebSocket go through the middleware before WebSocketConnect only.
 // Changing the middleware after the server starts has no effect.
 func (svc *Service) Middleware() *middleware.Chain {
 	if svc.middleware == nil {
@@ -360,7 +400,11 @@ func (svc *Service) startHTTPServer(ctx context.Context, spec listenerSpec) (l *
 			)
 		}
 	}()
-	return &httpListener{spec: spec, server: httpServer, listener: listener}, nil
+	return &httpListener{
+		spec:     spec,
+		server:   httpServer,
+		listener: listener,
+	}, nil
 }
 
 // retireHTTPServer frees the port of a server right away, and lets the requests in flight on it complete within
@@ -507,10 +551,7 @@ func drainHTTPServer(ctx context.Context, server *http.Server) (graceful bool, e
 	return true, errors.Trace(err)
 }
 
-// ServeHTTP forwards incoming HTTP requests to the appropriate microservice.
-// An incoming request http://localhost:8080/echo.example/echo is forwarded to
-// the microservice at https://echo.example/echo .
-// ServeHTTP implements the http.Handler interface
+// ServeHTTP implements the http.Handler interface of the listeners, tracing and metering each request.
 func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := svc.Lifetime()
 	handlerStartTime := time.Now()
@@ -563,32 +604,21 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx = frame.ContextWithFrameOf(ctx, r)
 	r = r.WithContext(ctx)
 
-	ww := httpx.NewResponseRecorder() // This recorder allows modifying the response after it was written
-	printError := func(err error) {
-		failing := func(http.ResponseWriter, *http.Request) error { return err }
-		_ = middleware.ErrorPrinter(svc.redactErrors)(failing)(ww, r)
-	}
+	var statusCode, bodyBytes int
 	var err error
 	if refusal != nil {
-		printError(refusal)
+		statusCode, bodyBytes = svc.writeError(w, r, refusal)
 	} else {
 		returned := false
-		err = errors.CatchPanic(func() error {
-			err := svc.handler(ww, r)
+		err = errors.CatchPanic(func() (err error) {
+			statusCode, bodyBytes, err = svc.serveRequest(w, r)
 			returned = true
 			return err
 		})
 		if !returned {
 			// A panic left the response unwritten, so print the error as the ErrorPrinter middleware does
 			svc.LogError(ctx, "Serving request", "error", err)
-			ww.Clear()
-			printError(err)
-		} else if statusCode := ww.StatusCode(); statusCode < 200 || statusCode > 999 {
-			// Not a status of a final response, or one that net/http panics on
-			invalid := errors.New("invalid status code %d", statusCode)
-			svc.LogError(ctx, "Serving request", "error", invalid)
-			ww.Clear()
-			printError(invalid)
+			statusCode, bodyBytes = svc.writeError(w, r, err)
 		}
 	}
 	if err != nil {
@@ -596,17 +626,11 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		span.SetError(err)
 	} else {
 		// OpenTelemetry: record the status code
-		span.SetOK(ww.StatusCode())
+		span.SetOK(statusCode)
 	}
-	if refusal == nil && (err != nil || ww.StatusCode() >= 500) {
+	if refusal == nil && (err != nil || statusCode >= 500) {
 		svc.ForceTrace(ctx)
 	}
-	res := ww.Result()
-	if res.ContentLength == 0 && r.Method != http.MethodHead {
-		// A length declared without a body would break the response, which net/http would end without the body
-		res.Header.Del("Content-Length")
-	}
-	_ = httpx.Copy(w, res)
 
 	// Meter
 	errLabel := "OK"
@@ -620,18 +644,18 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"name", "ServeHTTP",
 		"port", port,
 		"method", method,
-		"code", ww.StatusCode(),
+		"code", statusCode,
 		"feature", "ingress",
 		"error", errLabel,
 	)
 	_ = svc.RecordHistogram(
 		ctx,
 		"microbus_server_response_body_bytes",
-		float64(ww.ContentLength()),
+		float64(bodyBytes),
 		"name", "ServeHTTP",
 		"port", port,
 		"method", method,
-		"code", ww.StatusCode(),
+		"code", statusCode,
 		"feature", "ingress",
 		"error", errLabel,
 	)
@@ -705,11 +729,53 @@ func requestSpanName(deployment string, port string, path string) string {
 	return ":" + port
 }
 
-// serveHTTP forwards incoming HTTP requests to the appropriate microservice on NATS.
+// serveRequest runs a request through the middleware chain, which ends at serveInternal, and opens a WebSocket if the chain
+// responds with a 101. It returns the status code and the size of the body it wrote.
+func (svc *Service) serveRequest(w http.ResponseWriter, r *http.Request) (statusCode int, bodyBytes int, err error) {
+	ww := httpx.NewResponseRecorder() // This recorder allows modifying the response after it was written
+	connection := r.Header["Connection"]
+	err = svc.handler(ww, r)
+	if err == nil && ww.StatusCode() == http.StatusSwitchingProtocols {
+		r.Header["Connection"] = connection // The middleware strips it, and the handshake needs it
+		return svc.serveSocketUpgrade(w, r)
+	}
+	statusCode, bodyBytes = svc.writeRecorded(w, r, ww)
+	return statusCode, bodyBytes, err // No trace
+}
+
+// writeRecorded sends a recorded response to the client, and reports the status and the size of the body it sent. A
+// response with an invalid status is replaced with a 500.
+func (svc *Service) writeRecorded(w http.ResponseWriter, r *http.Request, ww *httpx.ResponseRecorder) (statusCode int, bodyBytes int) {
+	statusCode = ww.StatusCode()
+	if statusCode < 200 || statusCode > 999 {
+		// Not a status of a final response, or one that net/http panics on
+		err := errors.New("invalid status code %d", statusCode)
+		svc.LogError(r.Context(), "Serving request", "error", err)
+		return svc.writeError(w, r, err)
+	}
+	res := ww.Result()
+	if res.ContentLength == 0 && r.Method != http.MethodHead {
+		// A length declared without a body would break the response, which net/http would end without the body
+		res.Header.Del("Content-Length")
+	}
+	_ = httpx.Copy(w, res)
+	return statusCode, ww.ContentLength()
+}
+
+// writeError answers a request with an error, as the ErrorPrinter middleware does.
+func (svc *Service) writeError(w http.ResponseWriter, r *http.Request, err error) (statusCode int, bodyBytes int) {
+	ww := httpx.NewResponseRecorder()
+	failing := func(http.ResponseWriter, *http.Request) error { return err }
+	_ = middleware.ErrorPrinter(svc.redactErrors)(failing)(ww, r)
+	_ = httpx.Copy(w, ww.Result())
+	return ww.StatusCode(), ww.ContentLength()
+}
+
+// serveInternal forwards a request to the appropriate microservice over the bus.
 // An incoming request http://localhost:8080/echo.example/echo is forwarded to
 // the microservice at https://echo.example/echo .
-// serveHTTP is the innermost handler of the middleware chain.
-func (svc *Service) serveHTTP(w http.ResponseWriter, r *http.Request) error {
+// It is the innermost handler of the middleware chain.
+func (svc *Service) serveInternal(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 
 	// Use the first segment of the path as the hostname to contact
@@ -1107,4 +1173,306 @@ func (svc *Service) trustedProxyPrefixes() []netip.Prefix {
 		return nil
 	}
 	return *prefixes
+}
+
+/*
+RelayToSocket relays the requests to port :435 of every host to remote clients, over their WebSocket connections, and
+returns their replies.
+An event that a microservice defines on port :435 and fires with the option Select goes to every client that acts as its host and
+whose labels match. That is how to reach clients by who they are, rather than to call this endpoint. An event without the option, or
+without any labels in it, is refused with a 400.
+A request to the Address of a Socket, which ForHost sets, goes to that connection alone.
+
+An error that the client replies with is returned as an error, with its status and no fault code.
+A call to a connection that the client does not answer fails with one of these:
+- socket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The address does
+not come back, so find the client's new connection, or another client.
+- severed, a 410: the connection closed after the request was sent and before the reply. The client may have done the work.
+- a 504: the client did not reply in time.
+A request with more than 32KB of headers fails with a 431.
+If the replica of the ingress that holds the connection is gone, the call fails with the fault code undelivered of any
+request that no microservice takes. As with any, an ack that is lost can hide that the request reached the client.
+*/
+func (svc *Service) RelayToSocket(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: RelayToSocket
+	path := r.URL.RequestURI()
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return errors.New("invalid WebSocket request path", http.StatusBadRequest)
+	}
+	host, _, _ := strings.Cut(strings.ToLower(r.Host), ":")
+	conn, _, ok := svc.parseSocketAddress(host)
+	if !ok { // An event, which names the host that its clients act as
+		return errors.Trace(svc.relayEvent(w, r, host, path))
+	}
+	s, err := svc.sockets.find(conn)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	res, err := s.relay(r.Context(), r, path, body)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return errors.Trace(httpx.Copy(w, res))
+}
+
+/*
+FindSockets finds the connections of this replica whose labels match the selector. A connection that is draining is found for
+the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
+replica.
+*/
+func (svc *Service) FindSockets(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error) { // MARKER: FindSockets
+	return svc.sockets.list(socketLabelsOf(selector)), nil
+}
+
+/*
+AddSocketLabels adds labels to the connections of every replica whose labels match the selector, whatever hostname their clients act as.
+Call it with the multicast client to wait for every replica.
+*/
+func (svc *Service) AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: AddSocketLabels
+	return errors.Trace(svc.changeSocketLabels(ctx, selector, labels, changeAdd))
+}
+
+/*
+RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. Call it with the multicast
+client to wait for every replica.
+*/
+func (svc *Service) RemoveSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: RemoveSocketLabels
+	return errors.Trace(svc.changeSocketLabels(ctx, selector, labels, changeRemove))
+}
+
+/*
+KillSockets drops the connections of every replica whose labels match the selector, at once, along with the calls that are pending
+on them. A client that is still there connects again, for which the application has to accept it anew. It misses a connection that is
+just being opened, such as that of a client that replaces its own. If the clients are to stay away, or to do anything first, call them
+with an event instead. Call KillSockets with the multicast client to wait for every replica.
+*/
+func (svc *Service) KillSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error) { // MARKER: KillSockets
+	svc.sockets.kill(socketLabelsOf(selector))
+	return nil
+}
+
+/*
+OnChangedWebSocketsEnabled is called when the WebSocketsEnabled config property changes.
+
+WebSocketsEnabled lets clients open WebSockets to the HTTP listeners. Each takes an allocation, which only a microservice that calls
+AllocateSocket gives. Turning it off drains the open connections.
+*/
+func (svc *Service) OnChangedWebSocketsEnabled(ctx context.Context) (err error) { // MARKER: WebSocketsEnabled
+	if svc.WebSocketsEnabled() {
+		return nil
+	}
+	for _, s := range svc.sockets.all() {
+		s.drain()
+	}
+	return nil
+}
+
+/*
+ClientJS serves the JavaScript client with which a page connects to the ingress over a WebSocket, and serves the functions that
+microservices call. It is an ES module, which a page imports from /sockets/client.js. It is not found while WebSocketsEnabled is
+off.
+*/
+func (svc *Service) ClientJS(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ClientJS
+	if !svc.WebSocketsEnabled() {
+		return errors.New("", http.StatusNotFound)
+	}
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache") // An old copy may not speak the protocol of this version
+	err = svc.ServeResFile("client.js", w, r)
+	return errors.Trace(err)
+}
+
+/*
+SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
+they have for these labels, such as to move a page from one room to another. A label that is given an empty list is removed. Their
+other labels stay. Call it with the multicast client to wait for every replica.
+*/
+func (svc *Service) SetSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: SetSocketLabels
+	return errors.Trace(svc.changeSocketLabels(ctx, selector, labels, changeSet))
+}
+
+/*
+AllocateSocket allocates a WebSocket connection to a client that acts as a microservice at the hostname, and returns the allocation,
+with which the client opens it at /sockets/connect?alloc=. The allocation opens the connection once, and within 30 seconds, for
+whoever has it, so return it to the client only. The client gets the events of that hostname, which is that of the microservice that
+defines them. The connection has no labels until the application gives it some. If the call has an actor, the connection is labeled for
+that one only, by the claim sub.
+*/
+func (svc *Service) AllocateSocket(ctx context.Context, hostname string) (allocation string, err error) { // MARKER: AllocateSocket
+	if !svc.WebSocketsEnabled() {
+		return "", errors.New("WebSocket connection unavailable", http.StatusServiceUnavailable)
+	}
+	hostname = strings.ToLower(hostname)
+	err = httpx.ValidateHostname(hostname)
+	if err != nil {
+		return "", errors.Trace(err, http.StatusBadRequest)
+	}
+	// A random part, and the ID of this replica, which holds the allocation
+	random := strings.ToLower(utils.RandomIdentifier(32))
+	allocation = base64.RawURLEncoding.EncodeToString([]byte(random + "@" + svc.ID()))
+	svc.sockets.allocated.Store(allocation, socketAllocation{
+		hostname: hostname,
+		sub:      actorSubject(ctx),
+	})
+	return allocation, nil
+}
+
+/*
+ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the hostname that the client
+acts as, and the sub of the actor to whom it was allocated, if any. The replica to which a client connects calls it.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+*/
+func (svc *Service) ClaimSocket(ctx context.Context, allocation string) (hostname string, sub string, err error) { // MARKER: ClaimSocket
+	err = svc.checkFromReplica(ctx)
+	if err != nil {
+		return "", "", errors.Trace(err)
+	}
+	allocated, ok := svc.sockets.claim(allocation)
+	if !ok {
+		return "", "", errAllocationNotFound()
+	}
+	return allocated.hostname, allocated.sub, nil
+}
+
+/*
+HandOverSocketLabels has the WebSocket connection at the address give its labels to the connection at the successor address, which its
+client is opening in its place. It returns once that one has them. From then on, it gets changes of them too. The sub is the subject of
+the actor of the successor. The call fails with a 403 if it is not that of the connection. The replica to which a client connects calls
+it. The connection goes on as before, until its client gives it up.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+*/
+func (svc *Service) HandOverSocketLabels(ctx context.Context, address string, successor string, sub string) (err error) { // MARKER: HandOverSocketLabels
+	err = svc.checkFromReplica(ctx)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	conn, err := svc.ownSocket(address)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	replicaID := frame.Of(ctx).FromID() // The one that calls holds the successor
+	// Again if they changed while the successor got them, until it has the current ones
+	for isHandedOver := false; !isHandedOver; {
+		labels, version, err := svc.sockets.labelsFor(conn, sub)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		err = httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).InheritSocketLabels(ctx, successor, labels)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		svc.seams.Checkpoint(ctx, checkpointSocketHandOver)
+		isHandedOver, err = svc.sockets.handOver(conn, successor, replicaID, version)
+		if err != nil {
+			return errors.Trace(err)
+		}
+	}
+	if svc.seams.IsFault(faultHandOverAnswer) {
+		return errors.New("injected after the handover")
+	}
+	return nil
+}
+
+/*
+InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
+They take the place of those that it has. The replica that holds the other one calls it.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+*/
+func (svc *Service) InheritSocketLabels(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) { // MARKER: InheritSocketLabels
+	err = svc.checkFromReplica(ctx)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	conn, err := svc.ownSocket(address)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return errors.Trace(svc.sockets.inherit(conn, socketLabelsOf(labels), frame.Of(ctx).FromID()))
+}
+
+/*
+RelabelSockets changes labels of the WebSocket connections whose labels match the selector, of those of this replica that have the
+labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
+that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
+
+It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+*/
+func (svc *Service) RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) { // MARKER: RelabelSockets
+	err = svc.checkFromReplica(ctx)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	svc.sockets.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, frame.Of(ctx).FromID(), true)
+	return nil
+}
+
+/*
+LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
+a page joins a room. A label that is given an empty list is removed. The other labels stay. The ingress tells a client the address of
+its connection when it opens, and the client passes it to the function of the application that labels it. Any replica takes the call,
+and has the one that holds the connection label it.
+
+The connection of a user who is signed in is labeled only for that user, whom the claim sub tells: a call with another actor, or
+with none, fails with a 403. If the client is replacing the connection, the call labels the new one too. If the connection is closed, or
+was replaced a while ago, the call fails with a 410 and the fault code socket_gone.
+*/
+func (svc *Service) LabelSocket(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) { // MARKER: LabelSocket
+	conn, replicaID, ok := svc.parseSocketAddress(address)
+	if !ok {
+		return errors.New("invalid address of a WebSocket connection", http.StatusBadRequest)
+	}
+	if replicaID != svc.ID() {
+		err = httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).LabelSocket(ctx, address, labels)
+		if errors.FaultCode(err) == "undelivered" {
+			return errSocketGone(conn) // The replica is gone, and the connection with it
+		}
+		return errors.Trace(err)
+	}
+	successors, err := svc.sockets.label(conn, actorSubject(ctx), socketLabelsOf(labels))
+	if err != nil {
+		return errors.Trace(err)
+	}
+	// The client is moving to another connection, or did since it made its call. An attempt to can fail, so there can be several, of
+	// which some are gone. A replica that does not answer may hold one nonetheless.
+	jobs := make([]func(ctx context.Context) error, len(successors))
+	for i, successor := range successors {
+		jobs[i] = func(ctx context.Context) error {
+			_, replicaID, _ := svc.parseSocketAddress(successor)
+			err := httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).LabelSocket(ctx, successor, labels)
+			if err != nil && !isSocketGone(err) {
+				return errors.New("a connection that takes the place of this one was not labeled", http.StatusServiceUnavailable, err)
+			}
+			return nil
+		}
+	}
+	return errors.Trace(svc.Parallel(ctx, jobs...))
+}
+
+/*
+OnObserveOpenSockets emits the observed value of the OpenSockets metric.
+
+OpenSockets is the number of WebSocket connections that are open, by the hostname that their clients act as. A client has two for a
+moment while one replaces the other.
+*/
+func (svc *Service) OnObserveOpenSockets(ctx context.Context) (err error) { // MARKER: OpenSockets
+	for hostname, count := range svc.sockets.countByHostname() {
+		err = svc.RecordOpenSockets(ctx, count, hostname)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		// Each counter is there before it first counts, or that would not show as an increase
+		for _, reason := range socketCloseReasons {
+			err = svc.IncrementClosedSockets(ctx, 0, hostname, reason)
+			if err != nil {
+				return errors.Trace(err)
+			}
+		}
+	}
+	return nil
 }

@@ -71,6 +71,12 @@ A missing, malformed, or partially-numeric `Microbus-Fragment` header yields `(1
 (see "A handler can send several answers" in `connector/CLAUDE.md`). A header that is absent, or that does not parse,
 reads as `(1, 1)`, an only reply, so that a caller does not wait for others.
 
+### `Microbus-On-Behalf-Of` names the client of a proxy
+
+A reply comes from the microservice that `FromHost` names, which the connector verifies. A proxy that answers for remote
+clients, such as the HTTP ingress for those on its WebSockets, says in `Microbus-On-Behalf-Of` which of them the reply is
+from. It is the proxy's word. Do not set `FromHost` to the client instead, which is not a microservice.
+
 ### Baggage prefix convention
 
 Baggage entries land in headers named `Microbus-Baggage-<name>`. Because HTTP headers are case-insensitive, baggage names are too - `SetBaggage("UserID", ...)` and `Baggage("userid")` access the same value. This also means baggage names are reserved against the control namespace by prefix: a baggage entry named `Time-Budget` does *not* collide with `Microbus-Time-Budget` because the storage is `Microbus-Baggage-Time-Budget`.

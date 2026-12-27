@@ -21,7 +21,9 @@ import (
 
 	"github.com/microbus-io/errors"
 
+	"github.com/microbus-io/fabric/cmd/gencreds/testdata/kitchen/kitchenapi"
 	"github.com/microbus-io/fabric/cmd/gencreds/testdata/weird/weirdapi"
+	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 )
 
 var (
@@ -79,6 +81,9 @@ func (svc *Service) PeriodInPath(ctx context.Context) (err error) { // MARKER: P
 AnyMethod accepts any HTTP method.
 */
 func (svc *Service) AnyMethod(ctx context.Context) (err error) { // MARKER: AnyMethod
+	// The selector of the remote clients does not widen the grant beyond the event of the microservice that wraps them
+	for range kitchenapi.NewMulticastTrigger(svc).WithOptions(httpingressapi.Select("room", "lobby")).RoomMessage(ctx, "lobby", "hi") {
+	}
 	return nil
 }
 

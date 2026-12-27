@@ -172,7 +172,8 @@ func buildHandlerStub(svc *service, f feature, name, kind, godoc, apiPath string
 	}
 	return handlerStub{
 		Godoc: docComment(godoc), FuncName: name, Params: params, Results: results,
-		Marker: f.name, Kind: kind, Name: f.name, NameRef: svc.apiPkg + "." + f.name + ".Name", imports: imports,
+		Marker: f.name, Kind: kind, Name: f.name, NameRef: svc.apiPkg + "." + f.name + ".Name",
+		imports: imports,
 	}, nil
 }
 

@@ -43,6 +43,7 @@ Find the feature's `define.*` var in `myserviceapi/definition.go`. Its type dete
 | `define.Ticker` | Ticker | `add-ticker` |
 | `define.Metric` | Metric | `add-metric` |
 | `define.OutboundEvent` | Outbound event | `add-outbound-event` |
+| `define.OutboundEvent` on port `:435` | Function that remote clients serve over a WebSocket | `add-websocket-function` |
 | `define.InboundEvent` | Inbound event | `add-inbound-event` |
 | `define.Task` | Task endpoint | `add-task` |
 | `define.Workflow` | Workflow graph | `add-workflow` |

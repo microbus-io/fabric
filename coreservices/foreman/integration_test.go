@@ -1269,6 +1269,80 @@ func testTaskReplicaShutdown(t *testing.T, host string, wait func(c *connector.C
 	}
 }
 
+// TestForemanIntegration_WebSocketWorker checks that a step whose task's WebSocket client was cut off is sent again
+// past the step's deadline, and that a client that the work did not reach is the task's answer, which fails the step.
+func TestForemanIntegration_WebSocketWorker(t *testing.T) {
+	t.Parallel()
+	const budget = 3 * time.Second
+	for faultCode, name := range map[string]string{
+		"socket_gone": "gone",
+		"severed":     "severed",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert := testarossa.For(t)
+			ctx := t.Context()
+			host := "websocket.worker." + name
+
+			// Stands in for the relay of the HTTP ingress, whose client went away the first time
+			var relayed atomic.Int32
+			relay := connector.New("relay." + host).Init(func(c *connector.Connector) error {
+				return c.Subscribe("Relay", func(w http.ResponseWriter, r *http.Request) error {
+					if relayed.Add(1) == 1 {
+						return errors.New("client went away", http.StatusGone, "["+faultCode+"]")
+					}
+					return nil
+				}, sub.At("POST", "/relay"), sub.Web())
+			})
+			runs := make(chan time.Time, 8)
+			gateway := connector.New(host).Init(func(c *connector.Connector) error {
+				subscribeGraph(c, "Graph", ":428/graph", func() *workflow.Graph {
+					g := workflow.NewGraph("Worker")
+					g.SetURL("W", host+":428/w")
+					g.AddTransition("W", workflow.End)
+					return g
+				})
+				return c.Subscribe("W", func(w http.ResponseWriter, r *http.Request) error {
+					var flow workflow.Flow
+					err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+					if err != nil {
+						return errors.Trace(err)
+					}
+					runs <- time.Now()
+					_, err = c.Request(r.Context(), pub.POST("https://relay."+host+"/relay"))
+					if err != nil {
+						return errors.Trace(err)
+					}
+					flow.SetInt("redeliveries", flow.Redeliveries())
+					return errors.Trace(json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow)))
+				}, sub.At("POST", ":428/w"), sub.Task(struct{}{}, struct{}{}))
+			})
+			fmn := NewService()
+			fmn.SetTimeBudget(budget)
+			fmn.severedGrace = time.Millisecond
+			tester := connector.New("client." + host)
+			app := application.New()
+			app.Add(fmn, relay, gateway, tester)
+			app.RunInTest(t)
+
+			out, err := foremanapi.NewClient(tester).Run(ctx, host+":428/graph", nil, nil)
+			if !assert.NoError(err) {
+				return
+			}
+			if faultCode == "socket_gone" {
+				assert.Equal(workflow.StatusFailed, out.Status)
+				assert.Len(runs, 1)
+				return
+			}
+			assert.Equal(workflow.StatusCompleted, out.Status, out.Error)
+			assert.Equal(1, out.State.GetInt("redeliveries"))
+			first, second := <-runs, <-runs
+			waited := second.Sub(first)
+			assert.True(waited >= budget, "sent again after %v", waited)
+		})
+	}
+}
+
 // TestForemanIntegration_MintRedelivered checks that a step whose actor's token cannot be minted, because no
 // microservice takes the mint, is sent again until it can be.
 func TestForemanIntegration_MintRedelivered(t *testing.T) {
