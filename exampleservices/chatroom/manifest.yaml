@@ -5,7 +5,7 @@ general:
   hostname: chatroom.example
   description: Chatroom is a chat with rooms, whose page gets the messages of its room over a WebSocket.
   package: github.com/microbus-io/fabric/exampleservices/chatroom
-  modifiedAt: "2026-12-26T21:18:41Z"
+  modifiedAt: "2026-12-26T23:30:39Z"
 
 configs:
   SQLDataSourceName:
@@ -32,7 +32,7 @@ outboundEvents:
 
 functions:
   Connect:
-    signature: Connect(clientKey string) (allocation string)
+    signature: Connect() (allocation string)
     description: Connect lets a page open a WebSocket to the HTTP ingress, and returns the allocation with which it does.
     method: POST
     route: /connect

@@ -51,8 +51,8 @@ call that ends after the connection dropped would otherwise show "Online". Error
 **The IDs of the messages are small numbers,** since the page reads them as JavaScript numbers, which are exact up to 2^53. The
 `BIGSERIAL` of CockroachDB makes larger ones, so the column is an `IDENTITY`, which counts.
 
-**The room is the only label.** Two microservices can both have a `room`, since an event is only for the clients that act as
-its host.
+**The room is the only label,** `chatroom.example.room`. It is named after the hostname, since every microservice can change
+the labels of all connections, and another one may have rooms too.
 
 **A message can become visible after one with a higher ID,** when two are sent at the same moment and the database commits them
 in the other order. A page that loads the later one first does not load the earlier one again, and relies on its event.

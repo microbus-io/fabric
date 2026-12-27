@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/testarossa"
 )
@@ -48,7 +49,6 @@ func TestHttpingressapi_Select(t *testing.T) {
 
 	// What is not valid fails the request before it is sent
 	for _, labels := range [][]any{
-		{},
 		{"room"},
 		{"room", "lobby", "vip"},
 		{1, "lobby"},
@@ -64,6 +64,13 @@ func TestHttpingressapi_Select(t *testing.T) {
 	}
 	_, err = pub.NewRequest(pub.POST("https://chatroom.example:435/on-message"), Select("room", "a"), Select("vip", true))
 	assert.Error(err)
+
+	// It is the ingress that refuses an event without labels
+	req, err = pub.NewRequest(pub.POST("https://chatroom.example:435/on-message"), Select())
+	if assert.NoError(err) {
+		_, err = SelectorOf(&http.Request{Header: req.Header})
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+	}
 
 	for _, header := range []string{"", "%zz", "room=", "no spaces=x"} {
 		_, err = SelectorOf(&http.Request{Header: http.Header{headerSocketSelect: []string{header}}})

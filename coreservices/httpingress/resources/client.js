@@ -32,7 +32,7 @@ Lets the microservices of a Microbus application call a page over a WebSocket.
 	})
 
 The page makes its own calls with fetch, such as the one that joins the room. It passes the address of its connection to an endpoint
-that is to label it, and client.key to one that is to reach the page.
+that is to label it.
 */
 
 const protocol = "microbus.v1"
@@ -69,9 +69,9 @@ export class HTTPError extends Error {
  * Connects the page to a microservice, and stays connected until it is refused or closed. It returns at once.
  *
  * @param {string} url The function that accepts the page, as https://<hostname>/<path>, on the ingress that served this file.
- * It takes the clientKey of the page beside connArgs, and returns the allocation that it gets from the ingress.
+ * It takes connArgs, and returns the allocation that it gets from the ingress.
  * @param {object} [options]
- * @param {object|function(): object} [options.connArgs] What else the function at the URL needs to tell whether the page may
+ * @param {object|function(): object} [options.connArgs] What the function at the URL needs to tell whether the page may
  * connect. A function is called for every new connection, also the one that replaces another about once an hour.
  * @param {object|function(): (object|Promise<object>)} [options.connHeaders] Headers for the call to the function at the URL, such as
  * the Authorization of a page that holds its token in script, and not in a cookie. A function is called for every new connection. If it
@@ -88,13 +88,12 @@ export class HTTPError extends Error {
  * on trying to connect.
  * @param {function({status: number|undefined, message: string}): void} [options.onClosed] The client no longer tries. The
  * function at the URL refused it, with a status, or connArgs failed. Not called after close().
- * @returns {{key: string, address: string, close: function(): void}} The key that tells this page apart; the address of its
- * connection, which the client replaces from time to time, or "" if there is none; and a function to disconnect the page.
+ * @returns {{address: string, close: function(): void}} The address of the page's connection, which the client replaces from time to
+ * time, or "" if there is none; and a function to disconnect the page.
  */
 export function connect(url, options = {}) {
 	const client = new Client(url, options)
 	return {
-		key: client.key,
 		get address() { return client.address },
 		close: () => client.close(),
 	}
@@ -102,7 +101,6 @@ export function connect(url, options = {}) {
 
 // Client keeps a page connected, over one WebSocket at a time other than for a moment while one replaces another.
 class Client {
-	key = randomKey()
 	#url
 	#options
 	#current = null // The connection of the page, or null
@@ -289,7 +287,7 @@ class Client {
 	#args() {
 		try {
 			const { connArgs } = this.#options
-			return JSON.stringify({ ...(typeof connArgs === "function" ? connArgs() : connArgs), clientKey: this.key })
+			return JSON.stringify({ ...(typeof connArgs === "function" ? connArgs() : connArgs) })
 		} catch (err) {
 			console.error(err)
 			this.#end({ message: `connArgs failed: ${err?.message ?? err}` })
@@ -639,10 +637,4 @@ async function allocate(url, connHeaders, args, signal) {
 		throw new Refusal(message, res.status)
 	}
 	throw new Error(message)
-}
-
-// randomKey returns a key that no one can guess, so that another page cannot take itself for this one.
-function randomKey() {
-	const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-	return Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => alphabet[b % alphabet.length]).join("")
 }

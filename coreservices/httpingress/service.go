@@ -1178,8 +1178,9 @@ func (svc *Service) trustedProxyPrefixes() []netip.Prefix {
 /*
 RelayToSocket relays the requests to port :435 of every host to remote clients, over their WebSocket connections, and
 returns their replies.
-An event that a microservice defines on port :435 and fires with the option Select goes to every client whose labels match. That
-is how to reach clients by who they are, rather than to call this endpoint. An event without the option is refused with a 400.
+An event that a microservice defines on port :435 and fires with the option Select goes to every client that acts as its host and
+whose labels match. That is how to reach clients by who they are, rather than to call this endpoint. An event without the option, or
+without any labels in it, is refused with a 400.
 A request to the Address of a Socket, which ForHost sets, goes to that connection alone.
 
 An error that the client replies with is returned as an error, with its status and no fault code.
@@ -1223,21 +1224,20 @@ the few seconds that it takes calls while its client reconnects. Call it with th
 replica.
 */
 func (svc *Service) FindSockets(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error) { // MARKER: FindSockets
-	sockets, err = svc.sockets.list(socketLabelsOf(selector))
-	return sockets, errors.Trace(err)
+	return svc.sockets.list(socketLabelsOf(selector)), nil
 }
 
 /*
-AddSocketLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
-hostname and clientKey itself, so they cannot be added. Call it with the multicast client to wait for every replica.
+AddSocketLabels adds labels to the connections of every replica whose labels match the selector, whatever hostname their clients act as.
+Call it with the multicast client to wait for every replica.
 */
 func (svc *Service) AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: AddSocketLabels
 	return errors.Trace(svc.changeSocketLabels(ctx, selector, labels, changeAdd))
 }
 
 /*
-RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
-labels hostname and clientKey itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
+RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. Call it with the multicast
+client to wait for every replica.
 */
 func (svc *Service) RemoveSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: RemoveSocketLabels
 	return errors.Trace(svc.changeSocketLabels(ctx, selector, labels, changeRemove))
@@ -1250,7 +1250,8 @@ just being opened, such as that of a client that replaces its own. If the client
 with an event instead. Call KillSockets with the multicast client to wait for every replica.
 */
 func (svc *Service) KillSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error) { // MARKER: KillSockets
-	return errors.Trace(svc.sockets.kill(socketLabelsOf(selector)))
+	svc.sockets.kill(socketLabelsOf(selector))
+	return nil
 }
 
 /*
@@ -1287,8 +1288,7 @@ func (svc *Service) ClientJS(w http.ResponseWriter, r *http.Request) (err error)
 /*
 SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
 they have for these labels, such as to move a page from one room to another. A label that is given an empty list is removed. Their
-other labels stay. The ingress sets the
-labels hostname and clientKey itself, so they cannot be set. Call it with the multicast client to wait for every replica.
+other labels stay. Call it with the multicast client to wait for every replica.
 */
 func (svc *Service) SetSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: SetSocketLabels
 	return errors.Trace(svc.changeSocketLabels(ctx, selector, labels, changeSet))
@@ -1297,11 +1297,11 @@ func (svc *Service) SetSocketLabels(ctx context.Context, selector httpingressapi
 /*
 AllocateSocket allocates a WebSocket connection to a client that acts as a microservice at the hostname, and returns the allocation,
 with which the client opens it at /sockets/connect?alloc=. The allocation opens the connection once, and within 30 seconds, for
-whoever has it, so return it to the client only. The connection has two labels, which the ingress sets itself: hostname, and
-clientKey, which is one of its own if the client passes none. The hostname is where the events that are for the client go, such as that
-of the microservice that defines them. If the call has an actor, the connection is labeled for that one only, by the claim sub.
+whoever has it, so return it to the client only. The client gets the events of that hostname, which is that of the microservice that
+defines them. The connection has no labels until the application gives it some. If the call has an actor, the connection is labeled for
+that one only, by the claim sub.
 */
-func (svc *Service) AllocateSocket(ctx context.Context, hostname string, clientKey string) (allocation string, err error) { // MARKER: AllocateSocket
+func (svc *Service) AllocateSocket(ctx context.Context, hostname string) (allocation string, err error) { // MARKER: AllocateSocket
 	if !svc.WebSocketsEnabled() {
 		return "", errors.New("WebSocket connection unavailable", http.StatusServiceUnavailable)
 	}
@@ -1310,50 +1310,43 @@ func (svc *Service) AllocateSocket(ctx context.Context, hostname string, clientK
 	if err != nil {
 		return "", errors.Trace(err, http.StatusBadRequest)
 	}
-	labels := httpingressapi.SocketLabels{labelHostname: hostname}
-	if clientKey != "" {
-		if !clientKeyPattern.MatchString(clientKey) {
-			return "", errors.New("the clientKey of a WebSocket client must be 16 to 64 letters and digits", http.StatusBadRequest)
-		}
-		labels[labelClientKey] = clientKey
-	}
 	// A random part, and the ID of this replica, which holds the allocation
 	random := strings.ToLower(utils.RandomIdentifier(32))
 	allocation = base64.RawURLEncoding.EncodeToString([]byte(random + "@" + svc.ID()))
 	svc.sockets.allocated.Store(allocation, socketAllocation{
-		labels: labels,
-		sub:    actorSubject(ctx),
+		hostname: hostname,
+		sub:      actorSubject(ctx),
 	})
 	return allocation, nil
 }
 
 /*
-ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the labels of the
-connection, and the sub of the actor to whom it was allocated, if any. The replica to which a client connects calls it.
+ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the hostname that the client
+acts as, and the sub of the actor to whom it was allocated, if any. The replica to which a client connects calls it.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
-func (svc *Service) ClaimSocket(ctx context.Context, allocation string) (labels httpingressapi.SocketLabels, sub string, err error) { // MARKER: ClaimSocket
+func (svc *Service) ClaimSocket(ctx context.Context, allocation string) (hostname string, sub string, err error) { // MARKER: ClaimSocket
 	err = svc.checkFromReplica(ctx)
 	if err != nil {
-		return nil, "", errors.Trace(err)
+		return "", "", errors.Trace(err)
 	}
 	allocated, ok := svc.sockets.claim(allocation)
 	if !ok {
-		return nil, "", errAllocationNotFound()
+		return "", "", errAllocationNotFound()
 	}
-	return allocated.labels, allocated.sub, nil
+	return allocated.hostname, allocated.sub, nil
 }
 
 /*
-HandOverSocketLabels has the WebSocket connection at the address give the labels that the application gave it to the connection at the
-successor address, which its client is opening in its place. It returns once that one has them. From then on, it gets changes of them
-too. The owner is the labels hostname and clientKey of the successor, and sub the subject of its actor. The call fails with a 403 if they
-are not those of the connection. The replica to which a client connects calls it. The connection goes on as before, until its client gives it up.
+HandOverSocketLabels has the WebSocket connection at the address give its labels to the connection at the successor address, which its
+client is opening in its place. It returns once that one has them. From then on, it gets changes of them too. The sub is the subject of
+the actor of the successor. The call fails with a 403 if it is not that of the connection. The replica to which a client connects calls
+it. The connection goes on as before, until its client gives it up.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
-func (svc *Service) HandOverSocketLabels(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels, sub string) (err error) { // MARKER: HandOverSocketLabels
+func (svc *Service) HandOverSocketLabels(ctx context.Context, address string, successor string, sub string) (err error) { // MARKER: HandOverSocketLabels
 	err = svc.checkFromReplica(ctx)
 	if err != nil {
 		return errors.Trace(err)
@@ -1365,7 +1358,7 @@ func (svc *Service) HandOverSocketLabels(ctx context.Context, address string, su
 	replicaID := frame.Of(ctx).FromID() // The one that calls holds the successor
 	// Again if they changed while the successor got them, until it has the current ones
 	for isHandedOver := false; !isHandedOver; {
-		labels, version, err := svc.sockets.labelsFor(conn, socketLabelsOf(owner), sub)
+		labels, version, err := svc.sockets.labelsFor(conn, sub)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -1387,7 +1380,7 @@ func (svc *Service) HandOverSocketLabels(ctx context.Context, address string, su
 
 /*
 InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
-They take the place of those that it has other than hostname and clientKey. The replica that holds the other one calls it.
+They take the place of those that it has. The replica that holds the other one calls it.
 
 It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
 */
@@ -1397,10 +1390,6 @@ func (svc *Service) InheritSocketLabels(ctx context.Context, address string, lab
 		return errors.Trace(err)
 	}
 	conn, err := svc.ownSocket(address)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	err = checkReservedLabels(labels)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -1419,43 +1408,33 @@ func (svc *Service) RelabelSockets(ctx context.Context, selector httpingressapi.
 	if err != nil {
 		return errors.Trace(err)
 	}
-	err = checkReservedLabels(labels)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	err = svc.sockets.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, frame.Of(ctx).FromID(), true)
-	return errors.Trace(err)
+	svc.sockets.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, frame.Of(ctx).FromID(), true)
+	return nil
 }
 
 /*
 LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
-a page joins a room. A label that is given an empty list is removed. The other labels stay. The ingress tells a client the address of its connection when it opens, and the
-client passes it to the function of the application that labels it. Any replica takes the call, and has the one that holds the
-connection label it.
+a page joins a room. A label that is given an empty list is removed. The other labels stay. The ingress tells a client the address of
+its connection when it opens, and the client passes it to the function of the application that labels it. Any replica takes the call,
+and has the one that holds the connection label it.
 
 The connection of a user who is signed in is labeled only for that user, whom the claim sub tells: a call with another actor, or
-with none, fails with a 403. So does one with another hostname than that which the client acts as, so that an application labels
-the clients of another one only if it means to. The ingress sets the labels hostname and clientKey itself, so they cannot be set. If the client
-is replacing the connection, the call labels the new one too. If the connection is closed, or was replaced a while ago, the call
-fails with a 410 and the fault code socket_gone.
+with none, fails with a 403. If the client is replacing the connection, the call labels the new one too. If the connection is closed, or
+was replaced a while ago, the call fails with a 410 and the fault code socket_gone.
 */
-func (svc *Service) LabelSocket(ctx context.Context, hostname string, address string, labels httpingressapi.SocketLabels) (err error) { // MARKER: LabelSocket
+func (svc *Service) LabelSocket(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) { // MARKER: LabelSocket
 	conn, replicaID, ok := svc.parseSocketAddress(address)
 	if !ok {
 		return errors.New("invalid address of a WebSocket connection", http.StatusBadRequest)
 	}
-	err = checkReservedLabels(labels)
-	if err != nil {
-		return errors.Trace(err)
-	}
 	if replicaID != svc.ID() {
-		err = httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).LabelSocket(ctx, hostname, address, labels)
+		err = httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).LabelSocket(ctx, address, labels)
 		if errors.FaultCode(err) == "undelivered" {
 			return errSocketGone(conn) // The replica is gone, and the connection with it
 		}
 		return errors.Trace(err)
 	}
-	successors, err := svc.sockets.label(conn, strings.ToLower(hostname), actorSubject(ctx), socketLabelsOf(labels))
+	successors, err := svc.sockets.label(conn, actorSubject(ctx), socketLabelsOf(labels))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -1465,7 +1444,7 @@ func (svc *Service) LabelSocket(ctx context.Context, hostname string, address st
 	for i, successor := range successors {
 		jobs[i] = func(ctx context.Context) error {
 			_, replicaID, _ := svc.parseSocketAddress(successor)
-			err := httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).LabelSocket(ctx, hostname, successor, labels)
+			err := httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).LabelSocket(ctx, successor, labels)
 			if err != nil && !isSocketGone(err) {
 				return errors.New("a connection that takes the place of this one was not labeled", http.StatusServiceUnavailable, err)
 			}

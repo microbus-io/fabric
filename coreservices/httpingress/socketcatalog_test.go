@@ -19,7 +19,6 @@ package httpingress
 import (
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/coder/websocket"
@@ -27,12 +26,11 @@ import (
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 )
 
-// testSocketAllocation checks that each allocation is one of its own on the replica that it names, with the
-// labels that the ingress gives, and that it can be claimed once.
+// testSocketAllocation checks that each allocation is one of its own on the replica that it names, for the clients of a hostname, and
+// that it can be claimed once.
 func testSocketAllocation(t *testing.T, operation string) {
 	f := newSocketFixture(t, true)
-	const clientKey = "Client0123456789"
-	allocation, err := f.api.AllocateSocket(f.ctx, "Chatroom.example", clientKey)
+	allocation, err := f.api.AllocateSocket(f.ctx, "Chatroom.example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,38 +40,25 @@ func testSocketAllocation(t *testing.T, operation string) {
 		if !ok || id != f.svc.ID() {
 			t.Fatalf("allocation: %s", allocation)
 		}
-		another, err := f.api.AllocateSocket(f.ctx, chatroomHost, clientKey)
+		another, err := f.api.AllocateSocket(f.ctx, chatroomHost)
 		if err != nil || another == allocation {
 			t.Fatalf("another allocation: %s, %v", another, err)
 		}
 		// An allocated connection is not one yet
-		found, err := f.findWebSockets(httpingressapi.SocketSelector{"clientKey": clientKey})
-		if err != nil || len(found) != 0 {
-			t.Fatalf("connections: %+v, %v", found, err)
+		if open := f.svc.sockets.all(); len(open) != 0 {
+			t.Fatalf("connections: %d", len(open))
 		}
-		for _, args := range [][2]string{
-			{"", clientKey},
-			{"id-x.example", clientKey},
-			{clientKey, chatroomHost}, // Swapped
-			{chatroomHost, strings.Repeat("k", 15)},
-			{chatroomHost, strings.Repeat("k", 65)},
-			{chatroomHost, "key-0123456789abcdef"},
-			{chatroomHost, "key 0123456789abcdef"},
-		} {
-			_, err = f.api.AllocateSocket(f.ctx, args[0], args[1])
+		for _, hostname := range []string{"", "id-x.example", "chat room"} {
+			_, err = f.api.AllocateSocket(f.ctx, hostname)
 			if errors.StatusCode(err) != http.StatusBadRequest {
-				t.Fatalf("allocate for %v: %v", args, err)
+				t.Fatalf("allocate for %s: %v", hostname, err)
 			}
 		}
 	case "claim":
 		replica := httpingressapi.NewClient(f.svc)
-		claimed, _, err := replica.ClaimSocket(f.ctx, allocation)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(claimed) != 2 || !slices.Equal(claimed.Values("clientKey"), []string{clientKey}) ||
-			!slices.Equal(claimed.Values("hostname"), []string{chatroomHost}) {
-			t.Fatalf("labels: %v", claimed)
+		hostname, _, err := replica.ClaimSocket(f.ctx, allocation)
+		if err != nil || hostname != chatroomHost {
+			t.Fatalf("claimed: %s, %v", hostname, err)
 		}
 		_, _, err = replica.ClaimSocket(f.ctx, allocation)
 		if errors.StatusCode(err) != http.StatusNotFound {
@@ -87,7 +72,7 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 	conn, host, id := f.dial()
 	other, _, otherID := f.dial()
 	selector := httpingressapi.SocketSelector{"audience": "fixture"}
-	one := httpingressapi.SocketSelector{"audience": "fixture", "clientKey": f.labelsOf(id)["clientKey"]}
+	one := httpingressapi.SocketSelector{"audience": "fixture", "client": f.labelsOf(id)["client"]}
 	switch operation {
 	case "list":
 		seen := 0
@@ -125,20 +110,13 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 		if !slices.Equal(f.labelsOf(id)["room"], []string{"annex", "lobby"}) || f.labelsOf(otherID)["room"] != nil {
 			t.Fatalf("labels after the add: %v, %v", f.labelsOf(id), f.labelsOf(otherID))
 		}
-		// The labels that the ingress sets cannot be added
-		for _, name := range reservedLabels {
-			err = f.api.AddSocketLabels(f.ctx, one, httpingressapi.SocketLabels{name: "other"})
-			if errors.StatusCode(err) != http.StatusBadRequest {
-				t.Fatalf("adding %s: %v", name, err)
-			}
-		}
 	case "set":
 		err := f.api.AddSocketLabels(f.ctx, selector, httpingressapi.SocketLabels{"room": []string{"lobby", "annex"}, "team": "red"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		// It replaces the values that a label has, also the one that selects the connection, and leaves the other labels
-		inLobby := httpingressapi.SocketSelector{"room": "lobby", "clientKey": one["clientKey"]}
+		inLobby := httpingressapi.SocketSelector{"room": "lobby", "client": one["client"]}
 		err = f.api.SetSocketLabels(f.ctx, inLobby, httpingressapi.SocketLabels{"room": []string{"hall", "attic", "hall"}, "seat": 5})
 		if err != nil {
 			t.Fatal(err)
@@ -158,12 +136,6 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 				t.Fatalf("connections in the %s: %+v, %v", room, found, err)
 			}
 		}
-		for _, name := range reservedLabels {
-			err = f.api.SetSocketLabels(f.ctx, one, httpingressapi.SocketLabels{name: "other"})
-			if errors.StatusCode(err) != http.StatusBadRequest {
-				t.Fatalf("setting %s: %v", name, err)
-			}
-		}
 	case "remove":
 		err := f.api.AddSocketLabels(f.ctx, selector, httpingressapi.SocketLabels{"room": []string{"lobby", "annex"}})
 		if err != nil {
@@ -179,12 +151,6 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 		}
 		if !slices.Equal(f.labelsOf(otherID)["room"], []string{"annex", "lobby"}) {
 			t.Fatalf("labels of the other connection: %v", f.labelsOf(otherID))
-		}
-		for _, name := range reservedLabels {
-			err = f.api.RemoveSocketLabels(f.ctx, one, httpingressapi.SocketLabels{name: "other"})
-			if errors.StatusCode(err) != http.StatusBadRequest {
-				t.Fatalf("removing %s: %v", name, err)
-			}
 		}
 	case "kill":
 		f.readAddress(conn)

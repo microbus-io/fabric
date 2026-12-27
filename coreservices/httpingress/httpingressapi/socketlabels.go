@@ -40,7 +40,10 @@ values.
 
 A name is made of letters, digits, hyphens, underscores and periods. A value is text in UTF-8, not empty, without control
 characters. Values match byte for byte, so normalize text that users type, which can write an accented letter in more than
-one way. The ingress sets the labels hostname and clientKey itself, so an application cannot.
+one way.
+
+Every microservice can give, change and select every label. Name one that is of a single microservice after its hostname, such as
+chatroom.example.room, so that it is not mistaken for the room of another one.
 */
 type SocketLabels map[string]any
 
@@ -77,12 +80,8 @@ one of the values that are given for it.
 
 	httpingressapi.SocketSelector{"room": "lobby", "role": "admin"}   // In the lobby, and an admin
 	httpingressapi.SocketSelector{"room": []string{"lobby", "annex"}} // In the lobby, or in the annex
-	httpingressapi.SocketSelector{"user": userID, "clientKey": key}   // One client of the user
 
-Besides the labels that the application gave it, a connection has hostname, the host that its client acts as, and clientKey, the
-random key that the client passes when it connects. A page that is to be reached later sends its clientKey with a request. Selecting
-by a label for the user too, which the application gave, keeps a page that sends the clientKey of another user from reaching that
-user. Labels are a means to find a connection, and not a security boundary.
+Labels are a means to find a connection, and not a security boundary.
 */
 type SocketSelector map[string]any
 

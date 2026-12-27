@@ -84,16 +84,16 @@ type socket struct {
 	pending  map[string]*socketCall
 }
 
-// newSocket returns a connection with the labels that the ingress gives it, which is yet to be cataloged and accepted.
-func newSocket(svc *Service, labels map[string][]string, sub string) *socket {
+// newSocket returns a connection of a client that acts as the hostname, which is yet to be cataloged and accepted.
+func newSocket(svc *Service, hostname string, sub string) *socket {
 	s := &socket{
 		svc:         svc,
-		hostname:    strings.Join(labels[labelHostname], ""),
+		hostname:    hostname,
 		sub:         sub,
 		connectedAt: time.Now().UTC(),
 		done:        make(chan struct{}),
 		closed:      make(chan struct{}),
-		labels:      labels,
+		labels:      make(map[string][]string),
 		wake:        make(chan struct{}, 1),
 		pending:     make(map[string]*socketCall),
 	}

@@ -21,7 +21,6 @@ import (
 	"iter"
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -30,7 +29,6 @@ import (
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
-	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/testarossa"
 )
@@ -79,7 +77,7 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 	for _, name := range []string{"one", "two", "three"} {
 		conn, host, id := f.dial()
 		conns[name], hosts[name] = conn, host
-		one := httpingressapi.SocketSelector{"clientKey": f.labelsOf(id)["clientKey"]}
+		one := httpingressapi.SocketSelector{"client": f.labelsOf(id)["client"]}
 		err := f.api.AddSocketLabels(f.ctx, one, httpingressapi.SocketLabels{"name": name, "team": "red"})
 		if err != nil {
 			t.Fatal(err)
@@ -176,19 +174,11 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 
 	t.Run("one_event_per_client", func(t *testing.T) {
 		assert := testarossa.For(t)
-		key := strings.ToLower(utils.RandomIdentifier(16))
-		older := f.connect(key, httpingressapi.SocketLabels{"tab": "older"})
-		found, err := f.findWebSockets(httpingressapi.SocketSelector{"clientKey": key})
-		assert.NoError(err)
-		assert.Len(found, 1)
-		olderHost := found[0].Address
-		newer := f.connect(key, httpingressapi.SocketLabels{"tab": "newer"})
-		found, err = f.findWebSockets(httpingressapi.SocketSelector{"clientKey": key})
-		assert.NoError(err)
-		assert.Len(found, 2)
-		found = slices.DeleteFunc(found, func(s httpingressapi.Socket) bool { return s.Address == olderHost })
-		newerHost, newerID := found[0].Address, found[0].ID
-		responses := f.fireOnMessage(httpingressapi.Select("clientKey", key))
+		older, olderHost, _ := f.dial()
+		newer, newerHost, newerID := f.dial()
+		f.label(older, httpingressapi.SocketLabels{"tab": "same"})
+		f.label(newer, httpingressapi.SocketLabels{"tab": "same"})
+		responses := f.fireOnMessage(httpingressapi.Select("tab", "same"))
 		first, second := f.read(older), f.read(newer) // Until the client gives up one of them
 		id := first.h.Get(frame.HeaderMsgId)
 		assert.Equal(id, second.h.Get(frame.HeaderMsgId))
@@ -199,7 +189,7 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 		// One that takes no new calls is left out
 		s := f.socket(newerID)
 		s.phase.Store(phaseRetired) // The writer does not know, so it stays open
-		responses = f.fireOnMessage(httpingressapi.Select("clientKey", key))
+		responses = f.fireOnMessage(httpingressapi.Select("tab", "same"))
 		f.reply(older, f.read(older), "older")
 		assert.Equal(map[string]string{olderHost: "older"}, repliesOf(t, responses))
 		older.CloseNow()
@@ -211,9 +201,6 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 		// An event is for the clients that act as its host only, whatever their labels
 		_, err := f.gateway.Request(f.ctx, pub.POST("https://another.example:435/x"), httpingressapi.Select("team", "red"))
 		assert.Equal("undelivered", errors.FaultCode(err))
-		_, err = f.gateway.Request(f.ctx, pub.POST("https://another.example:435/x"),
-			httpingressapi.Select("team", "red", "hostname", chatroomHost))
-		assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // Rather than reach the clients of that one
 	})
 
 	t.Run("no_match", func(t *testing.T) {
@@ -224,9 +211,11 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 
 	t.Run("no_selector", func(t *testing.T) {
 		assert := testarossa.For(t)
-		_, err := f.gateway.Request(f.ctx, pub.POST("https://chatroom.example:435/x"))
-		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
-		assert.Contains(err, "httpingressapi.Select")
+		for _, selection := range []pub.Option{pub.Options(), httpingressapi.Select()} { // Without one, or without labels
+			_, err := f.gateway.Request(f.ctx, pub.POST("https://chatroom.example:435/x"), selection)
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+			assert.Contains(err, "httpingressapi.Select")
+		}
 	})
 
 	t.Run("a_reply_names_a_host_to_call", func(t *testing.T) {
@@ -252,15 +241,13 @@ func TestHTTPIngress_SocketEventsDisabled(t *testing.T) {
 	}
 }
 
-// TestHTTPIngress_WebSocketInvalidSelector checks that a label that is not valid, and an event for the clients of another hostname
-// than its own, are errors of the caller.
+// TestHTTPIngress_WebSocketInvalidSelector checks that a label that is not valid, and a selector without any, are errors of the caller.
 func TestHTTPIngress_WebSocketInvalidSelector(t *testing.T) {
 	assert := testarossa.For(t)
 	f := newSocketFixture(t, true)
-	conn, address, _ := f.dial()
-	f.readAddress(conn)
+	_, address, id := f.dial()
 	invalid := httpingressapi.SocketLabels{"room": "a\nb"} // As a user may type
-	err := f.api.LabelSocket(f.ctx, chatroomHost, address, invalid)
+	err := f.api.LabelSocket(f.ctx, address, invalid)
 	assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	err = f.api.SetSocketLabels(f.ctx, httpingressapi.SocketSelector{"room": "lobby"}, invalid)
 	assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
@@ -271,7 +258,6 @@ func TestHTTPIngress_WebSocketInvalidSelector(t *testing.T) {
 		{"room", ""},
 		{"room", []string{}},
 		{"room"},
-		{"hostname", "other.example"},
 	} {
 		errs := 0
 		for r := range f.gateway.Publish(f.ctx, pub.POST("https://"+chatroomHost+":435/x"), httpingressapi.Select(labels...)) {
@@ -282,16 +268,25 @@ func TestHTTPIngress_WebSocketInvalidSelector(t *testing.T) {
 		assert.Equal(1, errs, labels)
 	}
 
-	// Its own hostname may be given, also among others
-	call := make(chan error, 1)
-	go func() {
-		for r := range f.gateway.Publish(f.ctx, pub.POST("https://"+chatroomHost+":435/x"),
-			httpingressapi.Select("hostname", []string{"other.example", chatroomHost})) {
-			_, err := r.Get()
-			call <- err
+	// One without labels is refused on the bus, and matches nothing also if the ingress is called directly
+	lobby := httpingressapi.SocketLabels{"room": "lobby"}
+	for _, selector := range []httpingressapi.SocketSelector{nil, {}} {
+		_, err := f.api.FindSockets(f.ctx, selector)
+		for _, err := range []error{
+			err,
+			f.api.AddSocketLabels(f.ctx, selector, lobby),
+			f.api.SetSocketLabels(f.ctx, selector, lobby),
+			f.api.RemoveSocketLabels(f.ctx, selector, httpingressapi.SocketLabels{"audience": "fixture"}),
+			f.api.KillSockets(f.ctx, selector),
+		} {
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 		}
-	}()
-	m := f.read(conn)
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
-	assert.NoError(receiveSocketFixture(t, f.ctx, call))
+		found, err := f.svc.FindSockets(f.ctx, selector)
+		assert.NoError(err)
+		assert.Len(found, 0)
+		assert.NoError(f.svc.SetSocketLabels(f.ctx, selector, lobby))
+		assert.NoError(f.svc.KillSockets(f.ctx, selector))
+	}
+	assert.True(f.isListed(id))
+	assert.Nil(f.labelsOf(id)["room"])
 }

@@ -41,7 +41,7 @@ import (
 func testWebSocketRoundTrip(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host, id := f.dial()
-	if address := f.readAddress(conn); address != host {
+	if address := f.socket(id).address; address != host {
 		t.Fatalf("address %s of %s", address, host)
 	}
 
@@ -460,7 +460,7 @@ func TestHTTPIngress_WebSocketPings(t *testing.T) {
 	f := newDeployedSocketFixture(t, true, connector.TESTING, func(svc *Service) {
 		svc.pingInterval = 50 * time.Millisecond
 	})
-	allocation, _, err := allocateSocket(f.ctx, f.base, "", nil)
+	allocation, _, err := allocateSocket(f.ctx, f.base, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

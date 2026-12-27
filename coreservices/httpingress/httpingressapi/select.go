@@ -30,7 +30,8 @@ const headerSocketSelect = frame.HeaderPrefix + "Socket-Select"
 
 /*
 Select is the option of an event on port :435 that sends it to the remote clients that are connected to the HTTP ingress over
-a WebSocket, such as browsers and workers, and whose labels match. Fire the event with its generated multicast trigger.
+a WebSocket, such as browsers and workers, and whose labels match. Fire the event with its generated multicast trigger. The event
+goes only to clients that act as the host of the microservice that defines it.
 
 	for r := range chatroomapi.NewMulticastTrigger(svc).
 		WithOptions(httpingressapi.Select("room", room)).
@@ -41,15 +42,10 @@ a WebSocket, such as browsers and workers, and whose labels match. Fire the even
 	}
 
 The arguments are the names and the values of labels, in pairs. A client matches if it has every one of the labels. A value may
-be a slice, of which the client has any.
+be a slice, of which the client has any. The ingress refuses an event without any labels with a 400.
 
 	httpingressapi.Select("room", "lobby", "role", "admin")    // In the lobby, and an admin
 	httpingressapi.Select("room", []string{"lobby", "annex"}) // In the lobby, or in the annex
-	httpingressapi.Select("user", userID, "clientKey", key)    // One client of the user
-
-The event is for the clients that act as the host that it is sent to only, which is that of the microservice that defines it. It
-fails with a 400 if another hostname is given.
-See [SocketSelector] for the labels that the ingress sets itself.
 
 Each client that matches gets the event, and its reply is a response of its own, whose frame tells which client it is
 from. Its OnBehalfOf is the address of the client's connection, which can be given to [Client.ForHost] to call
@@ -60,14 +56,14 @@ matches, there are no responses.
 To send work to one of many clients, such as a step to a worker, find them with [MulticastClient.FindSockets], pick one, and
 call its address.
 
-The event fails before it is sent if a name or a value is not valid, or if there is none.
+The event fails before it is sent if a name or a value is not valid, or if a name has no values.
 */
 func Select(labels ...any) pub.Option {
 	return func(req *pub.Request) error {
 		if req.Header.Get(headerSocketSelect) != "" {
 			return errors.New("Select is given twice: name all labels in one", http.StatusBadRequest)
 		}
-		if len(labels) == 0 || len(labels)%2 != 0 {
+		if len(labels)%2 != 0 {
 			return errors.New("Select takes the names and the values of labels in pairs", http.StatusBadRequest)
 		}
 		selector := url.Values{}
@@ -94,11 +90,11 @@ func Select(labels ...any) pub.Option {
 }
 
 // SelectorOf returns the selector that [Select] set on an event, such as for a test to verify it in a mock of
-// [Client.RelayToSocket]. It is an error with a 400 status if there is none.
+// [Client.RelayToSocket]. It is an error with a 400 status if there is none, or if it names no labels.
 func SelectorOf(r *http.Request) (SocketSelector, error) {
 	encoded := r.Header.Get(headerSocketSelect)
 	if encoded == "" {
-		return nil, errors.New("an event for remote clients needs the option httpingressapi.Select", http.StatusBadRequest)
+		return nil, errors.New("an event for remote clients needs the option httpingressapi.Select, with a label", http.StatusBadRequest)
 	}
 	parsed, err := url.ParseQuery(encoded)
 	if err != nil {

@@ -31,16 +31,6 @@ import (
 	"github.com/microbus-io/fabric/lru"
 )
 
-// The labels that the ingress gives a connection: the hostname that its client acts as, the key that the client gives, and the
-// subject of the actor
-const (
-	labelHostname  = "hostname"
-	labelClientKey = "clientKey"
-)
-
-// reservedLabels are the labels that an application cannot give.
-var reservedLabels = []string{labelHostname, labelClientKey}
-
 // socketLabelsOf returns the values of each label as text, as validated input has them. An invalid value has none, so
 // that a selector with one matches nothing.
 func socketLabelsOf(labels map[string]any) map[string][]string {
@@ -60,16 +50,6 @@ func apiLabelsOf(labels map[string][]string) httpingressapi.SocketLabels {
 	return result
 }
 
-// checkReservedLabels returns an error if an application gives a label that the ingress sets itself.
-func checkReservedLabels(labels httpingressapi.SocketLabels) error {
-	for _, name := range reservedLabels {
-		if _, ok := labels[name]; ok {
-			return errors.New("the WebSocket label '%s' is set by the ingress", name, http.StatusBadRequest)
-		}
-	}
-	return nil
-}
-
 // socketLabel is a label's key and value, which key the catalog's index.
 type socketLabel struct {
 	key   string
@@ -78,8 +58,8 @@ type socketLabel struct {
 
 // socketAllocation is a connection that a client may open.
 type socketAllocation struct {
-	labels httpingressapi.SocketLabels
-	sub    string
+	hostname string // That the client acts as
+	sub      string // The subject of the actor, or empty
 }
 
 // socketCatalog holds the connections of this ingress replica and indexes them by label. It is empty until it is opened.
@@ -123,17 +103,13 @@ func (c *socketCatalog) isStopping() bool {
 	return c.stopping
 }
 
-// add catalogs a connection, from which on it can be found, and returns false if the catalog takes no more. One that gives no
-// clientKey is a client of its own.
+// add catalogs a connection, from which on it can be found, and returns false if the catalog takes no more.
 func (c *socketCatalog) add(s *socket) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.awaiting, s.id)
 	if c.stopping {
 		return false
-	}
-	if s.labels[labelClientKey] == nil {
-		s.labels[labelClientKey] = []string{s.id}
 	}
 	c.entries[s.id] = s
 	c.indexLabelsLocked(s.id, s.labels, true)
@@ -184,11 +160,7 @@ func (c *socketCatalog) indexLabelsLocked(id string, labels map[string][]string,
 
 // matchLocked returns the connections whose labels match the selector, other than those that are closing. The caller
 // holds c.mu.
-func (c *socketCatalog) matchLocked(selector map[string][]string) ([]*socket, error) {
-	if len(selector) == 0 {
-		// Every connection would match
-		return nil, errors.New("a WebSocket selector must name at least one label", http.StatusBadRequest)
-	}
+func (c *socketCatalog) matchLocked(selector map[string][]string) (matched []*socket) {
 	bestKey, bestSize := "", -1
 	for key, values := range selector {
 		size := 0
@@ -205,7 +177,6 @@ func (c *socketCatalog) matchLocked(selector map[string][]string) ([]*socket, er
 			found[id] = true
 		}
 	}
-	var matched []*socket
 	for id := range found {
 		s := c.entries[id]
 		if s.phase.Load() == phaseClosing {
@@ -215,11 +186,15 @@ func (c *socketCatalog) matchLocked(selector map[string][]string) ([]*socket, er
 			matched = append(matched, s)
 		}
 	}
-	return matched, nil
+	return matched
 }
 
-// matchesSelector reports whether the labels have every name of the selector, with one of the values given for it.
+// matchesSelector reports whether the labels have every name of the selector, with one of the values given for it. A selector without
+// labels matches nothing, rather than every connection.
 func matchesSelector(labels, selector map[string][]string) bool {
+	if len(selector) == 0 {
+		return false
+	}
 	for key, values := range selector {
 		if !slices.ContainsFunc(values, func(value string) bool { return slices.Contains(labels[key], value) }) {
 			return false
@@ -229,13 +204,10 @@ func matchesSelector(labels, selector map[string][]string) bool {
 }
 
 // list returns the connections whose labels match the selector, other than those that take no new calls.
-func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.Socket, error) {
+func (c *socketCatalog) list(selector map[string][]string) []httpingressapi.Socket {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	matched, err := c.matchLocked(selector)
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
+	matched := c.matchLocked(selector)
 	result := make([]httpingressapi.Socket, 0, len(matched))
 	for _, s := range matched {
 		phase := s.phase.Load()
@@ -251,15 +223,14 @@ func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.Soc
 		})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
-	return result, nil
+	return result
 }
 
 // match returns the connections whose labels match the selector, other than those that are closing.
-func (c *socketCatalog) match(selector map[string][]string) ([]*socket, error) {
+func (c *socketCatalog) match(selector map[string][]string) []*socket {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	matched, err := c.matchLocked(selector)
-	return matched, errors.Trace(err)
+	return c.matchLocked(selector)
 }
 
 // The ways to change labels, as RelabelSockets takes them
@@ -287,14 +258,10 @@ func changeValues(values, given []string, change string) []string {
 // relabel makes a change to the connections that match the selector, for a replica. If that is another one, the change is for those
 // alone that have the labels of a connection to that one. The others get it themselves. A connection that is about to have the labels
 // gets changes from the replica that gives them only.
-func (c *socketCatalog) relabel(selector, labels map[string][]string, change string, replicaID string, isPassedOn bool) error {
+func (c *socketCatalog) relabel(selector, labels map[string][]string, change string, replicaID string, isPassedOn bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	matched, err := c.matchLocked(selector)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	for _, s := range matched {
+	for _, s := range c.matchLocked(selector) {
 		if !isPassedOn || s.labelsFrom == replicaID {
 			c.relabelLocked(s, labels, change)
 		}
@@ -304,7 +271,6 @@ func (c *socketCatalog) relabel(selector, labels map[string][]string, change str
 			c.relabelLocked(s, labels, change)
 		}
 	}
-	return nil
 }
 
 // successorReplicas returns the IDs of the replicas that lately got a connection with the labels of one of this replica, whatever became
@@ -323,12 +289,10 @@ func (c *socketCatalog) relabelLocked(s *socket, labels map[string][]string, cha
 	}
 }
 
-// clearLocked removes the labels that the application gave to a connection. The caller holds c.mu.
+// clearLocked removes the labels of a connection. The caller holds c.mu.
 func (c *socketCatalog) clearLocked(s *socket) {
 	for name := range s.labels {
-		if !slices.Contains(reservedLabels, name) {
-			c.setLabelLocked(s, name, nil)
-		}
+		c.setLabelLocked(s, name, nil)
 	}
 }
 
@@ -358,7 +322,7 @@ func (c *socketCatalog) hasTakenOver(s *socket) bool {
 
 // label sets labels of a connection that takes calls, for the actor with the given sub, which is empty if there is none. A
 // connection that has a sub is labeled for that one only. It returns the addresses of the connections that are taking its place.
-func (c *socketCatalog) label(id string, hostname string, sub string, labels map[string][]string) (successors []string, err error) {
+func (c *socketCatalog) label(id string, sub string, labels map[string][]string) (successors []string, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.awaiting[id] // Only the one that it replaces knows its address
@@ -367,9 +331,6 @@ func (c *socketCatalog) label(id string, hostname string, sub string, labels map
 		if err != nil {
 			return nil, errors.Trace(err)
 		}
-	}
-	if hostname != s.hostname {
-		return nil, errors.New("the client of the WebSocket connection does not act as '%s'", hostname, http.StatusForbidden)
 	}
 	if s.sub != "" && s.sub != sub {
 		return nil, errors.New("the WebSocket connection is of another user", http.StatusForbidden)
@@ -387,11 +348,9 @@ func (c *socketCatalog) takingCallsLocked(id string) (*socket, error) {
 	return s, nil
 }
 
-// labelsFor returns the labels that the application gave to a connection, for one that is to take its place, and whose reserved labels
-// are those of the owner. The version tells whether they change later.
-func (c *socketCatalog) labelsFor(
-	id string, owner map[string][]string, sub string,
-) (labels httpingressapi.SocketLabels, version int, err error) {
+// labelsFor returns the labels of a connection, for one that is to take its place, whose actor has the given sub. The version tells
+// whether they change later.
+func (c *socketCatalog) labelsFor(id string, sub string) (labels httpingressapi.SocketLabels, version int, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s, err := c.takingCallsLocked(id)
@@ -401,14 +360,7 @@ func (c *socketCatalog) labelsFor(
 	if s.sub != sub {
 		return nil, 0, errors.New("the WebSocket connection is of another user", http.StatusForbidden)
 	}
-	labels = apiLabelsOf(s.labels)
-	for _, name := range reservedLabels {
-		if !slices.Equal(s.labels[name], owner[name]) {
-			return nil, 0, errors.New("the WebSocket connection is of another client", http.StatusForbidden)
-		}
-		delete(labels, name)
-	}
-	return labels, s.version, nil
+	return apiLabelsOf(s.labels), s.version, nil
 }
 
 // handOver has the successor of a connection, which is held by the replica and has the labels of the given version, get later changes too.
@@ -429,14 +381,12 @@ func (c *socketCatalog) handOver(id string, successor string, replicaID string, 
 	return true, nil
 }
 
-// awaitLabels has a connection that is yet to be cataloged take the labels of one that the replica holds. It returns those that it has
-// already, which the ingress set.
-func (c *socketCatalog) awaitLabels(s *socket, replicaID string) (owner httpingressapi.SocketLabels) {
+// awaitLabels has a connection that is yet to be cataloged take the labels of one that the replica holds.
+func (c *socketCatalog) awaitLabels(s *socket, replicaID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.awaiting[s.id] = s
 	s.labelsFrom = replicaID
-	return apiLabelsOf(s.labels)
 }
 
 // giveUpLabels has a connection that could not take the labels of another go without them. It has another ID from then on, since that
@@ -465,15 +415,10 @@ func (c *socketCatalog) inherit(id string, labels map[string][]string, replicaID
 }
 
 // kill drops the connections whose labels match the selector.
-func (c *socketCatalog) kill(selector map[string][]string) error {
-	matched, err := c.match(selector)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	for _, s := range matched {
+func (c *socketCatalog) kill(selector map[string][]string) {
+	for _, s := range c.match(selector) {
 		s.terminate("killed")
 	}
-	return nil
 }
 
 // countByHostname returns the number of open connections of the clients of each hostname, which is 0 for one that had some before.

@@ -122,6 +122,15 @@ func (f *socketFixture) waitLabeled(name string, value string, count int) {
 	})
 }
 
+// waitOpen waits until the ingress has a number of connections that take calls, labeled or not.
+func (f *socketFixture) waitOpen(count int) {
+	f.t.Helper()
+	f.waitUntil(fmt.Sprintf("there were %d connections", count), func() bool {
+		open := slices.DeleteFunc(f.svc.sockets.all(), func(s *socket) bool { return s.phase.Load() >= phaseRetired })
+		return len(open) == count
+	})
+}
+
 // onlySocket returns the one connection that a replica of the ingress has.
 func onlySocket(t *testing.T, svc *Service) *socket {
 	t.Helper()
@@ -267,13 +276,6 @@ func TestHTTPIngress_PageServes(t *testing.T) {
 		receiveSocketFixture(t, f.ctx, replies)
 	})
 
-	t.Run("key", func(t *testing.T) {
-		assert := testarossa.For(t)
-		found, err := f.findWebSockets(httpingressapi.SocketSelector{"clientKey": page.run("client.key").(string)})
-		assert.NoError(err)
-		assert.Len(found, 1)
-	})
-
 	t.Run("close", func(t *testing.T) {
 		page.run("client.close()")
 		f.waitListed("a", 0)
@@ -319,16 +321,16 @@ func TestHTTPIngress_PageReconnects(t *testing.T) {
 
 	t.Run("back_forward_cache", func(t *testing.T) {
 		page.run(`dispatch("pagehide")`)
-		f.waitLabeled("hostname", chatroomHost, 0)
+		f.waitOpen(0)
 		page.expectNothing()
 		page.run(`dispatch("pageshow")`)
 		page.expect("disconnected", "connected")
-		f.waitLabeled("hostname", chatroomHost, 1)
+		f.waitOpen(1)
 	})
 
 	t.Run("killed", func(t *testing.T) {
 		assert := testarossa.For(t)
-		err := f.api.KillSockets(f.ctx, httpingressapi.SocketSelector{"hostname": chatroomHost})
+		err := f.api.KillSockets(f.ctx, httpingressapi.SocketSelector{"tab": "a"})
 		assert.NoError(err)
 		page.expect("disconnected")
 		page.expectRetrying("connected") // It was accepted anew
@@ -429,7 +431,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		page.settle()
 		page.expectNothing() // Not even that it is connected
 		testarossa.For(t).Equal("", page.run("client.address"))
-		f.waitLabeled("hostname", chatroomHost, 1)
+		f.waitOpen(1)
 	})
 
 	t.Run("moves_meanwhile", func(t *testing.T) {
@@ -574,7 +576,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 	t.Run("closes_meanwhile", func(t *testing.T) {
 		page.run(`onArgs = () => client.close()`)
 		onlySocket(t, f.svc).drain()
-		f.waitLabeled("hostname", chatroomHost, 0)
+		f.waitOpen(0)
 		page.settle()
 		page.expectNothing()
 	})
@@ -656,7 +658,7 @@ func TestHTTPIngress_PageAsksForLabels(t *testing.T) {
 		page.expect("disconnected")
 		for _, wait := range []int64{1_000, 2_000, 4_000} { // It doubles, although each connection opens
 			assert.Equal("", page.run("client.address"))
-			f.waitLabeled("hostname", chatroomHost, 0)
+			f.waitOpen(0)
 			page.run("var since = now")
 			if wait == 4_000 {
 				page.run("joinTab = asked; Math.random = random")
@@ -784,13 +786,11 @@ func TestHTTPIngress_PageRefused(t *testing.T) {
 		page.expectRetrying("connected")
 	})
 	t.Run("killed_during_the_handshake", func(t *testing.T) {
-		assert := testarossa.For(t)
 		accepted, resume := holdAt(f.svc, checkpointSocketAccepted)
 		page := newTestPage(t, f.ctx, f.base)
 		page.run(connectScript("/connect", ""))
 		receiveSocketFixture(t, f.ctx, accepted)
-		err := f.api.KillSockets(f.ctx, httpingressapi.SocketSelector{"clientKey": page.run("client.key").(string)})
-		assert.NoError(err)
+		onlySocket(t, f.svc).terminate("killed")
 		resume()
 		page.expect("disconnected")
 		page.expectRetrying("connected")
@@ -873,10 +873,8 @@ func TestHTTPIngress_PageArguments(t *testing.T) {
 	page.run(`var client = connect("https://socket.fixture/connect-args", { connArgs: {
 		text: "a&b=c d", count: 3, tags: ["x", "y"], at: new Date(0), nested: { ok: true }, missing: undefined,
 	} })`)
-	key := page.run("client.key").(string)
-	assert.Equal(`{"text":"a&b=c d","count":3,"tags":["x","y"],"at":"1970-01-01T00:00:00.000Z","nested":{"ok":true},"clientKey":"`+key+`"}`,
+	assert.Equal(`{"text":"a&b=c d","count":3,"tags":["x","y"],"at":"1970-01-01T00:00:00.000Z","nested":{"ok":true}}`,
 		receiveSocketFixture(t, f.ctx, got))
-	assert.True(clientKeyPattern.MatchString(key))
 }
 
 // The microservice that accepts a page is down as the page is to replace its connection, which goes on working meanwhile.
@@ -941,7 +939,7 @@ func TestHTTPIngress_PageHeaders(t *testing.T) {
 		},`))
 		page.expect("asked 1", "connected")
 		token.Store("Bearer t3")
-		for r := range httpingressapi.NewMulticastClient(f.gateway).KillSockets(f.ctx, httpingressapi.SocketSelector{"clientKey": page.run("client.key")}) {
+		for r := range httpingressapi.NewMulticastClient(f.gateway).KillSockets(f.ctx, httpingressapi.SocketSelector{"tab": "a"}) {
 			err := r.Get()
 			if err != nil {
 				t.Error(err)

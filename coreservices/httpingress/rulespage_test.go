@@ -95,7 +95,7 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		if in.Room == "secret" {
 			return errors.New("no access", http.StatusForbidden)
 		}
-		err = httpingressapi.NewClient(f.gateway).LabelSocket(r.Context(), chatroomHost, in.Address, httpingressapi.SocketLabels{"room": in.Room})
+		err = httpingressapi.NewClient(f.gateway).LabelSocket(r.Context(), in.Address, httpingressapi.SocketLabels{"room": in.Room})
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -221,8 +221,8 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		page.run(`pickRoom("random")`)
 		page.expect("clear", noNotice)
 		join := next(t, "random")
-		push(t, message{4, "random", "ann", "four"}, "hostname", chatroomHost)
-		page.expect("ann: four") // Before the call ends
+		push(t, message{4, "random", "ann", "four"}, "room", "general") // The call that waits is yet to label it
+		page.expect("ann: four")                                        // Before the call ends
 		push(t, message{5, "general", "ann", "late"}, "room", "general")
 		release()
 		join.answer <- 0
@@ -327,14 +327,26 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 
 	t.Run("pick_is_refused", func(t *testing.T) {
 		page.run(`pickRoom("secret")`)
-		page.expect("clear", noNotice, "clear", "notice No access to secret. Pick another room")
+		page.expect("clear", noNotice, "clear", noNotice, "notice No access to secret. Pick another room")
 		reconnect(t)
-		page.expect("clear", "notice No access to secret. Pick another room") // The page stays connected
+		page.expect("clear", noNotice, "notice No access to secret. Pick another room") // The page stays connected
 		quiet(t)
 		page.run(`pickRoom("general")`)
 		page.expect("clear", noNotice)
 		page.expect(general...)
 		page.expect(noNotice)
+	})
+
+	t.Run("loses_access_for_a_while", func(t *testing.T) {
+		release := hold()
+		reconnect(t)
+		next(t, "general").answer <- http.StatusForbidden
+		page.expect("clear", noNotice, "notice No access to general. Pick another room")
+		release()
+		reconnect(t)
+		page.expect(general...) // All of them again
+		page.expect(noNotice)
+		quiet(t)
 	})
 
 	t.Run("pick_while_offline", func(t *testing.T) {
@@ -386,8 +398,13 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 			release := hold()
 			reconnect(t)
 			rejoin := next(t, "general")
+			// The page is labeled, and is yet to get the answer
+			err := f.api.LabelSocket(f.ctx, onlySocket(t, f.svc).address, httpingressapi.SocketLabels{"room": "general"})
+			if err != nil {
+				t.Fatal(err)
+			}
 			for r := range f.gateway.Publish(f.ctx, pub.POST("https://"+chatroomHost+":435/switch-room"),
-				pub.Body(map[string]string{"room": "random"}), httpingressapi.Select("hostname", chatroomHost)) {
+				pub.Body(map[string]string{"room": "random"}), httpingressapi.Select("room", "general")) {
 				_, err := r.Get()
 				if err != nil {
 					t.Fatal(err)
@@ -434,7 +451,7 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		receiveSocketFixture(t, f.ctx, reached) // The new one is being opened
 		answers := 0
 		for r := range f.gateway.Publish(f.ctx, pub.POST("https://"+chatroomHost+":435/sign-out"),
-			httpingressapi.Select("clientKey", page.run("client.key"))) {
+			httpingressapi.Select("room", "random")) {
 			_, err := r.Get()
 			assert.NoError(err)
 			answers++

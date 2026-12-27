@@ -118,7 +118,7 @@ func TestChatroom_Message(t *testing.T) { // MARKER: Message
 		ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 			selector, err := httpingressapi.SelectorOf(r)
 			assert.NoError(err)
-			assert.Equal([]string{"random"}, selector.Values("room"))
+			assert.Equal([]string{"random"}, selector.Values(labelRoom))
 			var in chatroomapi.MessageIn
 			err = httpx.ReadInputPayload(r, chatroomapi.Message.Route, &in)
 			assert.NoError(err)
@@ -138,7 +138,7 @@ func TestChatroom_Message(t *testing.T) { // MARKER: Message
 		ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 			selector, err := httpingressapi.SelectorOf(r)
 			assert.NoError(err)
-			assert.Equal([]string{"confidential"}, selector.Values("room"))
+			assert.Equal([]string{"confidential"}, selector.Values(labelRoom))
 			var in chatroomapi.MessageIn
 			err = httpx.ReadInputPayload(r, chatroomapi.Message.Route, &in)
 			assert.NoError(err)
@@ -181,7 +181,7 @@ func TestChatroom_Connect(t *testing.T) { // MARKER: Connect
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			allocation, err := client.Connect(ctx, clientKey)
+			allocation, err := client.Connect(ctx)
 			assert.Expect(
 				allocation, expectedAllocation,
 				err, nil,
@@ -192,20 +192,12 @@ func TestChatroom_Connect(t *testing.T) { // MARKER: Connect
 	t.Run("allocates_a_connection", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		ingress.MockAllocateSocket(func(ctx context.Context, hostname string, clientKey string) (allocation string, err error) {
+		ingress.MockAllocateSocket(func(ctx context.Context, hostname string) (allocation string, err error) {
 			assert.Equal(chatroomapi.Hostname, hostname)
-			assert.Equal("Client0123456789", clientKey)
 			return "allocation", nil
 		})
-		allocation, err := client.Connect(ctx, "Client0123456789")
+		allocation, err := client.Connect(ctx)
 		assert.Expect(allocation, "allocation", err, nil)
-	})
-
-	t.Run("without_a_client_key", func(t *testing.T) {
-		assert := testarossa.For(t)
-
-		_, err := client.Connect(ctx, "")
-		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	})
 }
 
@@ -259,11 +251,11 @@ func TestChatroom_JoinRoom(t *testing.T) { // MARKER: JoinRoom
 		return httpx.WriteOutputPayload(w, chatroomapi.MessageOut{})
 	})
 	var room string // Of the last page that was labeled
-	ingress.MockLabelSocket(func(ctx context.Context, hostname string, address string, labels httpingressapi.SocketLabels) (err error) {
+	ingress.MockLabelSocket(func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) {
 		if address != "here" {
 			return errors.New("not at '%s'", address, http.StatusGone)
 		}
-		room = labels.Values("room")[0]
+		room = labels.Values(labelRoom)[0]
 		return nil
 	})
 
@@ -460,8 +452,8 @@ func TestChatroom_EndToEnd(t *testing.T) {
 		messages chan string
 		users    chan []string
 	}
-	open := func(replica int, clientKey, room, user string) *page {
-		allocation, err := client.Connect(ctx, clientKey)
+	open := func(replica int, room, user string) *page {
+		allocation, err := client.Connect(ctx)
 		assert.NoError(err)
 		url := fmt.Sprintf("ws://127.0.0.1:%d/sockets/connect?alloc=%s", 23000+replica, allocation)
 		conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{Subprotocols: []string{"microbus.v1"}})
@@ -548,12 +540,12 @@ func TestChatroom_EndToEnd(t *testing.T) {
 		}
 	}
 
-	ann := open(0, "Ann0123456789012", "general", "Ann B")
+	ann := open(0, "general", "Ann B")
 	untilShown(ann, "Ann B")
-	bob := open(1, "Bob0123456789012", "general", "Bob W")
+	bob := open(1, "general", "Bob W")
 	untilShown(ann, "Ann B", "Bob W")
 	untilShown(bob, "Ann B", "Bob W")
-	cat := open(1, "Cat0123456789012", "random", "Cat K")
+	cat := open(1, "random", "Cat K")
 	untilShown(cat, "Cat K")
 	send("general", "one", ann, bob)
 	send("random", "two", cat)
@@ -638,7 +630,7 @@ func TestChatroom_Introduce(t *testing.T) { // MARKER: Introduce
 				var in chatroomapi.IntroduceIn
 				err = httpx.ReadInputPayload(r, chatroomapi.Introduce.Route, &in)
 				assert.NoError(err)
-				assert.Equal([]string{in.Room}, selector.Values("room"))
+				assert.Equal([]string{in.Room}, selector.Values(labelRoom))
 				asked <- in.Room
 			}
 			return httpx.WriteOutputPayload(w, chatroomapi.IntroduceOut{})
@@ -695,7 +687,7 @@ func TestChatroom_ShowUsers(t *testing.T) { // MARKER: ShowUsers
 
 	names := []string{"Larry M", " Bob W ", "", strings.Repeat("x", 33)}
 	shown := make(chan chatroomapi.ShowUsersIn, 9)
-	ingress.MockLabelSocket(func(ctx context.Context, hostname string, address string, labels httpingressapi.SocketLabels) (err error) {
+	ingress.MockLabelSocket(func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) {
 		return nil
 	})
 	ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
@@ -706,7 +698,7 @@ func TestChatroom_ShowUsers(t *testing.T) { // MARKER: ShowUsers
 		if r.URL.Path == "/show-users" {
 			var in chatroomapi.ShowUsersIn
 			err = httpx.ReadInputPayload(r, chatroomapi.ShowUsers.Route, &in)
-			if err != nil || in.Room != selector.Values("room")[0] {
+			if err != nil || in.Room != selector.Values(labelRoom)[0] {
 				return errors.New("%v at %v", in, selector, err)
 			}
 			if in.Room == "random" {
@@ -716,7 +708,7 @@ func TestChatroom_ShowUsers(t *testing.T) { // MARKER: ShowUsers
 		}
 		answerer := w.(httpx.Answerer)
 		answerer.AnswerNothing()
-		if selector.Values("room")[0] != "random" {
+		if selector.Values(labelRoom)[0] != "random" {
 			return nil // No page is there
 		}
 		for _, user := range names {

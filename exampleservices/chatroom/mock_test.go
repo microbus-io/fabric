@@ -43,14 +43,13 @@ func TestChatroom_Mock(t *testing.T) {
 	t.Run("connect", func(t *testing.T) { // MARKER: Connect
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     chatroomapi.ConnectIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockConnect(func(ctx context.Context, clientKey string) (allocation string, err error) {
+		_local.mock.MockConnect(func(ctx context.Context) (allocation string, err error) {
 			return
 		})
-		_, err := _local.mock.Connect(ctx, _sublocal.in.ClientKey)
+		_, err := _local.mock.Connect(ctx)
 		_sublocal.assert.NoError(err)
 	})
 

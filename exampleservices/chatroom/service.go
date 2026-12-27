@@ -48,6 +48,9 @@ const (
 	maxUserLen   = 32 // As Send takes
 )
 
+// labelRoom is the label of a page that tells its room. Other microservices can have labels for rooms of their own.
+const labelRoom = chatroomapi.Hostname + ".room"
+
 // rooms are the rooms of the chat.
 var rooms = []string{"general", "random", "help", "confidential"}
 
@@ -102,9 +105,9 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 /*
 Connect lets a page open a WebSocket to the HTTP ingress, and returns the allocation with which it does.
 */
-func (svc *Service) Connect(ctx context.Context, clientKey string) (allocation string, err error) { // MARKER: Connect
+func (svc *Service) Connect(ctx context.Context) (allocation string, err error) { // MARKER: Connect
 	// An application whose users sign in checks here whether this one may use the chat, and returns an error if not
-	allocation, err = httpingressapi.NewClient(svc).AllocateSocket(ctx, chatroomapi.Hostname, clientKey)
+	allocation, err = httpingressapi.NewClient(svc).AllocateSocket(ctx, chatroomapi.Hostname)
 	return allocation, errors.Trace(err)
 }
 
@@ -119,7 +122,7 @@ func (svc *Service) JoinRoom(ctx context.Context, address string, room string, s
 	// An application whose rooms are not open to all checks here whether the user may enter this one
 
 	// The page gets what is sent from now on. Label it before loading the messages, so that none falls between the two
-	err = httpingressapi.NewClient(svc).LabelSocket(ctx, chatroomapi.Hostname, address, httpingressapi.SocketLabels{"room": room})
+	err = httpingressapi.NewClient(svc).LabelSocket(ctx, address, httpingressapi.SocketLabels{labelRoom: room})
 	if err != nil {
 		return nil, errors.Trace(err) // The page is not in the room, and tries again
 	}
@@ -188,7 +191,7 @@ func (svc *Service) Send(ctx context.Context, room string, user string, text str
 	// The sender does not wait for the pages to show the message
 	err = svc.Go(ctx, func(ctx context.Context) (err error) {
 		chatroomapi.NewMulticastTrigger(svc).
-			WithOptions(httpingressapi.Select("room", room), pub.Timeout(20*time.Second)).
+			WithOptions(httpingressapi.Select(labelRoom, room), pub.Timeout(20*time.Second)).
 			Message(ctx, id, room, user, text)
 		return nil
 	})
@@ -220,7 +223,7 @@ func (svc *Service) RefreshUsers(ctx context.Context) (err error) { // MARKER: R
 
 // refreshRoom asks the pages in a room who their users are, and shows the list in them.
 func (svc *Service) refreshRoom(ctx context.Context, room string) {
-	pages := pub.Options(httpingressapi.Select("room", room), pub.Timeout(2*time.Second))
+	pages := pub.Options(httpingressapi.Select(labelRoom, room), pub.Timeout(2*time.Second))
 	var users []string
 	for r := range chatroomapi.NewMulticastTrigger(svc).WithOptions(pages).Introduce(ctx, room) {
 		user, err := r.Get()

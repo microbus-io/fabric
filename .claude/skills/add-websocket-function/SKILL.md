@@ -128,7 +128,7 @@ for r := range myserviceapi.NewMulticastTrigger(svc).
 	MyFunction(ctx, input1, input2) {
 	output1, err := r.Get()
 	if err != nil {
-		svc.LogWarn(ctx, "Calling client", "client", frame.Of(r.HTTPResponse).OnBehalfOf(), "error", err)
+		svc.LogWarn(ctx, "Calling client", "error", err)
 		continue
 	}
 	// ...

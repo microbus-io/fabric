@@ -212,8 +212,8 @@ func marshalFunction(w http.ResponseWriter, r *http.Request, route string, in an
 /*
 Connect lets a page open a WebSocket to the HTTP ingress, and returns the allocation with which it does.
 */
-func (_c Client) Connect(ctx context.Context, clientKey string) (allocation string, err error) { // MARKER: Connect
-	_in := ConnectIn{ClientKey: clientKey}
+func (_c Client) Connect(ctx context.Context) (allocation string, err error) { // MARKER: Connect
+	_in := ConnectIn{}
 	_out := ConnectOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, Connect.Method, Connect.Route, &_in, &_out)
 	return _out.Allocation, err // No trace
@@ -231,8 +231,8 @@ func (_res *ConnectResponse) Get() (allocation string, err error) { // MARKER: C
 /*
 Connect lets a page open a WebSocket to the HTTP ingress, and returns the allocation with which it does.
 */
-func (_c MulticastClient) Connect(ctx context.Context, clientKey string) iter.Seq[*ConnectResponse] { // MARKER: Connect
-	_in := ConnectIn{ClientKey: clientKey}
+func (_c MulticastClient) Connect(ctx context.Context) iter.Seq[*ConnectResponse] { // MARKER: Connect
+	_in := ConnectIn{}
 	_out := ConnectOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, Connect.Method, Connect.Route, &_in, &_out)
 	return func(yield func(*ConnectResponse) bool) {

@@ -39,7 +39,6 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/frame"
-	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 )
@@ -52,6 +51,7 @@ type socketFixture struct {
 	gateway  *connector.Connector
 	ctx      context.Context
 	shutdown func(context.Context) error
+	opened   *sync.Map // The addresses that readAddress read, by connection
 }
 
 func newSocketFixture(t *testing.T, enabled bool) *socketFixture {
@@ -70,6 +70,7 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 		base:    fmt.Sprintf("http://127.0.0.1:%d", port),
 		svc:     NewService(),
 		gateway: newSocketGateway(t),
+		opened:  &sync.Map{},
 	}
 	f.api = httpingressapi.NewClient(f.gateway)
 	if deployment == connector.TESTING { // The other deployments get their configs from the fixture's configurator
@@ -173,14 +174,7 @@ func newSocketGateway(t *testing.T) *connector.Connector {
 
 // acceptSocket serves the function that accepts a client.
 func acceptSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.Request) error {
-	var in struct {
-		ClientKey string `json:"clientKey"`
-	}
-	err := json.NewDecoder(r.Body).Decode(&in)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	allocation, err := httpingressapi.NewClient(gateway).AllocateSocket(r.Context(), chatroomHost, in.ClientKey)
+	allocation, err := httpingressapi.NewClient(gateway).AllocateSocket(r.Context(), chatroomHost)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -195,12 +189,8 @@ var invalidSocketIDs = []string{
 }
 
 // allocateSocket has the fixture at the base URL accept a client, and returns the allocation of its connection, or the status of a refusal.
-func allocateSocket(ctx context.Context, base string, clientKey string, header http.Header) (allocation string, status int, err error) {
-	body, err := json.Marshal(map[string]string{"clientKey": clientKey})
-	if err != nil {
-		return "", 0, errors.Trace(err)
-	}
-	req, err := http.NewRequestWithContext(ctx, "POST", base+"/socket.fixture/connect", bytes.NewReader(body))
+func allocateSocket(ctx context.Context, base string, header http.Header) (allocation string, status int, err error) {
+	req, err := http.NewRequestWithContext(ctx, "POST", base+"/socket.fixture/connect", strings.NewReader("{}"))
 	if err != nil {
 		return "", 0, errors.Trace(err)
 	}
@@ -227,7 +217,7 @@ func joinSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return errors.Trace(err)
 	}
-	err = httpingressapi.NewClient(gateway).LabelSocket(r.Context(), chatroomHost, in.Address, httpingressapi.SocketLabels{"tab": in.Tab})
+	err = httpingressapi.NewClient(gateway).LabelSocket(r.Context(), in.Address, httpingressapi.SocketLabels{"tab": in.Tab})
 	return errors.Trace(err)
 }
 
@@ -245,10 +235,10 @@ func openSocket(ctx context.Context, base string, allocation string) (*websocket
 	return conn, res, err
 }
 
-// connect opens a connection of a client, and labels it as the application does.
-func (f *socketFixture) connect(clientKey string, labels httpingressapi.SocketLabels) *websocket.Conn {
+// connect opens a connection, and labels it as the application does.
+func (f *socketFixture) connect(labels httpingressapi.SocketLabels) *websocket.Conn {
 	f.t.Helper()
-	allocation, status, err := allocateSocket(f.ctx, f.base, clientKey, nil)
+	allocation, status, err := allocateSocket(f.ctx, f.base, nil)
 	if err != nil || allocation == "" {
 		f.t.Fatalf("allocate: %d, %v", status, err)
 	}
@@ -260,22 +250,16 @@ func (f *socketFixture) connect(clientKey string, labels httpingressapi.SocketLa
 	if conn.Subprotocol() != webSocketProtocol {
 		f.t.Fatalf("upgrade headers: %v", res.Header)
 	}
-	f.label(clientKey, labels)
+	f.label(conn, labels)
 	return conn
 }
 
-// label adds labels to the connections of a client.
-func (f *socketFixture) label(clientKey string, labels httpingressapi.SocketLabels) {
+// label sets labels of a connection.
+func (f *socketFixture) label(conn *websocket.Conn, labels httpingressapi.SocketLabels) {
 	f.t.Helper()
-	if len(labels) == 0 {
-		return
-	}
-	client := httpingressapi.NewMulticastClient(f.gateway)
-	for r := range client.AddSocketLabels(f.ctx, httpingressapi.SocketSelector{"clientKey": clientKey}, labels) {
-		err := r.Get()
-		if err != nil {
-			f.t.Fatal(err)
-		}
+	err := f.api.LabelSocket(f.ctx, f.readAddress(conn), labels)
+	if err != nil {
+		f.t.Fatal(err)
 	}
 }
 
@@ -354,17 +338,33 @@ func (f *socketFixture) startShutdown() (done <-chan error) {
 	return result
 }
 
-// dial opens a connection and returns its host and ID, which it finds by a clientKey of its own, as a client that must be
-// reached on one connection does.
+// dial opens a connection, and returns its address and ID. It is the only one with its label named client.
 func (f *socketFixture) dial() (conn *websocket.Conn, host string, id string) {
 	f.t.Helper()
-	clientKey := strings.ToLower(utils.RandomIdentifier(16))
-	conn = f.connect(clientKey, httpingressapi.SocketLabels{"audience": "fixture"})
-	found, err := f.findWebSockets(httpingressapi.SocketSelector{"clientKey": clientKey})
-	if err != nil || len(found) != 1 {
-		f.t.Fatalf("connection with clientKey %s: %+v, %v", clientKey, found, err)
+	conn = f.connect(httpingressapi.SocketLabels{"audience": "fixture", "client": rand.Text()})
+	host = f.readAddress(conn)
+	id, _, _ = strings.Cut(strings.TrimPrefix(host, "ext-"), ".")
+	return conn, host, id
+}
+
+// dialHeld opens a connection as dial does, whose handshake a test holds before its client gets the address.
+func (f *socketFixture) dialHeld() (conn *websocket.Conn, host string, id string) {
+	f.t.Helper()
+	allocation, _, err := allocateSocket(f.ctx, f.base, nil)
+	if err != nil {
+		f.t.Fatal(err)
 	}
-	return conn, found[0].Address, found[0].ID
+	conn, _, err = openSocket(f.ctx, f.base, allocation)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { conn.CloseNow() })
+	s := onlySocket(f.t, f.svc)
+	err = f.api.LabelSocket(f.ctx, s.address, httpingressapi.SocketLabels{"audience": "fixture", "client": rand.Text()})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return conn, s.address, s.id
 }
 
 type fixtureFrame struct {
@@ -376,9 +376,13 @@ type fixtureFrame struct {
 	body   []byte
 }
 
-// readAddress reads the first message on a connection, which has its address.
+// readAddress returns the address of a connection, which is in the first message on it. It reads that once.
 func (f *socketFixture) readAddress(conn *websocket.Conn) (address string) {
 	f.t.Helper()
+	known, ok := f.opened.Load(conn)
+	if ok {
+		return known.(string)
+	}
 	m := f.readAny(conn)
 	var in struct {
 		Address string `json:"address"`
@@ -387,6 +391,7 @@ func (f *socketFixture) readAddress(conn *websocket.Conn) (address string) {
 	if err != nil || m.method != "POST" || m.path != "/connected" || !strings.HasSuffix(m.host, ":888") {
 		f.t.Fatalf("first message: %+v, %v", m, err)
 	}
+	f.opened.Store(conn, in.Address)
 	return in.Address
 }
 
@@ -502,10 +507,10 @@ func (f *socketFixture) findWebSockets(selector httpingressapi.SocketSelector) (
 	return connections, nil
 }
 
-// kill drops a connection with KillSockets, by its clientKey, which no other connection of the fixture has.
+// kill drops a connection of dial with KillSockets.
 func (f *socketFixture) kill(id string) error {
 	f.t.Helper()
-	return f.api.KillSockets(f.ctx, httpingressapi.SocketSelector{"clientKey": f.labelsOf(id)["clientKey"]})
+	return f.api.KillSockets(f.ctx, httpingressapi.SocketSelector{"client": f.labelsOf(id)["client"]})
 }
 
 // isListed reports whether the catalog lists the connection, which it does until the connection takes no more calls.

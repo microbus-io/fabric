@@ -4,10 +4,11 @@ Create `chatroom.example`, an example microservice of a chat with four fixed roo
 that shows how a microservice calls the pages of browsers over the WebSockets of the HTTP ingress.
 
 - Keep the messages in a SQL database, as `.claude/rules/sequel.txt` describes, with an index by room and ID.
-- `Connect(clientKey) (allocation)` lets a page open a WebSocket, with `AllocateSocket` of the HTTP ingress.
-- `JoinRoom(address, room, sinceID) (messages)` labels the connection of the page at the address with the room, with
-  `LabelSocket` of the HTTP ingress, and then returns the messages of the room after `sinceID`, the latest 100 at most,
-  in order. An unknown room is a 404. An error of `LabelSocket` is returned, for the page to try again.
+- `Connect() (allocation)` lets a page open a WebSocket, with `AllocateSocket` of the HTTP ingress.
+- `JoinRoom(address, room, sinceID) (messages)` labels the connection of the page at the address with the room, by the
+  label `chatroom.example.room`, with `LabelSocket` of the HTTP ingress, and then returns the messages of the room after
+  `sinceID`, the latest 100 at most, in order. An unknown room is a 404. An error of `LabelSocket` is returned, for the
+  page to try again.
 - `Send(room, user, text) (id)` stores a message, then fires `Message` at the pages of the room, without waiting for
   them. For `confidential`, it leaves out the user and the text, and the page calls `LoadMessage(room, id) (user, text)`
   for them. A message that is not in the room is a 404.

@@ -63,10 +63,10 @@ func TestHttpingress_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockAllocateSocket(func(ctx context.Context, hostname string, clientKey string) (allocation string, err error) {
+		_local.mock.MockAllocateSocket(func(ctx context.Context, hostname string) (allocation string, err error) {
 			return
 		})
-		_, err := _local.mock.AllocateSocket(ctx, _sublocal.in.Hostname, _sublocal.in.ClientKey)
+		_, err := _local.mock.AllocateSocket(ctx, _sublocal.in.Hostname)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -77,7 +77,7 @@ func TestHttpingress_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockClaimSocket(func(ctx context.Context, allocation string) (labels httpingressapi.SocketLabels, sub string, err error) {
+		_local.mock.MockClaimSocket(func(ctx context.Context, allocation string) (hostname string, sub string, err error) {
 			return
 		})
 		_, _, err := _local.mock.ClaimSocket(ctx, _sublocal.in.Allocation)
@@ -91,10 +91,10 @@ func TestHttpingress_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockHandOverSocketLabels(func(ctx context.Context, address string, successor string, owner httpingressapi.SocketLabels, sub string) (err error) {
+		_local.mock.MockHandOverSocketLabels(func(ctx context.Context, address string, successor string, sub string) (err error) {
 			return
 		})
-		err := _local.mock.HandOverSocketLabels(ctx, _sublocal.in.Address, _sublocal.in.Successor, _sublocal.in.Owner, _sublocal.in.Sub)
+		err := _local.mock.HandOverSocketLabels(ctx, _sublocal.in.Address, _sublocal.in.Successor, _sublocal.in.Sub)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -133,10 +133,10 @@ func TestHttpingress_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockLabelSocket(func(ctx context.Context, hostname string, address string, labels httpingressapi.SocketLabels) (err error) {
+		_local.mock.MockLabelSocket(func(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) {
 			return
 		})
-		err := _local.mock.LabelSocket(ctx, _sublocal.in.Hostname, _sublocal.in.Address, _sublocal.in.Labels)
+		err := _local.mock.LabelSocket(ctx, _sublocal.in.Address, _sublocal.in.Labels)
 		_sublocal.assert.NoError(err)
 	})
 

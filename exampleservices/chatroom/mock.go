@@ -14,7 +14,7 @@ import (
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
 type Mock struct {
 	*Intermediate
-	mockConnect      func(ctx context.Context, clientKey string) (allocation string, err error)                                          // MARKER: Connect
+	mockConnect      func(ctx context.Context) (allocation string, err error)                                                            // MARKER: Connect
 	mockJoinRoom     func(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) // MARKER: JoinRoom
 	mockLoadMessage  func(ctx context.Context, room string, id int) (user string, text string, err error)                                // MARKER: LoadMessage
 	mockSend         func(ctx context.Context, room string, user string, text string) (id int, err error)                                // MARKER: Send
@@ -44,15 +44,15 @@ func (svc *Mock) OnShutdown(ctx context.Context) (err error) {
 }
 
 // MockConnect sets up a mock handler for Connect.
-func (svc *Mock) MockConnect(handler func(ctx context.Context, clientKey string) (allocation string, err error)) *Mock { // MARKER: Connect
+func (svc *Mock) MockConnect(handler func(ctx context.Context) (allocation string, err error)) *Mock { // MARKER: Connect
 	svc.mockConnect = handler
 	return svc
 }
 
 // Connect executes the mock handler.
-func (svc *Mock) Connect(ctx context.Context, clientKey string) (allocation string, err error) { // MARKER: Connect
+func (svc *Mock) Connect(ctx context.Context) (allocation string, err error) { // MARKER: Connect
 	if svc.mockConnect != nil {
-		allocation, err = svc.mockConnect(ctx, clientKey)
+		allocation, err = svc.mockConnect(ctx)
 	}
 	return allocation, errors.Trace(err)
 }

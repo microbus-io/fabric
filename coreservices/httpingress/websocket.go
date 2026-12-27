@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -164,7 +163,7 @@ func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (
 		return refuse(http.StatusServiceUnavailable, "WebSocket connection unavailable")
 	}
 
-	labels, sub, err := svc.claimSocket(r.Context(), r.URL.Query().Get("alloc"))
+	hostname, sub, err := svc.claimSocket(r.Context(), r.URL.Query().Get("alloc"))
 	if err != nil {
 		log := svc.LogInfo
 		if errors.StatusCode(err) >= 500 {
@@ -174,7 +173,7 @@ func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (
 		statusCode, bodyBytes = svc.writeError(w, r, err)
 		return statusCode, bodyBytes, nil
 	}
-	socket := newSocket(svc, labels, sub)
+	socket := newSocket(svc, hostname, sub)
 	// Until run owns the connection, a handshake that fails or panics takes it out of the catalog
 	var conn *websocket.Conn
 	attached := false
@@ -215,33 +214,31 @@ func (svc *Service) serveSocketUpgrade(w http.ResponseWriter, r *http.Request) (
 	return http.StatusSwitchingProtocols, 0, nil
 }
 
-// claimSocket claims an allocation from the replica that holds it, and returns the labels of the connection, and the sub of its actor.
-func (svc *Service) claimSocket(ctx context.Context, allocation string) (labels map[string][]string, sub string, err error) {
+// claimSocket claims an allocation from the replica that holds it, and returns the hostname that its client acts as, and the sub of its
+// actor.
+func (svc *Service) claimSocket(ctx context.Context, allocation string) (hostname string, sub string, err error) {
 	replicaID, ok := replicaOfAllocation(allocation)
 	if !ok {
-		return nil, "", errors.New("invalid socket allocation", http.StatusBadRequest)
+		return "", "", errors.New("invalid socket allocation", http.StatusBadRequest)
 	}
 	ctx = frame.ContextWithFrameOf(ctx, http.Header{}) // Not the frame of the request, which has headers of the client
-	claimed, sub, err := httpingressapi.NewClient(svc).
+	hostname, sub, err = httpingressapi.NewClient(svc).
 		ForHost(svc.replicaHost(replicaID)).
 		WithOptions(pub.Timeout(socketHandshakeTimeout)).
 		ClaimSocket(ctx, allocation)
 	if errors.FaultCode(err) == "undelivered" {
-		return nil, "", errAllocationNotFound() // The replica is gone, and the allocation with it
+		return "", "", errAllocationNotFound() // The replica is gone, and the allocation with it
 	}
 	if err != nil {
-		return nil, "", errors.Trace(err)
+		return "", "", errors.Trace(err)
 	}
-	return socketLabelsOf(claimed), sub, nil
+	return hostname, sub, nil
 }
 
 // errAllocationNotFound is the error of an allocation that no replica holds, such as one that was used or is too old.
 func errAllocationNotFound() error {
 	return errors.New("socket allocation not found", http.StatusNotFound)
 }
-
-// clientKeyPattern is the form of the key that a client gives.
-var clientKeyPattern = regexp.MustCompile(`^[a-zA-Z0-9]{16,64}$`)
 
 // actorSubject returns the sub claim of the actor of the call as text, or "" if there is none.
 func actorSubject(ctx context.Context) (sub string) {
@@ -260,14 +257,7 @@ func actorSubject(ctx context.Context) (sub string) {
 func (svc *Service) changeSocketLabels(
 	ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels, change string,
 ) error {
-	err := checkReservedLabels(labels)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	err = svc.sockets.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, svc.ID(), false)
-	if err != nil {
-		return errors.Trace(err)
-	}
+	svc.sockets.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, svc.ID(), false)
 	var jobs []func(ctx context.Context) error
 	for _, replicaID := range svc.sockets.successorReplicas() {
 		if replicaID == svc.ID() {
@@ -281,8 +271,7 @@ func (svc *Service) changeSocketLabels(
 			return nil
 		})
 	}
-	err = svc.Parallel(ctx, jobs...)
-	return errors.Trace(err)
+	return errors.Trace(svc.Parallel(ctx, jobs...))
 }
 
 // checkFromReplica returns an error unless the call comes from a replica of the ingress.
@@ -298,15 +287,15 @@ func (svc *Service) checkFromReplica(ctx context.Context) error {
 // any. If it cannot have them, such as because that one is gone, it is to open without, and its client starts over.
 func (svc *Service) takeOverSocketLabels(s *socket, replaced string) {
 	_, replicaID, ok := svc.parseSocketAddress(replaced)
-	if !ok || s.labels[labelClientKey] == nil { // Without a clientKey, each connection is a client of its own
+	if !ok {
 		return
 	}
-	owner := svc.sockets.awaitLabels(s, replicaID)
+	svc.sockets.awaitLabels(s, replicaID)
 	svc.seams.Checkpoint(s.ctx, checkpointSocketTakeOver)
 	err := httpingressapi.NewClient(svc).
 		ForHost(svc.replicaHost(replicaID)).
 		WithOptions(pub.Timeout(socketHandshakeTimeout)).
-		HandOverSocketLabels(s.ctx, replaced, s.address, owner, s.sub) // Not the ctx of the request, which has headers of the client
+		HandOverSocketLabels(s.ctx, replaced, s.address, s.sub) // Not the ctx of the request, which has headers of the client
 	if err != nil {
 		svc.LogInfo(s.ctx, "Replacing a WebSocket connection without its labels", "conn", s.id, "error", err)
 		svc.sockets.giveUpLabels(s)
@@ -334,19 +323,11 @@ func (svc *Service) relayEvent(w http.ResponseWriter, r *http.Request, hostname 
 	if err != nil {
 		return errors.Trace(err)
 	}
-	given := selector.Values(labelHostname)
-	if len(given) > 0 && !slices.Contains(given, hostname) {
-		return errors.New("the event is for the clients of '%s', and not of another hostname", hostname, http.StatusBadRequest)
-	}
 	answerer := w.(httpx.Answerer)
 	answerer.AnswerNothing() // Unless a client replies, other than that it got the event on another connection
 	svc.seams.Checkpoint(r.Context(), checkpointSocketEvent)
-	selected := socketLabelsOf(selector)
-	selected[labelHostname] = []string{hostname} // Those that act as the host of the event
-	sockets, err := svc.sockets.match(selected)
-	if err != nil {
-		return errors.Trace(err)
-	}
+	sockets := svc.sockets.match(socketLabelsOf(selector))
+	sockets = slices.DeleteFunc(sockets, func(s *socket) bool { return s.hostname != hostname })
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return errors.Trace(err)
