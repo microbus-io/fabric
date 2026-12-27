@@ -49,34 +49,6 @@ func checkHost(req *http.Request) (err error) {
 	return nil
 }
 
-// send has the egress make the request. It closes the body of the request, also when it does not send it.
-func (c Client) send(ctx context.Context, req *http.Request) (resp *http.Response, err error) {
-	err = checkHost(req)
-	if err != nil {
-		if req.Body != nil {
-			req.Body.Close()
-		}
-		return nil, errors.Trace(err)
-	}
-	// WriteProxy leaves out the user and password of the URL
-	if user := req.URL.User; user != nil && req.Header.Get("Authorization") == "" {
-		req = req.WithContext(req.Context()) // Leave the caller's request as it is
-		req.Header = req.Header.Clone()
-		if req.Header == nil {
-			req.Header = http.Header{}
-		}
-		password, _ := user.Password()
-		req.SetBasicAuth(user.Username(), password)
-	}
-	var buf bytes.Buffer
-	err = req.WriteProxy(&buf)
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
-	resp, err = c.MakeRequest(ctx, "", &buf)
-	return resp, errors.Trace(err)
-}
-
 // Get makes a GET request to a URL, respecting the timeout set in the context.
 // A larger response than the egress relays by default needs the option described in [Client.Do].
 func (c Client) Get(ctx context.Context, url string) (resp *http.Response, err error) {
@@ -84,7 +56,7 @@ func (c Client) Get(ctx context.Context, url string) (resp *http.Response, err e
 	if err != nil {
 		return nil, errors.Trace(err, http.StatusBadRequest)
 	}
-	resp, err = c.send(ctx, req)
+	resp, err = c.Do(ctx, req)
 	return resp, errors.Trace(err)
 }
 
@@ -102,7 +74,7 @@ func (c Client) Post(ctx context.Context, url string, contentType string, body a
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	resp, err = c.send(ctx, req)
+	resp, err = c.Do(ctx, req)
 	return resp, errors.Trace(err)
 }
 
@@ -129,7 +101,29 @@ Unlike with [http.Client], the Host of the request must be empty or that of its 
 Request nor its Trailer set.
 */
 func (c Client) Do(ctx context.Context, req *http.Request) (resp *http.Response, err error) {
-	resp, err = c.send(ctx, req)
+	err = checkHost(req)
+	if err != nil {
+		if req.Body != nil {
+			req.Body.Close()
+		}
+		return nil, errors.Trace(err)
+	}
+	// WriteProxy leaves out the user and password of the URL
+	if user := req.URL.User; user != nil && req.Header.Get("Authorization") == "" {
+		req = req.WithContext(req.Context()) // Leave the caller's request as it is
+		req.Header = req.Header.Clone()
+		if req.Header == nil {
+			req.Header = http.Header{}
+		}
+		password, _ := user.Password()
+		req.SetBasicAuth(user.Username(), password)
+	}
+	var buf bytes.Buffer
+	err = req.WriteProxy(&buf)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	resp, err = c.MakeRequest(ctx, "", &buf)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}

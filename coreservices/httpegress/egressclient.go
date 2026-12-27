@@ -35,15 +35,13 @@ type egressClient struct {
 	retired  bool
 }
 
-// newEgressClient creates a client that sends requests over the transport and tracks the connections it dials.
+// newEgressClient creates a client that sends requests over the transport, which has a DialContext, and tracks the connections it
+// dials.
 func newEgressClient(transport *http.Transport) *egressClient {
 	c := &egressClient{
 		conns: map[*trackedConn]bool{},
 	}
 	dial := transport.DialContext
-	if dial == nil {
-		dial = (&net.Dialer{}).DialContext
-	}
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		conn, err := dial(ctx, network, address)
 		if err != nil {
@@ -100,13 +98,13 @@ func (c *egressClient) retire() {
 	}
 }
 
-// closeConns closes the idle connections, and then every other connection that is still open, as long as the client
-// is retired and has no requests in flight. A request cannot acquire the client while the connections are closing.
+// closeConns closes the idle connections of a retired client, and then every other connection that is still open, as long as it
+// has no requests in flight. A request cannot acquire the client while the connections are closing.
 func (c *egressClient) closeConns() {
 	c.CloseIdleConnections()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.retired || c.inFlight != 0 {
+	if c.inFlight != 0 {
 		return
 	}
 	for conn := range c.conns {

@@ -73,13 +73,13 @@ func newEgressTransport(guarded bool, proxy *httpproxy.Config) *http.Transport {
 			return nil, errors.Trace(err)
 		}
 		if proxyURL != nil {
-			err = checkProxiedHost(req.URL.Hostname())
+			err = checkHostBehindProxy(req.URL.Hostname())
 			if err != nil {
 				return nil, errors.Trace(err)
 			}
 			// A proxy receives the Host header of an http request
 			if host := hostOf(req.Host); req.URL.Scheme == "http" && host != "" && host != req.URL.Hostname() {
-				err = checkProxiedHost(host)
+				err = checkHostBehindProxy(host)
 				if err != nil {
 					return nil, errors.Trace(err)
 				}
@@ -89,20 +89,17 @@ func newEgressTransport(guarded bool, proxy *httpproxy.Config) *http.Transport {
 		}
 		return proxyURL, nil
 	}
-	guardedDialer := &net.Dialer{
-		Timeout:   30 * time.Second,
-		KeepAlive: 30 * time.Second,
-		Control: func(network, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return errors.Trace(err)
-			}
-			ip := net.ParseIP(host)
-			if ip == nil || isBlockedIP(ip) {
-				return errors.New("egress to non-public address is blocked", "address", address, http.StatusForbidden)
-			}
-			return nil
-		},
+	guardedDialer := *dialer
+	guardedDialer.Control = func(network, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		ip := net.ParseIP(host)
+		if ip == nil || isBlockedIP(ip) {
+			return errors.New("egress to non-public address is blocked", "address", address, http.StatusForbidden)
+		}
+		return nil
 	}
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		if proxyAddrs[strings.ToLower(address)] {
@@ -225,10 +222,10 @@ func hostOf(hostHeader string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 }
 
-// checkProxiedHost refuses the host of a request sent through a proxy if it is a non-public IP address, localhost or
+// checkHostBehindProxy refuses the host of a request sent through a proxy if it is a non-public IP address, localhost or
 // a name under it, or anything other than a standard IP address or hostname, such as a decimal, octal or
 // hexadecimal spelling of an IPv4 address.
-func checkProxiedHost(host string) error {
+func checkHostBehindProxy(host string) error {
 	ip := net.ParseIP(host)
 	if ip != nil {
 		if isBlockedIP(ip) {
@@ -306,15 +303,13 @@ var (
 )
 
 // isBlockedIP reports whether ip is a non-public destination the egress proxy must refuse to reach: loopback,
-// link-local unicast (which includes the 169.254.169.254 cloud-metadata endpoint) and multicast, private and
+// link-local unicast (which includes the 169.254.169.254 cloud-metadata endpoint), private and
 // unique-local ranges, the unspecified address, multicast, and the reserved and shared ranges of blockedPrefixes. An
 // IPv6 address that embeds an IPv4 address (NAT64, 6to4 or IPv4-compatible) is blocked if the IPv4 address is.
 // IPv4-mapped IPv6 addresses are normalized, so e.g. ::ffff:127.0.0.1 is caught as loopback.
 func isBlockedIP(ip net.IP) bool {
 	if ip.IsLoopback() ||
 		ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() ||
-		ip.IsInterfaceLocalMulticast() ||
 		ip.IsMulticast() ||
 		ip.IsPrivate() ||
 		ip.IsUnspecified() {

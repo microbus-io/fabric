@@ -58,9 +58,8 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
-	// A client shared by every request. PROD and LAB refuse non-public destinations; LOCAL and TESTING allow all of
-	// them.
-	guarded := svc.Deployment() == connector.PROD || svc.Deployment() == connector.LAB
+	// A client shared by every request. It refuses non-public destinations, other than in LOCAL and TESTING
+	guarded := svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING
 	proxy := httpproxy.FromEnvironment()
 	if guarded {
 		err = checkProxyConfig(proxy)
@@ -170,10 +169,9 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	if err == nil {
 		defer resp.Body.Close()
 		err = svc.writeResponse(w, resp, decode, maxSize)
-	} else {
-		err = svc.remoteError(ctx, err)
 	}
 	if err != nil {
+		err = svc.remoteError(ctx, err)
 		// OpenTelemetry: record the error
 		span.SetError(err)
 	} else {
@@ -194,9 +192,9 @@ func (svc *Service) hidesURLs() bool {
 	return svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING
 }
 
-// remoteError prepares an error of the HTTP client to be returned. It sets a 502 on an error that has no status of
-// its own, unless the request's context ended, and leaves only the hostname of the URL in the message if URLs are
-// hidden.
+// remoteError prepares an error of the HTTP client, or of relaying its response, to be returned. It sets a 502 on an error that
+// has no status of its own, unless the request's context ended, and leaves only the hostname of the URL in the message if
+// URLs are hidden.
 func (svc *Service) remoteError(ctx context.Context, err error) error {
 	var urlErr *url.Error
 	if svc.hidesURLs() && errors.As(err, &urlErr) {
@@ -210,6 +208,7 @@ func (svc *Service) remoteError(ctx context.Context, err error) error {
 			urlErr.Err = errors.New("failed to parse Location header") // The original quotes the header
 		}
 	}
+	// Check the context too, since the error of a server that does not answer the dial matches DeadlineExceeded as well
 	ended := ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
 	if !ended && errors.StatusCode(err) == http.StatusInternalServerError {
 		return errors.Trace(err, http.StatusBadGateway)
@@ -257,37 +256,40 @@ func (svc *Service) readProxiedRequest(r *http.Request) (req *http.Request, err 
 // writeResponse writes the response to w, with its body decoded, if decode is set, when it is compressed in a coding
 // the egress asked for.
 // A response whose body is larger than maxSize is refused with a 502. The bodies of the responses being written share the
-// memory that ResponseMemoryLimit sets, and one that does not fit is refused with a 502 too, as is a body that fails to
-// read or to decode.
+// memory that ResponseMemoryLimit sets, and one that does not fit is refused with a 502 too. An error without a status is of
+// reading or decoding the body.
 func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response, decode bool, maxSize int64) (err error) {
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		return errors.New("protocol upgrades are not supported", http.StatusBadGateway)
 	}
 	limit := mem.BodiesLimit(svc.ResponseMemoryLimit())
 	bodiless := resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified ||
-		(resp.Request != nil && resp.Request.Method == http.MethodHead)
+		resp.Request.Method == http.MethodHead
 	var body io.Reader = resp.Body
 	if bodiless {
 		body = http.NoBody // Go's client can fail to read the body of a response that has none but declares a length
 	}
-	coding := ""
+	var newDecoder func(body *bufio.Reader) (io.Reader, error)
 	if codings := resp.Header.Values("Content-Encoding"); decode && len(codings) == 1 && !bodiless {
-		coding = strings.ToLower(strings.TrimSpace(codings[0])) // A list of codings is passed on as it arrived
+		newDecoder = decoders[strings.ToLower(strings.TrimSpace(codings[0]))] // A list of codings is passed on as it arrived
 	}
-	decoded := false
-	switch coding {
-	case "br", "gzip", "x-gzip", "deflate":
-		decoded = true
-		body = &decodedBody{
-			body:   resp.Body,
-			coding: coding,
+	if newDecoder != nil {
+		buffered := bufio.NewReader(resp.Body)
+		_, err = buffered.Peek(1)
+		if err == io.EOF {
+			body, err = http.NoBody, nil // Some decoders take an empty body for a truncated one
+		} else if err == nil {
+			body, err = newDecoder(buffered)
 		}
-	default:
+		if err != nil {
+			return errors.Trace(err)
+		}
+	} else if !bodiless {
 		// The length of a body to be decoded is not what counts against the limits
-		if !bodiless && resp.ContentLength > maxSize {
+		if resp.ContentLength > maxSize {
 			return errTooLarge(maxSize)
 		}
-		if !bodiless && resp.ContentLength > 0 && svc.respMemoryUsed.Load()+resp.ContentLength > limit {
+		if resp.ContentLength > 0 && svc.respMemoryUsed.Load()+resp.ContentLength > limit {
 			return errors.New("insufficient memory", http.StatusBadGateway)
 		}
 	}
@@ -298,7 +300,7 @@ func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response, de
 		if isBusHeader(k) {
 			continue // Only the bus sets them
 		}
-		if decoded && (k == "Content-Encoding" || k == "Content-Length") {
+		if newDecoder != nil && (k == "Content-Encoding" || k == "Content-Length") {
 			continue // The body is written decoded, and its length is set when it is published
 		}
 		for _, v := range vv {
@@ -334,8 +336,7 @@ type boundedBody struct {
 	limit   int64
 }
 
-// Read implements the io.Reader interface. An error reading or decoding the body is the remote server's, and is
-// returned with a 502, unless it is the end of the body or of the request's context.
+// Read implements the io.Reader interface.
 func (bb *boundedBody) Read(p []byte) (n int, err error) {
 	n, err = bb.body.Read(p)
 	if n > 0 {
@@ -348,55 +349,25 @@ func (bb *boundedBody) Read(p []byte) (n int, err error) {
 			return n, errors.New("insufficient memory", http.StatusBadGateway)
 		}
 	}
-	if err != nil && err != io.EOF && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-		return n, errors.Trace(err, http.StatusBadGateway)
-	}
-	return n, err
+	return n, err // No trace
 }
 
-// decodedBody decodes a body as it is read. Its decoder is created on the first read, once a byte of the body is known
-// to have arrived, so an empty body, such as that of a response to a HEAD request, reads as empty whatever its coding,
-// where some decoders take it for a truncated stream.
-type decodedBody struct {
-	body    io.Reader
-	coding  string
-	decoder io.Reader
-	err     error
+// decoders create the readers that decode a body, by the coding. The egress asks for these.
+var decoders = map[string]func(body *bufio.Reader) (io.Reader, error){
+	"br":      newBrotliReader,
+	"gzip":    newGzipReader,
+	"x-gzip":  newGzipReader,
+	"deflate": newDeflateReader,
 }
 
-// Read implements the io.Reader interface.
-func (db *decodedBody) Read(p []byte) (n int, err error) {
-	if db.decoder == nil && db.err == nil {
-		buffered := bufio.NewReader(db.body)
-		_, err := buffered.Peek(1)
-		if err != nil {
-			db.err = err // io.EOF for an empty body
-		} else {
-			decoder, err := newDecoder(db.coding, buffered)
-			if err != nil {
-				db.err = err
-			} else {
-				db.decoder = decoder
-			}
-		}
-	}
-	if db.err != nil {
-		return 0, db.err
-	}
-	return db.decoder.Read(p)
+// newBrotliReader returns a reader that decodes a brotli body.
+func newBrotliReader(body *bufio.Reader) (io.Reader, error) {
+	return brotli.NewReader(body), nil
 }
 
-// newDecoder returns a reader that decodes the body from the coding.
-func newDecoder(coding string, body *bufio.Reader) (io.Reader, error) {
-	switch coding {
-	case "br":
-		return brotli.NewReader(body), nil
-	case "gzip", "x-gzip":
-		return gzip.NewReader(body)
-	case "deflate":
-		return newDeflateReader(body)
-	}
-	return body, nil
+// newGzipReader returns a reader that decodes a gzip body.
+func newGzipReader(body *bufio.Reader) (io.Reader, error) {
+	return gzip.NewReader(body)
 }
 
 // newDeflateReader returns a reader that decodes a deflate body: as zlib when it begins with a zlib header, and as raw

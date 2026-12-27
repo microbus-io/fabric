@@ -535,6 +535,7 @@ func TestHttpegress_IsBlockedIP(t *testing.T) { // MARKER: MakeRequest
 		"10.1.2.3", "172.16.0.1", "192.168.1.1", // RFC1918 private
 		"fd00:ec2::254", // IPv6 unique-local (AWS metadata)
 		"0.0.0.0", "::", // unspecified
+		"224.0.0.1", "239.255.255.250", "ff01::1", "ff02::1", "ff05::2", // multicast, of any scope
 		"::ffff:127.0.0.1",              // IPv4-mapped loopback
 		"100.64.0.1", "100.127.255.254", // shared address space (carrier-grade NAT)
 		"0.1.2.3", "192.0.0.1", "198.18.0.1", "198.19.255.255", "240.0.0.1", "255.255.255.255", // reserved
@@ -560,7 +561,7 @@ func TestHttpegress_IsBlockedIP(t *testing.T) { // MARKER: MakeRequest
 	}
 }
 
-func TestHttpegress_CheckProxiedHost(t *testing.T) { // MARKER: MakeRequest
+func TestHttpegress_CheckHostBehindProxy(t *testing.T) { // MARKER: MakeRequest
 	t.Parallel()
 	assert := testarossa.For(t)
 
@@ -569,7 +570,7 @@ func TestHttpegress_CheckProxiedHost(t *testing.T) { // MARKER: MakeRequest
 		"b\u00fccher.de", "8.8.8.8", "2001:4860:4860::8888",
 	}
 	for _, host := range allowed {
-		assert.NoError(checkProxiedHost(host), "expected %s to be allowed", host)
+		assert.NoError(checkHostBehindProxy(host), "expected %s to be allowed", host)
 	}
 	blocked := []string{
 		"169.254.169.254", "10.0.0.1", "127.0.0.1", "::1", "::ffff:127.0.0.1", // non-public IP literals
@@ -579,7 +580,7 @@ func TestHttpegress_CheckProxiedHost(t *testing.T) { // MARKER: MakeRequest
 		"fe80::1%eth0",
 	}
 	for _, host := range blocked {
-		err := checkProxiedHost(host)
+		err := checkHostBehindProxy(host)
 		if assert.Error(err, "expected %s to be blocked", host) {
 			assert.Equal(http.StatusForbidden, errors.StatusCode(err))
 		}
@@ -742,10 +743,15 @@ func TestHttpegress_CheckProxyConfig(t *testing.T) { // MARKER: MakeRequest
 		assert.NoError(checkProxyConfig(&httpproxy.Config{HTTPProxy: valid, HTTPSProxy: valid}), valid)
 	}
 	for _, invalid := range []string{"%zz", "http://user:s3cret@proxy%zz:3128"} {
-		err := checkProxyConfig(&httpproxy.Config{HTTPSProxy: invalid})
-		if assert.Error(err, invalid) {
-			assert.Contains(err.Error(), "HTTPS_PROXY")
-			assert.NotContains(err.Error(), "s3cret")
+		for name, config := range map[string]*httpproxy.Config{
+			"HTTP_PROXY":  {HTTPProxy: invalid, HTTPSProxy: "http://proxy.example:3128"},
+			"HTTPS_PROXY": {HTTPSProxy: invalid, HTTPProxy: "http://proxy.example:3128"},
+		} {
+			err := checkProxyConfig(config)
+			if assert.Error(err, invalid) {
+				assert.Contains(err.Error(), " "+name)
+				assert.NotContains(err.Error(), "s3cret")
+			}
 		}
 	}
 }
@@ -1040,7 +1046,7 @@ func TestHttpegress_RetiredClientSparesConnectionsInUse(t *testing.T) { // MARKE
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	c := newEgressClient(&http.Transport{})
+	c := newEgressClient(newEgressTransport(false, &httpproxy.Config{}))
 	var inUse, closedInUse atomic.Bool
 	acquired := make(chan struct{})
 	var once sync.Once
@@ -1263,6 +1269,20 @@ func TestHttpegress_FailedRequest(t *testing.T) { // MARKER: MakeRequest
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/stall"):
 			<-release
+		case strings.HasPrefix(r.URL.Path, "/body"):
+			if strings.Contains(r.URL.Path, "gzip") {
+				w.Header().Set("Content-Encoding", "gzip")
+				zw := gzip.NewWriter(w)
+				zw.Write([]byte("the start"))
+				zw.Flush()
+			} else {
+				w.Write([]byte("the start"))
+			}
+			w.(http.Flusher).Flush()
+			if strings.Contains(r.URL.Path, "drop") {
+				panic(http.ErrAbortHandler)
+			}
+			<-release
 		case strings.HasPrefix(r.URL.Path, "/loop"):
 			http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
 		case r.URL.Path == "/malformed":
@@ -1287,13 +1307,18 @@ func TestHttpegress_FailedRequest(t *testing.T) { // MARKER: MakeRequest
 		{"connection_dropped", server.URL + "/s3cret?key=s3cret", http.StatusBadGateway, true},
 		{"redirect_loop", server.URL + "/loop/s3cret?key=s3cret", http.StatusBadGateway, true},
 		{"time_budget", server.URL + "/stall/s3cret?key=s3cret", http.StatusGatewayTimeout, true},
+		{"time_budget_in_the_body", server.URL + "/body/stall/s3cret", http.StatusGatewayTimeout, false},
+		{"time_budget_in_a_compressed_body", server.URL + "/body/stall/gzip/s3cret", http.StatusGatewayTimeout, false},
+		{"connection_dropped_in_the_body", server.URL + "/body/drop/s3cret", http.StatusBadGateway, false},
+		{"connection_dropped_in_a_compressed_body", server.URL + "/body/drop/gzip/s3cret", http.StatusBadGateway, false},
 		{"unsupported_scheme", "ftp://example.com/s3cret?key=s3cret", http.StatusBadRequest, false},
 		{"space_in_query", server.URL + "/s3cret?key=s3cret s3cret", http.StatusBadRequest, true},
 		{"malformed_redirect", server.URL + "/malformed", http.StatusBadGateway, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			timeout := 10 * time.Second
-			if tc.name == "time_budget" {
+			isTimeout := tc.status == http.StatusGatewayTimeout
+			if isTimeout {
 				timeout = time.Second
 			}
 
@@ -1306,7 +1331,7 @@ func TestHttpegress_FailedRequest(t *testing.T) { // MARKER: MakeRequest
 					assert.Equal(tc.status, errors.StatusCode(err))
 					// The time budget can run out at the caller before the reply of the egress arrives, and the caller's
 					// own timeout names only the endpoint of the egress
-					isCallerTimeout := tc.name == "time_budget" && strings.HasPrefix(err.Error(), "timeout: ")
+					isCallerTimeout := isTimeout && strings.HasPrefix(err.Error(), "timeout: ")
 					if !isCallerTimeout {
 						assert.Equal(tc.quoted, strings.Contains(err.Error(), "s3cret"), err.Error())
 					}
@@ -1325,8 +1350,9 @@ func TestHttpegress_FailedRequest(t *testing.T) { // MARKER: MakeRequest
 					defer cancel()
 					err := callMakeRequest(callCtx, hiding, httptest.NewRecorder(), tc.url)
 					if assert.Error(err) {
-						if tc.name == "time_budget" {
+						if isTimeout {
 							assert.True(errors.Is(err, context.DeadlineExceeded)) // A 504 once it leaves the connector
+							assert.Equal(http.StatusInternalServerError, errors.StatusCode(err))
 						} else {
 							assert.Equal(tc.status, errors.StatusCode(err))
 						}
@@ -1345,6 +1371,24 @@ func TestHttpegress_FailedRequest(t *testing.T) { // MARKER: MakeRequest
 		_, err = client.Post(ctx, server.URL+"/\n", "", nil)
 		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	})
+}
+
+// TestHttpegress_DialTimeout checks that a server that does not answer the dial is a 502, though Go's error for it matches
+// context.DeadlineExceeded as that of a request whose own time ran out does.
+func TestHttpegress_DialTimeout(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	dialErr := func() error {
+		_, err := (&net.Dialer{Timeout: time.Nanosecond}).Dial("tcp", "127.0.0.1:1")
+		return &url.Error{Op: "Get", URL: "http://127.0.0.1:1/", Err: err}
+	}
+	assert.True(errors.Is(dialErr(), context.DeadlineExceeded))
+	svc := NewService()
+	assert.Equal(http.StatusBadGateway, errors.StatusCode(svc.remoteError(t.Context(), dialErr())))
+	ended, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	assert.Equal(http.StatusInternalServerError, errors.StatusCode(svc.remoteError(ended, dialErr())))
 }
 
 // TestHttpegress_BusHeaders checks that the headers that the bus adds to a message do not pass between the bus and the
@@ -1394,7 +1438,8 @@ func TestHttpegress_BusHeaders(t *testing.T) { // MARKER: MakeRequest
 		received.Get("X-Other"), "kept",
 	)
 	for k := range received {
-		assert.False(isBusHeader(k), k)
+		k = strings.ToLower(k)
+		assert.False(strings.HasPrefix(k, "microbus-") || k == "traceparent" || k == "tracestate", k)
 	}
 }
 
