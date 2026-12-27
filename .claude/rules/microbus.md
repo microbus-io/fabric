@@ -670,6 +670,7 @@ port of every microservice, or whose handler answers one request more than once,
 - PascalCase for types: `User`, `OrderStatus`
 - PascalCase for public functions: `GetUserById`, `ProcessOrder`
 - camelCase for private functions: `getUserById`, `processOrder`
+- Name a function after what it does, and to what: `reserveAmount`, and not `process`
 - lowercase for hostnames: `userservice.example`
 - kebab-case for URL routes and paths: `/annual-report`
 - lowercase for file names: `userservice.go, mytype.go`
