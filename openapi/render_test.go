@@ -18,9 +18,12 @@ package openapi
 
 import (
 	"encoding/json"
+	"net"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/invopop/jsonschema"
 	"github.com/microbus-io/testarossa"
@@ -610,4 +613,121 @@ func TestOpenAPI_MapValueRefs(t *testing.T) {
 	}
 	// The schema that a map with integer keys gives to other keys is shared by all documents, and stays unchanged
 	assert.Len(jsonschema.FalseSchema.Examples, 0)
+}
+
+// textLevel is written by JSON as text, though it is an integer.
+type textLevel int
+
+func (l textLevel) MarshalText() ([]byte, error) {
+	return []byte(strconv.Itoa(int(l))), nil
+}
+
+func (l *textLevel) UnmarshalText(b []byte) error {
+	n, err := strconv.Atoi(string(b))
+	*l = textLevel(n)
+	return err
+}
+
+// textPoint is written by JSON as text, through a method of its pointer.
+type textPoint struct {
+	X int
+	Y int
+}
+
+func (p *textPoint) MarshalText() ([]byte, error) {
+	return []byte(strconv.Itoa(p.X) + "," + strconv.Itoa(p.Y)), nil
+}
+
+// jsonLevel has a JSON encoding of its own, which takes precedence over its text encoding.
+type jsonLevel int
+
+func (l jsonLevel) MarshalText() ([]byte, error) {
+	return []byte(strconv.Itoa(int(l))), nil
+}
+
+func (l jsonLevel) MarshalJSON() ([]byte, error) {
+	return []byte(strconv.Itoa(int(l))), nil
+}
+
+func TestRender_TextTypes(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	type Reading struct {
+		Level    textLevel   `json:"level,omitzero" dv8:"notzero,val>0,val<10"`
+		Point    textPoint   `json:"point,omitzero"`
+		PointPtr *textPoint  `json:"pointPtr,omitzero"`
+		Levels   []textLevel `json:"levels,omitzero"`
+		Raw      jsonLevel   `json:"raw,omitzero"`
+		At       time.Time   `json:"at,omitzero"`
+		IP       net.IP      `json:"ip,omitzero"`
+	}
+	type RecordIn struct {
+		Reading Reading `json:"reading,omitzero"`
+	}
+	type RecordOut struct {
+		Level textLevel `json:"level,omitzero"`
+	}
+	type FindIn struct {
+		Level textLevel `json:"level,omitzero" dv8:"val>0"`
+	}
+	type FindOut struct {
+		Found bool `json:"found,omitzero"`
+	}
+
+	svc := &Service{
+		ServiceName: "meter.test",
+		Endpoints: []*Endpoint{
+			{
+				Type:       "function",
+				Name:       "Record",
+				Method:     "POST",
+				Route:      "/record",
+				Summary:    "Record(reading Reading) (level textLevel)",
+				InputArgs:  RecordIn{},
+				OutputArgs: RecordOut{},
+			},
+			{
+				Type:       "function",
+				Name:       "Find",
+				Method:     "GET",
+				Route:      "/find",
+				Summary:    "Find(level textLevel) (found bool)",
+				InputArgs:  FindIn{},
+				OutputArgs: FindOut{},
+			},
+		},
+	}
+
+	data, err := json.Marshal(Render(svc))
+	if !assert.NoError(err) {
+		return
+	}
+	var doc map[string]any
+	err = json.Unmarshal(data, &doc)
+	if !assert.NoError(err) {
+		return
+	}
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
+
+	reading := schemas["meter_test__Record_IN_Reading"].(map[string]any)
+	assert.Expect(reading["required"], []any{"level"}) // notzero still requires the field
+	props := reading["properties"].(map[string]any)
+	assert.Expect(props["level"], map[string]any{"type": "string"}) // no bounds of the Go value
+	assert.Expect(props["point"], map[string]any{"type": "string"})
+	assert.Expect(props["pointPtr"], map[string]any{"type": "string"})
+	assert.Expect(props["levels"], map[string]any{"type": "array", "items": map[string]any{"type": "string"}})
+	assert.Expect(props["raw"], map[string]any{"type": "integer"})
+	assert.Expect(props["at"], map[string]any{"type": "string", "format": "date-time"})
+	assert.Expect(props["ip"], map[string]any{"type": "string", "format": "ipv4"})
+
+	out := resolveSchema(schemas, "meter_test__Record_OUT")
+	assert.Expect(out["properties"].(map[string]any)["level"], map[string]any{"type": "string"})
+
+	// A query argument that is written as text is a scalar
+	find := doc["paths"].(map[string]any)["/meter.test/find"].(map[string]any)["get"].(map[string]any)
+	param := find["parameters"].([]any)[0].(map[string]any)
+	assert.Expect(param["name"], "level")
+	assert.Expect(param["style"], "form")
+	assert.Expect(param["schema"], map[string]any{"type": "string"})
 }

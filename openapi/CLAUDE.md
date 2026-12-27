@@ -52,6 +52,15 @@ Scalar query parameters use OpenAPI's `form` style. Every other query parameter,
 with `explode: true`, though an array's indexed encoding (`x[0]=a`) has no exact OpenAPI 3.1 style.
 Path parameters use the default `simple` style.
 
+### A type that JSON writes as text is a string
+
+`invopop/jsonschema` has no case for `encoding.TextMarshaler`, so it describes such a type by its kind, such as an
+integer for a named `int` or an object for a struct, while JSON writes it as a string. The reflector's `Mapper`
+(`mapTextType`) makes it `{"type":"string"}`, which also makes it a `form` query parameter. A type with a JSON encoding
+of its own (`MarshalJSON`, `MarshalJSONTo`) or a schema of its own (`JSONSchema`) keeps its schema, since JSON and invopop
+use those first, and so does `net.IP`, which invopop already describes as a string with a format. The dv8 directives of
+such a type, other than the `required` of `notzero`, are not projected: they constrain the Go value, not its text.
+
 ### Query parameters are not marked `Required`
 
 Query parameters generated from typed function inputs are not flagged `required` even when the underlying Go field is non-pointer/non-omitempty. This is intentional: the framework wants endpoints to accept partial input and apply Go zero-value defaults, with runtime validation in the handler catching wrong values. Marking them required in the OpenAPI doc would cause spec-strict clients to reject valid omissions before the request ever leaves the wire. Path parameters, by contrast, are always `Required: true` because the path itself can't render without them.

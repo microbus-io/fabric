@@ -17,7 +17,11 @@ limitations under the License.
 package openapi
 
 import (
+	"encoding"
+	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"mime"
+	"net"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -508,6 +512,7 @@ func resolveRefs(doc *Document, schema *jsonschema.Schema, endpoint string) {
 func jsonschemaReflectFromType(t reflect.Type) *jsonschema.Schema {
 	r := jsonschema.Reflector{
 		AllowAdditionalProperties: true,
+		Mapper:                    mapTextType,
 	}
 	schema := r.ReflectFromType(t)
 	applyDV8Type(schema, t)
@@ -518,8 +523,43 @@ func jsonschemaReflectFromType(t reflect.Type) *jsonschema.Schema {
 func jsonschemaReflect(v any) *jsonschema.Schema {
 	r := jsonschema.Reflector{
 		AllowAdditionalProperties: true,
+		Mapper:                    mapTextType,
 	}
 	schema := r.Reflect(v)
 	applyDV8Type(schema, reflect.TypeOf(v))
 	return schema
+}
+
+var (
+	textMarshalerType   = reflect.TypeFor[encoding.TextMarshaler]()
+	jsonMarshalerType   = reflect.TypeFor[json.Marshaler]()
+	jsonMarshalerToType = reflect.TypeFor[jsonv2.MarshalerTo]()
+	customSchemaType    = reflect.TypeFor[interface{ JSONSchema() *jsonschema.Schema }]()
+	netIPType           = reflect.TypeFor[net.IP]()
+)
+
+// mapTextType is a mapper of the reflector that describes a type that JSON writes as text as a string.
+func mapTextType(t reflect.Type) *jsonschema.Schema {
+	if encodesAsText(t) {
+		return &jsonschema.Schema{Type: "string"}
+	}
+	return nil
+}
+
+// encodesAsText indicates if JSON writes the values of a type that is not a string as text, through its MarshalText
+// method. A type that has a JSON encoding or a schema of its own is not one.
+func encodesAsText(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() == reflect.String || t == netIPType {
+		return false
+	}
+	implements := func(it reflect.Type) bool {
+		return t.Implements(it) || reflect.PointerTo(t).Implements(it)
+	}
+	return implements(textMarshalerType) &&
+		!implements(jsonMarshalerType) &&
+		!implements(jsonMarshalerToType) &&
+		!implements(customSchemaType)
 }

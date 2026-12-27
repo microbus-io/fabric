@@ -157,11 +157,15 @@ func applyDV8Directives(target *jsonschema.Schema, t reflect.Type, dirs []dv8.Di
 
 // applyDV8Directive translates one dv8 directive into JSON Schema keywords on the field's schema.
 func applyDV8Directive(s *jsonschema.Schema, t reflect.Type, dir dv8.Directive, parent *jsonschema.Schema, name string) {
+	if dir.Name == "notzero" && parent != nil && !slices.Contains(parent.Required, name) {
+		parent.Required = append(parent.Required, name)
+	}
+	if encodesAsText(t) {
+		// The schema is a string, to which the constraints on the Go value do not apply
+		return
+	}
 	switch dir.Name {
 	case "notzero":
-		if parent != nil && !slices.Contains(parent.Required, name) {
-			parent.Required = append(parent.Required, name)
-		}
 		one := uint64(1)
 		switch t.Kind() {
 		case reflect.String:
