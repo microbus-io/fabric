@@ -431,6 +431,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		page.settle()
 		page.expectNothing() // Not even that it is connected
 		testarossa.For(t).Equal("", page.run("client.address"))
+		receiveSocketFixture(t, f.ctx, old.done) // It takes no calls, and is still there for a moment
 		f.waitOpen(1)
 	})
 

@@ -26,7 +26,8 @@ foreman's `Continue` and `Fork` take options (8). The weights and the default ke
 flows change (9). `frame.Of(ctx).Tenant()` is removed (10). The token services refuse large numbers in claims, and their
 `JWKS` takes the ID of a key (11). The default `BlockedPaths` of the HTTP ingress block other paths (12). `genservice`
 refuses some names of arguments (13). The HTTP egress refuses a response over 4 MB unless its request takes more, and both HTTP
-proxies take less memory (14). `gencreds` and `gentopology` read the whole application (15).
+proxies take less memory (14). A time budget that runs out is a `504`, and the fault codes of undelivered requests change
+(15). `gencreds` and `gentopology` read the whole application (16).
 
 ### 1. Delete the Old Folders of the Skills
 
@@ -275,7 +276,47 @@ a process now takes at once by default: a sixteenth of its memory, such as 128 M
 The egress also ignores a TLS dialer of `http.DefaultTransport`, and logs a warning. Search the project for `DialTLS`, and if it sets one
 there, such as to pin certificates, tell the user that it does not apply to requests through the egress.
 
-### 15. Check the NATS Permissions
+### 15. Update the Checks for Timeouts and Undelivered Requests (Grep-Guided)
+
+A time budget that runs out, on a call to a microservice or in a task, is now a `504` without a fault code, where it was a `408`
+marked `time_budget`. A request that no microservice takes is marked `undelivered`, where it was marked `ack_timeout`. Code that
+checks for the old values compiles, and no longer matches, so that a task may no longer retry after a timeout, or a missing
+microservice may be taken for a missing record. Find it:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude \
+  'ack_timeout|time_budget|StatusRequestTimeout|\b408\b|AckTimeouts|GatewayErrors|\*httpx\.ResponseRecorder\)' .
+```
+
+- Replace the fault code `ack_timeout` with `undelivered`. It is also the code of a `503` now, with which a microservice that is
+  shutting down refuses a request, so a check for the code alone matches both.
+- Replace a check for the fault code `time_budget` with one for the status `http.StatusGatewayTimeout`.
+- Replace `http.StatusRequestTimeout` with `http.StatusGatewayTimeout` where it is about the error of a call to a microservice, or
+  the `onErr` of a task, such as in the condition of a `flow.Retry`. Keep it for the foreman's `Run` and `Await`, which still end
+  a wait that ran out with a `408`, for a subgraph whose graph did not load in time, for a `408` that the project returns itself,
+  and for one of a remote server that is called through the HTTP egress. Check for both if the code does not tell.
+- Remove `httpingress.GatewayErrors` and `middleware.GatewayErrors()`, which have nothing left to do. If a middleware of the
+  project is inserted before or after it, insert that one after `httpingress.Logger`.
+- The `http.ResponseWriter` of a web handler is now an `*httpx.MultiResponseRecorder`, so `w.(*httpx.ResponseRecorder)` no longer
+  matches there. Use the methods of `http.ResponseWriter` if they do, or else assert the new type, which embeds the other one. A
+  middleware of the HTTP ingress still gets an `*httpx.ResponseRecorder`.
+
+Update the project's tests that expect a `408`, or one of the codes, too. Then look for dashboards, alerts and scripts of the
+project that name the foreman's metric `microbus_foreman_timeout_requests`, which is now `microbus_foreman_undelivered_tasks`:
+
+```bash
+grep -rnIE --exclude-dir=.git --exclude-dir=vendor --exclude-dir=node_modules --exclude-dir=.claude \
+  'foreman_timeout_requests' .
+```
+
+The HTTP ingress now receives the requests to port `:435` of every microservice, and serves `/sockets/client.js`. Move an
+endpoint of the project that is on that port, or at that path, elsewhere:
+
+```bash
+grep -rnE --include='definition.go' --exclude-dir=vendor --exclude-dir=.claude '":435|:435/|"//sockets/client\.js' .
+```
+
+### 16. Check the NATS Permissions
 
 `gencreds` and `gentopology` no longer take `--manifests`. Replace it with `--bundle` and the `main.go` of the application, in the
 scripts of the project's deployment too:
@@ -294,7 +335,16 @@ of the project, and resolve its warnings as `.claude/rules/acl.txt` describes:
 go run github.com/microbus-io/fabric/cmd/gencreds --bundle main/main.go --check
 ```
 
-### 16. Tell the User
+### 17. Tell the User
+
+**Tell the user first that this version cannot run beside the previous one.** The microservices do not agree on the fault codes and
+the statuses above, so that work can run twice while old and new replicas talk to each other. Shut down the whole application, and
+start it with the new version, rather than replace the replicas one after another.
+
+Microservices can now call browsers and other clients that keep a WebSocket open to the HTTP ingress, such as to push a message to a
+page. The rules are in `.claude/rules/websockets.txt`, and the skill is `add-websocket-function`. WebSockets are on by default, and
+no client can open one until a microservice calls `AllocateSocket`. If a proxy is in front of the ingress, it has to pass on
+WebSocket upgrades. To rule them out, set `WebSocketsEnabled` of `http.ingress.core` to `false`.
 
 Claude Code now loads the skills on its own: each can be run as a slash command, such as `/add-function`, and Claude may
 follow one when a request matches its description. A session that started before the upgrade may need a restart to list

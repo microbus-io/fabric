@@ -330,7 +330,7 @@ Keep fields the body sets with `flow.Set*` out of the task's outputs to avoid ov
 
 **Interrupts propagate up through the subgraph chain to the root flow.** A child subgraph can call `flow.Interrupt`; the foreman walks the surgraph chain up to the root, the external awaiter of the root flow sees the interrupt with the child's payload, and `Resume` propagates back down to the leaf. The parent's calling step stays parked across the whole interrupt/resume cycle; the parent task does **not** re-run for it, only when the child completes or fails.
 
-**Cancellation covers the whole tree.** `Cancel` takes the root flow's key and covers every subgraph beneath it: the task that asks for a subgraph after the `Cancel`, or that waits on one, runs once more and its `onError` receives the cancellation. There is no "recover from a bad child" via cancel-of-child; that need is served by the failure-as-`err` path (child timeout surfaces as `err` with 408, parent does `flow.Retry`, an `OnError` route, or propagates).
+**Cancellation covers the whole tree.** `Cancel` takes the root flow's key and covers every subgraph beneath it: the task that asks for a subgraph after the `Cancel`, or that waits on one, runs once more and its `onError` receives the cancellation. There is no "recover from a bad child" via cancel-of-child; that need is served by the failure-as-`err` path (a child whose task ran out of its time budget surfaces as `err` with a 504, parent does `flow.Retry`, an `OnError` route, or propagates).
 
 **Single control signal per dispatch.** A task must set at most one of `Goto`, `Retry`, `Interrupt`, or `Subgraph`. Setting multiple fails the step.
 
