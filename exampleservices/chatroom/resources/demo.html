@@ -60,10 +60,11 @@
 		const client = connect("https://chatroom.example/connect", {
 			functions: {
 				"/message": async (message, { signal }) => {
+					const shown = room
 					if (!message.text) { // Only a signal. The server checks access as it returns the message
 						Object.assign(message, await call("load-message", { room: message.room, id: message.id }, signal))
 					}
-					if (message.room === room.name) { // Or it was sent before the page left that room
+					if (message.room === shown.name && shown === room) { // Or the page left that room, or lost access to it
 						showMessage(message)
 					}
 				},

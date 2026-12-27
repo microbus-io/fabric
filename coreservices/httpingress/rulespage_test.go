@@ -109,11 +109,21 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var isLoadHeld atomic.Bool // For the next call to load a message, which tells that it is loading, and waits
+	loading, load := make(chan bool, 1), make(chan bool, 1)
 	err = f.gateway.Subscribe("RulesLoadMessage", func(w http.ResponseWriter, r *http.Request) error {
 		var in message
 		err := json.NewDecoder(r.Body).Decode(&in)
 		if err != nil {
 			return errors.Trace(err)
+		}
+		if isLoadHeld.CompareAndSwap(true, false) {
+			loading <- true
+			select {
+			case <-load:
+			case <-r.Context().Done():
+				return errors.Trace(r.Context().Err())
+			}
 		}
 		mu.Lock()
 		defer mu.Unlock()
@@ -347,6 +357,32 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		page.expect(general...) // All of them again
 		page.expect(noNotice)
 		quiet(t)
+	})
+
+	t.Run("loses_access_as_a_message_loads", func(t *testing.T) {
+		mu.Lock()
+		messages = append(messages, message{12, "general", "ann", "secret 12"})
+		mu.Unlock()
+		general = append(general, "ann: secret 12")
+		isLoadHeld.Store(true)
+		pushed := make(chan bool, 1)
+		go func() {
+			push(t, message{ID: 12, Room: "general"}, "room", "general")
+			pushed <- true
+		}()
+		receiveSocketFixture(t, f.ctx, loading)
+		release := hold()
+		page.run(`joinRoom()`)
+		next(t, "general").answer <- http.StatusForbidden
+		page.expect("clear", noNotice, "notice No access to general. Pick another room")
+		load <- true
+		receiveSocketFixture(t, f.ctx, pushed)
+		quiet(t) // The message is not shown
+		release()
+		page.run(`pickRoom("general")`)
+		page.expect("clear", noNotice)
+		page.expect(general...)
+		page.expect(noNotice)
 	})
 
 	t.Run("pick_while_offline", func(t *testing.T) {
