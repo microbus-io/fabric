@@ -30,24 +30,27 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
+  # -timeout is for the tests of one package. Those of the commands compile the whole project if the build cache is empty, which
+  # is slow on a busy runner, so it leaves room. timeout-minutes stops a job that hangs.
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: NATS only
-            cmd: MICROBUS_SHORT_CIRCUIT=0 go test -count 1 -timeout 2m -cover ./...
+            cmd: MICROBUS_SHORT_CIRCUIT=0 go test -count 1 -timeout 10m -cover ./...
             nats: true
           - name: Short-circuit only
-            cmd: go test -count 1 -timeout 2m -cover ./...
+            cmd: go test -count 1 -timeout 10m -cover ./...
             nats: false
           - name: Short-circuit race detector
-            cmd: go test -race -p 1 -count 1 -timeout 2m ./...
+            cmd: go test -race -p 1 -count 1 -timeout 10m ./...
             nats: false
           - name: NATS and short-circuit
-            cmd: MICROBUS_NATS=nats://127.0.0.1:4222 go test -count 1 -timeout 2m -cover ./...
+            cmd: MICROBUS_NATS=nats://127.0.0.1:4222 go test -count 1 -timeout 10m -cover ./...
             nats: true
     env:
       MICROBUS_LOG_DEBUG: "1"
