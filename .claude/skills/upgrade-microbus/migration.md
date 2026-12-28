@@ -64,7 +64,7 @@ Run the tests of the packages that changed, and correct the messages that they e
 
 ### 2. Update the Boolean Expressions (Grep-Guided)
 
-The `boolexp` module v1.4.0 evaluates the expressions of `requiredClaims`, `IfActor` and the `when` of a transition of a
+The `boolexp` module v1.5.0 evaluates the expressions of `requiredClaims`, `IfActor` and the `when` of a transition of a
 workflow. It adds `->`, which checks whether a list contains a value, as in `roles->'admin'`, `['any key']` for a key that
 is not a name of letters, digits and underscores, `[0]` for an element of a list, `len(x)` and the constant `nil`. Most
 expressions that it no longer takes fail to parse, so the microservice fails to start, and `genservice` refuses one in
@@ -90,6 +90,8 @@ Look also for expressions that the project builds at run time, or reads from a c
 - **`nil` is a constant.** `x==nil` and `x!=nil` compared `x` with a symbol named `nil`, which was absent unless a claim or
   a field had that name, so they mostly keep their result. A nil slice or map in a struct that is evaluated is now an empty
   list or object, and not `nil`, so `x!=nil` is true for it.
+- **A number of 2^53 or more is an error,** since a `float64`, which every number of an expression is, may round it.
+  Write such an ID as a string, as in `uid=='7300000000000000001'`, and carry it as a string in the claims or the state.
 
 Run the tests of the packages whose expressions changed.
 

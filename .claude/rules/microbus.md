@@ -122,7 +122,7 @@ operations are intentionally public.
 - Contains operator `->`, with a list on the left, e.g. `roles->'admin'` checks whether the value `"admin"` is present in the claim `"roles": ["admin", "elevated"]`
 - Length `len(claim)` of a list or an object, e.g. `len(roles)>=2`
 - Grouping operators `(` and `)`, also to negate a condition, e.g. `!(roles->'admin')`
-- Constants `true`, `false` and `nil`, numbers, and strings in `'`, `"` or `` ` ``
+- Constants `true`, `false` and `nil`, numbers of magnitude below 2^53, and strings in `'`, `"` or `` ` ``. Write a larger ID as a string
 - Paths: `.` for a property of a nested object, `['any key']` for a key that is not a name of letters, digits and underscores, e.g. `['https://example.com/roles']->'admin'`, and `[0]` for an element of a list
 
 A claim on its own is true unless it is absent, `nil`, `false`, zero, or an empty string, list or object. Quote a value only if it is a string: `roles->admin` looks for the value of the claim `admin`.

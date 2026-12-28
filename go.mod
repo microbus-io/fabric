@@ -13,7 +13,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/invopop/jsonschema v0.14.0
 	github.com/microbus-io/bespa v0.2.0
-	github.com/microbus-io/boolexp v1.4.0
+	github.com/microbus-io/boolexp v1.5.0
 	github.com/microbus-io/dv8 v0.4.1
 	github.com/microbus-io/dwarf v0.22.0
 	github.com/microbus-io/errors v1.4.0
