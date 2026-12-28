@@ -185,7 +185,7 @@ a map with its keys in order: encode it with `json.Deterministic(true)`.
 
 ### 4. Update the Workflows (Grep-Guided)
 
-Skip this step if the project has no workflows. Dwarf v0.22.0 moves to `encoding/json/v2` too, with the changes of step 3
+Skip this step if the project has no workflows. Dwarf v0.23.0 moves to `encoding/json/v2` too, with the changes of step 3
 for what a task writes to state, and these:
 
 - **A duration in state is nanoseconds.** `SetDuration` and `GetDuration` stored milliseconds, and now store nanoseconds,
@@ -202,6 +202,11 @@ for what a task writes to state, and these:
   it means that there are items.
 - **Text that is not valid UTF-8 fails `flow.Set`,** with an error that names the field, where its bytes were replaced.
   Check that the tasks do not ignore the error of `flow.Set`, and store binary data as a `[]byte`.
+- **A number in the state is a `float64` to a `when` and to a reducer,** exact only up to 2^53. A `when` with a number of
+  2^53 or more is refused when the graph is validated: quote such an ID, as in `orderID=='1234567890123456789'`, and
+  have the tasks hold it as a string. `add` rounds a larger sum, and `union` takes two large IDs that round alike for
+  one. A `when` that compares a duration of more than about 104 days, which passes 2^53 nanoseconds, compares it in
+  seconds or milliseconds instead, from a field that holds them.
 
 ### 5. Tell the User
 
@@ -220,6 +225,7 @@ version, the task servers included, before starting the new ones. Replicas of th
 one bus: they write JSON differently, and configurators can each keep their own repository. If the project has
 workflows, tell the user too that a flow that holds a duration written with `SetDuration` reads it a million times
 shorter once it is upgraded, so to let such flows finish first, and not to `Continue` or `Fork` one that finished.
+The same goes for flows whose graph has a `when` with a number of 2^53 or more, whose steps fail once upgraded.
 
 Tell the user that `time.Duration` is still an integer of nanoseconds on the bus, which the OpenAPI documents now say.
 A client that should send a duration as text, such as `1m30s`, needs a type of its own with `MarshalText` and
