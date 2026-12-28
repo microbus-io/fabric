@@ -38,7 +38,7 @@ Every response is marked private and no-store because content varies by the call
 
 ### Sample objects in `Explorer`, not raw schemas
 
-The Explorer renders sample JSON objects (Go zero values, declaration-order properties, dates as Go's reference time `2006-01-02T15:04:05Z`) rather than raw JSON Schema. Sample objects show what the wire payload actually looks like - the model the user is building against - and read better than schema dumps. Property order matches the source struct because the JSON is built textually, walking the schema; `json.MarshalIndent` over a `map[string]any` would alphabetize keys instead. Importing `wk8/go-ordered-map` was considered and rejected to avoid the new direct dependency.
+The Explorer renders sample JSON objects (Go zero values, declaration-order properties, dates as Go's reference time `2006-01-02T15:04:05Z`) rather than raw JSON Schema. Sample objects show what the wire payload actually looks like - the model the user is building against - and read better than schema dumps. Property order matches the source struct because the JSON is built textually, walking the schema; encoding a `map[string]any` would order its keys by name, or at random without `json.Deterministic`. Importing `wk8/go-ordered-map` was considered and rejected to avoid the new direct dependency.
 
 ### Response collapse in `Explorer`
 

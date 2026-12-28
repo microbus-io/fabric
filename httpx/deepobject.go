@@ -658,14 +658,20 @@ func (df *deepFields) lookup(name string) *deepField {
 	return nil
 }
 
-// foldDeepName returns name in lowercase, without dashes and underscores, as the case:ignore option of encoding/json/v2
-// compares names.
+// foldDeepName returns name without dashes and underscores, and each letter as the smallest of those that are the same
+// regardless of case, as the case:ignore option of encoding/json/v2 compares names.
 func foldDeepName(name string) string {
 	return strings.Map(func(r rune) rune {
 		if r == '-' || r == '_' {
 			return -1
 		}
-		return unicode.ToLower(r)
+		for {
+			folded := unicode.SimpleFold(r)
+			if folded <= r {
+				return folded
+			}
+			r = folded
+		}
 	}, name)
 }
 

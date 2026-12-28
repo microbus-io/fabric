@@ -62,7 +62,10 @@ use those first, and so does `net.IP`, which invopop already describes as a stri
 such a type, other than the `required` of `notzero`, are not projected: they constrain the Go value, not its text.
 
 The mapper also describes a `time.Duration` as an integer with the description `A duration in nanoseconds`, since
-invopop gives it no unit, and Microbus writes it as an integer of nanoseconds. A field's own description replaces it.
+invopop gives it no unit, and Microbus writes it as an integer of nanoseconds. invopop then sets the description of
+every struct field from the field's tag, or to nothing, so the post-reflection pass (`describeDuration`, beside the dv8
+projection) adds the unit again: as the description of a field without one, and after the field's own description
+otherwise.
 
 ### Query parameters are not marked `Required`
 

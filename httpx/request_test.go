@@ -383,6 +383,26 @@ func TestHttpx_RequestBodyResentOnRedirect(t *testing.T) {
 	})
 }
 
+// TestHttpx_SetRequestBodyStrictJSON checks that raw JSON with a duplicate name or invalid UTF-8 is labeled JSON, so that the
+// receiver refuses it with a 400, rather than taking it for a body of another kind and ignoring it.
+func TestHttpx_SetRequestBodyStrictJSON(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, body := range []string{`{"name":"a","name":"b"}`, "{\"name\":\"\xff\"}"} {
+		r, err := NewRequest("POST", "https://example.com/path", []byte(body))
+		if !assert.NoError(err) {
+			continue
+		}
+		assert.Equal("application/json", r.Header.Get("Content-Type"), body)
+		var in struct {
+			Name string `json:"name"`
+		}
+		err = ReadInputPayload(r, "/path", &in)
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err), body)
+	}
+}
+
 func TestHttpx_SetRequestBodyNone(t *testing.T) {
 	t.Parallel()
 

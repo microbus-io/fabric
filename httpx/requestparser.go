@@ -176,7 +176,14 @@ func ReadOutputPayload(res *http.Response, out any) (err error) {
 		}
 	}
 	if res.Body != nil && res.Body != http.NoBody {
-		err = json.UnmarshalRead(res.Body, _decodeTarget, payloadOptions)
+		b, err := io.ReadAll(res.Body)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		if len(bytes.TrimSpace(b)) == 0 {
+			return errors.Trace(io.EOF)
+		}
+		err = json.Unmarshal(b, _decodeTarget, payloadOptions)
 		if err != nil {
 			return errors.Trace(err)
 		}

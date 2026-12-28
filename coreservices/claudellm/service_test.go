@@ -107,6 +107,34 @@ func TestClaudeLLM_Turn(t *testing.T) { // MARKER: Turn
 		}
 	})
 
+	// Half of a surrogate pair, as a model can write when its output splits an emoji, is replaced rather than refused
+	t.Run("invalid_utf8", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+			req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+			if strings.Contains(req.URL.String(), "/v1/messages") {
+				w.Header().Set("Content-Type", "application/json")
+				w.Write([]byte(`{"content":[{"type":"text","text":"Hello \ud83d"}],"stop_reason":"end_turn","model":"claude-haiku-4-5","usage":{"input_tokens":10,"output_tokens":5}}`))
+			} else {
+				w.WriteHeader(http.StatusNotFound)
+			}
+			return nil
+		})
+		defer httpEgressMock.MockMakeRequest(nil)
+
+		items := []llmapi.Item{llmapi.NewMessage("user", "Hello").AsItem()}
+		out, stopReason, usage, err := client.Turn(ctx, "claude-haiku-4-5", items, nil, nil)
+		if assert.NoError(err) {
+			assert.Expect(llmapi.LastAssistantMessage(out), "Hello \uFFFD")
+			assert.Expect(len(llmapi.PendingToolCalls(out)), 0)
+			assert.Expect(stopReason, llmapi.StopReasonEndTurn)
+			assert.Expect(usage.InputTokens, 10)
+			assert.Expect(usage.OutputTokens, 5)
+			assert.Expect(usage.Turns, 1)
+		}
+	})
+
 	t.Run("tool_calling", func(t *testing.T) {
 		assert := testarossa.For(t)
 

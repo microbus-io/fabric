@@ -731,3 +731,52 @@ func TestRender_TextTypes(t *testing.T) {
 	assert.Expect(param["style"], "form")
 	assert.Expect(param["schema"], map[string]any{"type": "string"})
 }
+
+// TestRender_DurationUnit checks that the schema of a time.Duration says that it is in nanoseconds, in a field of the body
+// with or without a description of its own, behind a pointer, in a list, and as a query parameter.
+func TestRender_DurationUnit(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	type WaitIn struct {
+		Wait    time.Duration   `json:"wait,omitzero"`
+		Delay   time.Duration   `json:"delay,omitzero" jsonschema_description:"Delay before the first try"`
+		Timeout *time.Duration  `json:"timeout,omitzero"`
+		Steps   []time.Duration `json:"steps,omitzero"`
+	}
+	type WaitOut struct {
+		Took time.Duration `json:"took,omitzero"`
+	}
+	svc := &Service{
+		ServiceName: "wait.test",
+		Endpoints: []*Endpoint{
+			{Type: "function", Name: "Wait", Method: "POST", Route: "/wait", InputArgs: WaitIn{}, OutputArgs: WaitOut{}},
+			{Type: "function", Name: "Peek", Method: "GET", Route: "/peek", InputArgs: WaitIn{}, OutputArgs: WaitOut{}},
+		},
+	}
+	data, err := json.Marshal(Render(svc))
+	if !assert.NoError(err) {
+		return
+	}
+	var doc map[string]any
+	err = json.Unmarshal(data, &doc)
+	if !assert.NoError(err) {
+		return
+	}
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
+	in := resolveSchema(schemas, "wait_test__Wait_IN")["properties"].(map[string]any)
+	out := resolveSchema(schemas, "wait_test__Wait_OUT")["properties"].(map[string]any)
+	assert.Expect(
+		in["wait"].(map[string]any)["description"], "A duration in nanoseconds",
+		in["delay"].(map[string]any)["description"], "Delay before the first try (a duration in nanoseconds)",
+		in["timeout"].(map[string]any)["description"], "A duration in nanoseconds",
+		in["steps"].(map[string]any)["items"].(map[string]any)["description"], "A duration in nanoseconds",
+		out["took"].(map[string]any)["description"], "A duration in nanoseconds",
+	)
+	for _, p := range doc["paths"].(map[string]any)["/wait.test/peek"].(map[string]any)["get"].(map[string]any)["parameters"].([]any) {
+		param := p.(map[string]any)
+		if param["name"] == "wait" {
+			assert.Equal("A duration in nanoseconds", param["schema"].(map[string]any)["description"])
+		}
+	}
+}

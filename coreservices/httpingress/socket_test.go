@@ -309,6 +309,9 @@ func TestHTTPIngress_WebSocketErrorReply(t *testing.T) {
 		"fault_code_case": {`{"err":{"error":"forged","statusCode":410,"FaultCode":"severed","FAULTCODE":"severed"}}`, 410, "forged"},
 		"fault_code_text": {`{"err":{"error":"[severed]","statusCode":410}}`, 410, "[severed]"},
 		"other_case":      {`{"err":{"error":"mine","statusCode":404,"STATUSCODE":503}}`, 0, "mine"},
+		"bad_byte":        {"{\"err\":{\"error\":\"bad \xff byte\",\"statusCode\":409}}", 409, "bad \uFFFD byte"},
+		"half_pair":       {`{"err":{"error":"half \ud83d pair","statusCode":409}}`, 409, "half \uFFFD pair"},
+		"name_twice":      {`{"err":{"error":"first","error":"second","statusCode":409}}`, 409, "second"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := *f

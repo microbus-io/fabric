@@ -282,10 +282,10 @@ the typed accessor does the marshaling. `configView` carries both the raw `Type`
 - used by the scalar getter switch and the manifest signature, which documents the api-level contract unqualified) and
 `GoType`, the same type qualified for the service package via `qualifyTypes` (`RetryPolicy` -> `svcapi.RetryPolicy`,
 scalars unchanged). The generated getter (`func (svc *Intermediate) Retry() (value svcapi.RetryPolicy)`) reads
-`svc.Config`, `json.Unmarshal`s it (swallowing the error to a zero value the same way the scalar getters swallow parse
-errors), and runs `dv8.Validate` over the result to apply normalizing directives (`default=`, `trim`); the setter
-`json.Marshal`s and `errors.Trace`s a marshal failure. The registration also wires a `cfg.Validator` closure that
-unmarshals the raw string into the carrier type and runs `dv8.Validate`, so the connector rejects a value that is not a
+`svc.Config`, decodes it with `httpx.UnmarshalPayload` (swallowing the error to a zero value the same way the scalar
+getters swallow parse errors), and runs `dv8.Validate` over the result to apply normalizing directives (`default=`,
+`trim`); the setter encodes it with `httpx.MarshalPayload` and `errors.Trace`s a failure. The registration also wires a
+`cfg.Validator` closure that unmarshals the raw string into the carrier type and runs `dv8.Validate`, so the connector rejects a value that is not a
 `RetryPolicy` (or that fails its dv8 tags or custom `Validate` method) before it is committed - the getter can therefore
 keep swallowing errors, because an invalid value never reaches it. A struct config's declared `Validation` may only be
 `json` or `optional json` (or empty); emitIntermediate rejects anything else. The empty value of an `optional json`
@@ -335,7 +335,7 @@ with a plain `errors.Trace` and never branches on the error kind. Tasks are incl
 cross-service contract: its fields are populated by the workflow's caller, by LLMs, and by tasks hosted in other
 microservices, so a task's declared inputs are a boundary, and a violated contract fails the flow at the offending step
 rather than propagating garbage. For the same reason, a task handler, and the synthetic task of a workflow's mock,
-answer a state field that does not decode into its In field with a `400`: `json.Unmarshal` leaves such a field zero, and
+answer a state field that does not decode into its In field with a `400`: decoding leaves such a field zero, and
 a handler that ran on it would take a mistyped value for an absent one. Mocks inherit the validation because `Mock`
 routes through `NewIntermediate`. Out types are deliberately not validated: dv8 mutates (`default=`, `trim`), and
 outputs are produced by trusted code.

@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"runtime"
@@ -116,6 +117,51 @@ func TestDLRU_StoreLoad(t *testing.T) {
 	_, found, err := betaCache.Load(ctx, "missing")
 	assert.NoError(err)
 	assert.False(found)
+}
+
+// TestDLRU_TypedValueRoundTrip checks that a struct stored on one replica and loaded on another keeps an integer past
+// 2^53 and a duration at its maximum, whichever replica owns the key.
+func TestDLRU_TypedValueRoundTrip(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+
+	alpha := connector.New("typedvalue.cache.dlru")
+	err := alpha.Startup(ctx)
+	assert.NoError(err)
+	defer alpha.Shutdown(ctx)
+	alphaCache, err := dlru.NewCache(ctx, alpha, "test")
+	assert.NoError(err)
+	defer alphaCache.Close(ctx)
+
+	beta := connector.New("typedvalue.cache.dlru")
+	err = beta.Startup(ctx)
+	assert.NoError(err)
+	defer beta.Shutdown(ctx)
+	betaCache, err := dlru.NewCache(ctx, beta, "test")
+	assert.NoError(err)
+	defer betaCache.Close(ctx)
+
+	both := []string{alpha.ID(), beta.ID()}
+	slices.Sort(both)
+	assert.True(eventually(2*time.Second, func() bool {
+		return slices.Equal(alphaCache.Members(), both) && slices.Equal(betaCache.Members(), both)
+	}))
+
+	type Value struct {
+		ID   int64         `json:"id"`
+		Wait time.Duration `json:"wait"`
+	}
+	sent := Value{ID: 856049323422744577, Wait: math.MaxInt64}
+	for _, key := range []string{"a", "b", "c", "d"} {
+		err = alphaCache.Set(ctx, key, sent)
+		assert.NoError(err)
+		var received Value
+		found, err := betaCache.Get(ctx, key, &received)
+		if assert.NoError(err) && assert.True(found) {
+			assert.Equal(sent, received)
+		}
+	}
 }
 
 func TestDLRU_Delete(t *testing.T) {

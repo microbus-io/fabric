@@ -791,6 +791,14 @@ func TestHttpx_ReadOutputPayloadNotStruct(t *testing.T) {
 	err = ReadOutputPayload(response(`["a"]`), &list)
 	assert.NoError(err)
 	assert.Equal([]string{"a"}, list)
+
+	// An empty body is the end of the input, and one cut short is an unexpected end
+	for _, body := range []string{"", " \n"} {
+		err = ReadOutputPayload(response(body), &m)
+		assert.True(errors.Is(err, io.EOF), body)
+	}
+	err = ReadOutputPayload(response(`{"a":`), &m)
+	assert.True(errors.Is(err, io.ErrUnexpectedEOF))
 }
 
 // TestHttpx_OutputPayloadBytes checks that an HTTPResponseBody of type []byte is JSON, as one of any other type.

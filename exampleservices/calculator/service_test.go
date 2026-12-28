@@ -92,6 +92,7 @@ func TestCalculator_Arithmetic(t *testing.T) { // MARKER: Arithmetic
 		{name: "addition zero", x: 0, op: "+", y: 0, expectedXEcho: 0, expectedOpEcho: "+", expectedYEcho: 0, expectedResult: 0},
 		{name: "addition with space operator", x: -9, op: " ", y: 9, expectedXEcho: -9, expectedOpEcho: "+", expectedYEcho: 9, expectedResult: 0},
 		{name: "addition large numbers", x: 1000000, op: "+", y: 2000000, expectedXEcho: 1000000, expectedOpEcho: "+", expectedYEcho: 2000000, expectedResult: 3000000},
+		{name: "addition past 2^53", x: 856049323422744577, op: "+", y: 1, expectedXEcho: 856049323422744577, expectedOpEcho: "+", expectedYEcho: 1, expectedResult: 856049323422744578},
 
 		// Subtraction tests
 		{name: "subtraction positive", x: 3, op: "-", y: 8, expectedXEcho: 3, expectedOpEcho: "-", expectedYEcho: 8, expectedResult: -5},

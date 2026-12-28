@@ -109,10 +109,19 @@ a field is left unfilled, or a value is written that was left out.
     $(find . -type d -name '*api' -not -path './vendor/*' -not -path './.claude/*')
   ```
 
+  Then find the types outside the api packages that JSON fills: the claims that the project reads with
+  `frame.ParseActor`, and the values that it stores in a distributed cache. Follow each call to the type that it reads
+  into:
+
+  ```bash
+  grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'ParseActor\(|NewDistribCache\(' .
+  ```
+
   Leave the fields of a type that is not JSON, such as one that only Go code uses. Give each other a camelCase `json`
-  tag with `omitzero`, as the `add-type` skill does. Where external clients use the field,
-  ask the user which name they send and read, and add `case:ignore` for clients that write it otherwise:
-  `json:"name,omitzero,case:ignore"`.
+  tag with `omitzero`, as the `add-type` skill does. An untagged field of a claims struct, such as `Roles`, would no
+  longer be filled, and a handler that checks it would let the actor do less or more than before. Where external
+  clients use a field, ask the user which name they send and read, and add `case:ignore` for clients that write it
+  otherwise: `json:"name,omitzero,case:ignore"`.
 - **`omitempty` leaves out only an empty string, list or object, and a null.** A zero number, a `false` and a zero
   `time.Time` are written. Change `omitempty` to `omitzero`, on these at least:
 
@@ -120,8 +129,9 @@ a field is left unfilled, or a value is written that was left out.
   grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'json:"[^"]*,omitempty' .
   ```
 
-- **`,string` on a field of type `string` fails** to encode and to decode. Remove it there. It still works on a number or
-  a bool:
+- **`,string` on a field of type `string` or `bool` fails** to encode and to decode. It still works on a number. Remove
+  it from a `string`. On a `bool`, ask the user whether clients send the value in quotes, as `"true"`: if they do, give
+  the field a type of its own with `MarshalText` and `UnmarshalText`, which is written in quotes. If not, remove it:
 
   ```bash
   grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'json:"[^"]*,string' .
@@ -143,6 +153,12 @@ a field is left unfilled, or a value is written that was left out.
     '[!=]==? *null|null *[!=]==?' .
   ```
 
+- **JSON that names a member twice is refused** with a `400`, where the last one won, **anything after the value of a
+  body is refused**, and **a `null` sets a number or a bool to zero**, in a body and in a query argument, where it left the
+  value as it was. Tell the user, for clients that send such JSON.
+- **Text that is not valid UTF-8 is refused**, with a `400` in a body, a query or a path argument, and with an error that
+  names the field in what a microservice writes, where each bad byte was replaced with U+FFFD. Look for `string` fields
+  that hold binary data, such as a hash or the bytes of a file, and make them `[]byte`, which is written in base64.
 - **A number that passes through an untyped value is exact only up to 2^53,** as it was with `encoding/json`, such as
   in an `any`, a `map[string]any`, the claims of an actor or a workflow's state read into an `any`. A field of an integer
   type is exact at any size. `pub.Actor` now refuses claims with a number of 2^53 or more, as `Mint` does. Look for IDs
@@ -197,10 +213,11 @@ property that is an error is written as its message. The names of the fields mat
 If a type of the project embeds `*errors.TracedError` and has a `MarshalJSON` of its own, it has to have a `MarshalJSONTo` too,
 or its own is ignored. Look for such types, and tell the user of any.
 
-Tell the user how to deploy the release if the project has workflows. A flow that holds a duration written with
-`SetDuration` reads it a million times shorter once it is upgraded, so let such flows finish first, and do not `Continue`
-or `Fork` one that finished. Then stop every replica of the old version, the task servers included, before starting the
-new ones: a replica of the old version reads a duration of the new one a million times longer.
+Tell the user to rebuild and redeploy every microservice of the application, and to stop every replica of the old
+version, the task servers included, before starting the new ones. Replicas of the two versions do not work together on
+one bus: they write JSON differently, and configurators can each keep their own repository. If the project has
+workflows, tell the user too that a flow that holds a duration written with `SetDuration` reads it a million times
+shorter once it is upgraded, so to let such flows finish first, and not to `Continue` or `Fork` one that finished.
 
 Tell the user that `time.Duration` is still an integer of nanoseconds on the bus, which the OpenAPI documents now say.
 A client that should send a duration as text, such as `1m30s`, needs a type of its own with `MarshalText` and

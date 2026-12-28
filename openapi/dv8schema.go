@@ -94,6 +94,7 @@ func (w *dv8walker) walk(t reflect.Type, s *jsonschema.Schema) {
 				continue
 			}
 			applyDV8Directives(prop, field.Type, dv8.ParseTag(field.Tag.Get("dv8")), s, name)
+			describeDuration(prop, field.Type)
 			w.walk(field.Type, prop)
 		}
 	case reflect.Slice, reflect.Array:
@@ -287,4 +288,20 @@ func isNumericKind(k reflect.Kind) bool {
 	default:
 		return false
 	}
+}
+
+// describeDuration adds the unit of a time.Duration to the description of the schema of a field, which the reflector
+// sets from the field's tag in place of the description that the mapper gives the type.
+func describeDuration(schema *jsonschema.Schema, t reflect.Type) {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t != durationType || strings.Contains(strings.ToLower(schema.Description), "nanosecond") {
+		return
+	}
+	if schema.Description == "" {
+		schema.Description = durationDescription
+		return
+	}
+	schema.Description += " (" + strings.ToLower(durationDescription[:1]) + durationDescription[1:] + ")"
 }

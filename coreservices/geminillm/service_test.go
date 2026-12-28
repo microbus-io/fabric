@@ -110,6 +110,37 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		}
 	})
 
+	// Half of a surrogate pair, as a model can write when its output splits an emoji, is replaced rather than refused
+	t.Run("invalid_utf8", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+			req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+			assert.Expect(
+				req.Header.Get("X-Goog-Api-Key"), "test-key",
+				req.URL.RawQuery, "",
+			)
+			if strings.Contains(req.URL.String(), "generateContent") {
+				w.Header().Set("Content-Type", "application/json")
+				w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"text":"Hello \ud83d"}]},"finishReason":"STOP"}],"modelVersion":"gemini-2.0-flash","usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5}}`))
+			} else {
+				w.WriteHeader(http.StatusNotFound)
+			}
+			return nil
+		})
+		defer httpEgressMock.MockMakeRequest(nil)
+
+		items := []llmapi.Item{llmapi.NewMessage("user", "Hello").AsItem()}
+		out, stopReason, usage, err := client.Turn(ctx, "gemini-3.5-flash", items, nil, nil)
+		if assert.NoError(err) {
+			assert.Expect(llmapi.LastAssistantMessage(out), "Hello \uFFFD")
+			assert.Expect(len(llmapi.PendingToolCalls(out)), 0)
+			assert.Expect(stopReason, llmapi.StopReasonEndTurn)
+			assert.Expect(usage.OutputTokens, 5)
+			assert.Expect(usage.Turns, 1)
+		}
+	})
+
 	t.Run("tool_calling", func(t *testing.T) {
 		assert := testarossa.For(t)
 

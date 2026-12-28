@@ -74,7 +74,7 @@ func (svc *Service) countInputTokens(ctx context.Context, model string, reqBody 
 		return 0, errors.New("countTokens %d: %s", httpResp.StatusCode, string(respBody))
 	}
 	var ct geminiCountTokensResp
-	err = json.Unmarshal(respBody, &ct)
+	err = json.Unmarshal(respBody, &ct, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return 0, errors.Trace(err)
 	}
@@ -305,7 +305,7 @@ func (svc *Service) listModels(ctx context.Context) ([]listedModel, error) {
 			SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
 		} `json:"models"`
 	}
-	err = json.Unmarshal(body, &listResp)
+	err = json.Unmarshal(body, &listResp, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
@@ -562,7 +562,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				} `json:"details"`
 			} `json:"error"`
 		}
-		json.Unmarshal(rawBody, &apiErr)
+		json.Unmarshal(rawBody, &apiErr, jsontext.AllowInvalidUTF8(true))
 		message := apiErr.Error.Message
 		if message == "" {
 			message = "Gemini API error"
@@ -638,7 +638,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 	}
 
 	var gemResp geminiResponse
-	err = json.Unmarshal(rawBody, &gemResp)
+	err = json.Unmarshal(rawBody, &gemResp, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, "", llmapi.Usage{}, errors.Trace(err)
 	}

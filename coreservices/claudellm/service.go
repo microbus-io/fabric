@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
 	"mime"
@@ -295,7 +296,7 @@ func (svc *Service) listModels(ctx context.Context) ([]listedModel, error) {
 			MaxTokens int    `json:"max_tokens"`
 		} `json:"data"`
 	}
-	err = json.Unmarshal(body, &listResp)
+	err = json.Unmarshal(body, &listResp, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
@@ -560,7 +561,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				Message string `json:"message"`
 			} `json:"error"`
 		}
-		json.Unmarshal(respBody, &apiErr)
+		json.Unmarshal(respBody, &apiErr, jsontext.AllowInvalidUTF8(true))
 		message := apiErr.Error.Message
 		if message == "" {
 			message = "Claude API error"
@@ -583,7 +584,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 
 	// Parse the response
 	var claudeResp claudeResponse
-	err = json.UnmarshalRead(httpResp.Body, &claudeResp)
+	err = json.UnmarshalRead(httpResp.Body, &claudeResp, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, "", llmapi.Usage{}, errors.Trace(err)
 	}

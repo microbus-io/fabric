@@ -72,7 +72,8 @@ func SetRequestBody(r *http.Request, body any) error {
 		if !hasContentType {
 			detected := ""
 			if len(v) >= 2 && ((v[0] == '{' && v[len(v)-1] == '}') || (v[0] == '[' && v[len(v)-1] == ']')) &&
-				jsontext.Value(v).IsValid() {
+				jsontext.Value(v).IsValid(jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)) {
+				// Labeled JSON whatever its names and text, so that the receiver refuses what it does not take
 				detected = "application/json"
 			}
 			if detected == "" {

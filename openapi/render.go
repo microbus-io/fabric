@@ -539,11 +539,14 @@ var (
 	durationType        = reflect.TypeFor[time.Duration]()
 )
 
+// durationDescription describes a time.Duration in the schemas.
+const durationDescription = "A duration in nanoseconds"
+
 // mapTextType is a mapper of the reflector that describes a type that JSON writes as text as a string, and a
 // time.Duration as the integer of nanoseconds that Microbus writes it as.
 func mapTextType(t reflect.Type) *jsonschema.Schema {
 	if t == durationType {
-		return &jsonschema.Schema{Type: "integer", Description: "A duration in nanoseconds"}
+		return &jsonschema.Schema{Type: "integer", Description: durationDescription}
 	}
 	if encodesAsText(t) {
 		return &jsonschema.Schema{Type: "string"}

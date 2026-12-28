@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
 	"math"
@@ -284,7 +285,7 @@ func (svc *Service) listModelNames(ctx context.Context) ([]string, error) {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	err = json.Unmarshal(body, &listResp)
+	err = json.Unmarshal(body, &listResp, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
@@ -456,7 +457,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				Message string `json:"message"`
 			} `json:"error"`
 		}
-		json.Unmarshal(respBody, &apiErr)
+		json.Unmarshal(respBody, &apiErr, jsontext.AllowInvalidUTF8(true))
 		message := apiErr.Error.Message
 		if message == "" {
 			message = "LiteLLM API error"
@@ -482,7 +483,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 	}
 
 	var oaiResp openaiResponse
-	err = json.UnmarshalRead(httpResp.Body, &oaiResp)
+	err = json.UnmarshalRead(httpResp.Body, &oaiResp, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, "", llmapi.Usage{}, errors.Trace(err)
 	}

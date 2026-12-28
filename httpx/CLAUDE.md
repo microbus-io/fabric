@@ -348,7 +348,7 @@ already, and the decoder strips one pair, so every text survives. No other value
 other than in an element of a list, where the encoder quotes the text.
 
 A number field with the `,string` tag option parses its value as any other, since the encoder writes the number's text
-either way. `encoding/json` refuses the option on a string field, which the body would refuse too.
+either way. `encoding/json/v2` refuses the option on a string or a bool field, which the body would refuse too.
 
 Guessing the types from the outside was tried twice and dropped. A walk that guessed each value's type from the
 target and corrected wrong guesses from the path in a type error could not find every value: v2 leaves the path

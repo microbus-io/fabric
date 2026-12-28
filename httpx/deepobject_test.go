@@ -960,6 +960,19 @@ func TestHttpx_DeepObjectMatchesBody(t *testing.T) {
 	assert.Equal(casedBody, casedQuery)
 	assert.Expect(casedQuery.Name, "", casedQuery.Region, "EU")
 
+	// Letters that are the same regardless of case, such as the long s and the Kelvin sign, match as in the body
+	type Folded struct {
+		Status string `json:"status,case:ignore"`
+		Kind   string `json:"kind,case:ignore"`
+	}
+	var foldedQuery, foldedBody Folded
+	err = DecodeDeepObject(url.Values{"\u017ftatus": {"on"}, "\u212aind": {"x"}}, &foldedQuery)
+	assert.NoError(err)
+	err = json.Unmarshal([]byte(`{"\u017ftatus":"on","\u212aind":"x"}`), &foldedBody)
+	assert.NoError(err)
+	assert.Equal(foldedBody, foldedQuery)
+	assert.Expect(foldedQuery.Status, "on", foldedQuery.Kind, "x")
+
 	// A struct field with the embed option is inlined, and a non-struct one is skipped
 	type Address struct {
 		City string `json:"city"`

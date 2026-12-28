@@ -64,6 +64,17 @@ func TestConnector_DecodeResponseError(t *testing.T) {
 		assert.Equal(traceID, err.Trace)
 		assert.Equal(test.faultCode, err.FaultCode)
 	}
+
+	// An error with a bad byte, half a surrogate pair or a name given twice is kept, rather than lost to the decoding
+	for _, body := range []string{
+		"{\"err\":{\"error\":\"bad \xff byte\",\"statusCode\":409}}",
+		`{"err":{"error":"half \ud83d pair","statusCode":409}}`,
+		`{"err":{"error":"first","error":"second","statusCode":409}}`,
+	} {
+		err := errors.Convert(decodeResponseError(strings.NewReader(body), "GET /example", traceID))
+		assert.Equal(http.StatusConflict, err.StatusCode, body)
+		assert.NotContains(err.Error(), "unparsable", body)
+	}
 }
 
 func TestConnector_Echo(t *testing.T) {
