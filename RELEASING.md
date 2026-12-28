@@ -15,6 +15,16 @@ go get -u -t ./...
 go mod tidy
 ```
 
+`go get -u` raises `modernc.org/libc` past the version that `modernc.org/sqlite` is built against, a pairing that the
+driver's authors do not support. Pin it back to the version in the `go.mod` of the release of `modernc.org/sqlite` in
+use, as the comment above it in `go.mod` says, and as Dwarf and Sequel do in theirs:
+
+```shell
+go mod graph | grep '^modernc.org/sqlite@[^ ]* modernc.org/libc@'
+go get modernc.org/libc@<that version>
+go mod tidy
+```
+
 Then run `go vet ./...` and the whole test suite under `-race`, and again over NATS, since a new version of the NATS
 client or server, or of the OpenTelemetry SDK, can change behavior that only the tests of the transport and the
 connector show. Commit the update on its own, so that a regression it brings can be told from the release's other

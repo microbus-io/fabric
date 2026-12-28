@@ -7,7 +7,7 @@ tool github.com/microbus-io/copyrighter
 require (
 	github.com/andybalholm/brotli v1.3.0
 	github.com/coder/websocket v1.8.17
-	github.com/dop251/goja v0.0.0-20261226180733-aa887c09d6ec
+	github.com/dop251/goja v0.0.0-20261227223636-5aa26726fbbb
 	github.com/emersion/go-smtp v0.26.0
 	github.com/go-letters/letters v0.4.3
 	github.com/golang-jwt/jwt/v5 v5.4.0
@@ -56,8 +56,8 @@ require (
 	github.com/antithesishq/antithesis-sdk-go v0.9.0 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
-	github.com/buger/jsonparser v1.7.0 // indirect
-	github.com/cenkalti/backoff/v7 v7.1.3 // indirect
+	github.com/buger/jsonparser v1.8.0 // indirect
+	github.com/cenkalti/backoff/v7 v7.1.5 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/dlclark/regexp2/v2 v2.18.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
@@ -68,9 +68,9 @@ require (
 	github.com/go-sql-driver/mysql v1.11.0 // indirect
 	github.com/golang-sql/civil v0.0.0-20220223132316-b832511892a9 // indirect
 	github.com/golang-sql/sqlexp v0.1.0 // indirect
-	github.com/gomarkdown/markdown v0.0.0-20261227231109-59453900a357 // indirect
+	github.com/gomarkdown/markdown v0.0.0-20261228132006-e4239212c9a4 // indirect
 	github.com/google/go-tpm v0.9.8 // indirect
-	github.com/google/pprof v0.0.0-20261226191747-6a9d7e0fa8d5 // indirect
+	github.com/google/pprof v0.0.0-20261228195408-5a52a5d4ca5e // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.35.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
@@ -102,7 +102,8 @@ require (
 	golang.org/x/time v0.16.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261221170044-6871568f69e5 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261221170044-6871568f69e5 // indirect
-	modernc.org/libc v1.83.5 // indirect
+	// Must be the version in the go.mod of modernc.org/sqlite; go get -u raises it past that
+	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.13.2 // indirect
 	modernc.org/sqlite v1.64.0 // indirect
