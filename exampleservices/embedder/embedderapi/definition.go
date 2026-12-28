@@ -31,7 +31,7 @@ const Hostname = "embedder.example"
 const Name = "Embedder"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 3
+const Version = 4
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Embedder is a sentence-embedding microservice backed by sentence-transformers running in an in-process Python virtual environment via github.com/microbus-io/pyvenv.`

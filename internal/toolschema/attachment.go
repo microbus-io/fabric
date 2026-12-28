@@ -18,7 +18,8 @@ package toolschema
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"mime"
 	"strconv"
 
@@ -40,7 +41,7 @@ type Attachment struct {
 // that was taken whole, so that the positions match the labels. A Name stays too, which tells where it was. A reply that has none, or that is not JSON, is returned as it
 // is.
 func TakeAttachments(schema *jsonschema.Schema, reply []byte) (rest []byte, taken []Attachment) {
-	if schema == nil || !json.Valid(reply) {
+	if schema == nil || !jsontext.Value(reply).IsValid() {
 		return reply, nil
 	}
 	for key, definition := range schema.Definitions {
@@ -52,7 +53,7 @@ func TakeAttachments(schema *jsonschema.Schema, reply []byte) (rest []byte, take
 	t := &taker{}
 	rest = t.take(schema, reply, "")
 	if len(t.taken) == 0 && isObject(reply) && schema.Properties != nil {
-		rest = mapFields(reply, func(name string, field json.RawMessage) json.RawMessage {
+		rest = mapFields(reply, func(name string, field jsontext.Value) jsontext.Value {
 			fieldSchema, _ := schema.Properties.Get(name)
 			return t.take(fieldSchema, field, name)
 		})
@@ -70,18 +71,18 @@ type taker struct {
 
 // take returns the value without its attachments if it is one, or a list or a map of them, or nil if nothing else is left.
 // Any other value is returned as it is.
-func (t *taker) take(schema *jsonschema.Schema, value json.RawMessage, label string) (rest json.RawMessage) {
+func (t *taker) take(schema *jsonschema.Schema, value jsontext.Value, label string) (rest jsontext.Value) {
 	switch {
 	case schema == nil:
 		return value
 	case isAttachment(schema) && isObject(value):
 		return t.takeOne(value, label)
 	case isAttachment(schema.AdditionalProperties) && isObject(value):
-		return mapFields(value, func(name string, field json.RawMessage) json.RawMessage {
+		return mapFields(value, func(name string, field jsontext.Value) jsontext.Value {
 			return t.takeOne(field, label+"["+name+"]")
 		})
 	case isAttachment(schema.Items):
-		var elements []json.RawMessage
+		var elements []jsontext.Value
 		err := json.Unmarshal(value, &elements)
 		if err != nil || len(elements) == 0 {
 			return value
@@ -90,7 +91,7 @@ func (t *taker) take(schema *jsonschema.Schema, value json.RawMessage, label str
 		for i, element := range elements {
 			elements[i] = t.takeOne(element, label+"["+strconv.Itoa(i)+"]")
 			if elements[i] == nil {
-				elements[i] = json.RawMessage("{}")
+				elements[i] = jsontext.Value("{}")
 			} else {
 				anyLeft = true
 			}
@@ -106,7 +107,7 @@ func (t *taker) take(schema *jsonschema.Schema, value json.RawMessage, label str
 
 // takeOne returns the fields of an attachment other than those that make it one, or nil if it has no others. One without
 // data or a URI is returned as it is.
-func (t *taker) takeOne(value json.RawMessage, label string) (rest json.RawMessage) {
+func (t *taker) takeOne(value jsontext.Value, label string) (rest jsontext.Value) {
 	var attachment struct {
 		MediaType string `json:"mediaType"`
 		Data      string `json:"data"`
@@ -134,7 +135,7 @@ func (t *taker) takeOne(value json.RawMessage, label string) (rest json.RawMessa
 		Data:      attachment.Data,
 		URI:       attachment.URI,
 	})
-	return mapFields(value, func(name string, field json.RawMessage) json.RawMessage {
+	return mapFields(value, func(name string, field jsontext.Value) jsontext.Value {
 		if name == "mediaType" || name == "data" || name == "uri" {
 			return nil
 		}
@@ -154,23 +155,25 @@ func isAttachment(schema *jsonschema.Schema) bool {
 }
 
 // isObject reports whether the valid JSON is an object.
-func isObject(value json.RawMessage) bool {
+func isObject(value jsontext.Value) bool {
 	return bytes.HasPrefix(bytes.TrimSpace(value), []byte("{"))
 }
 
 // mapFields returns the object, which is valid JSON, with each field replaced by f of it, in the same order. It leaves out
 // a field for which f returns nil, and returns nil if that leaves none.
-func mapFields(object json.RawMessage, f func(name string, field json.RawMessage) json.RawMessage) json.RawMessage {
-	dec := json.NewDecoder(bytes.NewReader(object))
-	dec.Token() // The opening brace
-	empty := !dec.More()
+func mapFields(object jsontext.Value, f func(name string, field jsontext.Value) jsontext.Value) jsontext.Value {
+	dec := jsontext.NewDecoder(bytes.NewReader(object))
+	dec.ReadToken() // The opening brace
+	empty := dec.PeekKind() == '}'
 	var buf bytes.Buffer
-	for dec.More() {
-		token, _ := dec.Token()
-		name, _ := token.(string)
-		var field json.RawMessage
-		dec.Decode(&field)
-		field = f(name, field)
+	for kind := dec.PeekKind(); kind != '}' && kind != 0; kind = dec.PeekKind() {
+		token, _ := dec.ReadToken()
+		name := token.String()
+		value, err := dec.ReadValue()
+		if err != nil {
+			break
+		}
+		field := f(name, value.Clone()) // The decoder reuses the bytes of a value it read
 		if field == nil {
 			continue
 		}
@@ -185,5 +188,5 @@ func mapFields(object json.RawMessage, f func(name string, field json.RawMessage
 	if buf.Len() == 0 && !empty {
 		return nil
 	}
-	return json.RawMessage("{" + buf.String() + "}")
+	return jsontext.Value("{" + buf.String() + "}")
 }

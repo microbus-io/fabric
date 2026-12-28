@@ -18,7 +18,7 @@ package mcpportal
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"regexp"
@@ -73,7 +73,7 @@ func dispatchSetup(t *testing.T, doc *openapi.Document) *connector.Connector {
 	portalMock := openapiportal.NewMock()
 	portalMock.MockDocument(func(w http.ResponseWriter, r *http.Request) error {
 		w.Header().Set("Content-Type", "application/json")
-		return errors.Trace(json.NewEncoder(w).Encode(doc))
+		return errors.Trace(json.MarshalWrite(w, doc))
 	})
 	tester := connector.New("tester.client")
 	app := application.New()
@@ -394,6 +394,8 @@ func TestMcpportal_Dispatch(t *testing.T) {
 			`{"jsonrpc":"2.0","method":5,"id":7}`:            float64(7),
 			`{"id":7,"jsonrpc":2,"method":"ping"}`:           float64(7),
 			`{"jsonrpc":"2.0","id":"a"}`:                     "a",
+			`{"jsonrpc":2,"method":"ping","id":8}`:           float64(8),
+			`{"method":5,"jsonrpc":"2.0","id":"b"}`:          "b",
 			`{"jsonrpc":"2.0","id":7,"method":null}`:         float64(7),
 			`{"jsonrpc":"2.0","id":7,"method":""}`:           float64(7),
 			`{"jsonrpc":"2.0"}`:                              nil,
@@ -503,12 +505,12 @@ func TestMcpportal_ToolsCallEndToEnd(t *testing.T) {
 	toolSvc := connector.New("tool.test")
 	err := toolSvc.Subscribe("Double", func(w http.ResponseWriter, r *http.Request) error {
 		var in doubleIn
-		err := json.NewDecoder(r.Body).Decode(&in)
+		err := json.UnmarshalRead(r.Body, &in)
 		if err != nil {
 			return errors.Trace(err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		return errors.Trace(json.NewEncoder(w).Encode(doubleOut{Result: in.X * 2}))
+		return errors.Trace(json.MarshalWrite(w, doubleOut{Result: in.X * 2}))
 	}, sub.Function(doubleIn{}, doubleOut{}))
 	assert.Must(assert.NoError(err))
 
@@ -516,12 +518,12 @@ func TestMcpportal_ToolsCallEndToEnd(t *testing.T) {
 	textSvc := connector.New("text.test")
 	err = textSvc.Subscribe("Double", func(w http.ResponseWriter, r *http.Request) error {
 		var in doubleTextIn
-		err := json.NewDecoder(r.Body).Decode(&in)
+		err := json.UnmarshalRead(r.Body, &in)
 		if err != nil {
 			return errors.Trace(err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		return errors.Trace(json.NewEncoder(w).Encode(doubleTextOut{Result: in.S + in.S}))
+		return errors.Trace(json.MarshalWrite(w, doubleTextOut{Result: in.S + in.S}))
 	}, sub.Function(doubleTextIn{}, doubleTextOut{}))
 	assert.Must(assert.NoError(err))
 
@@ -693,7 +695,7 @@ func TestMcpportal_InputSchemas(t *testing.T) {
 
 	// The arguments in the path and the query are beside the fields of the body
 	store := utils.ToolName("Store", "PUT", "input.schemas.test:443/store/{key}")
-	b, _ := json.Marshal(schemas[store])
+	b, _ := json.Marshal(schemas[store], json.Deterministic(true))
 	assert.Equal(`{"additionalProperties":{"type":"string"},"properties":{"key":{"type":"string"},"notify":{"type":"boolean"}},`+
 		`"required":["key"],"type":"object"}`, string(b))
 	resp, _, err = rpcCall(ctx, tester, map[string]any{
@@ -773,7 +775,7 @@ func TestMCPPortal_MCP(t *testing.T) { // MARKER: MCP
 		var resp struct {
 			Result map[string]any `json:"result"`
 		}
-		err = json.NewDecoder(res.Body).Decode(&resp)
+		err = json.UnmarshalRead(res.Body, &resp)
 		assert.Must(assert.NoError(err) && assert.NotNil(resp.Result))
 		return resp.Result
 	}
@@ -1018,7 +1020,7 @@ func TestMcpportal_Attachments(t *testing.T) {
 					Content []any `json:"content"`
 				} `json:"result"`
 			}
-			err = json.NewDecoder(res.Body).Decode(&resp)
+			err = json.UnmarshalRead(res.Body, &resp)
 			assert.NoError(err)
 			assert.Equal(links, resp.Result.Content, version)
 		}

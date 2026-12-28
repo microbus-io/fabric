@@ -20,7 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"mime"
 	"net/http"
@@ -526,7 +526,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		reqBody.OutputConfig = &claudeOutputConfig{Effort: options.Effort}
 	}
 
-	body, err := json.Marshal(reqBody)
+	body, err := json.Marshal(reqBody, json.Deterministic(true))
 	if err != nil {
 		return nil, "", llmapi.Usage{}, errors.Trace(err)
 	}
@@ -583,7 +583,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 
 	// Parse the response
 	var claudeResp claudeResponse
-	err = json.NewDecoder(httpResp.Body).Decode(&claudeResp)
+	err = json.UnmarshalRead(httpResp.Body, &claudeResp)
 	if err != nil {
 		return nil, "", llmapi.Usage{}, errors.Trace(err)
 	}

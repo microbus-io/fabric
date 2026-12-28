@@ -19,7 +19,8 @@ package litellm
 import (
 	"bufio"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"strings"
@@ -266,10 +267,10 @@ func TestLiteLLM_Attachments(t *testing.T) {
 		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
 		var body struct {
 			Input []struct {
-				Content json.RawMessage `json:"content"`
+				Content jsontext.Value `json:"content"`
 			} `json:"input"`
 		}
-		json.NewDecoder(req.Body).Decode(&body)
+		json.UnmarshalRead(req.Body, &body)
 		sent = string(body.Input[0].Content)
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"status":"completed","model":"m"}`))
@@ -355,7 +356,7 @@ func TestLiteLLM_ToolResultAttachments(t *testing.T) {
 	})
 	items := []llmapi.Item{
 		llmapi.NewMessage("user", "Look").AsItem(),
-		llmapi.ToolCall{ID: "1", Name: "look", Arguments: json.RawMessage("{}")}.AsItem(),
+		llmapi.ToolCall{ID: "1", Name: "look", Arguments: jsontext.Value("{}")}.AsItem(),
 		llmapi.ToolResult{
 			CallID: "1",
 			Output: "T",

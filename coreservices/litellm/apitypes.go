@@ -16,7 +16,9 @@ limitations under the License.
 
 package litellm
 
-import "encoding/json"
+import (
+	"encoding/json/jsontext"
+)
 
 // openaiRequest is the body of a POST to the Responses API (/v1/responses) as spoken by the LiteLLM
 // proxy. Store is always false (the conversation is stateless; not retaining is the privacy-preferring
@@ -85,10 +87,10 @@ type openaiSummary struct {
 }
 
 type openaiTool struct {
-	Type        string          `json:"type"` // function
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitzero"`
-	Parameters  json.RawMessage `json:"parameters"`
+	Type        string         `json:"type"` // function
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitzero"`
+	Parameters  jsontext.Value `json:"parameters"`
 }
 
 // openaiResponse is the body of a Responses API completion.

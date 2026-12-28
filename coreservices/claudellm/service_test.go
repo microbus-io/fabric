@@ -19,7 +19,8 @@ package claudellm
 import (
 	"bufio"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"strings"
@@ -56,7 +57,6 @@ var (
 	_ testarossa.Asserter
 	_ claudellmapi.Client
 	_ llmapi.Message
-	_ json.Encoder
 	_ strings.Builder
 	_ bufio.Reader
 	_ httpegress.Mock
@@ -180,7 +180,7 @@ func TestClaudeLLM_RealTurn(t *testing.T) {
 		tools := []llmapi.Tool{{
 			Name:        "Arithmetic",
 			Description: "Computes the result of an arithmetic operation.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"x":{"type":"number"},"op":{"type":"string"},"y":{"type":"number"}},"required":["x","op","y"]}`),
+			InputSchema: jsontext.Value(`{"type":"object","properties":{"x":{"type":"number"},"op":{"type":"string"},"y":{"type":"number"}},"required":["x","op","y"]}`),
 		}}
 		items := []llmapi.Item{llmapi.NewMessage("user", "Use the Arithmetic tool to compute 10 - 3.").AsItem()}
 		out, stopReason, _, err := client.Turn(ctx, realModel, items, tools, nil)
@@ -339,10 +339,10 @@ func TestClaudeLLM_Attachments(t *testing.T) {
 		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
 		var body struct {
 			Messages []struct {
-				Content json.RawMessage `json:"content"`
+				Content jsontext.Value `json:"content"`
 			} `json:"messages"`
 		}
-		json.NewDecoder(req.Body).Decode(&body)
+		json.UnmarshalRead(req.Body, &body)
 		sent = string(body.Messages[0].Content)
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","model":"claude-haiku-4-5"}`))
@@ -429,7 +429,7 @@ func TestClaudeLLM_ToolResultAttachments(t *testing.T) {
 	})
 	items := []llmapi.Item{
 		llmapi.NewMessage("user", "Look").AsItem(),
-		llmapi.ToolCall{ID: "1", Name: "look", Arguments: json.RawMessage("{}")}.AsItem(),
+		llmapi.ToolCall{ID: "1", Name: "look", Arguments: jsontext.Value("{}")}.AsItem(),
 		llmapi.ToolResult{
 			CallID: "1",
 			Output: "T",

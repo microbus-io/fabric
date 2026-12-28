@@ -18,7 +18,7 @@ package creditflow
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
@@ -44,7 +44,6 @@ var (
 	_ pub.Option
 	_ fmt.Stringer
 	_ io.Reader
-	_ json.Encoder
 	_ strconv.NumError
 )
 

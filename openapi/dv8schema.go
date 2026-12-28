@@ -17,7 +17,7 @@ limitations under the License.
 package openapi
 
 import (
-	"encoding/json"
+	jsonv1 "encoding/json"
 	"reflect"
 	"slices"
 	"strconv"
@@ -224,7 +224,7 @@ func applyDV8Directive(s *jsonschema.Schema, t reflect.Type, dir dv8.Directive, 
 			// Duration and time bounds are not JSON numbers
 			return
 		}
-		n := json.Number(dir.Value)
+		n := jsonv1.Number(dir.Value)
 		switch dir.Operator {
 		case "==":
 			s.Minimum, s.Maximum = n, n
@@ -249,7 +249,7 @@ func applyDV8Directive(s *jsonschema.Schema, t reflect.Type, dir dv8.Directive, 
 				if err != nil {
 					return
 				}
-				enum = append(enum, json.Number(v))
+				enum = append(enum, jsonv1.Number(v))
 			default:
 				return
 			}
@@ -271,7 +271,7 @@ func applyDV8Directive(s *jsonschema.Schema, t reflect.Type, dir dv8.Directive, 
 		case isNumericKind(t.Kind()):
 			_, err := strconv.ParseFloat(dir.Value, 64)
 			if err == nil {
-				s.Default = json.Number(dir.Value)
+				s.Default = jsonv1.Number(dir.Value)
 			}
 		}
 	}

@@ -17,7 +17,7 @@ limitations under the License.
 package cfg
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
 	"math"
 	"net/mail"
 	"net/url"
@@ -175,9 +175,7 @@ func Validate(rule string, value string) (ok bool) {
 		return re.MatchString(em.Address)
 
 	case "json":
-		var x any
-		err := json.Unmarshal([]byte(value), &x)
-		return err == nil
+		return jsontext.Value(value).IsValid()
 
 	default:
 		return false

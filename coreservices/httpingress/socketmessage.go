@@ -20,7 +20,8 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"strconv"
@@ -220,7 +221,7 @@ func socketReplyError(res *http.Response) error {
 		Err *errors.TracedError `json:"err"`
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxSocketErrorBody+1))
-	if err != nil || len(body) > maxSocketErrorBody || json.Unmarshal(body, &envelope) != nil || envelope.Err == nil {
+	if err != nil || len(body) > maxSocketErrorBody || json.Unmarshal(body, &envelope, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true)) != nil || envelope.Err == nil {
 		return errors.New("unparsable error from the WebSocket client")
 	}
 	statusCode := envelope.Err.StatusCode

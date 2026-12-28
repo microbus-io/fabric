@@ -17,7 +17,7 @@ limitations under the License.
 package llmapi
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"testing"
 
 	"github.com/microbus-io/fabric/internal/toolschema"

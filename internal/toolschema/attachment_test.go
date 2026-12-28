@@ -17,7 +17,7 @@ limitations under the License.
 package toolschema
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"testing"
 
 	"github.com/invopop/jsonschema"

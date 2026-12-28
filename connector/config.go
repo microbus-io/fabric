@@ -18,7 +18,7 @@ package connector
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"maps"
 	"net/http"
@@ -367,7 +367,7 @@ func (c *Connector) fetchConfigValues(ctx context.Context) (values map[string]st
 	var responseObj struct {
 		Values map[string]string `json:"values"`
 	}
-	err = json.NewDecoder(response.Body).Decode(&responseObj)
+	err = json.UnmarshalRead(response.Body, &responseObj)
 	if err != nil {
 		return nil, errors.New("decoding config: %w", err)
 	}

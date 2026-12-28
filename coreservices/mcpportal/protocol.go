@@ -19,7 +19,8 @@ package mcpportal
 import (
 	"cmp"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"net/http"
 	"slices"
 	"strconv"
@@ -58,7 +59,7 @@ func supportedVersions() []string {
 
 // negotiateVersion returns the revision with which to answer an initialize request: the one it asks for if the portal
 // supports it with a handshake, or else the latest that the portal does.
-func negotiateVersion(params json.RawMessage) string {
+func negotiateVersion(params jsontext.Value) string {
 	var p struct {
 		ProtocolVersion string `json:"protocolVersion"`
 	}
@@ -74,8 +75,8 @@ func negotiateVersion(params json.RawMessage) string {
 // name no version.
 func checkProtocol(r *http.Request, req *jsonrpcRequest) (modern bool, rpcErr *jsonrpcError) {
 	var p struct {
-		Meta map[string]json.RawMessage `json:"_meta"`
-		Name string                     `json:"name"`
+		Meta map[string]jsontext.Value `json:"_meta"`
+		Name string                    `json:"name"`
 	}
 	if len(req.Params) > 0 {
 		err := json.Unmarshal(req.Params, &p)
@@ -119,7 +120,7 @@ func checkProtocol(r *http.Request, req *jsonrpcRequest) (modern bool, rpcErr *j
 			return true, rpcErr
 		}
 	}
-	var capabilities map[string]any
+	var capabilities map[string]jsontext.Value
 	err := json.Unmarshal(p.Meta[metaClientCapabilities], &capabilities)
 	if err != nil || capabilities == nil {
 		return true, badRequest(rpcInvalidParams, "missing or invalid _meta field: "+metaClientCapabilities)

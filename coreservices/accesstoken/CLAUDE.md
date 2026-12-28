@@ -77,13 +77,15 @@ one, since a transformer could modify an object after it was saved, and `idp` is
 
 ### A number that would be rounded is refused
 
-The verifiers, `frame` and the ingress decode the claims of a token into untyped values, so a number arrives as a
+`Mint`, its transformers and the ingress's token exchange take the claims as untyped values, so a number arrives as a
 `float64`, and two IDs above 2^53 that are close to each other become the same one. `Mint` refuses such a number
 (`utils.NormalizeClaims`), both in the claims of the caller, before a transformer looks up the wrong user, and in what
 the transformers add. The second is a `500`, since the mistake is the application's: a `400` would show the name of the
-claim to external clients, and fail the step of a workflow for good, where the foreman sends it again after a `500`. Do not
-decode the claims with `json.Number` instead: a transformer or a handler that reads
-`claims["level"].(float64)` would stop matching, without an error.
+claim to external clients, and fail the step of a workflow for good, where the foreman sends it again after a `500`.
+
+The verifiers and `frame` read an integer beyond 2^53 as an `int64` (`utils.ResolveClaimNumbers`), and any other number
+as a `float64`, so a handler that reads `claims["level"].(float64)` matches as it does for any number a JWT can carry.
+Only a number that no `float64` holds is kept as its text, a `jsontext.Value`.
 
 ### Newly rotated keys are not used for signing immediately
 

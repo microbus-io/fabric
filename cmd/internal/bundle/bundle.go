@@ -20,7 +20,8 @@ package bundle
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -296,10 +297,10 @@ func goList(dir string) ([]*goPackage, error) {
 		return nil, fmt.Errorf("go list in %s: %w: %s", dir, err, stderr)
 	}
 	var pkgs []*goPackage
-	decoder := json.NewDecoder(bytes.NewReader(out))
+	decoder := jsontext.NewDecoder(bytes.NewReader(out))
 	for {
 		p := &goPackage{}
-		err := decoder.Decode(p)
+		err := json.UnmarshalDecode(decoder, p)
 		if errors.Is(err, io.EOF) {
 			break
 		}

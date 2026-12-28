@@ -3,7 +3,7 @@ package petstore
 import (
 	"bufio"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"regexp"
@@ -121,7 +121,7 @@ func TestPetstore_AddPetPayloadContract(t *testing.T) {
 			defer res.Body.Close()
 			assert.Equal(test.status, res.StatusCode)
 			var pet petstoreapi.Pet
-			err = json.NewDecoder(res.Body).Decode(&pet)
+			err = json.UnmarshalRead(res.Body, &pet)
 			assert.NoError(err)
 			assert.Equal("Lavender", pet.Name)
 		})

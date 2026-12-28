@@ -1,7 +1,7 @@
 package agentstudio
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"net/url"
@@ -32,7 +32,7 @@ func TestAgentStudio_SubgraphChildActions(t *testing.T) {
 		return func(c *connector.Connector) {
 			c.Subscribe(name, func(w http.ResponseWriter, r *http.Request) error {
 				w.Header().Set("Content-Type", "application/json")
-				return errors.Trace(json.NewEncoder(w).Encode(struct {
+				return errors.Trace(json.MarshalWrite(w, struct {
 					Graph *workflow.Graph `json:"graph"`
 				}{Graph: build()}))
 			}, sub.At("GET", route), sub.Workflow(struct{}{}, struct{}{}))
@@ -42,7 +42,7 @@ func TestAgentStudio_SubgraphChildActions(t *testing.T) {
 		return func(c *connector.Connector) {
 			c.Subscribe(name, func(w http.ResponseWriter, r *http.Request) error {
 				var flow workflow.Flow
-				err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+				err := json.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 				if err != nil {
 					return errors.Trace(err)
 				}
@@ -51,7 +51,7 @@ func TestAgentStudio_SubgraphChildActions(t *testing.T) {
 					return err // No trace
 				}
 				w.Header().Set("Content-Type", "application/json")
-				return errors.Trace(json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow)))
+				return errors.Trace(json.MarshalWrite(w, workflow.ResultCarrier(&flow)))
 			}, sub.At("POST", route), sub.Task(struct{}{}, struct{}{}))
 		}
 	}

@@ -17,7 +17,11 @@ limitations under the License.
 package httpx
 
 import (
-	"encoding/json"
+	"bytes"
+	jsonv1 "encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
@@ -44,11 +48,17 @@ func ParseRequestBody(r *http.Request, data any) error {
 	}
 	switch mediaType {
 	case "application/json":
-		body := r.Body
-		if body == nil {
-			body = http.NoBody
+		if r.Body == nil {
+			return errors.Trace(io.EOF, http.StatusBadRequest)
 		}
-		return errors.Trace(json.NewDecoder(body).Decode(&data), http.StatusBadRequest)
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			return errors.Trace(err, http.StatusBadRequest)
+		}
+		if len(bytes.TrimSpace(b)) == 0 {
+			return errors.Trace(io.EOF, http.StatusBadRequest)
+		}
+		return errors.Trace(json.Unmarshal(b, data, jsonv1.FormatDurationAsNano(true)), http.StatusBadRequest)
 	case "application/x-www-form-urlencoded":
 		err = r.ParseForm()
 		if err != nil {
@@ -131,11 +141,11 @@ func WriteInputPayload(method string, in any) (query url.Values, body any, err e
 				case string, []byte, url.Values, QArgs:
 					// Sent as JSON like any other type, rather than as raw bytes or a form
 					if !utils.IsNil(bodySource) {
-						encoded, err := json.Marshal(bodySource)
+						encoded, err := json.Marshal(bodySource, json.Deterministic(true), jsonv1.FormatDurationAsNano(true))
 						if err != nil {
 							return nil, nil, errors.Trace(err)
 						}
-						bodySource = json.RawMessage(encoded)
+						bodySource = jsontext.Value(encoded)
 					}
 				}
 			}
@@ -167,7 +177,7 @@ func ReadOutputPayload(res *http.Response, out any) (err error) {
 		}
 	}
 	if res.Body != nil && res.Body != http.NoBody {
-		err = json.NewDecoder(res.Body).Decode(_decodeTarget)
+		err = json.UnmarshalRead(res.Body, _decodeTarget, jsonv1.FormatDurationAsNano(true))
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -194,20 +204,22 @@ func WriteOutputPayload(w http.ResponseWriter, out any) (err error) {
 			}
 		}
 	}
+	body := out
+	if v.Kind() == reflect.Struct {
+		if f := v.FieldByName("HTTPResponseBody"); f.IsValid() {
+			body = f.Interface()
+		}
+	}
+	// Encoded whole before it is written, so that a failure leaves the response untouched
+	b, err := json.Marshal(body, json.Deterministic(true), jsonv1.FormatDurationAsNano(true))
+	if err != nil {
+		return errors.Trace(err)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	if statusCode != 0 {
 		w.WriteHeader(int(statusCode))
 	}
-	encoder := json.NewEncoder(w)
-	if v.Kind() == reflect.Struct {
-		if f := v.FieldByName("HTTPResponseBody"); f.IsValid() {
-			err = encoder.Encode(f.Interface())
-		} else {
-			err = encoder.Encode(out)
-		}
-	} else {
-		err = encoder.Encode(out)
-	}
+	_, err = w.Write(b)
 	if err != nil {
 		return errors.Trace(err)
 	}

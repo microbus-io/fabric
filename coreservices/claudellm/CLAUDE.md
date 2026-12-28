@@ -78,7 +78,7 @@ If you marked the second-to-last block instead, every subsequent turn would only
 `apitypes.go` defines the wire format. Three things matter for caching:
 
 - **`System` is `[]claudeContentBlock`** (not `string`). Anthropic accepts both forms; we always emit the array form so a `cache_control` can be attached uniformly.
-- **`Message.Content` is `[]claudeContentBlock`** (not `json.RawMessage`). Same reason - uniform shape, consistent place to attach `cache_control`.
+- **`Message.Content` is `[]claudeContentBlock`** (not `jsontext.Value`). Same reason - uniform shape, consistent place to attach `cache_control`.
 - **`claudeContentBlock` and `claudeTool` both carry `*claudeCacheControl`** with `omitzero`, so the marker is included only when non-nil.
 
 ### Byte-exact serialization
@@ -87,7 +87,7 @@ Cache hits depend on the request bytes being identical across calls. Three thing
 
 1. **Go struct field order is declaration order** (`encoding/json` guarantees this), so as long as the structs in `apitypes.go` aren't reordered, the JSON shape is stable.
 2. **Tools are sorted by name** in `service.go` before being converted to `claudeTool`. This insulates the cache key from caller-side ordering variance - a downstream caller building tool URLs from a Go map iteration would otherwise produce different orderings between calls and defeat the cache.
-3. **`json.RawMessage` for `InputSchema` and `Input`** is pass-through, no re-marshaling. The schema bytes come from the OpenAPI document fetched by `llm.core`; see `openapi/CLAUDE.md` for the schema-stability guarantees on that side.
+3. **`jsontext.Value` for `InputSchema` and `Input`** is pass-through, no re-marshaling. The schema bytes come from the OpenAPI document fetched by `llm.core`; see `openapi/CLAUDE.md` for the schema-stability guarantees on that side.
 
 ### What is NOT exposed in `TurnOptions`
 

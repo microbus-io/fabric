@@ -93,8 +93,9 @@ Follow the `add-config` skill:
 #### Step 5: Add the Shared Request Helpers (Once)
 
 Add these helpers to `service.go` exactly once, not per endpoint. They are the only delegation logic;
-every handler becomes a single call into them. Add imports `bytes`, `context`, `encoding/json`, `io`,
-`net/http`, `strings`, `errors`, `github.com/microbus-io/fabric/httpx`, and the `httpegressapi` package.
+every handler becomes a single call into them. Add imports `bytes`, `context`, `jsonv1 "encoding/json"`,
+`encoding/json/v2`, `io`, `net/http`, `strings`, `errors`, `github.com/microbus-io/fabric/httpx`, and the
+`httpegressapi` package.
 
 ```go
 // remoteURL joins the configured base with an operation path, tolerating a configured base that
@@ -119,7 +120,7 @@ func (svc *Service) authenticate(req *http.Request) {
 func (svc *Service) makeFunctionRequest(ctx context.Context, method, rawURL string, in, out any) (status int, err error) {
 	var body io.Reader
 	if in != nil {
-		b, err := json.Marshal(in)
+		b, err := json.Marshal(in, jsonv1.FormatDurationAsNano(true))
 		if err != nil {
 			return 0, errors.Trace(err)
 		}
@@ -139,7 +140,7 @@ func (svc *Service) makeFunctionRequest(ctx context.Context, method, rawURL stri
 	}
 	defer resp.Body.Close()
 	if out != nil {
-		err = json.NewDecoder(resp.Body).Decode(out)
+		err = json.UnmarshalRead(resp.Body, out)
 		if err != nil {
 			return resp.StatusCode, errors.Trace(err)
 		}
@@ -204,7 +205,7 @@ For every type a selected endpoint references via `$ref: 'Name'` in its `params`
 keys the `types` map directly; nested `$ref`s inside a type schema work the same way). Follow the
 `add-function` skill's "Define Complex Types" conventions (one file per type under `myserviceapi/`, `json`
 camelCase `omitzero`, `jsonschema_description:"..."` from the schema's `description`) for the Go mapping.
-For `oneOf`/`anyOf`/`allOf` or free-form objects with no `properties`, fall back to `json.RawMessage` and
+For `oneOf`/`anyOf`/`allOf` or free-form objects with no `properties`, fall back to `jsontext.Value` and
 note the fallback in the type's godoc.
 
 #### Step 8: Declare the Endpoints in `definition.go`

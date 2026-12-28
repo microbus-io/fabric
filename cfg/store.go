@@ -18,7 +18,7 @@ package cfg
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"maps"
 	"os"
@@ -224,7 +224,7 @@ func stringifyNode(node yaml.Node) (value string, null bool, err error) {
 	case string:
 		return v, false, nil
 	}
-	b, err := json.Marshal(v)
+	b, err := json.Marshal(v, json.Deterministic(true))
 	if err != nil {
 		return "", false, errors.Trace(err)
 	}

@@ -18,7 +18,7 @@ package dlru
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"iter"
 	"maps"
@@ -68,7 +68,7 @@ func readPeerInfo(res *http.Response) (info peerInfo, ok bool) {
 	if res.StatusCode != http.StatusOK || res.Body == nil {
 		return info, false
 	}
-	err := json.NewDecoder(res.Body).Decode(&info)
+	err := json.UnmarshalRead(res.Body, &info)
 	return info, err == nil && info.Version <= protocolVersion
 }
 
@@ -87,12 +87,13 @@ func (c *Cache) writePeerInfo(w http.ResponseWriter, echo uint64, senderDigest s
 		info.Members = maps.Clone(c.members)
 	}
 	c.mux.RUnlock()
-	w.Header().Set("Content-Type", "application/json")
-	err := json.NewEncoder(w).Encode(info)
+	body, err := json.Marshal(info)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(body)
+	return errors.Trace(err)
 }
 
 // queryLocked returns the query arguments of a request for an action, stamped with this replica's attempt, state

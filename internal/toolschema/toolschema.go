@@ -19,7 +19,8 @@ limitations under the License.
 package toolschema
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"maps"
 	"net/url"
 	"reflect"
@@ -97,16 +98,16 @@ func QueryArguments(doc *openapi.Document, op *openapi.Operation) (names []strin
 
 // SplitArguments splits the arguments of a tool call, a JSON object, between the query and the body of its request.
 // The query gets the queryArguments, other than those that are null, which are taken for not given.
-func SplitArguments(arguments json.RawMessage, queryArguments []string) (query url.Values, body json.RawMessage, err error) {
+func SplitArguments(arguments jsontext.Value, queryArguments []string) (query url.Values, body jsontext.Value, err error) {
 	if len(queryArguments) == 0 {
 		return nil, arguments, nil
 	}
-	var inBody map[string]json.RawMessage
+	var inBody map[string]jsontext.Value
 	err = json.Unmarshal(arguments, &inBody)
 	if err != nil {
 		return nil, nil, errors.Trace(err)
 	}
-	inQuery := map[string]json.RawMessage{}
+	inQuery := map[string]jsontext.Value{}
 	for _, name := range queryArguments {
 		value, ok := inBody[name]
 		if ok && string(value) != "null" {
@@ -118,7 +119,7 @@ func SplitArguments(arguments json.RawMessage, queryArguments []string) (query u
 	if err != nil {
 		return nil, nil, errors.Trace(err)
 	}
-	body, err = json.Marshal(inBody)
+	body, err = json.Marshal(inBody, json.Deterministic(true))
 	if err != nil {
 		return nil, nil, errors.Trace(err)
 	}

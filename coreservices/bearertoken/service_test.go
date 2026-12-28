@@ -22,7 +22,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"encoding/pem"
 	"io"
 	"net/http"
@@ -552,7 +552,7 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 		res, err := tester.Request(ctx, pub.GET("https://"+Hostname+":888/jwks"))
 		if assert.NoError(err) {
 			var body map[string]any
-			err = json.NewDecoder(res.Body).Decode(&body)
+			err = json.UnmarshalRead(res.Body, &body)
 			assert.NoError(err)
 			keys, ok := body["keys"].([]any)
 			assert.True(ok, "%v", body)

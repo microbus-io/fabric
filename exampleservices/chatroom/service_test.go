@@ -20,7 +20,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
@@ -480,11 +480,11 @@ func TestChatroom_EndToEnd(t *testing.T) {
 					return
 				}
 				var in struct {
-					Address string
-					Text    string
-					Users   []string
+					Address string   `json:"address"`
+					Text    string   `json:"text"`
+					Users   []string `json:"users"`
 				}
-				err = json.NewDecoder(r.Body).Decode(&in)
+				err = json.UnmarshalRead(r.Body, &in)
 				assert.NoError(err)
 				body := "{}"
 				switch r.URL.Path {

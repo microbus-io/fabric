@@ -17,7 +17,9 @@ limitations under the License.
 package connector
 
 import (
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -147,13 +149,18 @@ func (c *Connector) handleOpenAPI(w http.ResponseWriter, r *http.Request) error 
 			OutputArgs:  s.Outputs,
 		})
 	}
+	opts := []json.Options{json.Deterministic(true), jsonv1.FormatDurationAsNano(true)}
+	if c.deployment == LOCAL {
+		opts = append(opts, jsontext.WithIndent("  "))
+	}
+	doc, err := json.Marshal(openapi.Render(oapiSvc), opts...)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "private, no-store")
-	encoder := json.NewEncoder(w)
-	if c.deployment == LOCAL {
-		encoder.SetIndent("", "  ")
-	}
-	return errors.Trace(encoder.Encode(openapi.Render(oapiSvc)))
+	_, err = w.Write(doc)
+	return errors.Trace(err)
 }
 
 // summarizeSubscription builds a Go-style signature for an endpoint, e.g.
@@ -260,7 +267,7 @@ func (c *Connector) handleOnNewSubs(w http.ResponseWriter, r *http.Request) erro
 	var payload struct {
 		Hosts []string `json:"hosts"`
 	}
-	err := json.NewDecoder(r.Body).Decode(&payload)
+	err := json.UnmarshalRead(r.Body, &payload)
 	if err != nil {
 		return errors.Trace(err)
 	}

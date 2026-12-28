@@ -4,7 +4,8 @@ package foreman
 
 import (
 	"context"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	jsonv2 "encoding/json/v2"
 	"net/http"
 	"strconv"
 	"time"
@@ -310,7 +311,7 @@ file shard.`),
 		cfg.Secret(),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v []foremanapi.ShardSpec
-			err := json.Unmarshal([]byte(_value), &v)
+			err := jsonv2.Unmarshal([]byte(_value), &v, jsonv1.FormatDurationAsNano(true))
 			if err != nil {
 				return errors.Trace(err)
 			}
@@ -675,14 +676,14 @@ file shard.
 */
 func (svc *Intermediate) Shards() (value []foremanapi.ShardSpec) { // MARKER: Shards
 	_val := svc.Config(foremanapi.Shards.Name)
-	_ = json.Unmarshal([]byte(_val), &value)
+	_ = jsonv2.Unmarshal([]byte(_val), &value, jsonv1.FormatDurationAsNano(true))
 	_ = dv8.Validate(svc.Lifetime(), &value) // Apply normalizing directives
 	return value
 }
 
 // SetShards sets the value of the configuration property.
 func (svc *Intermediate) SetShards(value []foremanapi.ShardSpec) (err error) { // MARKER: Shards
-	_data, err := json.Marshal(value)
+	_data, err := jsonv2.Marshal(value, jsonv1.FormatDurationAsNano(true))
 	if err != nil {
 		return errors.Trace(err)
 	}

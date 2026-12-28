@@ -2,7 +2,7 @@ package agentstudio
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -194,7 +194,7 @@ func (svc *Service) WorkflowDetail(w http.ResponseWriter, r *http.Request) (err 
 	var wrapper struct {
 		Graph *workflow.Graph `json:"graph"`
 	}
-	err = json.NewDecoder(res.Body).Decode(&wrapper)
+	err = json.UnmarshalRead(res.Body, &wrapper)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -298,7 +298,7 @@ func (svc *Service) TaskDetail(w http.ResponseWriter, r *http.Request) (err erro
 	var wrapper struct {
 		Graph *workflow.Graph `json:"graph"`
 	}
-	err = json.NewDecoder(res.Body).Decode(&wrapper)
+	err = json.UnmarshalRead(res.Body, &wrapper)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -1280,8 +1280,13 @@ func (svc *Service) PollFlow(w http.ResponseWriter, r *http.Request) (err error)
 	if len(parts) > 0 {
 		resp.Action = "?" + strings.Join(parts, "&")
 	}
+	body, err := json.Marshal(resp)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	w.Header().Set("Content-Type", "application/json")
-	return json.NewEncoder(w).Encode(resp)
+	_, err = w.Write(body)
+	return errors.Trace(err)
 }
 
 const (

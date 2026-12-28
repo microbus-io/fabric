@@ -17,7 +17,8 @@ limitations under the License.
 package llm
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"maps"
 	"net/http"
 	"slices"
@@ -156,8 +157,8 @@ func TestDeclaredFields(t *testing.T) {
 		{`{"type":"object"}`, nil},
 		{``, []string{"a", "b"}},
 	} {
-		fields := map[string]json.RawMessage{"a": json.RawMessage("856049323422744577"), "b": json.RawMessage("{}")}
-		declared, err := declaredFields(fields, json.RawMessage(tc.schema))
+		fields := map[string]jsontext.Value{"a": jsontext.Value("856049323422744577"), "b": jsontext.Value("{}")}
+		declared, err := declaredFields(fields, jsontext.Value(tc.schema))
 		if assert.NoError(err, tc.schema) {
 			assert.Equal(tc.expected, slices.Sorted(maps.Keys(declared)), tc.schema)
 		}
@@ -195,7 +196,7 @@ func TestLLM_WorkflowToolSchemas(t *testing.T) {
 	tools, err := svc.fetchTools(t.Context(), toolURLs)
 	assert.NoError(err)
 	assert.Len(tools, 2)
-	names := func(schema json.RawMessage) []string {
+	names := func(schema jsontext.Value) []string {
 		var object struct {
 			Properties map[string]any `json:"properties"`
 			Required   []string       `json:"required"`
@@ -239,7 +240,7 @@ func TestToolResult(t *testing.T) {
 			[]llmapi.Attachment{{Name: "cover", MediaType: "image/png", URI: "https://x"}}},
 		{`{` + cover + `}`, ``, `{` + cover + `}`, nil},
 	} {
-		result, err := toolResult("x", []byte(tc.reply), json.RawMessage(tc.schema))
+		result, err := toolResult("x", []byte(tc.reply), jsontext.Value(tc.schema))
 		assert.NoError(err)
 		assert.Equal("x", result.CallID)
 		assert.Equal(tc.output, result.Output, tc.reply)

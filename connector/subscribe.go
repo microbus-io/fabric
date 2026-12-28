@@ -23,7 +23,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"maps"
@@ -816,16 +817,13 @@ func (c *Connector) rejectRequest(msg *transport.Msg, s *sub.Subscription, rejec
 	}
 	tracedErr := errors.Convert(rejection)
 	httpRecorder := httpx.NewResponseRecorder()
-	httpRecorder.Header().Set("Content-Type", "application/json")
-	httpRecorder.WriteHeader(tracedErr.StatusCode)
-	err = json.NewEncoder(httpRecorder).Encode(struct {
-		Err error `json:"err"`
-	}{
-		Err: tracedErr,
-	})
+	body, err := marshalErrorReply(tracedErr, false)
 	if err != nil {
 		return errors.Trace(err)
 	}
+	httpRecorder.Header().Set("Content-Type", "application/json")
+	httpRecorder.WriteHeader(tracedErr.StatusCode)
+	httpRecorder.Write(body)
 	httpRes := httpRecorder.Result()
 	frm = frame.Of(httpRes)
 	frm.SetOpCode(frame.OpCodeError)
@@ -1166,26 +1164,32 @@ func (c *Connector) handleRequest(
 	return errors.Trace(err)
 }
 
-// recordError records the response that carries an error to the caller of a request. It takes out of the error what
-// cannot be encoded.
+// recordError records the response that carries an error to the caller of a request.
 func (c *Connector) recordError(replyErr *errors.TracedError) (rr *httpx.ResponseRecorder, err error) {
-	rr = httpx.NewResponseRecorder()
-	rr.Header().Set("Content-Type", "application/json")
-	rr.WriteHeader(errorReplyStatus(cmp.Or(replyErr.StatusCode, http.StatusInternalServerError)))
-	encoder := json.NewEncoder(rr)
-	if c.Deployment() == LOCAL {
-		encoder.SetIndent("", "  ")
-	}
-	serializedErr := struct {
-		Err error `json:"err"`
-	}{
-		Err: replyErr,
-	}
-	err = encoder.Encode(serializedErr)
+	body, err := marshalErrorReply(replyErr, c.Deployment() == LOCAL)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
+	rr = httpx.NewResponseRecorder()
+	rr.Header().Set("Content-Type", "application/json")
+	rr.WriteHeader(errorReplyStatus(cmp.Or(replyErr.StatusCode, http.StatusInternalServerError)))
+	rr.Write(body)
 	return rr, nil
+}
+
+// marshalErrorReply encodes the body of a reply that carries an error, indented if asked. Invalid UTF-8 is let
+// through, so that a bad byte in a message or a property does not replace the error with a failure to encode it.
+func marshalErrorReply(replyErr error, indent bool) ([]byte, error) {
+	opts := []json.Options{jsontext.AllowInvalidUTF8(true)}
+	if indent {
+		opts = append(opts, jsontext.WithIndent("  "))
+	}
+	body, err := json.Marshal(struct {
+		Err error `json:"err"`
+	}{
+		Err: replyErr,
+	}, opts...)
+	return body, errors.Trace(err)
 }
 
 // stampReply sets the control headers of a reply to a request.
@@ -1333,7 +1337,7 @@ func (c *Connector) verifyToken(ctx context.Context, token string, requiredClaim
 			return nil, err
 		}
 		return key, nil
-	}, jwt.WithValidMethods(validMethods))
+	}, jwt.WithValidMethods(validMethods), jwt.WithJSONNumber())
 	if err != nil {
 		if ctx.Err() != nil && errors.Is(fetchErr, ctx.Err()) {
 			return nil, errors.Trace(fetchErr) // The request ended while it waited for the key, which says nothing of the token
@@ -1347,6 +1351,7 @@ func (c *Connector) verifyToken(ctx context.Context, token string, requiredClaim
 	if !ok {
 		return nil, errors.New("", http.StatusUnauthorized)
 	}
+	utils.ResolveClaimNumbers(claims)
 
 	// Check the required claims against the access token's claims
 	if requiredClaims != nil {

@@ -1,7 +1,8 @@
 package agentstudio
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"sort"
 	"strings"
@@ -137,14 +138,14 @@ func buildStatusTimelineChart(flows []foremanapi.FlowSummary, window time.Durati
 		s[idx]++
 	}
 
-	xsJSON, _ := json.Marshal(xs)
+	xsJSON, _ := json.Marshal(xs, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
 	var seriesJS []string
 	for _, st := range statusOrder {
 		c := counts[st]
 		if sliceSum(c) == 0 {
 			continue
 		}
-		dataJSON, _ := json.Marshal(c)
+		dataJSON, _ := json.Marshal(c, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
 		seriesJS = append(seriesJS, fmt.Sprintf(
 			`{name:'%s',type:'bar',stack:'flows',itemStyle:{color:'%s'},data:%s}`,
 			st, statusPalette[st], dataJSON,
@@ -239,10 +240,10 @@ func buildErrorTimelineChart(flows []foremanapi.FlowSummary, window time.Duratio
 		}
 	}
 
-	yJSON, _ := json.Marshal(taskOrder)
-	failedJSON, _ := json.Marshal(failed)
-	terminatedJSON, _ := json.Marshal(terminated)
-	cancelledJSON, _ := json.Marshal(cancelled)
+	yJSON, _ := json.Marshal(taskOrder, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
+	failedJSON, _ := json.Marshal(failed, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
+	terminatedJSON, _ := json.Marshal(terminated, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
+	cancelledJSON, _ := json.Marshal(cancelled, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
 	startMs := start.UnixMilli()
 	endMs := end.UnixMilli()
 
@@ -308,9 +309,9 @@ func buildTaskHeatmapChart(histories [][]foremanapi.FlowStep, window time.Durati
 		data = append(data, heatPt{k[0], k[1], v})
 	}
 
-	xsJSON, _ := json.Marshal(xs)
-	tasksJSON, _ := json.Marshal(tasks)
-	dataJSON, _ := json.Marshal(data)
+	xsJSON, _ := json.Marshal(xs, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
+	tasksJSON, _ := json.Marshal(tasks, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
+	dataJSON, _ := json.Marshal(data, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
 	if maxV < 1 {
 		maxV = 1
 	}
@@ -381,8 +382,8 @@ func buildTaskBoxplotChart(histories [][]foremanapi.FlowStep) *chart.ChartWidget
 		names[i] = s.name
 		data[i] = s.five
 	}
-	namesJSON, _ := json.Marshal(names)
-	dataJSON, _ := json.Marshal(data)
+	namesJSON, _ := json.Marshal(names, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
+	dataJSON, _ := json.Marshal(data, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
 
 	cfg := fmt.Sprintf(`{
 		title: {text: 'Task duration — completed steps (ms)', left: 10, top: 6, textStyle: {fontSize: 13, fontWeight: 'normal'}},

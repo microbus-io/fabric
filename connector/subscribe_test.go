@@ -23,7 +23,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"math"
@@ -1634,7 +1634,7 @@ func TestConnector_Actor(t *testing.T) {
 				KID: kid,
 			})
 			w.Header().Set("Content-Type", "application/json")
-			return json.NewEncoder(w).Encode(jwks)
+			return json.MarshalWrite(w, jwks)
 		},
 		sub.At("GET", ":888/jwks"),
 		sub.Web(),
@@ -1752,7 +1752,7 @@ func TestConnector_ActorVerifiedWithoutRequiredClaims(t *testing.T) {
 				KID: kid,
 			})
 			w.Header().Set("Content-Type", "application/json")
-			return json.NewEncoder(w).Encode(jwks)
+			return json.MarshalWrite(w, jwks)
 		},
 		sub.At("GET", ":888/jwks"),
 		sub.Web(),
@@ -1861,7 +1861,7 @@ func TestConnector_WithdrawnActorKeyExpires(t *testing.T) {
 					}
 					mux.Unlock()
 					w.Header().Set("Content-Type", "application/json")
-					return json.NewEncoder(w).Encode(jwks)
+					return json.MarshalWrite(w, jwks)
 				},
 				sub.At("GET", ":888/jwks"),
 				sub.Web(),
@@ -1976,7 +1976,7 @@ func TestConnector_ActorKeyFetchDuringShutdown(t *testing.T) {
 	issuer.Subscribe("JWKS",
 		func(w http.ResponseWriter, r *http.Request) error {
 			w.Header().Set("Content-Type", "application/json")
-			return json.NewEncoder(w).Encode(map[string]any{
+			return json.MarshalWrite(w, map[string]any{
 				"keys": []map[string]any{{
 					"kty": "OKP",
 					"crv": "Ed25519",
@@ -2126,7 +2126,7 @@ func TestConnector_ActorPinnedIssuer(t *testing.T) {
 				KID: kid,
 			})
 			w.Header().Set("Content-Type", "application/json")
-			return json.NewEncoder(w).Encode(jwks)
+			return json.MarshalWrite(w, jwks)
 		},
 		sub.At("GET", ":888/jwks"),
 		sub.Web(),
@@ -3792,6 +3792,35 @@ func TestConnector_UnsignedTokenDeploymentGate(t *testing.T) {
 	})
 }
 
+// TestConnector_RequiredClaimsLargeIntegers checks that requiredClaims compare an integer claim beyond 2^53 exactly, so
+// that an ID that rounds to the same float64 does not pass for another.
+func TestConnector_RequiredClaimsLargeIntegers(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("required.claims.large.integers.connector")
+	con.SetDeployment(TESTING)
+	con.Subscribe("Owner",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "owner"),
+		sub.Web(),
+		sub.RequiredClaims(`id==856049323422744577`),
+	)
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	_, err = con.Request(ctx, pub.GET("https://required.claims.large.integers.connector/owner"),
+		pub.Actor(jwt.MapClaims{"id": int64(856049323422744577)}))
+	assert.NoError(err)
+	_, err = con.Request(ctx, pub.GET("https://required.claims.large.integers.connector/owner"),
+		pub.Actor(jwt.MapClaims{"id": int64(856049323422744578)}))
+	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
+}
+
 // TestConnector_VerifyTokenRejections verifies that verifyToken rejects invalid, expired and not yet valid tokens
 // and tokens signed with an algorithm other than EdDSA in every deployment, and accepts an unsigned token only in
 // TESTING.
@@ -4210,7 +4239,7 @@ func TestConnector_EveryHostInOpenAPI(t *testing.T) {
 	var doc struct {
 		Paths map[string]any `json:"paths"`
 	}
-	err = json.NewDecoder(res.Body).Decode(&doc)
+	err = json.UnmarshalRead(res.Body, &doc)
 	if assert.NoError(err) {
 		_, ok := doc.Paths["/proxy.every.host.in.openapi.connector:435/{path}"]
 		assert.True(ok, "%v", doc.Paths)

@@ -20,7 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"maps"
@@ -1256,4 +1256,27 @@ func TestHTTPIngress_WebSocketForReplicasOnly(t *testing.T) {
 		f.readAddress(conn)
 		conn.CloseNow()
 	}
+}
+
+// TestHTTPIngress_ActorSubject checks that the sub claim is read as text, a number with all its digits.
+func TestHTTPIngress_ActorSubject(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, tc := range []struct {
+		sub  any
+		want string
+	}{
+		{"harry@hogwarts.edu", "harry@hogwarts.edu"},
+		{int64(856049323422744577), "856049323422744577"},
+		{int64(856049323422744578), "856049323422744578"},
+		{7, "7"},
+		{nil, ""},
+	} {
+		ctx := frame.ContextWithFrame(t.Context())
+		err := frame.Of(ctx).SetActor(map[string]any{"iss": "my.issuer", "sub": tc.sub})
+		assert.NoError(err)
+		assert.Equal(tc.want, actorSubject(ctx), tc.sub)
+	}
+	assert.Equal("", actorSubject(t.Context()))
 }

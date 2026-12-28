@@ -17,7 +17,7 @@ limitations under the License.
 package openapi
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"net"
 	"regexp"
 	"strconv"

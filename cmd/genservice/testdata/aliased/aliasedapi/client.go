@@ -4,7 +4,8 @@ package aliasedapi
 
 import (
 	"context"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	jsonv2 "encoding/json/v2"
 	"iter"
 	"net/http"
 	"net/netip"
@@ -206,11 +207,11 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 // marshalWorkflow supports workflow execution via the Executor.
 // It calls the Run endpoint of the foreman by its URL.
 func marshalWorkflow(ctx context.Context, svc service.Publisher, opts []pub.Option, flowOptions *workflow.FlowOptions, workflowURL string, in any, out any) (status string, err error) {
-	body, err := json.Marshal(map[string]any{
+	body, err := jsonv2.Marshal(map[string]any{
 		"workflowURL":  workflowURL,
 		"initialState": in,
 		"opts":         flowOptions,
-	})
+	}, jsonv1.FormatDurationAsNano(true))
 	if err != nil {
 		return "", errors.Trace(err)
 	}
@@ -228,7 +229,7 @@ func marshalWorkflow(ctx context.Context, svc service.Publisher, opts []pub.Opti
 	var result struct {
 		Outcome workflow.FlowOutcome `json:"outcome"`
 	}
-	err = json.NewDecoder(httpRes.Body).Decode(&result)
+	err = jsonv2.UnmarshalRead(httpRes.Body, &result)
 	if err != nil {
 		return "", errors.Trace(err)
 	}

@@ -18,7 +18,8 @@ package llm
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"maps"
 	"net/http"
@@ -71,7 +72,6 @@ var (
 	_ *workflow.Flow
 	_ testarossa.Asserter
 	_ llmapi.Client
-	_ json.Encoder
 	_ httpegress.Service
 	_ claudellm.Mock
 	_ calculator.Service
@@ -307,7 +307,7 @@ func TestLLM_ChatWithMockedProvider(t *testing.T) {
 				return []llmapi.Item{llmapi.ToolCall{
 					ID:        "call_1",
 					Name:      tools[0].Name,
-					Arguments: json.RawMessage(`{"x":3,"op":"+","y":5}`),
+					Arguments: jsontext.Value(`{"x":3,"op":"+","y":5}`),
 				}.AsItem()}, llmapi.StopReasonToolUse, llmapi.Usage{InputTokens: 10, OutputTokens: 5, Model: model, Turns: 1}, nil
 			}
 			return []llmapi.Item{llmapi.NewMessage("assistant", "3 + 5 = 8").AsItem()}, llmapi.StopReasonEndTurn, llmapi.Usage{InputTokens: 15, OutputTokens: 8, Model: model, Turns: 1}, nil
@@ -345,9 +345,9 @@ func TestLLM_ChatWithMockedProvider(t *testing.T) {
 			assert.NotContains(schema, "$ref")
 			var decoded struct {
 				Properties map[string]struct {
-					Description string
-					Properties  map[string]any
-				}
+					Description string         `json:"description"`
+					Properties  map[string]any `json:"properties"`
+				} `json:"properties"`
 			}
 			assert.NoError(json.Unmarshal([]byte(schema), &decoded))
 			assert.Len(decoded.Properties["p1"].Properties, 2)
@@ -490,7 +490,7 @@ func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
 				return []llmapi.Item{llmapi.ToolCall{
 					ID:        "call_1",
 					Name:      tools[0].Name,
-					Arguments: json.RawMessage(`{"x":3,"op":"+","y":5}`),
+					Arguments: jsontext.Value(`{"x":3,"op":"+","y":5}`),
 				}.AsItem()}, llmapi.StopReasonToolUse, llmapi.Usage{InputTokens: 10, OutputTokens: 5, Model: model, Turns: 1}, nil
 			}
 			// Second turn (after fan-in at nextLLM): finalize.
@@ -524,7 +524,7 @@ func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
 			return llmapi.ToolCall{
 				ID:        id,
 				Name:      name,
-				Arguments: json.RawMessage(`{"x":3,"op":"+","y":5}`),
+				Arguments: jsontext.Value(`{"x":3,"op":"+","y":5}`),
 			}.AsItem()
 		}
 		outline := func(items []llmapi.Item) (outline []string) {
@@ -603,7 +603,7 @@ func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
 			return []llmapi.Item{llmapi.ToolCall{
 				ID:        "call_x",
 				Name:      tools[0].Name,
-				Arguments: json.RawMessage(`{"x":1,"op":"+","y":1}`),
+				Arguments: jsontext.Value(`{"x":1,"op":"+","y":1}`),
 			}.AsItem()}, llmapi.StopReasonToolUse, llmapi.Usage{InputTokens: 10, OutputTokens: 5, Model: model, Turns: 1}, nil
 		})
 		defer providerMock.MockTurn(nil)
@@ -1201,7 +1201,7 @@ func TestLLM_ToolPathArguments(t *testing.T) {
 	} {
 		result, err := svc.executeTool(ctx, llmapi.ToolCall{
 			Name:      tools[tc.tool].Name,
-			Arguments: json.RawMessage(tc.arguments),
+			Arguments: jsontext.Value(tc.arguments),
 		}, tools)
 		assert.NoError(err)
 		assert.Equal(tc.expected, strings.TrimSpace(result.Output), tc.arguments)
@@ -1241,7 +1241,7 @@ func TestLLM_ToolLoop(t *testing.T) {
 		return llmapi.ToolCall{
 			ID:        id,
 			Name:      name,
-			Arguments: json.RawMessage(`{"x":3,"op":"+","y":5}`),
+			Arguments: jsontext.Value(`{"x":3,"op":"+","y":5}`),
 		}.AsItem()
 	}
 	message := func(content string) llmapi.Item {
@@ -1435,7 +1435,7 @@ func TestLLM_WorkflowToolFailure(t *testing.T) {
 		return []llmapi.Item{llmapi.ToolCall{
 			ID:        "a",
 			Name:      tools[0].Name,
-			Arguments: json.RawMessage(arguments),
+			Arguments: jsontext.Value(arguments),
 		}.AsItem()}, llmapi.StopReasonToolUse, usage, nil
 	})
 	tester := connector.New("tester.client")
@@ -1494,7 +1494,7 @@ func TestLLM_WorkflowToolFailure(t *testing.T) {
 	assert.Must(assert.NoError(err))
 	assert.Equal(workflow.StatusCompleted, outcome.Status)
 	if assert.Len(results, 1) {
-		var result map[string]json.RawMessage
+		var result map[string]jsontext.Value
 		err = json.Unmarshal([]byte(results[0]), &result)
 		assert.NoError(err)
 		assert.Equal([]string{"items", "usage"}, slices.Sorted(maps.Keys(result)))
@@ -1562,7 +1562,7 @@ func TestLLM_ToolArguments(t *testing.T) {
 		received = nil
 		result, err := svc.executeTool(
 			t.Context(),
-			llmapi.ToolCall{Name: "Page", Arguments: json.RawMessage(tc.arguments)},
+			llmapi.ToolCall{Name: "Page", Arguments: jsontext.Value(tc.arguments)},
 			[]llmapi.Tool{{Name: "Page", URL: "https://tool.arguments.test/page", Method: "POST"}},
 		)
 		assert.NoError(err)
@@ -1647,18 +1647,18 @@ func TestLLM_ToolAttachments(t *testing.T) {
 		graph := workflow.NewGraph("Draw")
 		graph.SetURL("Make", "https://media.test:428/make")
 		graph.AddTransition("Make", workflow.End)
-		return json.NewEncoder(w).Encode(map[string]any{"graph": graph})
+		return json.MarshalWrite(w, map[string]any{"graph": graph})
 	}
 	makeTask := func(w http.ResponseWriter, r *http.Request) error {
 		var flow workflow.Flow
-		err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+		err := json.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 		if err != nil {
 			return errors.Trace(err)
 		}
 		flow.Set("title", "W")
 		flow.Set("cover", png)
 		flow.Set("internal", "secret")
-		return json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+		return json.MarshalWrite(w, workflow.ResultCarrier(&flow))
 	}
 	for _, err := range []error{
 		media.Subscribe("Photo", photo, sub.At("POST", "/photo"), sub.Function(struct{}{}, out{})),
@@ -1680,7 +1680,7 @@ func TestLLM_ToolAttachments(t *testing.T) {
 			return []llmapi.Item{llmapi.NewMessage("assistant", "done").AsItem()}, llmapi.StopReasonEndTurn, usage, nil
 		}
 		for i, tool := range tools {
-			outItems = append(outItems, llmapi.ToolCall{ID: strconv.Itoa(i), Name: tool.Name, Arguments: json.RawMessage("{}")}.AsItem())
+			outItems = append(outItems, llmapi.ToolCall{ID: strconv.Itoa(i), Name: tool.Name, Arguments: jsontext.Value("{}")}.AsItem())
 		}
 		return outItems, llmapi.StopReasonToolUse, usage, nil
 	})

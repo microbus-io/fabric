@@ -1,7 +1,9 @@
 package agentstudio
 
 import (
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"sort"
@@ -231,7 +233,7 @@ func jsonValueString(v any, present bool) string {
 	if s, ok := v.(string); ok {
 		return s
 	}
-	b, err := json.Marshal(v)
+	b, err := json.Marshal(v, json.Deterministic(true), jsonv1.FormatDurationAsNano(true))
 	if err != nil {
 		return fmt.Sprintf("%v", v)
 	}
@@ -277,11 +279,12 @@ func parseStateRaw(raw string) (any, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	var v any
-	jsonErr := json.Unmarshal([]byte(raw), &v)
+	// JSON is kept as it is, so that a large number keeps its digits
+	jsonErr := json.Unmarshal([]byte(raw), new(jsontext.Value))
 	if jsonErr == nil {
-		return v, nil
+		return jsontext.Value(raw), nil
 	}
+	var v any
 	yamlErr := yaml.Unmarshal([]byte(raw), &v)
 	if yamlErr == nil {
 		return v, nil

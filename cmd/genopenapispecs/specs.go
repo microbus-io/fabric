@@ -17,7 +17,8 @@ limitations under the License.
 package main
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,11 +32,11 @@ import (
 // from it. Schema bodies stay as raw JSON Schema fragments; mapping them to Go
 // types is the skills' responsibility.
 type Specs struct {
-	OpenAPIVersion string                     `json:"openapiVersion,omitempty"`
-	Info           SpecsInfo                  `json:"info"`
-	Remote         SpecsRemote                `json:"remote"`
-	Types          map[string]json.RawMessage `json:"types,omitempty"`
-	Endpoints      []SpecsEndpoint            `json:"endpoints"`
+	OpenAPIVersion string                    `json:"openapiVersion,omitempty"`
+	Info           SpecsInfo                 `json:"info"`
+	Remote         SpecsRemote               `json:"remote"`
+	Types          map[string]jsontext.Value `json:"types,omitempty"`
+	Endpoints      []SpecsEndpoint           `json:"endpoints"`
 }
 
 type SpecsInfo struct {
@@ -78,11 +79,11 @@ type SpecsEndpoint struct {
 }
 
 type SpecsParam struct {
-	Name        string          `json:"name"`
-	In          string          `json:"in"`
-	Required    bool            `json:"required,omitempty"`
-	Description string          `json:"description,omitempty"`
-	Schema      json.RawMessage `json:"schema,omitempty"`
+	Name        string         `json:"name"`
+	In          string         `json:"in"`
+	Required    bool           `json:"required,omitzero"`
+	Description string         `json:"description,omitempty"`
+	Schema      jsontext.Value `json:"schema,omitempty"`
 	// GoType is an advisory Go type for unambiguous scalar (or scalar-slice)
 	// parameters: int, int64, float64, bool, string, time.Time, or a []T of
 	// those. Empty when the parameter is a $ref or otherwise not a clear
@@ -92,20 +93,20 @@ type SpecsParam struct {
 }
 
 type SpecsBody struct {
-	ContentType string          `json:"contentType"`
-	Required    bool            `json:"required,omitempty"`
-	Schema      json.RawMessage `json:"schema,omitempty"`
+	ContentType string         `json:"contentType"`
+	Required    bool           `json:"required,omitzero"`
+	Schema      jsontext.Value `json:"schema,omitempty"`
 }
 
 type SpecsResponse struct {
-	Status      int             `json:"status"`
-	ContentType string          `json:"contentType,omitempty"`
-	Schema      json.RawMessage `json:"schema,omitempty"`
+	Status      int            `json:"status"`
+	ContentType string         `json:"contentType,omitempty"`
+	Schema      jsontext.Value `json:"schema,omitempty"`
 }
 
 // encode marshals the specs as indented JSON with a trailing newline.
 func (s *Specs) encode() ([]byte, error) {
-	b, err := json.MarshalIndent(s, "", "  ")
+	b, err := json.Marshal(s, jsontext.WithIndent("  "), json.Deterministic(true))
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
@@ -234,7 +235,7 @@ func buildResponse(doc *oasDocument, responses map[string]oasResponse) *SpecsRes
 // representation (binary, HTML, multipart), the first content type is returned
 // with a nil schema, which signals a non-typed body that must be served raw. An
 // absent body returns an empty content type.
-func pickContent(content map[string]oasMediaType) (string, json.RawMessage) {
+func pickContent(content map[string]oasMediaType) (string, jsontext.Value) {
 	if mt, ok := content["application/json"]; ok {
 		return "application/json", mt.Schema
 	}
@@ -367,15 +368,15 @@ func isAbsoluteURL(s string) bool {
 // parameter schema: int, int64, float64, bool, string, time.Time, or a []T of
 // those. It returns "" for a $ref, an object, or anything not unambiguously
 // scalar - those are the skill's to map. It is a hint only.
-func goScalarType(raw json.RawMessage) string {
+func goScalarType(raw jsontext.Value) string {
 	if len(raw) == 0 {
 		return ""
 	}
 	var s struct {
-		Ref    string          `json:"$ref"`
-		Type   string          `json:"type"`
-		Format string          `json:"format"`
-		Items  json.RawMessage `json:"items"`
+		Ref    string         `json:"$ref"`
+		Type   string         `json:"type"`
+		Format string         `json:"format"`
+		Items  jsontext.Value `json:"items"`
 	}
 	err := json.Unmarshal(raw, &s)
 	if err != nil || s.Ref != "" {
@@ -412,7 +413,7 @@ const refSchemaPrefix = "#/components/schemas/"
 // JSON Schema fragment to "$ref": "X", matching the bare names the types map is
 // keyed by. The OpenAPI pointer prefix carries no meaning in the IR. raw is
 // returned unchanged if it does not parse as JSON.
-func stripRefPrefix(raw json.RawMessage) json.RawMessage {
+func stripRefPrefix(raw jsontext.Value) jsontext.Value {
 	if len(raw) == 0 {
 		return raw
 	}
@@ -421,7 +422,7 @@ func stripRefPrefix(raw json.RawMessage) json.RawMessage {
 	if err != nil {
 		return raw
 	}
-	out, err := json.Marshal(walkStripRef(v))
+	out, err := json.Marshal(walkStripRef(v), json.Deterministic(true))
 	if err != nil {
 		return raw
 	}

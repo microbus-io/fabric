@@ -17,7 +17,7 @@ limitations under the License.
 package httpingress
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"net/http"
 	"os"
 	"slices"
@@ -54,9 +54,9 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		Text string `json:"text"`
 	}
 	type arguments struct {
-		Address string
-		Room    string
-		SinceID int
+		Address string `json:"address"`
+		Room    string `json:"room"`
+		SinceID int    `json:"sinceID"`
 	}
 	// heldCall is a call of the page that waits until the test answers it, with the status of an error, or with 0 to carry it out
 	type heldCall struct {
@@ -76,7 +76,7 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 	}
 	err = f.gateway.Subscribe("RulesJoinRoom", func(w http.ResponseWriter, r *http.Request) error {
 		var in arguments
-		err := json.NewDecoder(r.Body).Decode(&in)
+		err := json.UnmarshalRead(r.Body, &in)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -103,7 +103,7 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		defer mu.Unlock()
 		found := slices.DeleteFunc(slices.Clone(messages), func(m message) bool { return m.Room != in.Room || m.ID <= in.SinceID })
 		w.Header().Set("Content-Type", "application/json")
-		return json.NewEncoder(w).Encode(map[string]any{"messages": found})
+		return json.MarshalWrite(w, map[string]any{"messages": found})
 	}, sub.At("POST", "//"+chatroomHost+"/join-room"), sub.Web())
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +113,7 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 	loading, load := make(chan bool, 1), make(chan bool, 1)
 	err = f.gateway.Subscribe("RulesLoadMessage", func(w http.ResponseWriter, r *http.Request) error {
 		var in message
-		err := json.NewDecoder(r.Body).Decode(&in)
+		err := json.UnmarshalRead(r.Body, &in)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -132,7 +132,7 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 			return errors.New("no such message", http.StatusNotFound)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		return json.NewEncoder(w).Encode(map[string]any{"user": messages[i].User, "text": messages[i].Text})
+		return json.MarshalWrite(w, map[string]any{"user": messages[i].User, "text": messages[i].Text})
 	}, sub.At("POST", "//"+chatroomHost+"/load-message"), sub.Web())
 	if err != nil {
 		t.Fatal(err)

@@ -19,7 +19,8 @@ package geminillm
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"mime"
 	"net/http"
@@ -49,7 +50,7 @@ func (svc *Service) countInputTokens(ctx context.Context, model string, reqBody 
 			SystemInstruction: reqBody.SystemInstruction,
 		},
 	}
-	body, err := json.Marshal(ctReq)
+	body, err := json.Marshal(ctReq, json.Deterministic(true))
 	if err != nil {
 		return 0, errors.Trace(err)
 	}
@@ -432,7 +433,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			}
 			args := it.ToolCall.Arguments
 			if !utils.IsJSONObject(args) {
-				args = json.RawMessage("{}") // Gemini takes nothing else
+				args = jsontext.Value("{}") // Gemini takes nothing else
 			}
 			functionNames[it.ToolCall.ID] = it.ToolCall.Name
 			part := geminiPart{
@@ -518,7 +519,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		}
 	}
 
-	body, err := json.Marshal(reqBody)
+	body, err := json.Marshal(reqBody, json.Deterministic(true))
 	if err != nil {
 		return nil, "", llmapi.Usage{}, errors.Trace(err)
 	}
@@ -681,7 +682,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				flushText()
 				args := part.FunctionCall.Args
 				if len(args) == 0 {
-					args = json.RawMessage("{}") // Gemini leaves out the arguments of a call that has none
+					args = jsontext.Value("{}") // Gemini leaves out the arguments of a call that has none
 				}
 				outItems = append(outItems, llmapi.ToolCall{
 					ID:        part.FunctionCall.Name,

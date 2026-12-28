@@ -18,7 +18,6 @@ package httpingress
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"math/rand/v2"
 	"net/http"
@@ -397,8 +396,9 @@ func (page *testPage) fetch(url string, options *goja.Object) *goja.Promise {
 						page.call(beforeBody)
 					}
 					parsed, resolve, reject := page.vm.NewPromise()
-					var value any
-					err := json.Unmarshal(body, &value)
+					// Parsed as a browser parses it, which takes what Go refuses, such as a lone surrogate
+					parse, _ := goja.AssertFunction(page.vm.Get("JSON").ToObject(page.vm).Get("parse"))
+					value, err := parse(goja.Undefined(), page.vm.ToValue(string(body)))
 					if err != nil {
 						_ = reject(page.vm.NewGoError(err))
 					} else {

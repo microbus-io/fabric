@@ -21,7 +21,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"maps"
 	"net/http"
 	"strings"
@@ -128,7 +129,7 @@ func (svc *Service) buildAggregate(ctx context.Context, reqPort string) (body []
 	}
 	aggregate.Tags = keptTags
 
-	body, err = json.Marshal(aggregate)
+	body, err = json.Marshal(aggregate, json.Deterministic(true))
 	return body, errors.Trace(err)
 }
 
@@ -139,7 +140,7 @@ func (svc *Service) openAPISingle(w http.ResponseWriter, r *http.Request, hostna
 		return errors.Trace(err)
 	}
 	pruneSchemas(doc)
-	body, err := json.Marshal(doc)
+	body, err := json.Marshal(doc, json.Deterministic(true))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -283,7 +284,7 @@ func lastingClaims(token string) ([]byte, error) {
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	var claims map[string]json.RawMessage // Raw, since large numbers lose digits when decoded
+	var claims map[string]jsontext.Value // Raw, since large numbers lose digits when decoded
 	err = json.Unmarshal(payload, &claims)
 	if err != nil {
 		return nil, errors.Trace(err)
@@ -291,7 +292,7 @@ func lastingClaims(token string) ([]byte, error) {
 	for _, name := range []string{"jti", "iat", "nbf", "exp"} {
 		delete(claims, name)
 	}
-	canonical, err := json.Marshal(claims)
+	canonical, err := json.Marshal(claims, json.Deterministic(true))
 	if err != nil {
 		return nil, errors.Trace(err)
 	}

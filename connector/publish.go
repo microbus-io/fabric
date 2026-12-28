@@ -18,7 +18,8 @@ package connector
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"iter"
 	"maps"
@@ -1095,11 +1096,7 @@ func ackOf(response *http.Response) (ack *http.Response) {
 // deliverResponseError delivers an error in place of a response that cannot be assembled from its fragments, to the
 // request that awaits it. The header is that of one of the fragments, which names the request and the responder.
 func (c *Connector) deliverResponseError(header http.Header, err error) {
-	body, err := json.Marshal(struct {
-		Err error `json:"err"`
-	}{
-		Err: errors.Convert(err),
-	})
+	body, err := marshalErrorReply(errors.Convert(err), false)
 	if err != nil {
 		c.LogError(c.Lifetime(), "Encoding error", "error", errors.Trace(err))
 		return
@@ -1121,7 +1118,8 @@ func decodeResponseError(body io.Reader, canonical string, traceID string) error
 	var envelope struct {
 		Err *errors.TracedError `json:"err"`
 	}
-	if body == nil || json.NewDecoder(body).Decode(&envelope) != nil || envelope.Err == nil {
+	// Leniently, so that a bad byte or a repeated name does not lose the error
+	if body == nil || json.UnmarshalRead(body, &envelope, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true)) != nil || envelope.Err == nil {
 		return errors.New(
 			"unparsable error response: %s", canonical,
 			http.StatusInternalServerError,

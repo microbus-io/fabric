@@ -217,8 +217,8 @@ The connector gives a `MultiResponseRecorder` to every handler, since it cannot 
 `Answerer` to it: most recorders have no one to send an answer to, such as those of a middleware or a fragmentor. It
 knows nothing of the bus, so that a test can give one to a handler and collect its answers.
 
-`Copy` has to recognize both types, or a handler that copies a response to its writer loses the ownership transfer above,
-with no error (`TestHttpx_CopyToMultiResponseRecorder`).
+`Copy` has to recognize both types, or a handler that copies a response to its writer loses the ownership transfer
+above, with no error (`TestHttpx_CopyToMultiResponseRecorder`).
 
 `Answer` takes no response, but sends what the handler wrote, so that an answer is written as an only response is. It
 detaches the response by clearing the recorder, which gives the recorder another header map and another buffer, so
@@ -247,24 +247,26 @@ pair. A repeated identical key (`a=1&a=2`) is not a conflict: `url.Values` holds
 wins, unlike `url.Values.Get`, which returns the first. The check runs within one source, so the body < query < path
 precedence of `ReadInputPayload` is unchanged.
 
-Keys that differ only in case (`S=1&s=2`) are not conflicts either, though both reach the same struct field, since
-field names match regardless of case. The later key in sort order wins, as the later member does in a JSON body with
+Keys that differ only in case (`S=1&s=2`) are not conflicts either, though both reach the same struct field when it has
+the `case:ignore` option. The later key in sort order wins, as the later member does in a JSON body with
 the same two names. Map keys are case-sensitive, so only the target could tell the two cases apart, and the body
 accepts them.
 
 ### `EncodeDeepObject` writes what `DecodeDeepObject` reads back
 
 The generated clients send the arguments of a function in the query when its method has no body, and those beside an
-`httpRequestBody`. `EncodeDeepObject` takes them from their JSON, so that a type's own marshaling applies, and reads
-the numbers of that JSON as `json.Number`: a `float64` holds integers exactly only up to 2^53, so a 64-bit ID would
-arrive as another ID, with no error.
+`httpRequestBody`. `EncodeDeepObject` takes them from their JSON, so that a type's own marshaling applies, and walks its
+tokens with `jsontext`, writing a number with the text it has: a `float64` holds integers exactly only up to 2^53, so a
+64-bit ID decoded into one would arrive as another ID, with no error.
 
 A list is written by index, the one form that also holds a list of structs. An element that has no arguments of its own,
 such as a struct whose fields are all omitted as zero, is written as `{}` or `[]`, since the decoder refuses a list with
 a gap. Not as `null`, which would give a list of pointers a nil element. Elsewhere, an empty list, map or struct is left
-out, and a field that tells it from nil gets nil. A nil value is written as `null` wherever it is, since leaving it out
-would lose the key of a map entry and the index of a list element. The texts `[]` and `{}` are written in double quotes
-in a list, where they would be taken for these, and as they are elsewhere, since a v1.51 receiver would keep the quotes.
+out, and a field that tells it from nil gets nil. A nil list or map is empty in JSON, so it is left out too, and a map
+entry whose value is one loses its key. A nil pointer or interface is written as `null` wherever it is, since leaving it
+out would lose the key of a map entry and the index of a list element. The texts `[]` and `{}` are written in double
+quotes in a list, where they would be taken for these, and as they are elsewhere, since a v1.51 receiver would keep the
+quotes.
 
 ### Sequential integer keys index a slice, and make an empty interface a slice
 
@@ -290,13 +292,14 @@ and lists slice indexes in order, which lets a slice grow one element at a time.
 because every functional endpoint decodes its path arguments and its query string even when both are empty.
 
 The walk allocates nil pointers and creates nil maps on the way. Struct fields are matched as `encoding/json` matches
-the members of a body: by json tag or name, exactly and then regardless of case, including fields promoted from
-embedded structs and embedded non-struct types, with the shallowest field winning. A field promoted through a struct
-embedded twice at the same depth is ambiguous and is not set, and unknown fields are ignored. A field tagged
-`case:strict` matches only exactly. Matching the body matters because the query overrides the same struct the body
-filled, and a field that only one of them can reach would surprise. A map value is not addressable, so the arguments
-under it are set in a copy that is stored back. A pointer held by an interface is followed, so `val[zip]=94110` sets the
-field of the struct the pointer leads to.
+the members of a body: by json tag or name, exactly, including fields promoted from embedded structs, those of a struct
+field with the `embed` option, and embedded non-struct types, with the shallowest field winning. A field with the
+`case:ignore` option also matches regardless of case, dashes and underscores. A field promoted through a struct embedded
+twice at the same depth is ambiguous and is not set, and unknown fields are ignored, as is a field with the `embed`
+option that is not a struct, which holds the members that no field names. Matching the body matters because the query
+overrides the same struct the body filled, and a field that only one of them can reach would surprise. A map value is
+not addressable, so the arguments under it are set in a copy that is stored back. A pointer held by an interface is
+followed, so `val[zip]=94110` sets the field of the struct the pointer leads to.
 
 A key of more than 64 segments is a 400. The walk recurses once or more per segment, and a goroutine that overflows its
 stack ends the process, past any `recover`. Without a limit, a form of 900KB with one key nested into a `map[string]any`
@@ -309,12 +312,12 @@ value sets, so the field's type decides. A string, bool, integer or float that d
 directly: a string takes the value as it is, so a zip code needs no quoting, and a number, a bool or a `json.Number`
 must follow JSON syntax, as it would in a body. Any other type, and a type with its own `UnmarshalJSON`, `UnmarshalText`
 or `UnmarshalJSONFrom`, is decoded by `encoding/json` from the value alone, as a JSON literal and then as a JSON string.
-That covers `time.Time`, `[]byte`, `json.RawMessage`, an interface, and a custom ID type whose `UnmarshalJSON` takes
+That covers `time.Time`, `[]byte`, `jsontext.Value`, an interface, and a custom ID type whose `UnmarshalJSON` takes
 only a string. Apart from `null`, a query argument therefore means the same as the same field in the body.
 
-`null` can be the word or the JSON null. In a type that can be nil, it is the null, decoded by `encoding/json` as in a
-body: it sets a pointer, map, slice or interface to nil, sets a map element to its zero value, and leaves any other
-value unchanged, such as one the body set. In a string, which cannot be nil, it is the word: a person can be named
+`null` can be the word or the JSON null. In a type other than a string, it is the null, decoded by `encoding/json` as in
+a body: it sets a pointer, map, slice or interface to nil, and any other value to its zero value, also one that the body
+set. In a string, which cannot be nil, it is the word: a person can be named
 Null, and neither a browser nor a v1.51 client adds quotes. The word in double quotes is always the word, which is how
 `EncodeDeepObject` writes it, whatever the type. It puts a pair of quotes around a text that is the word in quotes
 already, and the decoder strips one pair, so every text survives. No other value is stripped: the quotes of
@@ -324,11 +327,8 @@ already, and the decoder strips one pair, so every text survives. No other value
 `tags=[]` for an empty list. An `any` and a type that decodes itself may hold them as text, so there they are the text,
 other than in an element of a list, where the encoder quotes the text.
 
-The `,string` tag option matters only to a string field. A number or bool field parses its value either way, but
-`encoding/json` writes a string field with the option as a quoted JSON string, so a generated client's GET request
-carries `code="94110"`, quotes included. A string field with the option therefore takes a value that is a JSON
-string without its quotes, and any other value as it is. `TestHttpx_InputPayloadQueryRoundTrip` sends such fields
-through `WriteInputPayload` and `ReadInputPayload`.
+A number field with the `,string` tag option parses its value as any other, since the encoder writes the number's text
+either way. `encoding/json` refuses the option on a string field, which the body would refuse too.
 
 Guessing the types from the outside was tried twice and dropped. A walk that guessed each value's type from the
 target and corrected wrong guesses from the path in a type error could not find every value: v2 leaves the path
@@ -345,9 +345,7 @@ own. `UnmarshalJSON` and `UnmarshalText` receive slices of it, and a method that
 but is a common mistake. With a pooled or shared buffer it would hold bytes that a later value or request overwrites,
 one user's value turning into another's. `TestHttpx_DeepObjectUnmarshalerKeepsInput` pins it.
 
-Strings are valid UTF-8 after decoding, as they are after a JSON body. Keys are cleaned up before sorting, so two keys
-that differ only in invalid bytes collide in the conflict check rather than in the target, and a string value set
-directly has its invalid bytes replaced as `encoding/json` replaces them.
+A key or a value that is not valid UTF-8 is a 400, as invalid UTF-8 in a JSON body is.
 
 `BenchmarkHttpx_DecodeDeepObject` measured about 240ns for two integers, 250ns for a zip code and an integer, and
 480ns for three arguments one of which is nested. A value that `encoding/json` decodes costs one or two decodes of
@@ -385,8 +383,8 @@ grants then compare with. `sub` and `gencreds`, which need the `*` itself, read 
 
 `url.Parse` percent-encodes braces (`{` -> `%7B`, `}` -> `%7D`), which is correct for arbitrary URLs but breaks
 Microbus's parameterized-route format. `ResolveURL` restores the literal braces of the path (`utils.UnescapeBraces`), as
-the options of `pub` that set the URL do. Do not restore those of the query: it has no path arguments, and is sent as the
-caller wrote it.
+the options of `pub` that set the URL do. Do not restore those of the query: it has no path arguments, and is sent as
+the caller wrote it.
 
 `FillPathArguments` lifts query-string values into matching `{name}` placeholders before publishing - so a client can
 pass path args as either part of the URL or as query args, and the framework normalizes.
@@ -425,10 +423,9 @@ strings without escaping concerns.
 
 When the body is `[]byte` or `string` and no `Content-Type` is set, `SetRequestBody` sniffs:
 
-1. If the body starts with `{` and ends with `}` and `json.Unmarshal` to `map[string]any` succeeds ->
+1. If the body starts with `{` and ends with `}`, or with `[` and `]`, and is valid JSON (`jsontext.Value.IsValid`) ->
    `application/json`.
-2. If the body starts with `[` and ends with `]` and `json.Unmarshal` to `[]any` succeeds -> `application/json`.
-3. Otherwise `http.DetectContentType` (the standard library's MIME sniffer).
+2. Otherwise `http.DetectContentType` (the standard library's MIME sniffer).
 
 This is why a string `"{"foo":1}"` posted via the egress proxy automatically gets the right content type without the
 caller setting it. `url.Values` and `QArgs` always force `application/x-www-form-urlencoded`. Anything else is

@@ -17,6 +17,7 @@ limitations under the License.
 package httpingressapi
 
 import (
+	"encoding/json/v2"
 	"net"
 	"net/http"
 	"testing"
@@ -115,5 +116,31 @@ func TestHttpingressapi_LabelValues(t *testing.T) {
 	} {
 		assert.Equal(tc.want, SocketLabels{"x": tc.value}.Values("x"), tc.value)
 		assert.Equal(tc.want == nil, SocketSelector{"x": tc.value}.Validate() != nil, tc.value)
+	}
+}
+
+// TestHttpingressapi_LabelsFromJSON checks that labels read from JSON keep the text of their values, numbers included.
+func TestHttpingressapi_LabelsFromJSON(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	var labels SocketLabels
+	err := json.Unmarshal([]byte(`{"id":856049323422744577,"ratio":1.50,"on":true,"room":"lobby","rooms":["a",7]}`), &labels)
+	if assert.NoError(err) {
+		assert.Expect(
+			labels.Values("id"), []string{"856049323422744577"},
+			labels.Values("ratio"), []string{"1.50"},
+			labels.Values("on"), []string{"true"},
+			labels.Values("room"), []string{"lobby"},
+			labels.Values("rooms"), []string{"a", "7"},
+		)
+	}
+	for _, bad := range []string{`{"x":{"a":1}}`, `{"x":[[1]]}`, `{"x":null}`, `{"x":""}`} {
+		var selector SocketSelector
+		err = json.Unmarshal([]byte(bad), &selector)
+		if err == nil {
+			err = selector.Validate()
+		}
+		assert.Error(err, bad)
 	}
 }

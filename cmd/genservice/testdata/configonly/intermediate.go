@@ -4,7 +4,8 @@ package configonly
 
 import (
 	"context"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	jsonv2 "encoding/json/v2"
 	"strconv"
 	"time"
 
@@ -87,7 +88,7 @@ and the qualification of the value type into the service package.`),
 		cfg.Validation(configonlyapi.Retry.Validation),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v configonlyapi.RetryPolicy
-			err := json.Unmarshal([]byte(_value), &v)
+			err := jsonv2.Unmarshal([]byte(_value), &v, jsonv1.FormatDurationAsNano(true))
 			if err != nil {
 				return errors.Trace(err)
 			}
@@ -164,14 +165,14 @@ and the qualification of the value type into the service package.
 */
 func (svc *Intermediate) Retry() (value configonlyapi.RetryPolicy) { // MARKER: Retry
 	_val := svc.Config(configonlyapi.Retry.Name)
-	_ = json.Unmarshal([]byte(_val), &value)
+	_ = jsonv2.Unmarshal([]byte(_val), &value, jsonv1.FormatDurationAsNano(true))
 	_ = dv8.Validate(svc.Lifetime(), &value) // Apply normalizing directives
 	return value
 }
 
 // SetRetry sets the value of the configuration property.
 func (svc *Intermediate) SetRetry(value configonlyapi.RetryPolicy) (err error) { // MARKER: Retry
-	_data, err := json.Marshal(value)
+	_data, err := jsonv2.Marshal(value, jsonv1.FormatDurationAsNano(true))
 	if err != nil {
 		return errors.Trace(err)
 	}

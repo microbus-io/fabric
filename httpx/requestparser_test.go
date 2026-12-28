@@ -18,7 +18,8 @@ package httpx
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"math"
 	"net/http"
@@ -37,8 +38,8 @@ func TestHttpx_RequestParserOverrideJSON(t *testing.T) {
 	assert := testarossa.For(t)
 
 	var data struct {
-		X int
-		Y int
+		X int `json:"x"`
+		Y int `json:"y"`
 	}
 	var buf bytes.Buffer
 	buf.WriteString(`{"x":1,"y":1}`)
@@ -114,7 +115,7 @@ func TestHttpx_ReadInputPayloadMalformedQuery(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	for _, query := range []string{"name=%ZZ&count=3", "name=100%", "name=a;count=3"} {
+	for _, query := range []string{"name=%ZZ&count=3", "name=100%", "name=a;count=3", "name=%FF", "%FF=1"} {
 		var in struct {
 			Name  string `json:"name"`
 			Count int    `json:"count"`
@@ -314,16 +315,13 @@ func TestHttpx_InputPayloadQueryRoundTrip(t *testing.T) {
 	assert := testarossa.For(t)
 
 	type In struct {
-		Zip    string  `json:"zip,omitzero"`
-		Count  int     `json:"count,omitzero"`
-		On     bool    `json:"on,omitzero"`
-		Label  string  `json:"label,omitzero"`
-		Code   string  `json:"code,string,omitzero"`
-		PCode  *string `json:"pcode,string,omitzero"`
-		Amount int     `json:"amount,string,omitzero"`
+		Zip    string `json:"zip,omitzero"`
+		Count  int    `json:"count,omitzero"`
+		On     bool   `json:"on,omitzero"`
+		Label  string `json:"label,omitzero"`
+		Amount int    `json:"amount,string,omitzero"`
 	}
-	pcode := "02134"
-	sent := In{Zip: "94110", Count: 5, On: true, Label: "true", Code: "94110", PCode: &pcode, Amount: 7}
+	sent := In{Zip: "94110", Count: 5, On: true, Label: "true", Amount: 7}
 	query, _, err := WriteInputPayload(http.MethodGet, &sent)
 	if !assert.NoError(err) {
 		return
@@ -367,6 +365,8 @@ func TestHttpx_InputPayloadRoundTripKinds(t *testing.T) {
 		"min_int64":       {ID: math.MinInt64},
 		"max_uint64":      {Max: math.MaxUint64},
 		"duration":        {Wait: 9007199254740993},
+		"max_duration":    {Wait: math.MaxInt64},
+		"min_duration":    {Wait: math.MinInt64},
 		"floats":          {Ratio: 1.5e300},
 		"whole_float":     {Ratio: 1e30},
 		"time":            {At: time.Date(2001, 10, 1, 12, 0, 0, 5, time.UTC)},
@@ -376,7 +376,7 @@ func TestHttpx_InputPayloadRoundTripKinds(t *testing.T) {
 		"structs":         {Points: []Point{{X: 1, Y: 2}, {Y: 3}}},
 		"zero_structs":    {Points: []Point{{}, {X: 1}, {}}},
 		"pointers":        {PPoints: []*Point{{}, nil, {X: 1}}},
-		"lists_of_lists":  {Grid: [][]int{{}, {1, 2}, nil, {3}}},
+		"lists_of_lists":  {Grid: [][]int{{}, {1, 2}, {}, {3}}}, // A nil element is written as []
 		"array":           {Pair: [2]int{0, 7}},
 		"map_of_structs":  {ByName: map[string]Point{"a": {X: 1}, "0": {Y: 2}}},
 		"map_of_lists":    {Lists: map[string][]int{"a": {1, 2}}},
@@ -463,9 +463,9 @@ func TestHttpx_InputPayloadRequestBodyKinds(t *testing.T) {
 	})
 	t.Run("raw_message", func(t *testing.T) {
 		type In struct {
-			HTTPRequestBody json.RawMessage `json:"-"`
+			HTTPRequestBody jsontext.Value `json:"-"`
 		}
-		roundTrip(t, &In{HTTPRequestBody: json.RawMessage(`{"a":1}`)}, &In{})
+		roundTrip(t, &In{HTTPRequestBody: jsontext.Value(`{"a":1}`)}, &In{})
 	})
 }
 
@@ -751,8 +751,8 @@ func TestHttpx_RequestParserOverrideFormData(t *testing.T) {
 	assert := testarossa.For(t)
 
 	var data struct {
-		X int
-		Y int
+		X int `json:"x"`
+		Y int `json:"y"`
 	}
 	var buf bytes.Buffer
 	buf.WriteString(`x=1&y=1`)

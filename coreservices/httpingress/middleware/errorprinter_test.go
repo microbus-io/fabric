@@ -17,7 +17,7 @@ limitations under the License.
 package middleware
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"maps"
 	"net/http"
 	"slices"
@@ -52,7 +52,7 @@ func TestErrorPrinter_Redact(t *testing.T) {
 		var body struct {
 			Err map[string]any `json:"err"`
 		}
-		err = json.NewDecoder(w.Result().Body).Decode(&body)
+		err = json.UnmarshalRead(w.Result().Body, &body)
 		assert.NoError(err)
 		return w.StatusCode(), body.Err
 	}

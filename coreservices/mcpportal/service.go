@@ -19,7 +19,9 @@ package mcpportal
 import (
 	"cmp"
 	"context"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
@@ -82,10 +84,10 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 // numeric or string IDs back unchanged. `Params` is also raw - each method handler decodes
 // the shape it expects.
 type jsonrpcRequest struct {
-	JSONRPC string          `json:"jsonrpc"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
-	ID      json.RawMessage `json:"id,omitempty"`
+	JSONRPC string         `json:"jsonrpc"`
+	Method  string         `json:"method"`
+	Params  jsontext.Value `json:"params,omitempty"`
+	ID      jsontext.Value `json:"id,omitempty"`
 }
 
 // jsonrpcError is the inner error object of a JSON-RPC failure response.
@@ -120,11 +122,17 @@ func (svc *Service) MCP(w http.ResponseWriter, r *http.Request) (err error) { //
 	if err != nil {
 		return writeRPCError(w, nil, &jsonrpcError{Code: rpcParseError, Message: "failed to read request body"})
 	}
-	if !json.Valid(body) {
+	if !jsontext.Value(body).IsValid() {
 		return writeRPCError(w, nil, &jsonrpcError{Code: rpcParseError, Message: "invalid JSON envelope"})
 	}
+	// The id is read on its own, since decoding stops at the first member of the wrong type, and a reply must echo it
+	var envelope struct {
+		ID jsontext.Value `json:"id,omitempty"`
+	}
+	_ = json.Unmarshal(body, &envelope)
 	var req jsonrpcRequest
 	err = json.Unmarshal(body, &req)
+	req.ID = envelope.ID
 	if !validID(req.ID) {
 		return writeRPCError(w, nil, &jsonrpcError{Code: rpcInvalidRequest, Message: "id is not a string or a number"})
 	}
@@ -165,7 +173,7 @@ func tokenRefused(r *http.Request) bool {
 }
 
 // validID reports whether the raw JSON of an id is a string, a number or null, or whether there is none.
-func validID(id json.RawMessage) bool {
+func validID(id jsontext.Value) bool {
 	return len(id) == 0 || !strings.ContainsRune("{[tf", rune(id[0]))
 }
 
@@ -315,10 +323,10 @@ func (svc *Service) handleToolsList(r *http.Request) (map[string]any, *jsonrpcEr
 // handleToolsCall invokes the named tool with the supplied arguments and returns the response body wrapped in MCP's
 // `content` array. An error of the tool surfaces as an `isError: true` content block rather than as a JSON-RPC error. So
 // does an unknown tool, other than to a client of modernVersion, which gets a JSON-RPC error.
-func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage, modern bool) (map[string]any, *jsonrpcError) {
+func (svc *Service) handleToolsCall(r *http.Request, params jsontext.Value, modern bool) (map[string]any, *jsonrpcError) {
 	var p struct {
-		Name      string          `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
+		Name      string         `json:"name"`
+		Arguments jsontext.Value `json:"arguments"`
 	}
 	err := json.Unmarshal(params, &p)
 	if err != nil {
@@ -428,7 +436,7 @@ func (svc *Service) fetchAggregate(r *http.Request) (*openapi.Document, error) {
 		return nil, errors.Trace(err)
 	}
 	var doc openapi.Document
-	err = json.NewDecoder(res.Body).Decode(&doc)
+	err = json.UnmarshalRead(res.Body, &doc)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
@@ -464,19 +472,23 @@ func (svc *Service) errorContent(err error) map[string]any {
 
 // writeRPCResult writes a successful JSON-RPC response. `id` is echoed back as raw JSON so
 // numeric and string IDs round-trip unchanged.
-func writeRPCResult(w http.ResponseWriter, id json.RawMessage, result any) error {
-	w.Header().Set("Content-Type", "application/json")
-	resp := map[string]any{
+func writeRPCResult(w http.ResponseWriter, id jsontext.Value, result any) error {
+	body, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      id,
 		"result":  result,
+	}, json.Deterministic(true), jsonv1.FormatDurationAsNano(true))
+	if err != nil {
+		return errors.Trace(err)
 	}
-	return errors.Trace(json.NewEncoder(w).Encode(resp))
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(body)
+	return errors.Trace(err)
 }
 
 // writeRPCError writes a JSON-RPC failure envelope. A nil/empty `id` is rendered as
 // `"id": null` per spec.
-func writeRPCError(w http.ResponseWriter, id json.RawMessage, rpcErr *jsonrpcError) error {
+func writeRPCError(w http.ResponseWriter, id jsontext.Value, rpcErr *jsonrpcError) error {
 	w.Header().Set("Content-Type", "application/json")
 	resp := map[string]any{
 		"jsonrpc": "2.0",
@@ -487,8 +499,13 @@ func writeRPCError(w http.ResponseWriter, id json.RawMessage, rpcErr *jsonrpcErr
 	} else {
 		resp["id"] = nil
 	}
+	body, err := json.Marshal(resp)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	if rpcErr.statusCode != 0 {
 		w.WriteHeader(rpcErr.statusCode)
 	}
-	return errors.Trace(json.NewEncoder(w).Encode(resp))
+	_, err = w.Write(body)
+	return errors.Trace(err)
 }

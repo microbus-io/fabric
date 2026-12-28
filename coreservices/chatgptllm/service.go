@@ -20,7 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"math"
 	"mime"
@@ -381,7 +381,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		}
 	}
 
-	body, err := json.Marshal(reqBody)
+	body, err := json.Marshal(reqBody, json.Deterministic(true))
 	if err != nil {
 		return nil, "", llmapi.Usage{}, errors.Trace(err)
 	}

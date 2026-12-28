@@ -18,7 +18,8 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"flag"
 	"os"
 	"path/filepath"
@@ -75,13 +76,13 @@ func TestPickContent(t *testing.T) {
 	assert := testarossa.For(t)
 
 	ct, schema := pickContent(map[string]oasMediaType{
-		"application/json": {Schema: json.RawMessage(`{"type":"object"}`)},
+		"application/json": {Schema: jsontext.Value(`{"type":"object"}`)},
 	})
 	assert.Equal("application/json", ct, "json content type")
 	assert.NotNil(schema, "json schema present")
 
 	ct, schema = pickContent(map[string]oasMediaType{
-		"application/hal+json": {Schema: json.RawMessage(`{"type":"object"}`)},
+		"application/hal+json": {Schema: jsontext.Value(`{"type":"object"}`)},
 	})
 	assert.Equal("application/hal+json", ct, "+json suffix matched")
 	assert.NotNil(schema, "hal+json schema present")
@@ -112,17 +113,17 @@ func TestGoScalarType(t *testing.T) {
 		{``, ""},
 	}
 	for _, c := range cases {
-		assert.Equal(c.want, goScalarType(json.RawMessage(c.schema)), "goScalarType(%s)", c.schema)
+		assert.Equal(c.want, goScalarType(jsontext.Value(c.schema)), "goScalarType(%s)", c.schema)
 	}
 }
 
 func TestStripRefPrefix(t *testing.T) {
 	assert := testarossa.For(t)
 
-	got := string(stripRefPrefix(json.RawMessage(`{"$ref":"#/components/schemas/Pet"}`)))
+	got := string(stripRefPrefix(jsontext.Value(`{"$ref":"#/components/schemas/Pet"}`)))
 	assert.Equal(`{"$ref":"Pet"}`, got, "top-level ref stripped")
 
-	got = string(stripRefPrefix(json.RawMessage(
+	got = string(stripRefPrefix(jsontext.Value(
 		`{"type":"object","properties":{"cat":{"$ref":"#/components/schemas/Category"}},` +
 			`"tags":{"type":"array","items":{"$ref":"#/components/schemas/Tag"}}}`)))
 	assert.Contains(got, `"$ref":"Category"`, "nested ref stripped")
@@ -130,7 +131,7 @@ func TestStripRefPrefix(t *testing.T) {
 	assert.NotContains(got, "#/components/schemas/", "no prefix remains")
 
 	// A ref that is not a schema pointer is left untouched.
-	got = string(stripRefPrefix(json.RawMessage(`{"$ref":"#/components/parameters/Foo"}`)))
+	got = string(stripRefPrefix(jsontext.Value(`{"$ref":"#/components/parameters/Foo"}`)))
 	assert.Equal(`{"$ref":"#/components/parameters/Foo"}`, got, "non-schema ref untouched")
 
 	assert.Equal("", string(stripRefPrefix(nil)), "empty stays empty")
@@ -139,9 +140,9 @@ func TestStripRefPrefix(t *testing.T) {
 func TestClassify(t *testing.T) {
 	assert := testarossa.For(t)
 
-	jsonBody := &SpecsBody{ContentType: "application/json", Schema: json.RawMessage(`{}`)}
+	jsonBody := &SpecsBody{ContentType: "application/json", Schema: jsontext.Value(`{}`)}
 	rawBody := &SpecsBody{ContentType: "multipart/form-data"}
-	jsonResp := &SpecsResponse{Status: 200, ContentType: "application/json", Schema: json.RawMessage(`{}`)}
+	jsonResp := &SpecsResponse{Status: 200, ContentType: "application/json", Schema: jsontext.Value(`{}`)}
 	binResp := &SpecsResponse{Status: 200, ContentType: "image/png"}
 	noResp := &SpecsResponse{Status: 204}
 

@@ -17,7 +17,8 @@ limitations under the License.
 package toolschema
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"strings"
 	"testing"
@@ -367,7 +368,7 @@ func TestToolSchema_SplitArguments(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert := testarossa.For(t)
-			query, body, err := SplitArguments(json.RawMessage(tc.arguments), tc.queryArguments)
+			query, body, err := SplitArguments(jsontext.Value(tc.arguments), tc.queryArguments)
 			assert.NoError(err)
 			assert.Equal(tc.query, query.Encode())
 			assert.Equal(tc.body, string(body))
@@ -375,6 +376,6 @@ func TestToolSchema_SplitArguments(t *testing.T) {
 	}
 
 	assert := testarossa.For(t)
-	_, _, err := SplitArguments(json.RawMessage(`[1]`), []string{"key"})
+	_, _, err := SplitArguments(jsontext.Value(`[1]`), []string{"key"})
 	assert.Error(err)
 }

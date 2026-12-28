@@ -17,6 +17,8 @@ limitations under the License.
 package utils
 
 import (
+	jsonv1 "encoding/json"
+	"encoding/json/jsontext"
 	"math"
 	"net/http"
 	"testing"
@@ -78,4 +80,34 @@ func TestUtils_NormalizeClaims(t *testing.T) {
 		_, err := NormalizeClaims(map[string]any{"sub": func() {}})
 		assert.Error(err)
 	})
+}
+
+// TestUtils_ResolveClaimNumbers checks the type that each number of the claims is resolved to.
+func TestUtils_ResolveClaimNumbers(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	claims := map[string]any{
+		"small":    jsonv1.Number("42"),
+		"negative": jsonv1.Number("-9007199254740991"),
+		"fraction": jsonv1.Number("2.5"),
+		"exponent": jsonv1.Number("1e3"),
+		"id":       jsonv1.Number("856049323422744577"),
+		"huge":     jsonv1.Number("1e400"),
+		"text":     "856049323422744577",
+		"nested":   map[string]any{"id": jsonv1.Number("856049323422744578")},
+		"list":     []any{jsonv1.Number("1"), jsonv1.Number("9007199254740993")},
+	}
+	ResolveClaimNumbers(claims)
+	assert.Expect(
+		claims["small"], float64(42),
+		claims["negative"], float64(-9007199254740991),
+		claims["fraction"], 2.5,
+		claims["exponent"], float64(1000),
+		claims["id"], int64(856049323422744577),
+		claims["huge"], jsontext.Value("1e400"),
+		claims["text"], "856049323422744577",
+		claims["nested"], map[string]any{"id": int64(856049323422744578)},
+		claims["list"], []any{float64(1), int64(9007199254740993)},
+	)
 }

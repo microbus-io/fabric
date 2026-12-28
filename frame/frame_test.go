@@ -428,3 +428,35 @@ func TestFrame_Answer(t *testing.T) {
 		assert.Equal(1, max, "%s", header)
 	}
 }
+
+// TestFrame_ActorLargeIntegers checks that an integer claim beyond 2^53 keeps its digits, in IfActor and in ParseActor.
+func TestFrame_ActorLargeIntegers(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	f := Of(make(http.Header))
+	f.SetToken(signTestJWT(t, map[string]any{
+		"iss": "my_issuer",
+		"id":  int64(856049323422744577),
+		"ids": []int64{856049323422744577},
+	}))
+
+	// 856049323422744578 rounds to the same float64
+	ok, err := f.IfActor("id==856049323422744577 && ids->856049323422744577")
+	if assert.NoError(err) {
+		assert.True(ok)
+	}
+	ok, err = f.IfActor("id==856049323422744578 || ids->856049323422744578")
+	if assert.NoError(err) {
+		assert.False(ok)
+	}
+
+	var actor struct {
+		ID  int64   `json:"id"`
+		IDs []int64 `json:"ids"`
+	}
+	ok, err = f.ParseActor(&actor)
+	if assert.NoError(err) && assert.True(ok) {
+		assert.Expect(actor.ID, int64(856049323422744577), actor.IDs, []int64{856049323422744577})
+	}
+}

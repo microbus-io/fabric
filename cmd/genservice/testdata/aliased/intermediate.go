@@ -4,7 +4,8 @@ package aliased
 
 import (
 	"context"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	jsonv2 "encoding/json/v2"
 	value "image"
 	"net/http"
 	"net/url"
@@ -114,7 +115,7 @@ the workflow's In and Out only as api types, must not import.`),
 		cfg.DefaultValue(aliasedapi.Endpoint.Default),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v url.URL
-			err := json.Unmarshal([]byte(_value), &v)
+			err := jsonv2.Unmarshal([]byte(_value), &v, jsonv1.FormatDurationAsNano(true))
 			if err != nil {
 				return errors.Trace(err)
 			}
@@ -127,7 +128,7 @@ the workflow's In and Out only as api types, must not import.`),
 		cfg.DefaultValue(aliasedapi.Origin.Default),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v value.Point
-			err := json.Unmarshal([]byte(_value), &v)
+			err := jsonv2.Unmarshal([]byte(_value), &v, jsonv1.FormatDurationAsNano(true))
 			if err != nil {
 				return errors.Trace(err)
 			}
@@ -211,14 +212,15 @@ func (svc *Intermediate) doFlow(w http.ResponseWriter, r *http.Request) (err err
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(struct {
+	_body, err := jsonv2.Marshal(struct {
 		Graph *workflow.Graph `json:"graph"`
 	}{Graph: graph})
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 /*
@@ -247,14 +249,14 @@ Endpoint is a struct config of a standard library type.
 */
 func (svc *Intermediate) Endpoint() (value url.URL) { // MARKER: Endpoint
 	_val := svc.Config(aliasedapi.Endpoint.Name)
-	_ = json.Unmarshal([]byte(_val), &value)
+	_ = jsonv2.Unmarshal([]byte(_val), &value, jsonv1.FormatDurationAsNano(true))
 	_ = dv8.Validate(svc.Lifetime(), &value) // Apply normalizing directives
 	return value
 }
 
 // SetEndpoint sets the value of the configuration property.
 func (svc *Intermediate) SetEndpoint(value url.URL) (err error) { // MARKER: Endpoint
-	_data, err := json.Marshal(value)
+	_data, err := jsonv2.Marshal(value, jsonv1.FormatDurationAsNano(true))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -266,14 +268,14 @@ Origin is a struct config of a package imported under the name of a parameter of
 */
 func (svc *Intermediate) Origin() (value value.Point) { // MARKER: Origin
 	_val := svc.Config(aliasedapi.Origin.Name)
-	_ = json.Unmarshal([]byte(_val), &value)
+	_ = jsonv2.Unmarshal([]byte(_val), &value, jsonv1.FormatDurationAsNano(true))
 	_ = dv8.Validate(svc.Lifetime(), &value) // Apply normalizing directives
 	return value
 }
 
 // SetOrigin sets the value of the configuration property.
 func (svc *Intermediate) SetOrigin(value value.Point) (err error) { // MARKER: Origin
-	_data, err := json.Marshal(value)
+	_data, err := jsonv2.Marshal(value, jsonv1.FormatDurationAsNano(true))
 	if err != nil {
 		return errors.Trace(err)
 	}

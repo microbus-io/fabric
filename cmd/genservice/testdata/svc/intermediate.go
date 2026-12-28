@@ -4,7 +4,8 @@ package svc
 
 import (
 	"context"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	jsonv2 "encoding/json/v2"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -243,7 +244,7 @@ through a backtick raw string (real newlines, not a literal \n) into the manifes
 		cfg.Validation(svcapi.Mascot.Validation),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v svcapi.Pet
-			err := json.Unmarshal([]byte(_value), &v)
+			err := jsonv2.Unmarshal([]byte(_value), &v, jsonv1.FormatDurationAsNano(true))
 			if err != nil {
 				return errors.Trace(err)
 			}
@@ -389,7 +390,7 @@ func (svc *Intermediate) doAltHost(w http.ResponseWriter, r *http.Request) (err 
 // doProcessStep handles marshaling for ProcessStep.
 func (svc *Intermediate) doProcessStep(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ProcessStep
 	var flow workflow.Flow
-	err = json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -413,18 +414,19 @@ func (svc *Intermediate) doProcessStep(w http.ResponseWriter, r *http.Request) (
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doReviewStep handles marshaling for ReviewStep.
 func (svc *Intermediate) doReviewStep(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ReviewStep
 	var flow workflow.Flow
-	err = json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -448,12 +450,13 @@ func (svc *Intermediate) doReviewStep(w http.ResponseWriter, r *http.Request) (e
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doMainFlow handles marshaling for MainFlow.
@@ -469,14 +472,15 @@ func (svc *Intermediate) doMainFlow(w http.ResponseWriter, r *http.Request) (err
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(struct {
+	_body, err := jsonv2.Marshal(struct {
 		Graph *workflow.Graph `json:"graph"`
 	}{Graph: graph})
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 /*
@@ -585,14 +589,14 @@ Mascot is the pet representing the microservice; exercises a struct-valued confi
 */
 func (svc *Intermediate) Mascot() (value svcapi.Pet) { // MARKER: Mascot
 	_val := svc.Config(svcapi.Mascot.Name)
-	_ = json.Unmarshal([]byte(_val), &value)
+	_ = jsonv2.Unmarshal([]byte(_val), &value, jsonv1.FormatDurationAsNano(true))
 	_ = dv8.Validate(svc.Lifetime(), &value) // Apply normalizing directives
 	return value
 }
 
 // SetMascot sets the value of the configuration property.
 func (svc *Intermediate) SetMascot(value svcapi.Pet) (err error) { // MARKER: Mascot
-	_data, err := json.Marshal(value)
+	_data, err := jsonv2.Marshal(value, jsonv1.FormatDurationAsNano(true))
 	if err != nil {
 		return errors.Trace(err)
 	}

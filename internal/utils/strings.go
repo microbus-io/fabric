@@ -19,7 +19,7 @@ package utils
 import (
 	"bytes"
 	"encoding"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"math/rand/v2"
 	"regexp"
@@ -223,7 +223,7 @@ func TruncateString(s string, maxLen int) string {
 
 // IsJSONObject reports whether the text is a JSON object.
 func IsJSONObject(text []byte) bool {
-	return bytes.HasPrefix(bytes.TrimSpace(text), []byte("{")) && json.Valid(text)
+	return bytes.HasPrefix(bytes.TrimSpace(text), []byte("{")) && jsontext.Value(text).IsValid()
 }
 
 // UnescapeBraces returns the URL with the braces of its path arguments, such as {name}, written plainly, after they were

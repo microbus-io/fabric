@@ -19,7 +19,8 @@ package configurator
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"net/http"
 	"os"
 	"sync"
@@ -193,10 +194,13 @@ func (svc *Service) PeriodicRefresh(ctx context.Context) (err error) {
 	return errors.Trace(err)
 }
 
-// repoText returns the values of the repo as JSON text, which is the same for two repos only if their values are.
+// repoText returns the values of the repo as JSON text in the canonical form of RFC 8785, which is the same for two
+// repos only if their values are, also on replicas of different builds.
 func repoText(repo *cfg.ConfigStore) []byte {
-	text, _ := json.Marshal(repo.Values()) // Maps are written in the order of their keys
-	return text
+	text, _ := json.Marshal(repo.Values())
+	value := jsontext.Value(text)
+	value.Canonicalize()
+	return value
 }
 
 // publishSync syncs the current repo with peers, and adopts that of a peer that has a newer one. It logs the peers that

@@ -19,7 +19,8 @@ package llm
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"maps"
 	"net/http"
@@ -229,14 +230,14 @@ func operationToTool(toolURL, method string, op *openapi.Operation, doc *openapi
 	if !toolschema.TakesObject(doc, op) {
 		return llmapi.Tool{}, errors.New("tool input is not an object", http.StatusBadRequest)
 	}
-	schema, err := json.Marshal(toolschema.Input(doc, op))
+	schema, err := json.Marshal(toolschema.Input(doc, op), json.Deterministic(true))
 	if err != nil {
 		return llmapi.Tool{}, errors.Trace(err)
 	}
-	var outputSchema json.RawMessage
+	var outputSchema jsontext.Value
 	output := toolschema.Output(doc, op)
 	if output != nil {
-		outputSchema, err = json.Marshal(output)
+		outputSchema, err = json.Marshal(output, json.Deterministic(true))
 		if err != nil {
 			return llmapi.Tool{}, errors.Trace(err)
 		}
@@ -278,7 +279,7 @@ func firstWord(s string) string {
 
 // toolErrorResult returns the result that tells the LLM that a tool failed. The provider of the LLM is outside the
 // application, so it is not given the internal details of the error other than in LOCAL and TESTING.
-func (svc *Service) toolErrorResult(err error) json.RawMessage {
+func (svc *Service) toolErrorResult(err error) jsontext.Value {
 	redact := svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING
 	_, message := utils.ToolError(err, redact)
 	result, _ := json.Marshal(map[string]string{"error": message})
@@ -287,9 +288,9 @@ func (svc *Service) toolErrorResult(err error) json.RawMessage {
 
 // toolArguments returns the arguments of a tool call, or an error if they are not a JSON object. A call without any has
 // those of an empty object.
-func toolArguments(tc llmapi.ToolCall) (arguments json.RawMessage, err error) {
+func toolArguments(tc llmapi.ToolCall) (arguments jsontext.Value, err error) {
 	if len(tc.Arguments) == 0 {
-		return json.RawMessage("{}"), nil
+		return jsontext.Value("{}"), nil
 	}
 	if !utils.IsJSONObject(tc.Arguments) {
 		return nil, errors.New("tool arguments are not a JSON object", http.StatusBadRequest)
@@ -298,18 +299,18 @@ func toolArguments(tc llmapi.ToolCall) (arguments json.RawMessage, err error) {
 }
 
 // declaredFields returns the fields that the schema of an object declares. Without a schema, it returns them all.
-func declaredFields(fields map[string]json.RawMessage, schema json.RawMessage) (map[string]json.RawMessage, error) {
+func declaredFields(fields map[string]jsontext.Value, schema jsontext.Value) (map[string]jsontext.Value, error) {
 	if len(schema) == 0 {
 		return fields, nil
 	}
 	var object struct {
-		Properties map[string]json.RawMessage `json:"properties"`
+		Properties map[string]jsontext.Value `json:"properties"`
 	}
 	err := json.Unmarshal(schema, &object)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	declared := map[string]json.RawMessage{}
+	declared := map[string]jsontext.Value{}
 	for name, value := range fields {
 		_, ok := object.Properties[name]
 		if ok {
@@ -321,7 +322,7 @@ func declaredFields(fields map[string]json.RawMessage, schema json.RawMessage) (
 
 // toolResult returns the result of a tool call from the JSON that the tool replied with, whose attachments are taken out of
 // the Output to the Attachments.
-func toolResult(callID string, reply []byte, outputSchema json.RawMessage) (result llmapi.ToolResult, err error) {
+func toolResult(callID string, reply []byte, outputSchema jsontext.Value) (result llmapi.ToolResult, err error) {
 	result = llmapi.ToolResult{CallID: callID, Output: string(reply)}
 	if len(outputSchema) == 0 {
 		return result, nil

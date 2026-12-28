@@ -16,7 +16,9 @@ limitations under the License.
 
 package geminillm
 
-import "encoding/json"
+import (
+	"encoding/json/jsontext"
+)
 
 type geminiRequest struct {
 	Contents          []geminiContent  `json:"contents"`
@@ -84,8 +86,8 @@ type geminiFileData struct {
 }
 
 type geminiFuncCall struct {
-	Name string          `json:"name"`
-	Args json.RawMessage `json:"args"` // Raw, since large numbers lose digits when decoded
+	Name string         `json:"name"`
+	Args jsontext.Value `json:"args"` // Raw, since large numbers lose digits when decoded
 }
 
 type geminiFuncResp struct {
@@ -98,9 +100,9 @@ type geminiToolDec struct {
 }
 
 type geminiFunc struct {
-	Name                 string          `json:"name"`
-	Description          string          `json:"description,omitzero"`
-	ParametersJSONSchema json.RawMessage `json:"parametersJsonSchema"` // Not parameters, which is not JSON Schema
+	Name                 string         `json:"name"`
+	Description          string         `json:"description,omitzero"`
+	ParametersJSONSchema jsontext.Value `json:"parametersJsonSchema"` // Not parameters, which is not JSON Schema
 }
 
 type geminiResponse struct {

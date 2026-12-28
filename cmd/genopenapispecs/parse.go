@@ -18,7 +18,8 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"strings"
 
 	"github.com/microbus-io/errors"
@@ -102,12 +103,12 @@ type oasOperation struct {
 }
 
 type oasParameter struct {
-	Ref         string          `json:"$ref"`
-	Name        string          `json:"name"`
-	In          string          `json:"in"`
-	Description string          `json:"description"`
-	Required    bool            `json:"required"`
-	Schema      json.RawMessage `json:"schema"`
+	Ref         string         `json:"$ref"`
+	Name        string         `json:"name"`
+	In          string         `json:"in"`
+	Description string         `json:"description"`
+	Required    bool           `json:"required"`
+	Schema      jsontext.Value `json:"schema"`
 }
 
 type oasRequestBody struct {
@@ -124,11 +125,11 @@ type oasResponse struct {
 }
 
 type oasMediaType struct {
-	Schema json.RawMessage `json:"schema"`
+	Schema jsontext.Value `json:"schema"`
 }
 
 type oasComponents struct {
-	Schemas         map[string]json.RawMessage   `json:"schemas"`
+	Schemas         map[string]jsontext.Value    `json:"schemas"`
 	Parameters      map[string]oasParameter      `json:"parameters"`
 	RequestBodies   map[string]oasRequestBody    `json:"requestBodies"`
 	Responses       map[string]oasResponse       `json:"responses"`
@@ -171,7 +172,7 @@ func toJSON(raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	j, err := json.Marshal(tree)
+	j, err := json.Marshal(tree, json.Deterministic(true))
 	if err != nil {
 		return nil, errors.Trace(err)
 	}

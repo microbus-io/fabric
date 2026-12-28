@@ -19,7 +19,8 @@ package pub
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/v2"
 	"net/http"
 	"net/url"
 	"slices"
@@ -439,7 +440,7 @@ func Actor(claims any) Option {
 			req.Header.Del(frame.HeaderActor)
 			return nil
 		}
-		b, err := json.Marshal(claims)
+		b, err := json.Marshal(claims, jsonv1.FormatDurationAsNano(true))
 		if err != nil {
 			return errors.Trace(err)
 		}

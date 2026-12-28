@@ -20,7 +20,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/v2"
 	"math"
 	"net/http"
 	"sort"
@@ -494,7 +495,7 @@ func (f Frame) SetActor(claims any) error {
 		f.h.Del(HeaderActor)
 		return nil
 	}
-	b, err := json.Marshal(claims)
+	b, err := json.Marshal(claims, jsonv1.FormatDurationAsNano(true))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -528,7 +529,7 @@ func (f Frame) actorClaims() (jwt.MapClaims, error) {
 	if value == "" || !utils.LooksLikeJWT(value) {
 		return nil, nil
 	}
-	token, _, err := jwt.NewParser().ParseUnverified(value, jwt.MapClaims{})
+	token, _, err := jwt.NewParser(jwt.WithJSONNumber()).ParseUnverified(value, jwt.MapClaims{})
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
@@ -536,6 +537,7 @@ func (f Frame) actorClaims() (jwt.MapClaims, error) {
 	if !ok {
 		return nil, nil
 	}
+	utils.ResolveClaimNumbers(claims)
 	return claims, nil
 }
 
@@ -549,11 +551,11 @@ func (f Frame) ParseActor(obj any) (ok bool, err error) {
 	if claims == nil {
 		return false, nil
 	}
-	b, err := json.Marshal(claims)
+	b, err := json.Marshal(claims, jsonv1.FormatDurationAsNano(true))
 	if err != nil {
 		return false, errors.Trace(err)
 	}
-	err = json.Unmarshal(b, &obj)
+	err = json.Unmarshal(b, obj, jsonv1.FormatDurationAsNano(true))
 	if err != nil {
 		return false, errors.Trace(err)
 	}

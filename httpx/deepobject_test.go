@@ -17,8 +17,9 @@ limitations under the License.
 package httpx
 
 import (
-	"encoding/json"
+	jsonv1 "encoding/json"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -96,16 +97,16 @@ func TestHttpx_DeepObjectRequestPath(t *testing.T) {
 
 	var data struct {
 		X struct {
-			A int
-			B int
+			A int `json:"a"`
+			B int `json:"b"`
 			Y struct {
-				C int
-				D int
-			}
-		}
-		S string
-		B bool
-		E string
+				C int `json:"c"`
+				D int `json:"d"`
+			} `json:"y"`
+		} `json:"x"`
+		S string `json:"s"`
+		B bool   `json:"b"`
+		E string `json:"e"`
 	}
 	r, err := http.NewRequest("GET", `/path?x.a=5&x[b]=3&x.y.c=1&x[y][d]=2&s=str&b=true&e=`, nil)
 	assert.NoError(err)
@@ -177,7 +178,7 @@ func TestHttpx_DeepObjectNestingLimit(t *testing.T) {
 		Next *Node `json:"n"`
 	}
 	type Decoder struct {
-		Raw json.RawMessage `json:"n"`
+		Raw jsontext.Value `json:"n"`
 	}
 	nested := func(segments int) string {
 		return "n" + strings.Repeat(".n", segments-1)
@@ -434,14 +435,14 @@ func TestHttpx_DeepObjectTargetTypes(t *testing.T) {
 		Quoted  int               `json:"quoted,string"`
 		Version deepTestVersion   `json:"version"`
 		Ptr     *string           `json:"ptr"`
-		Raw     json.RawMessage   `json:"raw"`
+		Raw     jsontext.Value    `json:"raw"`
 		Any     any               `json:"any"`
 		Items   []Item            `json:"items"`
 	}
 	assert := testarossa.For(t)
 	var in In
 	err := DecodeDeepObject(url.Values{
-		"ZIP":           {"94110"},
+		"zip":           {"94110"},
 		"count":         {"5"},
 		"flag":          {"true"},
 		"on":            {"true"},
@@ -473,7 +474,7 @@ func TestHttpx_DeepObjectTargetTypes(t *testing.T) {
 		if assert.NotNil(in.Ptr) {
 			assert.Equal("7", *in.Ptr)
 		}
-		assert.Equal(json.RawMessage("5"), in.Raw)
+		assert.Equal(jsontext.Value("5"), in.Raw)
 		assert.Equal(float64(5), in.Any)
 		assert.Equal("12", in.Code)
 		assert.Equal([]Item{{Name: "1", Qty: 2}}, in.Items)
@@ -501,7 +502,6 @@ func TestHttpx_DeepObjectNull(t *testing.T) {
 	}
 	type In struct {
 		Text     string            `json:"text"`
-		Code     string            `json:"code,string"`
 		ID       deepTestID        `json:"id"`
 		Texts    []string          `json:"texts"`
 		TextMap  map[string]string `json:"textMap"`
@@ -516,7 +516,7 @@ func TestHttpx_DeepObjectNull(t *testing.T) {
 		List   []string       `json:"list"`
 		Map    map[string]int `json:"map"`
 		Bytes  []byte         `json:"bytes"`
-		Number json.Number    `json:"number"`
+		Number jsonv1.Number  `json:"number"`
 		Count  int            `json:"count"`
 		On     bool           `json:"on"`
 		PCount *int           `json:"pcount"`
@@ -530,12 +530,11 @@ func TestHttpx_DeepObjectNull(t *testing.T) {
 		for _, val := range []string{`null`, `"null"`} {
 			var in In
 			err := DecodeDeepObject(url.Values{
-				"text": {val}, "code": {val}, "id": {val}, "texts[0]": {val}, "textMap[k]": {val},
+				"text": {val}, "id": {val}, "texts[0]": {val}, "textMap[k]": {val},
 			}, &in)
 			if assert.NoError(err) {
 				assert.Equal(In{
 					Text:    word,
-					Code:    word,
 					ID:      "null",
 					Texts:   []string{word},
 					TextMap: map[string]string{"k": word},
@@ -570,12 +569,8 @@ func TestHttpx_DeepObjectNull(t *testing.T) {
 		}, &in)
 		if assert.NoError(err) {
 			assert.Equal(In{
-				StructID: deepTestStructID{Value: "a"},
-				PTexts:   []*string{nil},
-				Anys:     []any{nil},
-				Number:   "5",
-				Count:    count,
-				On:       true,
+				PTexts: []*string{nil},
+				Anys:   []any{nil},
 			}, in)
 		}
 	})
@@ -622,7 +617,6 @@ func TestHttpx_DeepObjectNull(t *testing.T) {
 		for _, text := range []string{word, quoted, twice, `"`, `""`, `"a"`} {
 			sent := In{
 				Text:     text,
-				Code:     text,
 				ID:       deepTestID(text),
 				Texts:    []string{text},
 				TextMap:  map[string]string{"k": text},
@@ -632,6 +626,7 @@ func TestHttpx_DeepObjectNull(t *testing.T) {
 				Inner:    deepTestInner{Name: text},
 				Any:      text,
 				Anys:     []any{"a", nil, text},
+				Bytes:    []byte("b"), // A nil []byte is written as "", which is read back as an empty one
 				Number:   "0",
 			}
 			values, err := EncodeDeepObject(sent)
@@ -668,12 +663,12 @@ func TestHttpx_DeepObjectNull(t *testing.T) {
 		sent := Maps{
 			Texts: map[string]*string{"nil": nil, "text": &text},
 			Anys:  map[string]any{"nil": nil, "text": "null"},
-			Deep:  map[string]map[string]any{"nil": nil, "a": {"nil": nil}},
-			Lists: map[string][]string{"nil": nil, "a": {"b"}},
+			Deep:  map[string]map[string]any{"a": {"nil": nil}},
+			Lists: map[string][]string{"a": {"b"}},
 		}
 		values, err := EncodeDeepObject(sent)
 		assert.NoError(err)
-		assert.Equal("null", values.Get("nil"))
+		assert.False(values.Has("nil")) // A nil map is an empty one, which is left out
 		assert.False(values.Has("zero"))
 		var received Maps
 		err = DecodeDeepObject(values, &received)
@@ -952,25 +947,43 @@ func TestHttpx_DeepObjectMatchesBody(t *testing.T) {
 	assert.Equal("", ambiguousQuery.deepTestSharedA.Code)
 	assert.Equal("y", ambiguousQuery.Other)
 
-	// A field tagged case:strict does not match regardless of case
-	type Strict struct {
-		Name string `json:"name,case:strict"`
+	// A name matches exactly, and regardless of case, dashes and underscores only with the case:ignore option
+	type Cased struct {
+		Name   string `json:"name"`
+		Region string `json:"home_region,case:ignore"`
 	}
-	var strictQuery, strictBody Strict
-	err = DecodeDeepObject(url.Values{"NAME": {"Ada"}}, &strictQuery)
+	var casedQuery, casedBody Cased
+	err = DecodeDeepObject(url.Values{"NAME": {"Ada"}, "HomeRegion": {"EU"}}, &casedQuery)
 	assert.NoError(err)
-	err = json.Unmarshal([]byte(`{"NAME":"Ada"}`), &strictBody)
+	err = json.Unmarshal([]byte(`{"NAME":"Ada","HomeRegion":"EU"}`), &casedBody)
 	assert.NoError(err)
-	assert.Equal(strictBody, strictQuery)
-	assert.Equal("", strictQuery.Name)
+	assert.Equal(casedBody, casedQuery)
+	assert.Expect(casedQuery.Name, "", casedQuery.Region, "EU")
 
-	// A json.Number takes only a number
+	// A struct field with the embed option is inlined, and a non-struct one is skipped
+	type Address struct {
+		City string `json:"city"`
+	}
+	type Embedded struct {
+		Name    string         `json:"name"`
+		Address Address        `json:",embed"`
+		Rest    map[string]any `json:",embed"`
+	}
+	var embedQuery, embedBody Embedded
+	err = DecodeDeepObject(url.Values{"name": {"Ada"}, "city": {"London"}}, &embedQuery)
+	assert.NoError(err)
+	err = json.Unmarshal([]byte(`{"name":"Ada","city":"London"}`), &embedBody)
+	assert.NoError(err)
+	assert.Equal(embedBody.Address, embedQuery.Address)
+	assert.Expect(embedQuery.Name, "Ada", embedQuery.Address.City, "London")
+
+	// A jsonv1.Number takes only a number
 	var num struct {
-		N json.Number `json:"n"`
+		N jsonv1.Number `json:"n"`
 	}
 	err = DecodeDeepObject(url.Values{"n": {"12.5"}}, &num)
 	if assert.NoError(err) {
-		assert.Equal(json.Number("12.5"), num.N)
+		assert.Equal(jsonv1.Number("12.5"), num.N)
 	}
 	for _, value := range []string{"alpha", "", "1."} {
 		err = DecodeDeepObject(url.Values{"n": {value}}, &num)
@@ -1049,7 +1062,7 @@ func TestHttpx_DeepObjectTargetedUpdates(t *testing.T) {
 		assert.Nil(in.Tags)
 	}
 
-	// and leaves a field that is not nullable unchanged, so it keeps what the body set
+	// and sets any other value to zero, other than a string, in which it is the text
 	var counted struct {
 		Count int    `json:"count"`
 		Name  string `json:"name"`
@@ -1058,7 +1071,7 @@ func TestHttpx_DeepObjectTargetedUpdates(t *testing.T) {
 	counted.Name = "kept"
 	err = DecodeDeepObject(url.Values{"count": {"null"}, "name": {"null"}}, &counted)
 	if assert.NoError(err) {
-		assert.Equal(9, counted.Count)
+		assert.Equal(0, counted.Count)
 		assert.Equal("null", counted.Name)
 	}
 
@@ -1185,7 +1198,7 @@ func decodeDeepObjectReference(values url.Values, obj any) error {
 					if err != nil {
 						node[seg] = v
 					} else {
-						node[seg] = json.Number(v)
+						node[seg] = jsonv1.Number(v)
 					}
 				default:
 					node[seg] = v

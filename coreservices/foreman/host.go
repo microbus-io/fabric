@@ -3,7 +3,8 @@ package foreman
 import (
 	"cmp"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"strings"
@@ -67,7 +68,7 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 	var wrapper struct {
 		Graph workflow.Graph `json:"graph"`
 	}
-	err = json.NewDecoder(httpRes.Body).Decode(&wrapper)
+	err = json.UnmarshalRead(httpRes.Body, &wrapper)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
@@ -188,12 +189,13 @@ func (svc *Service) mintActorToken(ctx context.Context) (string, error) {
 	if baggage.Len() == 0 {
 		return "", nil
 	}
-	var actorClaims map[string]any
+	var actorClaims map[string]jsontext.Value // Raw, so that a large number keeps its digits
 	err := baggage.Parse(&actorClaims)
 	if err != nil {
 		return "", errors.Trace(err, http.StatusBadRequest)
 	}
-	iss, _ := actorClaims["iss"].(string)
+	var iss string
+	json.Unmarshal(actorClaims["iss"], &iss)
 	if iss == "" {
 		return "", errors.New("actor has no iss claim", http.StatusBadRequest)
 	}

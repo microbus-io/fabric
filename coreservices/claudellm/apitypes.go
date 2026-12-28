@@ -16,7 +16,9 @@ limitations under the License.
 
 package claudellm
 
-import "encoding/json"
+import (
+	"encoding/json/jsontext"
+)
 
 type claudeRequest struct {
 	Model        string               `json:"model"`
@@ -42,7 +44,7 @@ type claudeContentBlock struct {
 	Text         string              `json:"text,omitzero"`
 	ID           string              `json:"id,omitzero"`
 	Name         string              `json:"name,omitzero"`
-	Input        json.RawMessage     `json:"input,omitzero"`
+	Input        jsontext.Value      `json:"input,omitzero"`
 	ToolUseID    string              `json:"tool_use_id,omitzero"`
 	Content      any                 `json:"content,omitzero"` // tool_result: text, or a list of blocks
 	Source       *claudeSource       `json:"source,omitzero"`
@@ -60,7 +62,7 @@ type claudeSource struct {
 type claudeTool struct {
 	Name         string              `json:"name"`
 	Description  string              `json:"description,omitzero"`
-	InputSchema  json.RawMessage     `json:"input_schema"`
+	InputSchema  jsontext.Value      `json:"input_schema"`
 	CacheControl *claudeCacheControl `json:"cache_control,omitzero"`
 }
 

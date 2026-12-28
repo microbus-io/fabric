@@ -20,7 +20,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"net/url"
@@ -70,17 +72,9 @@ func SetRequestBody(r *http.Request, body any) error {
 		}
 		if !hasContentType {
 			detected := ""
-			if len(v) >= 2 && v[0] == '{' && v[len(v)-1] == '}' {
-				err := json.Unmarshal(v, &map[string]any{})
-				if err == nil {
-					detected = "application/json"
-				}
-			}
-			if len(v) >= 2 && v[0] == '[' && v[len(v)-1] == ']' {
-				err := json.Unmarshal(v, &[]any{})
-				if err == nil {
-					detected = "application/json"
-				}
+			if len(v) >= 2 && ((v[0] == '{' && v[len(v)-1] == '}') || (v[0] == '[' && v[len(v)-1] == ']')) &&
+				jsontext.Value(v).IsValid() {
+				detected = "application/json"
 			}
 			if detected == "" {
 				detected = http.DetectContentType(v)
@@ -108,7 +102,7 @@ func SetRequestBody(r *http.Request, body any) error {
 		if utils.IsNil(v) {
 			return SetRequestBody(r, nil)
 		}
-		j, err := json.Marshal(body)
+		j, err := json.Marshal(body, json.Deterministic(true), jsonv1.FormatDurationAsNano(true))
 		if err != nil {
 			return errors.Trace(err)
 		}

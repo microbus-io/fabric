@@ -18,7 +18,7 @@ package configurator
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"math/rand/v2"
 	"net/http"
 	"os"

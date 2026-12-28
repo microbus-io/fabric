@@ -16,7 +16,9 @@ limitations under the License.
 
 package chatgptllm
 
-import "encoding/json"
+import (
+	"encoding/json/jsontext"
+)
 
 // openaiRequest is the body of a POST to the OpenAI Responses API (/v1/responses). Store is always
 // false: the conversation is stateless (the full item log is sent each turn), so we never rely on
@@ -77,10 +79,10 @@ type openaiSummary struct {
 }
 
 type openaiTool struct {
-	Type        string          `json:"type"` // function
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitzero"`
-	Parameters  json.RawMessage `json:"parameters"`
+	Type        string         `json:"type"` // function
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitzero"`
+	Parameters  jsontext.Value `json:"parameters"`
 }
 
 // openaiResponse is the body of a Responses API completion.

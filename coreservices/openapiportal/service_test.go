@@ -17,9 +17,10 @@ limitations under the License.
 package openapiportal
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/base64"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"html"
 	"io"
 	"maps"
@@ -386,10 +387,10 @@ func TestOpenAPIPortal_Explorer(t *testing.T) { // MARKER: Explorer
 		sample, _, _ := strings.Cut(body, "</pre>")
 		sample = html.UnescapeString(sample)
 		person := `{"name":"string","born":"2006-01-02T15:04:05Z","address":{"city":"string"}}`
-		var compact bytes.Buffer
-		err := json.Compact(&compact, []byte(sample))
+		compact := jsontext.Value(sample)
+		err := compact.Compact()
 		assert.NoError(err)
-		assert.Equal(`{"person":`+person+`,"byName":{"key":`+person+`},"byID":{"0":{"city":"string"}}}`, compact.String())
+		assert.Equal(`{"person":`+person+`,"byName":{"key":`+person+`},"byID":{"0":{"city":"string"}}}`, string(compact))
 	})
 
 	t.Run("no_such_microservice", func(t *testing.T) {
@@ -483,4 +484,23 @@ func TestOpenAPIPortal_FailingMicroservice(t *testing.T) { // MARKER: Document
 	// The pages of the other microservices are not affected
 	statusCode, _ := get(t, tester, "https://openapi/?hostname=store.example")
 	testarossa.Equal(t, http.StatusOK, statusCode)
+}
+
+// TestOpenAPIPortal_LastingClaimsInFixedOrder checks that tokens with the same claims in another order, and with IDs and
+// times of their own, have the same lasting claims.
+func TestOpenAPIPortal_LastingClaimsInFixedOrder(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	token := func(payload string) string {
+		return "e30." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".sig"
+	}
+	first, err := lastingClaims(token(`{"a":1,"b":"x","c":[1,2],"d":{"e":true},"id":856049323422744577,"jti":"1","iat":5}`))
+	assert.NoError(err)
+	assert.Equal(`{"a":1,"b":"x","c":[1,2],"d":{"e":true},"id":856049323422744577}`, string(first))
+	for range 16 {
+		other, err := lastingClaims(token(`{"jti":"2","id":856049323422744577,"d":{"e":true},"c":[1,2],"b":"x","exp":9,"a":1}`))
+		assert.NoError(err)
+		assert.Equal(string(first), string(other))
+	}
 }

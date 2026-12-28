@@ -19,7 +19,8 @@ package geminillm
 import (
 	"bufio"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"strings"
@@ -270,7 +271,7 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		}
 		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
 			req, _ := http.ReadRequest(bufio.NewReader(r.Body))
-			err = json.NewDecoder(req.Body).Decode(&sent)
+			err = json.UnmarshalRead(req.Body, &sent)
 			assert.NoError(err)
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}],"modelVersion":"gemini-2.5-flash"}`))
@@ -280,7 +281,7 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 
 		const schema = `{"type":"object","properties":{"stock":{"type":"object","additionalProperties":{"type":"integer"}}}}`
 		items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
-		tools := []llmapi.Tool{{Name: "Save", InputSchema: json.RawMessage(schema)}}
+		tools := []llmapi.Tool{{Name: "Save", InputSchema: jsontext.Value(schema)}}
 		_, _, _, err := client.Turn(ctx, "gemini-2.5-flash", items, tools, nil)
 		assert.NoError(err)
 		if assert.Len(sent.Tools, 1) && assert.Len(sent.Tools[0].FunctionDeclarations, 1) {
@@ -342,7 +343,7 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		}
 		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
 			req, _ := http.ReadRequest(bufio.NewReader(r.Body))
-			err = json.NewDecoder(req.Body).Decode(&sent)
+			err = json.UnmarshalRead(req.Body, &sent)
 			assert.NoError(err)
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}],"modelVersion":"gemini-2.5-flash"}`))
@@ -351,7 +352,7 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		defer httpEgressMock.MockMakeRequest(nil)
 
 		call := func(id string) llmapi.Item {
-			return llmapi.ToolCall{ID: id, Name: "Load", Arguments: json.RawMessage("{}")}.AsItem()
+			return llmapi.ToolCall{ID: id, Name: "Load", Arguments: jsontext.Value("{}")}.AsItem()
 		}
 		items := []llmapi.Item{
 			llmapi.NewMessage("user", "Go").AsItem(),
@@ -382,13 +383,13 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 			`{"text":"Then"},{"functionCall":{"name":"B","args":{"x":2}},"thoughtSignature":"SIG-B"}]`
 		var sent struct {
 			Contents []struct {
-				Role  string          `json:"role"`
-				Parts json.RawMessage `json:"parts"`
+				Role  string         `json:"role"`
+				Parts jsontext.Value `json:"parts"`
 			} `json:"contents"`
 		}
 		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
 			req, _ := http.ReadRequest(bufio.NewReader(r.Body))
-			err = json.NewDecoder(req.Body).Decode(&sent)
+			err = json.UnmarshalRead(req.Body, &sent)
 			assert.NoError(err)
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":` + modelParts + `},"finishReason":"STOP"}],"modelVersion":"gemini-2.5-flash"}`))
@@ -578,7 +579,7 @@ func TestGeminiLLM_RealTurn(t *testing.T) {
 		tools := []llmapi.Tool{{
 			Name:        "Arithmetic",
 			Description: "Computes the result of an arithmetic operation.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"x":{"type":"number"},"op":{"type":"string"},"y":{"type":"number"}},"required":["x","op","y"]}`),
+			InputSchema: jsontext.Value(`{"type":"object","properties":{"x":{"type":"number"},"op":{"type":"string"},"y":{"type":"number"}},"required":["x","op","y"]}`),
 		}}
 		items := []llmapi.Item{llmapi.NewMessage("user", "Use the Arithmetic tool to compute 10 - 3.").AsItem()}
 		out, stopReason, _, err := client.Turn(ctx, realModel, items, tools, nil)
@@ -746,7 +747,7 @@ func TestGeminiLLM_ToolResultAttachments(t *testing.T) {
 	})
 	items := []llmapi.Item{
 		llmapi.NewMessage("user", "Look").AsItem(),
-		llmapi.ToolCall{ID: "1", Name: "look", Arguments: json.RawMessage("{}")}.AsItem(),
+		llmapi.ToolCall{ID: "1", Name: "look", Arguments: jsontext.Value("{}")}.AsItem(),
 		llmapi.ToolResult{
 			CallID: "1",
 			Output: "T",

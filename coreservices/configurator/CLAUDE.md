@@ -117,6 +117,10 @@ the same rules as the connector's own reading of its config files (`cfg/CLAUDE.m
 `cfg.NewConfigStore`, and two repositories are compared by the JSON text of their values (`repoText`). A store is not
 modified once built, so a change of values, from the files or from a peer, installs a new store.
 
+`repoText` is the canonical form of RFC 8785 (`jsontext.Value.Canonicalize`), not the bytes that the encoder writes. When
+two timestamps are equal, the higher text wins, and replicas of two builds must pick the same winner. `json.Deterministic`
+promises the same bytes only within one build, and two versions of Go may escape a character differently.
+
 `OnStartup` replaces the repository with the store of its config files, even an empty one, and fails when a file cannot
 be read or does not parse. With no config file, it resets the repository to a nil store with a zero timestamp, as at a
 first startup. An emptied file takes a fresh timestamp, so its peers adopt it, while no file at all loses to any peer

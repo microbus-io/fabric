@@ -17,8 +17,7 @@ limitations under the License.
 package login
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"slices"
 )
 
@@ -66,7 +65,6 @@ func (a Actor) HasRole(role string) bool {
 
 // String prints the actor as JSON.
 func (a Actor) String() string {
-	var buf bytes.Buffer
-	json.NewEncoder(&buf).Encode(a)
-	return buf.String()
+	b, _ := json.Marshal(a)
+	return string(b)
 }

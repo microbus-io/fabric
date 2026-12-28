@@ -18,14 +18,14 @@ package openapi
 
 import (
 	"encoding"
-	"encoding/json"
-	jsonv2 "encoding/json/v2"
+	"encoding/json/v2"
 	"mime"
 	"net"
 	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/invopop/jsonschema"
 	"github.com/microbus-io/errors"
@@ -533,13 +533,18 @@ func jsonschemaReflect(v any) *jsonschema.Schema {
 var (
 	textMarshalerType   = reflect.TypeFor[encoding.TextMarshaler]()
 	jsonMarshalerType   = reflect.TypeFor[json.Marshaler]()
-	jsonMarshalerToType = reflect.TypeFor[jsonv2.MarshalerTo]()
+	jsonMarshalerToType = reflect.TypeFor[json.MarshalerTo]()
 	customSchemaType    = reflect.TypeFor[interface{ JSONSchema() *jsonschema.Schema }]()
 	netIPType           = reflect.TypeFor[net.IP]()
+	durationType        = reflect.TypeFor[time.Duration]()
 )
 
-// mapTextType is a mapper of the reflector that describes a type that JSON writes as text as a string.
+// mapTextType is a mapper of the reflector that describes a type that JSON writes as text as a string, and a
+// time.Duration as the integer of nanoseconds that Microbus writes it as.
 func mapTextType(t reflect.Type) *jsonschema.Schema {
+	if t == durationType {
+		return &jsonschema.Schema{Type: "integer", Description: "A duration in nanoseconds"}
+	}
 	if encodesAsText(t) {
 		return &jsonschema.Schema{Type: "string"}
 	}

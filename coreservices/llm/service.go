@@ -18,7 +18,8 @@ package llm
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"math/rand/v2"
 	"net/http"
 	"slices"
@@ -543,7 +544,7 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 			return []llmapi.ToolResult{{CallID: currentTool.ID, Output: string(svc.toolErrorResult(err))}}, nil
 		}
 		// The state of a flow can hold any field, so only those that the workflow declares pass to and from the LLM
-		var in map[string]json.RawMessage
+		var in map[string]jsontext.Value
 		err = json.Unmarshal(arguments, &in)
 		if err != nil {
 			return nil, errors.Trace(err)
@@ -552,7 +553,7 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 		if err != nil {
 			return nil, errors.Trace(err)
 		}
-		var out map[string]json.RawMessage
+		var out map[string]jsontext.Value
 		yield, err := flow.Subgraph(def.URL, in, &out)
 		if err != nil {
 			svc.IncrementToolCalls(ctx, 1, def.URL, def.Type, "error")
@@ -571,9 +572,9 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 		// Re-entry: the child's declared outputs are the tool result. Return a single-element delta that the
 		// fan-in appends into the `toolResults` state key (Append-reduced).
 		if len(out) == 0 {
-			out = map[string]json.RawMessage{"status": json.RawMessage(`"completed"`)}
+			out = map[string]jsontext.Value{"status": jsontext.Value(`"completed"`)}
 		}
-		resultJSON, _ := json.Marshal(out)
+		resultJSON, _ := json.Marshal(out, json.Deterministic(true))
 		result, err := toolResult(currentTool.ID, resultJSON, def.OutputSchema)
 		if err != nil {
 			return nil, errors.Trace(err)

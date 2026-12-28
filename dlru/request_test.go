@@ -20,7 +20,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json"
+	"encoding/json/v2"
 	"math"
 	"net/http"
 	"strconv"

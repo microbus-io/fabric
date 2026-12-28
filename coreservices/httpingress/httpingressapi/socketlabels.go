@@ -17,9 +17,10 @@ limitations under the License.
 package httpingressapi
 
 import (
-	"bytes"
 	"encoding"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -134,18 +135,40 @@ func marshalLabels(labels map[string]any) ([]byte, error) {
 }
 
 // unmarshalLabels reads each label as a list of its values, or as one value, and keeps the values as a list of strings.
+// A number keeps the text it is written with.
 func unmarshalLabels(data []byte) (SocketLabels, error) {
-	var raw map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber() // Read a number as it is written, rather than as a float
-	err := decoder.Decode(&raw)
+	var raw map[string]jsontext.Value
+	err := json.Unmarshal(data, &raw)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	if raw == nil {
 		return nil, nil
 	}
-	normalized, err := normalizeLabels(raw)
+	values := make(map[string]any, len(raw))
+	for name, value := range raw {
+		if value.Kind() != '[' {
+			values[name], err = labelOfJSON(name, value)
+			if err != nil {
+				return nil, errors.Trace(err)
+			}
+			continue
+		}
+		var elems []jsontext.Value
+		err = json.Unmarshal(value, &elems)
+		if err != nil {
+			return nil, errors.Trace(err)
+		}
+		list := make([]any, len(elems))
+		for i, elem := range elems {
+			list[i], err = labelOfJSON(name, elem)
+			if err != nil {
+				return nil, errors.Trace(err)
+			}
+		}
+		values[name] = list
+	}
+	normalized, err := normalizeLabels(values)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
@@ -154,6 +177,24 @@ func unmarshalLabels(data []byte) (SocketLabels, error) {
 		labels[name] = values
 	}
 	return labels, nil
+}
+
+// labelOfJSON returns one value of a label read from JSON as labelValue takes it: a string, a number with its text, a
+// bool, or nil for a null, which labelValue refuses. An object or a list is an error.
+func labelOfJSON(name string, value jsontext.Value) (any, error) {
+	switch value.Kind() {
+	case '"':
+		var s string
+		err := json.Unmarshal(value, &s)
+		return s, errors.Trace(err)
+	case '0':
+		return jsonv1.Number(value), nil
+	case 't', 'f':
+		return value.Kind() == 't', nil
+	case 'n':
+		return nil, nil
+	}
+	return nil, errors.New("invalid value of WebSocket label '%s': an object or a list in a list", name, http.StatusBadRequest)
 }
 
 // normalizeLabels checks the names and values of the labels, and returns the values of each as text.

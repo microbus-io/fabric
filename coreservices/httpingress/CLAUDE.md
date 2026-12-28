@@ -1053,7 +1053,7 @@ A value is one value of any scalar type, or a slice for several, so that the com
 a connection, several values of a label are all of them, and in a selector any one of them. Both marshal to JSON as a
 list of strings per label, and read back one value as well as a list, so a caller that sends a
 `map[string]string` still works. A value is any text in UTF-8, not empty, without control characters: text that is not
-UTF-8 would not survive JSON, which replaces its bytes, and a control character would reach the logs. Values match byte
+UTF-8 cannot be written in JSON, and a control character would reach the logs. Values match byte
 for byte. The ingress does not normalize them, which would change values that the application compares, so an
 application normalizes the text that users type. Their `Validate` method is the one place that the rules of names and
 values live: `dv8` calls it on the input of every catalog endpoint, and the relay and the edge call it themselves.

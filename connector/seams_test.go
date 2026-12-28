@@ -21,7 +21,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"log/slog"
 	"net/http"
@@ -625,7 +625,7 @@ func TestConnector_JWKSFetchErrRotation(t *testing.T) {
 				KID: kid,
 			})
 			w.Header().Set("Content-Type", "application/json")
-			return json.NewEncoder(w).Encode(jwks)
+			return json.MarshalWrite(w, jwks)
 		},
 		sub.At("GET", ":888/jwks"),
 		sub.Web(),

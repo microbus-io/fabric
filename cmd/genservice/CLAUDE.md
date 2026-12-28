@@ -243,7 +243,10 @@ Each emitter collects the references of what it renders in an `importSet`, one i
 its alias when the api package aliased it, with the framework's own imports added by path. A redundant `time "time"`
 is the same import as the generated `time`, written with its alias. genservice does not check for two packages under
 one name in a generated file, or for a package whose name a local of the generated code hides (an api package named
-`svc`): the compiler reports both, and the agent fixes them by renaming in `definition.go`. `featureRefs(svc, kinds)`
+`svc`): the compiler reports both, and the agent fixes them by renaming in `definition.go`. The generated code imports
+`encoding/json/v2` as `jsonv2` and `encoding/json`, for its duration option, as `jsonv1`, always under these aliases: an
+api package may import either as `json`, such as for a `json.Number` field, which `client.go` then imports too, and a
+second `json` would not compile. `featureRefs(svc, kinds)`
 takes a `kinds` filter because the emitters render different feature subsets, and an import that no emitted code
 uses is a compile error in a file the agent may not hand-edit:
 
@@ -288,9 +291,9 @@ keep swallowing errors, because an invalid value never reaches it. A struct conf
 config fails to decode and leaves the zero struct, which `dv8` fills, so the getter reads it as `{}`. The struct type
 lives in the api package, or in another package that `definition.go` imports, such as `url.URL`, but not in the service
 package, which imports the api package and would close an import cycle - which is exactly what lets a test in the
-service package name `svcapi.RetryPolicy{...}` and call the typed setter. `encoding/json` + `errors` + `dv8` are added
-to `intermediate.go`'s imports only when a non-scalar config is present. `mock.go` is unaffected (a config surfaces
-there only as its `OnChanged` callback, which carries no value type).
+service package name `svcapi.RetryPolicy{...}` and call the typed setter. `encoding/json/v2`, `encoding/json` (for its
+duration option), `errors` and `dv8` are added to `intermediate.go`'s imports only when a non-scalar config is present.
+`mock.go` is unaffected (a config surfaces there only as its `OnChanged` callback, which carries no value type).
 
 A config whose type is an alias that the api package declares takes the type the alias stands for (`resolveAlias`), so
 `type Region = string` is a string config and not a JSON one. An alias of another package's type, other than

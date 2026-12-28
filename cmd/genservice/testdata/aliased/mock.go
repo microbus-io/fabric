@@ -4,7 +4,7 @@ package aliased
 
 import (
 	"context"
-	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"math/rand/v2"
 	"net/http"
 	"net/netip"
@@ -104,7 +104,7 @@ func (svc *Mock) MockFlow(handler func(ctx context.Context, flow *workflow.Flow,
 	}
 	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
 		var _f workflow.Flow
-		err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f))
+		err := jsonv2.UnmarshalRead(_r.Body, workflow.RequestCarrier(&_f))
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -117,8 +117,13 @@ func (svc *Mock) MockFlow(handler func(ctx context.Context, flow *workflow.Flow,
 		if err != nil {
 			return err // No trace
 		}
+		_body, err := jsonv2.Marshal(workflow.ResultCarrier(&_f))
+		if err != nil {
+			return errors.Trace(err)
+		}
 		_w.Header().Set("Content-Type", "application/json")
-		return json.NewEncoder(_w).Encode(workflow.ResultCarrier(&_f))
+		_, err = _w.Write(_body)
+		return errors.Trace(err)
 	},
 		sub.At("POST", mockRoute),
 		sub.Task(aliasedapi.FlowIn{}, aliasedapi.FlowOut{}),

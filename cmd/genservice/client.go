@@ -28,7 +28,6 @@ import (
 // Import paths the generated client may reference.
 const (
 	impContext     = "context"
-	impJSON        = "encoding/json"
 	impIter        = "iter"
 	impRand        = "math/rand/v2"
 	impHTTP        = "net/http"
@@ -54,6 +53,14 @@ const (
 	impForeman     = "github.com/microbus-io/fabric/coreservices/foreman"
 	impIngress     = "github.com/microbus-io/fabric/coreservices/httpingress"
 	impIngressAPI  = "github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
+)
+
+// Generated code imports encoding/json/v2 and encoding/json under aliases of their own, since the types of an api
+// package may refer to encoding/json as json, as in json.RawMessage. The v1 package gives the option that writes a
+// time.Duration as nanoseconds.
+var (
+	jsonV2Ref = importRef{name: "jsonv2", path: "encoding/json/v2", aliased: true}
+	jsonV1Ref = importRef{name: "jsonv1", path: "encoding/json", aliased: true}
 )
 
 // clientModel is the in-memory tree handed to client.txt: the package, computed imports,
@@ -286,10 +293,12 @@ func buildClientModel(svc *service, header string) (*clientModel, error) {
 		need(impContext, impService, impPub, impHTTPX, impIter, impReflect, impStrings)
 	}
 	if m.HasTask() {
-		need(impContext, impService, impPub, impHTTPX, impErrors, impJSON, impWorkflow)
+		need(impContext, impService, impPub, impHTTPX, impErrors, impWorkflow)
+		imports.add(jsonV2Ref)
 	}
 	if m.HasWorkflow() {
-		need(impContext, impService, impPub, impHTTPX, impErrors, impJSON, impWorkflow)
+		need(impContext, impService, impPub, impHTTPX, impErrors, impWorkflow)
+		imports.add(jsonV2Ref, jsonV1Ref)
 	}
 	if m.HasWeb() {
 		need(impContext, impIter, impHTTP, impPub, impHTTPX)

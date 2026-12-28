@@ -17,7 +17,7 @@ limitations under the License.
 package mcpportal
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"strings"
@@ -104,7 +104,7 @@ func TestMcpportal_Modern(t *testing.T) {
 		}
 		res, err = tester.Request(ctx, options...)
 		assert.Must(assert.NoError(err))
-		err = json.NewDecoder(res.Body).Decode(&resp)
+		err = json.UnmarshalRead(res.Body, &resp)
 		assert.Must(assert.NoError(err))
 		assert.Equal("x", resp["id"])
 		return res, resp
@@ -336,7 +336,7 @@ func TestMcpportal_OwnPaths(t *testing.T) {
 				} `json:"tools"`
 			} `json:"result"`
 		}
-		err = json.NewDecoder(res.Body).Decode(&resp)
+		err = json.UnmarshalRead(res.Body, &resp)
 		tools = map[string]bool{}
 		for _, tool := range resp.Result.Tools {
 			tools[tool.Name] = true

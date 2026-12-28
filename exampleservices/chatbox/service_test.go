@@ -18,7 +18,7 @@ package chatbox
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"io"
 	"net/http"
 	"net/url"
@@ -57,7 +57,6 @@ var (
 	_ *workflow.Flow
 	_ testarossa.Asserter
 	_ chatboxapi.Client
-	_ json.Encoder
 	_ llm.Service
 	_ calculator.Service
 )
@@ -82,7 +81,7 @@ func TestChatbox_Turn(t *testing.T) { // MARKER: Turn
 		assert := testarossa.For(t)
 
 		items := []llmapi.Item{llmapi.NewMessage("user", "What is 6 times 7?").AsItem()}
-		tools := []llmapi.Tool{{Name: "Arithmetic", Description: "Calculator", InputSchema: json.RawMessage(`{}`)}}
+		tools := []llmapi.Tool{{Name: "Arithmetic", Description: "Calculator", InputSchema: jsontext.Value(`{}`)}}
 		out, _, _, err := client.Turn(ctx, "chatbox-default", items, tools, nil)
 		if assert.NoError(err) {
 			calls := llmapi.PendingToolCalls(out)

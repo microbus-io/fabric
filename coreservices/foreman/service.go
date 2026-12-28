@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json/jsontext"
 	"fmt"
 	"math"
 	"net/http"
@@ -145,7 +146,7 @@ func (svc *Service) resolveOptions(opts *workflow.FlowOptions) (*workflow.FlowOp
 
 // actorBaggage returns the claims of the caller's actor as the baggage of a new flow, or nil for a caller with no actor.
 func actorBaggage(ctx context.Context) any {
-	var claims map[string]any
+	var claims map[string]jsontext.Value // Raw, so that a large number keeps its digits
 	frame.Of(ctx).ParseActor(&claims)
 	if len(claims) == 0 {
 		return nil

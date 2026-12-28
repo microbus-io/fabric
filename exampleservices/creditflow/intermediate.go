@@ -20,7 +20,7 @@ package creditflow
 
 import (
 	"context"
-	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"net/http"
 	"time"
 
@@ -249,7 +249,7 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 // doSubmitCreditApplication handles marshaling for SubmitCreditApplication.
 func (svc *Intermediate) doSubmitCreditApplication(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: SubmitCreditApplication
 	var flow workflow.Flow
-	err = json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -293,18 +293,19 @@ func (svc *Intermediate) doSubmitCreditApplication(w http.ResponseWriter, r *htt
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doVerifyCredit handles marshaling for VerifyCredit.
 func (svc *Intermediate) doVerifyCredit(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: VerifyCredit
 	var flow workflow.Flow
-	err = json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -328,18 +329,19 @@ func (svc *Intermediate) doVerifyCredit(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doVerifyEmployment handles marshaling for VerifyEmployment.
 func (svc *Intermediate) doVerifyEmployment(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: VerifyEmployment
 	var flow workflow.Flow
-	err = json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -363,18 +365,19 @@ func (svc *Intermediate) doVerifyEmployment(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doInitIdentityVerification handles marshaling for InitIdentityVerification.
 func (svc *Intermediate) doInitIdentityVerification(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: InitIdentityVerification
 	var flow workflow.Flow
-	err = json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -393,18 +396,19 @@ func (svc *Intermediate) doInitIdentityVerification(w http.ResponseWriter, r *ht
 	if err != nil {
 		return err // No trace
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doVerifySSN handles marshaling for VerifySSN.
 func (svc *Intermediate) doVerifySSN(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: VerifySSN
 	var flow workflow.Flow
-	err = json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -428,18 +432,19 @@ func (svc *Intermediate) doVerifySSN(w http.ResponseWriter, r *http.Request) (er
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doVerifyAddress handles marshaling for VerifyAddress.
 func (svc *Intermediate) doVerifyAddress(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: VerifyAddress
 	var flow workflow.Flow
-	err = json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -463,18 +468,19 @@ func (svc *Intermediate) doVerifyAddress(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doVerifyPhoneNumber handles marshaling for VerifyPhoneNumber.
 func (svc *Intermediate) doVerifyPhoneNumber(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: VerifyPhoneNumber
 	var flow workflow.Flow
-	err = json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -498,18 +504,19 @@ func (svc *Intermediate) doVerifyPhoneNumber(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doIdentityDecision handles marshaling for IdentityDecision.
 func (svc *Intermediate) doIdentityDecision(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: IdentityDecision
 	var flow workflow.Flow
-	err = json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -533,18 +540,19 @@ func (svc *Intermediate) doIdentityDecision(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doRunIdentityVerification handles marshaling for RunIdentityVerification.
 func (svc *Intermediate) doRunIdentityVerification(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: RunIdentityVerification
 	var flow workflow.Flow
-	err = json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -568,18 +576,19 @@ func (svc *Intermediate) doRunIdentityVerification(w http.ResponseWriter, r *htt
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doRequestMoreInfo handles marshaling for RequestMoreInfo.
 func (svc *Intermediate) doRequestMoreInfo(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: RequestMoreInfo
 	var flow workflow.Flow
-	err = json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -603,18 +612,19 @@ func (svc *Intermediate) doRequestMoreInfo(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doReviewCredit handles marshaling for ReviewCredit.
 func (svc *Intermediate) doReviewCredit(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ReviewCredit
 	var flow workflow.Flow
-	err = json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -638,18 +648,19 @@ func (svc *Intermediate) doReviewCredit(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doHandleCreditError handles marshaling for HandleCreditError.
 func (svc *Intermediate) doHandleCreditError(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: HandleCreditError
 	var flow workflow.Flow
-	err = json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -673,18 +684,19 @@ func (svc *Intermediate) doHandleCreditError(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doDecision handles marshaling for Decision.
 func (svc *Intermediate) doDecision(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Decision
 	var flow workflow.Flow
-	err = json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -708,12 +720,13 @@ func (svc *Intermediate) doDecision(w http.ResponseWriter, r *http.Request) (err
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doIdentityVerification handles marshaling for IdentityVerification.
@@ -729,14 +742,15 @@ func (svc *Intermediate) doIdentityVerification(w http.ResponseWriter, r *http.R
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(struct {
+	_body, err := jsonv2.Marshal(struct {
 		Graph *workflow.Graph `json:"graph"`
 	}{Graph: graph})
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }
 
 // doCreditApproval handles marshaling for CreditApproval.
@@ -752,12 +766,13 @@ func (svc *Intermediate) doCreditApproval(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return errors.Trace(err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(struct {
+	_body, err := jsonv2.Marshal(struct {
 		Graph *workflow.Graph `json:"graph"`
 	}{Graph: graph})
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return nil
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(_body)
+	return errors.Trace(err)
 }

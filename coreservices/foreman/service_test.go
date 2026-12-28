@@ -3,7 +3,7 @@ package foreman
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"math"
 	"net/http"
@@ -907,7 +907,7 @@ func TestForeman_ClaimsOfEachStep(t *testing.T) {
 	var seen []map[string]any
 	step := func(w http.ResponseWriter, r *http.Request) error {
 		var flow workflow.Flow
-		err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+		err := json.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -918,7 +918,7 @@ func TestForeman_ClaimsOfEachStep(t *testing.T) {
 		}
 		seen = append(seen, map[string]any{"sub": claims["sub"], "role": claims["role"], "added": claims["added"]})
 		role = "user"
-		return json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+		return json.MarshalWrite(w, workflow.ResultCarrier(&flow))
 	}
 	steps := connector.New("claims.steps.test")
 	err := steps.Subscribe("Steps", func(w http.ResponseWriter, r *http.Request) error {
@@ -927,7 +927,7 @@ func TestForeman_ClaimsOfEachStep(t *testing.T) {
 		graph.SetURL("B", "https://claims.steps.test:428/step")
 		graph.AddTransition("A", "B")
 		graph.AddTransition("B", workflow.End)
-		return json.NewEncoder(w).Encode(map[string]any{"graph": graph})
+		return json.MarshalWrite(w, map[string]any{"graph": graph})
 	}, sub.At("GET", ":428/steps"), sub.Workflow(struct{}{}, struct{}{}))
 	assert.NoError(err)
 	err = steps.Subscribe("Step", step, sub.At("POST", ":428/step"), sub.Task(struct{}{}, struct{}{}))
@@ -991,12 +991,12 @@ func TestForeman_TransformerErrors(t *testing.T) {
 				graph := workflow.NewGraph("Steps")
 				graph.SetURL("A", "https://transformer.errors.test:428/step")
 				graph.AddTransition("A", workflow.End)
-				return json.NewEncoder(w).Encode(map[string]any{"graph": graph})
+				return json.MarshalWrite(w, map[string]any{"graph": graph})
 			}, sub.At("GET", ":428/steps"), sub.Workflow(struct{}{}, struct{}{}))
 			assert.NoError(err)
 			err = steps.Subscribe("Step", func(w http.ResponseWriter, r *http.Request) error {
 				var flow workflow.Flow
-				err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+				err := json.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 				if err != nil {
 					return errors.Trace(err)
 				}
@@ -1004,7 +1004,7 @@ func TestForeman_TransformerErrors(t *testing.T) {
 				var claims map[string]any
 				frame.Of(r).ParseActor(&claims)
 				actorSub = claims["sub"]
-				return json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+				return json.MarshalWrite(w, workflow.ResultCarrier(&flow))
 			}, sub.At("POST", ":428/step"), sub.Task(struct{}{}, struct{}{}))
 			assert.NoError(err)
 			tester := connector.New("tester.client")

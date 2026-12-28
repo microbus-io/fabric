@@ -18,7 +18,7 @@ package foreman
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -54,7 +54,7 @@ func graphHandler(build func() *workflow.Graph) sub.HTTPHandler {
 			return errors.Trace(err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		return errors.Trace(json.NewEncoder(w).Encode(struct {
+		return errors.Trace(json.MarshalWrite(w, struct {
 			Graph *workflow.Graph `json:"graph"`
 		}{Graph: g}))
 	}
@@ -65,14 +65,14 @@ func graphHandler(build func() *workflow.Graph) sub.HTTPHandler {
 func taskHandler(body func(f *workflow.Flow) error) sub.HTTPHandler {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		var flow workflow.Flow
-		if err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow)); err != nil {
+		if err := json.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow)); err != nil {
 			return errors.Trace(err)
 		}
 		if err := body(&flow); err != nil {
 			return err // no trace: preserve the status code so the foreman can classify it
 		}
 		w.Header().Set("Content-Type", "application/json")
-		return errors.Trace(json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow)))
+		return errors.Trace(json.MarshalWrite(w, workflow.ResultCarrier(&flow)))
 	}
 }
 
@@ -1119,7 +1119,7 @@ func TestForemanIntegration_InvalidGraph(t *testing.T) {
 	wf.Subscribe("Validated", graphHandler(noEnd), sub.At("GET", ":428/validated"), sub.Workflow(struct{}{}, struct{}{}))
 	wf.Subscribe("NotValidated", func(w http.ResponseWriter, r *http.Request) error {
 		w.Header().Set("Content-Type", "application/json")
-		return errors.Trace(json.NewEncoder(w).Encode(map[string]any{"graph": noEnd()}))
+		return errors.Trace(json.MarshalWrite(w, map[string]any{"graph": noEnd()}))
 	}, sub.At("GET", ":428/not-validated"), sub.Workflow(struct{}{}, struct{}{}))
 	tester := connector.New("tester.client")
 	app := application.New()
@@ -1217,7 +1217,7 @@ func testTaskReplicaShutdown(t *testing.T, host string, wait func(c *connector.C
 			})
 			return c.Subscribe("S", func(w http.ResponseWriter, r *http.Request) error {
 				var flow workflow.Flow
-				err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+				err := json.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 				if err != nil {
 					return errors.Trace(err)
 				}
@@ -1227,7 +1227,7 @@ func testTaskReplicaShutdown(t *testing.T, host string, wait func(c *connector.C
 				}
 				flow.SetInt("redeliveries", flow.Redeliveries())
 				flow.SetInt("attempt", flow.Attempt())
-				return errors.Trace(json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow)))
+				return errors.Trace(json.MarshalWrite(w, workflow.ResultCarrier(&flow)))
 			}, sub.At("POST", ":428/s"), sub.Task(struct{}{}, struct{}{}))
 		})
 	}
@@ -1304,7 +1304,7 @@ func TestForemanIntegration_WebSocketWorker(t *testing.T) {
 				})
 				return c.Subscribe("W", func(w http.ResponseWriter, r *http.Request) error {
 					var flow workflow.Flow
-					err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+					err := json.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 					if err != nil {
 						return errors.Trace(err)
 					}
@@ -1314,7 +1314,7 @@ func TestForemanIntegration_WebSocketWorker(t *testing.T) {
 						return errors.Trace(err)
 					}
 					flow.SetInt("redeliveries", flow.Redeliveries())
-					return errors.Trace(json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow)))
+					return errors.Trace(json.MarshalWrite(w, workflow.ResultCarrier(&flow)))
 				}, sub.At("POST", ":428/w"), sub.Task(struct{}{}, struct{}{}))
 			})
 			fmn := NewService()
@@ -1361,7 +1361,7 @@ func TestForemanIntegration_MintRedelivered(t *testing.T) {
 		})
 		return c.Subscribe("W", func(w http.ResponseWriter, r *http.Request) error {
 			var flow workflow.Flow
-			err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+			err := json.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
 			if err != nil {
 				return errors.Trace(err)
 			}
@@ -1373,7 +1373,7 @@ func TestForemanIntegration_MintRedelivered(t *testing.T) {
 				return errors.Trace(err)
 			}
 			flow.SetString("sub", actor.Sub)
-			return errors.Trace(json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow)))
+			return errors.Trace(json.MarshalWrite(w, workflow.ResultCarrier(&flow)))
 		}, sub.At("POST", ":428/w"), sub.Task(struct{}{}, struct{}{}))
 	})
 	tester := connector.New("client." + host)

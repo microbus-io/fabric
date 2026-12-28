@@ -17,7 +17,8 @@ limitations under the License.
 package middleware
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"slices"
@@ -116,21 +117,20 @@ func ErrorPrinter(redact func() bool) Middleware {
 			for _, name := range slices.Concat(bodyHeaders, digestHeaders) {
 				w.Header().Del(name)
 			}
-			encoder := json.NewEncoder(w)
-			encoder.SetIndent("", "  ")
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Cache-Control", "no-cache, no-store, max-age=0")
-			w.WriteHeader(statusCode)
-			serializedErr := struct {
+			// Invalid UTF-8 is let through, so that a bad byte does not replace the error with a failure to encode it
+			body, err := json.Marshal(struct {
 				Err error `json:"err"`
 			}{
 				Err: printedError,
-			}
-			err = encoder.Encode(serializedErr)
+			}, jsontext.AllowInvalidUTF8(true), jsontext.WithIndent("  "))
 			if err != nil {
 				return errors.Trace(err)
 			}
-			return nil
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-cache, no-store, max-age=0")
+			w.WriteHeader(statusCode)
+			_, err = w.Write(body)
+			return errors.Trace(err)
 		}
 	}
 }

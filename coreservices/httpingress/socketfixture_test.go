@@ -21,7 +21,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"maps"
@@ -109,7 +109,7 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 	}
 	err = f.gateway.Subscribe("FixtureConfig", func(w http.ResponseWriter, _ *http.Request) error {
 		w.Header().Set("Content-Type", "application/json")
-		return json.NewEncoder(w).Encode(map[string]map[string]string{"values": {
+		return json.MarshalWrite(w, map[string]map[string]string{"values": {
 			"Ports":             strconv.Itoa(port),
 			"AllowedHosts":      "localhost", // Some deployments require one
 			"WebSocketsEnabled": strconv.FormatBool(enabled),
@@ -179,7 +179,7 @@ func acceptSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.R
 		return errors.Trace(err)
 	}
 	w.Header().Set("Content-Type", "application/json")
-	return json.NewEncoder(w).Encode(map[string]string{"allocation": allocation})
+	return json.MarshalWrite(w, map[string]string{"allocation": allocation})
 }
 
 // invalidSocketIDs cannot be the ID of a connection or of a replica, less its prefix, some of which would change the URL that they
@@ -203,7 +203,7 @@ func allocateSocket(ctx context.Context, base string, header http.Header) (alloc
 	var out struct {
 		Allocation string `json:"allocation"`
 	}
-	err = json.NewDecoder(res.Body).Decode(&out)
+	err = json.UnmarshalRead(res.Body, &out)
 	return out.Allocation, res.StatusCode, errors.Trace(err)
 }
 
@@ -213,7 +213,7 @@ func joinSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.Req
 		Address string `json:"address"`
 		Tab     string `json:"tab"`
 	}
-	err := json.NewDecoder(r.Body).Decode(&in)
+	err := json.UnmarshalRead(r.Body, &in)
 	if err != nil {
 		return errors.Trace(err)
 	}

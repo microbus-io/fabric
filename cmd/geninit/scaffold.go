@@ -17,7 +17,8 @@ limitations under the License.
 package main
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -166,7 +167,7 @@ func mergeSettings(dst, src string) (string, bool, error) {
 		dstDoc["permissions"] = perms
 	}
 	perms["allow"] = dstAllow
-	out, err := json.MarshalIndent(dstDoc, "", "  ")
+	out, err := json.Marshal(dstDoc, jsontext.WithIndent("  "), json.Deterministic(true))
 	if err != nil {
 		return "", false, err
 	}

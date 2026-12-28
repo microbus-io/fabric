@@ -19,7 +19,8 @@ package dlru
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/v2"
 	"hash/maphash"
 	"io"
 	"net/http"
@@ -858,7 +859,7 @@ func marshalValue(value any) ([]byte, error) {
 	case []byte:
 		return v, nil
 	default:
-		data, err := json.Marshal(value)
+		data, err := json.Marshal(value, jsonv1.FormatDurationAsNano(true))
 		if err != nil {
 			return nil, errors.Trace(err)
 		}
@@ -875,7 +876,7 @@ func unmarshalValue(data []byte, value any) error {
 	case *[]byte:
 		*v = data
 	default:
-		err := json.Unmarshal(data, value)
+		err := json.Unmarshal(data, value, jsonv1.FormatDurationAsNano(true))
 		if err != nil {
 			return errors.Trace(err)
 		}

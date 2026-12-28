@@ -61,6 +61,9 @@ of its own (`MarshalJSON`, `MarshalJSONTo`) or a schema of its own (`JSONSchema`
 use those first, and so does `net.IP`, which invopop already describes as a string with a format. The dv8 directives of
 such a type, other than the `required` of `notzero`, are not projected: they constrain the Go value, not its text.
 
+The mapper also describes a `time.Duration` as an integer with the description `A duration in nanoseconds`, since
+invopop gives it no unit, and Microbus writes it as an integer of nanoseconds. A field's own description replaces it.
+
 ### Query parameters are not marked `Required`
 
 Query parameters generated from typed function inputs are not flagged `required` even when the underlying Go field is non-pointer/non-omitempty. This is intentional: the framework wants endpoints to accept partial input and apply Go zero-value defaults, with runtime validation in the handler catching wrong values. Marking them required in the OpenAPI doc would cause spec-strict clients to reject valid omissions before the request ever leaves the wire. Path parameters, by contrast, are always `Required: true` because the path itself can't render without them.
@@ -112,7 +115,9 @@ Pre-v1.27 code used `openapi.Doc`. The type was renamed to `Document` to match O
 Downstream cache mechanisms (notably Anthropic's prompt cache via `claudellm`) depend on the rendered JSON being byte-identical for the same input across multiple calls. Two facts make this hold today:
 
 1. **`Document` is reflected from Go structs.** `encoding/json` marshals struct fields in declaration order, deterministically.
-2. **Maps inside `Document`** (`Paths`, `Components.Schemas`, etc.) are marshaled with alphabetically-sorted keys by Go's `encoding/json` (since Go 1.12). So even though Go map iteration order is randomized, JSON output isn't.
+2. **Maps inside `Document`** (`Paths`, `Components.Schemas`, etc.) are marshaled with their keys sorted, since the
+   connector and the OpenAPI portal encode the document with `json.Deterministic`. `encoding/json/v2` writes maps in
+   random order without it. So even though Go map iteration order is randomized, JSON output isn't.
 3. **`invopop/jsonschema`** emits schema definitions whose property maps marshal alphabetically too, for the same reason.
 
 If you change anything in this package that introduces a non-deterministic ordering - for example, replacing a map with a custom slice traversed in an order derived from `range` over another map without sorting - you can silently destroy cache hit rates in `claudellm` (and any future consumer that depends on byte-stable schemas). Tests would still pass; the failure would only surface as a worsening cache hit ratio in production.

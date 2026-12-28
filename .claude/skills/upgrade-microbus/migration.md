@@ -18,8 +18,9 @@ DEST   = v1.54.0
 `go vet` itself.*
 
 `errors.New` no longer includes the message of an error that it is given as an argument of its own (1). Boolean
-expressions, such as `requiredClaims`, check for an element of a list with `->` (2). Then tell the user what else changed
-(3).
+expressions, such as `requiredClaims`, check for an element of a list with `->` (2). Microbus reads and writes JSON with
+`encoding/json/v2`, which is stricter (3), and so does Dwarf, whose durations in state change their unit (4). Then tell
+the user what else changed (5).
 
 ### 1. Include the Cause in the Message of an Error (Grep-Guided)
 
@@ -92,7 +93,84 @@ Look also for expressions that the project builds at run time, or reads from a c
 
 Run the tests of the packages whose expressions changed.
 
-### 3. Tell the User
+### 3. Check the Types That Cross the Bus (Grep-Guided)
+
+Microbus reads and writes JSON with `encoding/json/v2`: the generated code, the bodies, query arguments and replies of
+endpoints, the configs, the distributed caches and the claims of actors. Code of the project that imports
+`encoding/json` itself keeps working, and can move later. Check the types of the api packages, and those that the project
+passes to `svc.Request`, caches or configs, for what v2 reads and writes differently. A mismatch is mostly not an error:
+a field is left unfilled, or a value is written that was left out.
+
+- **Names match exactly, case included.** A field without a `json` tag has its Go name, and a client that writes it
+  otherwise, such as `name` for `Name`, no longer fills it. Find the fields without a tag:
+
+  ```bash
+  grep -rnE --include='*.go' --exclude=client.go '^\s+[A-Z]\w*(\s*,\s*[A-Z]\w*)*\s+[][*.A-Za-z0-9_]+\s*(//.*)?$' \
+    $(find . -type d -name '*api' -not -path './vendor/*' -not -path './.claude/*')
+  ```
+
+  Leave the fields of a type that is not JSON, such as one that only Go code uses. Give each other a camelCase `json`
+  tag with `omitzero`, as the `add-type` skill does. Where external clients use the field,
+  ask the user which name they send and read, and add `case:ignore` for clients that write it otherwise:
+  `json:"name,omitzero,case:ignore"`.
+- **`omitempty` leaves out only an empty string, list or object, and a null.** A zero number, a `false` and a zero
+  `time.Time` are written. Change `omitempty` to `omitzero`, on these at least:
+
+  ```bash
+  grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'json:"[^"]*,omitempty' .
+  ```
+
+- **`,string` on a field of type `string` fails** to encode and to decode. Remove it there. It still works on a number or
+  a bool:
+
+  ```bash
+  grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'json:"[^"]*,string' .
+  ```
+
+- **The errors of decoding are those of v2.** Code that looks for a `*json.UnmarshalTypeError` or a `*json.SyntaxError` in
+  an error of Microbus no longer finds it. Go by the status of the error, which is a `400`:
+
+  ```bash
+  grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'UnmarshalTypeError|json\.SyntaxError' .
+  ```
+
+- **A nil list or map is written as `[]` or `{}`,** where it was `null`, in every reply and in every call of a page over a
+  WebSocket. Look in the project's pages and scripts for tests of `null` on what an endpoint returns, and have them take
+  an empty list or object too:
+
+  ```bash
+  grep -rnE --include='*.html' --include='*.js' --include='*.ts' --exclude-dir=node_modules --exclude-dir=.claude \
+    '[!=]==? *null|null *[!=]==?' .
+  ```
+
+- **A `[N]byte` is base64,** where it was a list of numbers, and neither version reads what the other writes. Tell the
+  user of any such field in a type that crosses the bus, since replicas of the old and the new version cannot exchange
+  it. A `[]byte` is base64 in both.
+
+Run the tests of the microservices. A test struct without tags fails the same way, as does one that compares the JSON of
+a map with its keys in order: encode it with `json.Deterministic(true)`.
+
+### 4. Update the Workflows (Grep-Guided)
+
+Skip this step if the project has no workflows. Dwarf v0.22.0 moves to `encoding/json/v2` too, with the changes of step 3
+for what a task writes to state, and these:
+
+- **A duration in state is nanoseconds.** `SetDuration` and `GetDuration` stored milliseconds, and now store nanoseconds,
+  as `Set` of a `time.Duration` did already. Change each `when` that compares a duration written with `SetDuration` from
+  milliseconds to nanoseconds, and each client that reads one:
+
+  ```bash
+  grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'SetDuration|GetDuration' .
+  ```
+
+- **A nil list or map sets the field to `[]` or `{}`,** and no longer deletes it, also when a task returns it as an
+  output. Look at the tasks that return a nil slice or map, or call `flow.Set` with one, to delete a field, and have them
+  call `flow.Del` instead. A `when` that tests `items != nil` is true for an empty list now: use `len(items) > 0` where
+  it means that there are items.
+- **Text that is not valid UTF-8 fails `flow.Set`,** with an error that names the field, where its bytes were replaced.
+  Check that the tasks do not ignore the error of `flow.Set`, and store binary data as a `[]byte`.
+
+### 5. Tell the User
 
 The `errors` module v1.4.0 encodes errors as JSON differently in a few cases, which a client that reads the JSON of an error
 may notice. A property that has the name of a field of the error, which is `error`, `statusCode`, `faultCode`, `severity`,
@@ -103,3 +181,12 @@ property that is an error is written as its message. The names of the fields mat
 
 If a type of the project embeds `*errors.TracedError` and has a `MarshalJSON` of its own, it has to have a `MarshalJSONTo` too,
 or its own is ignored. Look for such types, and tell the user of any.
+
+Tell the user how to deploy the release if the project has workflows. A flow that holds a duration written with
+`SetDuration` reads it a million times shorter once it is upgraded, so let such flows finish first, and do not `Continue`
+or `Fork` one that finished. Then stop every replica of the old version, the task servers included, before starting the
+new ones: a replica of the old version reads a duration of the new one a million times longer.
+
+Tell the user that `time.Duration` is still an integer of nanoseconds on the bus, which the OpenAPI documents now say.
+A client that should send a duration as text, such as `1m30s`, needs a type of its own with `MarshalText` and
+`UnmarshalText`, which changes the wire format of the field.
