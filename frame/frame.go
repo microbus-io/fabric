@@ -529,7 +529,7 @@ func (f Frame) actorClaims() (jwt.MapClaims, error) {
 	if value == "" || !utils.LooksLikeJWT(value) {
 		return nil, nil
 	}
-	token, _, err := jwt.NewParser(jwt.WithJSONNumber()).ParseUnverified(value, jwt.MapClaims{})
+	token, _, err := jwt.NewParser().ParseUnverified(value, jwt.MapClaims{})
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
@@ -537,7 +537,6 @@ func (f Frame) actorClaims() (jwt.MapClaims, error) {
 	if !ok {
 		return nil, nil
 	}
-	utils.ResolveClaimNumbers(claims)
 	return claims, nil
 }
 

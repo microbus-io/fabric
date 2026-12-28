@@ -616,3 +616,27 @@ func TestPub_Grant(t *testing.T) {
 type endpoint string
 
 func (e endpoint) MethodURL() string { return string(e) }
+
+// TestPub_Actor checks that the claims of an actor must be an object without a number that a reader would round.
+func TestPub_Actor(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	r, err := NewRequest(GET("https://example.com/"), Actor(map[string]any{"sub": "harry", "level": 9007199254740991}))
+	if assert.NoError(err) {
+		assert.True(r.Header.Get(frame.HeaderActor) != "")
+	}
+	for _, claims := range []any{
+		map[string]any{"id": int64(856049323422744577)},
+		map[string]any{"ids": []any{1, uint64(1) << 53}},
+		[]string{"not", "an", "object"},
+		"sub",
+	} {
+		_, err = NewRequest(GET("https://example.com/"), Actor(claims))
+		assert.Error(err, claims)
+	}
+	r, err = NewRequest(GET("https://example.com/"), Actor(map[string]any{"sub": "harry"}), Actor(nil))
+	if assert.NoError(err) {
+		assert.Equal("", r.Header.Get(frame.HeaderActor))
+	}
+}

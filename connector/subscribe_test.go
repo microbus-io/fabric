@@ -3792,35 +3792,6 @@ func TestConnector_UnsignedTokenDeploymentGate(t *testing.T) {
 	})
 }
 
-// TestConnector_RequiredClaimsLargeIntegers checks that requiredClaims compare an integer claim beyond 2^53 exactly, so
-// that an ID that rounds to the same float64 does not pass for another.
-func TestConnector_RequiredClaimsLargeIntegers(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-	ctx := t.Context()
-
-	con := New("required.claims.large.integers.connector")
-	con.SetDeployment(TESTING)
-	con.Subscribe("Owner",
-		func(w http.ResponseWriter, r *http.Request) error {
-			return nil
-		},
-		sub.At("GET", "owner"),
-		sub.Web(),
-		sub.RequiredClaims(`id==856049323422744577`),
-	)
-	err := con.Startup(ctx)
-	assert.NoError(err)
-	defer con.Shutdown(ctx)
-
-	_, err = con.Request(ctx, pub.GET("https://required.claims.large.integers.connector/owner"),
-		pub.Actor(jwt.MapClaims{"id": int64(856049323422744577)}))
-	assert.NoError(err)
-	_, err = con.Request(ctx, pub.GET("https://required.claims.large.integers.connector/owner"),
-		pub.Actor(jwt.MapClaims{"id": int64(856049323422744578)}))
-	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
-}
-
 // TestConnector_VerifyTokenRejections verifies that verifyToken rejects invalid, expired and not yet valid tokens
 // and tokens signed with an algorithm other than EdDSA in every deployment, and accepts an unsigned token only in
 // TESTING.

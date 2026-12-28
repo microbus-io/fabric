@@ -18,11 +18,9 @@ package utils
 
 import (
 	jsonv1 "encoding/json"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"math"
 	"net/http"
-	"strconv"
 
 	"github.com/microbus-io/errors"
 )
@@ -72,44 +70,4 @@ func holdsRoundedNumber(value any) bool {
 		}
 	}
 	return false
-}
-
-// ResolveClaimNumbers replaces the numbers of claims that a JWT parser read as [jsonv1.Number], at any depth: an integer
-// whose magnitude is under 2^53, or one with a fraction or an exponent, with a float64, a larger integer that an int64
-// holds with an int64, and a number beyond the range of a float64 with a [jsontext.Value] of its text. The JWT parser
-// reads exp, nbf and iat only as a float64 or a json.Number, so the numbers it validates stay float64. boolexp evaluates
-// an int64 as it is, where a jsontext.Value would be decoded on every evaluation.
-func ResolveClaimNumbers(claims map[string]any) {
-	for k, v := range claims {
-		claims[k] = resolveClaimNumber(v)
-	}
-}
-
-// resolveClaimNumber resolves the numbers of one claim value, as [ResolveClaimNumbers] describes.
-func resolveClaimNumber(v any) any {
-	switch vv := v.(type) {
-	case jsonv1.Number:
-		s := string(vv)
-		i, err := strconv.ParseInt(s, 10, 64)
-		if err == nil {
-			if i > -(1<<53) && i < 1<<53 {
-				return float64(i)
-			}
-			return i
-		}
-		f, err := strconv.ParseFloat(s, 64)
-		if err == nil {
-			return f
-		}
-		return jsontext.Value(s)
-	case map[string]any:
-		for k, e := range vv {
-			vv[k] = resolveClaimNumber(e)
-		}
-	case []any:
-		for i, e := range vv {
-			vv[i] = resolveClaimNumber(e)
-		}
-	}
-	return v
 }

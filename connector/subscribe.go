@@ -1337,7 +1337,7 @@ func (c *Connector) verifyToken(ctx context.Context, token string, requiredClaim
 			return nil, err
 		}
 		return key, nil
-	}, jwt.WithValidMethods(validMethods), jwt.WithJSONNumber())
+	}, jwt.WithValidMethods(validMethods))
 	if err != nil {
 		if ctx.Err() != nil && errors.Is(fetchErr, ctx.Err()) {
 			return nil, errors.Trace(fetchErr) // The request ended while it waited for the key, which says nothing of the token
@@ -1351,7 +1351,6 @@ func (c *Connector) verifyToken(ctx context.Context, token string, requiredClaim
 	if !ok {
 		return nil, errors.New("", http.StatusUnauthorized)
 	}
-	utils.ResolveClaimNumbers(claims)
 
 	// Check the required claims against the access token's claims
 	if requiredClaims != nil {

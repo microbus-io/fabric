@@ -1382,7 +1382,8 @@ func TestCreditFlow_MockedWorkflowMistypedState(t *testing.T) {
 	outcome, err := foremanapi.NewClient(tester).Run(ctx, creditflowapi.IdentityVerification.URL(), map[string]any{"ssn": 123456789}, nil)
 	if assert.NoError(err) {
 		assert.Equal(workflow.StatusFailed, outcome.Status)
-		assert.Contains(outcome.Error, "cannot unmarshal")
+		assert.Contains(outcome.Error, "unmarshal")
+		assert.Contains(outcome.Error, "ssn")
 	}
 	assert.False(called)
 }

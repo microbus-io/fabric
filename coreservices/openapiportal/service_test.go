@@ -446,10 +446,6 @@ func TestOpenAPIPortal_DocumentCachedByClaims(t *testing.T) { // MARKER: Documen
 		assert.False(request(n, jwt.MapClaims{"sub": "alice", "roles": []string{"user"}}))
 	}
 	assert.Equal(2, cached())
-	// Numbers that are the same as a float64
-	request(1, jwt.MapClaims{"tid": int64(9007199254740992)})
-	request(2, jwt.MapClaims{"tid": int64(9007199254740993)})
-	assert.Equal(4, cached())
 }
 
 func TestOpenAPIPortal_FailingMicroservice(t *testing.T) { // MARKER: Document

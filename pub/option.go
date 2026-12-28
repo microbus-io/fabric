@@ -430,6 +430,7 @@ func Noop() Option {
 // Actor sets the actor of the request as an unsigned JWT with the given claims.
 // The claims object is marshaled to JSON and used as the JWT payload.
 // A nil claims object clears the actor.
+// The claims must be a JSON object, and may not hold a number of 2^53 or more, as the access token service requires.
 // Unsigned tokens are only accepted in the TESTING deployment.
 // Use [Token] with a signed JWT from the access token service in production code.
 func Actor(claims any) Option {
@@ -438,15 +439,16 @@ func Actor(claims any) Option {
 			req.Header.Del(frame.HeaderActor)
 			return nil
 		}
+		normalized, err := utils.NormalizeClaims(claims)
+		if err != nil {
+			return errors.Trace(err)
+		}
 		var buf bytes.Buffer
-		err := httpx.MarshalPayload(&buf, claims)
+		err = httpx.MarshalPayload(&buf, normalized)
 		if err != nil {
 			return errors.Trace(err)
 		}
 		b := buf.Bytes()
-		if !bytes.HasPrefix(b, []byte("{")) || !bytes.HasSuffix(b, []byte("}")) {
-			return errors.New("claims must marshal to a JSON object")
-		}
 		header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
 		payload := base64.RawURLEncoding.EncodeToString(b)
 		req.Header.Set(frame.HeaderActor, header+"."+payload+".")

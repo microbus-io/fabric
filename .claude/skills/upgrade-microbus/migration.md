@@ -143,6 +143,11 @@ a field is left unfilled, or a value is written that was left out.
     '[!=]==? *null|null *[!=]==?' .
   ```
 
+- **A number that passes through an untyped value is exact only up to 2^53,** as it was with `encoding/json`, such as
+  in an `any`, a `map[string]any`, the claims of an actor or a workflow's state read into an `any`. A field of an integer
+  type is exact at any size. `pub.Actor` now refuses claims with a number of 2^53 or more, as `Mint` does. Look for IDs
+  that can be larger, such as Snowflake IDs, where they pass through such values, and tell the user of any, to carry them
+  as strings.
 - **A `[N]byte` is base64,** where it was a list of numbers, and neither version reads what the other writes. Tell the
   user of any such field in a type that crosses the bus, since replicas of the old and the new version cannot exchange
   it. A `[]byte` is base64 in both.

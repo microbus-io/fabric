@@ -77,15 +77,18 @@ one, since a transformer could modify an object after it was saved, and `idp` is
 
 ### A number that would be rounded is refused
 
-`Mint`, its transformers and the ingress's token exchange take the claims as untyped values, so a number arrives as a
-`float64`, and two IDs above 2^53 that are close to each other become the same one. `Mint` refuses such a number
+Every reader of a token decodes its claims into untyped values, as the jwt library does by default: `Mint`, its
+transformers, the ingress's token exchange, the verifiers of the connector and `frame`. A number arrives as a `float64`,
+and two IDs above 2^53 that are close to each other become the same one. `Mint` refuses such a number
 (`utils.NormalizeClaims`), both in the claims of the caller, before a transformer looks up the wrong user, and in what
 the transformers add. The second is a `500`, since the mistake is the application's: a `400` would show the name of the
 claim to external clients, and fail the step of a workflow for good, where the foreman sends it again after a `500`.
+`pub.Actor` refuses the same claims, so that a test cannot make an actor that no token could carry.
 
-The verifiers and `frame` read an integer beyond 2^53 as an `int64` (`utils.ResolveClaimNumbers`), and any other number
-as a `float64`, so a handler that reads `claims["level"].(float64)` matches as it does for any number a JWT can carry.
-Only a number that no `float64` holds is kept as its text, a `jsontext.Value`.
+This is the framework's rule for any number that passes through an untyped value: it is exact up to 2^53, and an ID that
+can be larger is a string. Do not have the readers parse the claims exactly instead, with `jwt.WithJSONNumber()`: every
+reader would have to, browsers and other languages round them anyway, and `Mint`'s refusal keeps any such claim out of a
+token.
 
 ### Newly rotated keys are not used for signing immediately
 
