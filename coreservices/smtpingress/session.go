@@ -78,6 +78,13 @@ type backend struct {
 	maxSize int64
 }
 
+// Seams for tests
+const (
+	checkpointBytesReserved = "bytesReserved" // budgetReader.Read, once it counted the bytes that it read
+	checkpointBytesReleased = "bytesReleased" // Data, once it released the bytes of its message
+	checkpointWorkerTaken   = "workerTaken"   // Data, once its message took a worker
+)
+
 // budgetReader reserves the bytes it reads from the memory for the messages being received, and fails with a 452 once
 // they do not fit, or with a 552 once they exceed the size limit, which no retry can change.
 type budgetReader struct {
@@ -100,6 +107,7 @@ func (br *budgetReader) Read(p []byte) (n int, err error) {
 			return 0, replyInsufficientStorage
 		}
 		br.reserved += int64(n)
+		br.svc.seams.Checkpoint(br.svc.Lifetime(), checkpointBytesReserved)
 	}
 	return n, err
 }
@@ -188,7 +196,10 @@ func (s *session) Data(r io.Reader) error {
 		maxSize: s.backend.maxSize,
 		limit:   int64(svc.MemoryLimit()) << 20,
 	}
-	defer func() { svc.memUsed.Add(-br.reserved) }()
+	defer func() {
+		svc.memUsed.Add(-br.reserved)
+		svc.seams.Checkpoint(svc.Lifetime(), checkpointBytesReleased)
+	}()
 	timer := time.AfterFunc(svc.ReadTimeout(), func() { s.conn.Close() })
 	data, err := io.ReadAll(br)
 	if errors.Is(err, smtp.ErrTooLongLine) {
@@ -217,6 +228,7 @@ func (s *session) Data(r io.Reader) error {
 		return replyTemporaryFailure
 	}
 	defer svc.workers.release()
+	svc.seams.Checkpoint(svc.Lifetime(), checkpointWorkerTaken)
 	if s.conn.ctx.Err() != nil {
 		// The client went away before its data was complete, such as within the last chunk of a BDAT transfer, or the
 		// server was stopped while the message waited

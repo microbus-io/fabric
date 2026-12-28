@@ -168,3 +168,12 @@ itself is logged in `LOCAL` and `TESTING` deployments alone.
 
 What go-smtp reports to its `ErrorLog` is logged as a warning, since scanners cause most of it, and an error in the log
 is what alerts watch.
+
+### Seams mark what a reply can come before
+
+The ingress counts the bytes of a message once `Data` has read them, which can be after go-smtp replied to a `BDAT` chunk,
+and releases them as `Data` returns, which can be after go-smtp replied to a `RSET`, or after the client saw its
+connection close. A test therefore cannot tell from what the client sees that the count changed. Checkpoints of `seamster`
+mark the count (`checkpointBytesReserved`), the release (`checkpointBytesReleased`) and a message taking a worker
+(`checkpointWorkerTaken`), and a test waits for their visits rather than polling. The `Seamster` is created in `OnStartup`
+with `testing.Testing()`, for the reason that the notes of the HTTP ingress give.

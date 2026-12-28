@@ -27,12 +27,14 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/emersion/go-smtp"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/coreservices/smtpingress/smtpingressapi"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/seamster"
 	"golang.org/x/net/netutil"
 )
 
@@ -58,6 +60,7 @@ type Service struct {
 	stopped bool
 	mux     sync.Mutex
 	memUsed atomic.Int64 // The bytes held of the messages being received
+	seams   *seamster.Seamster
 
 	certs       *httpx.CertStore
 	certsCancel context.CancelFunc
@@ -66,6 +69,7 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	svc.seams = seamster.New(testing.Testing())
 	svc.certs = httpx.NewCertStore("", svc)
 	svc.certs.Load(ctx)
 	var certsCtx context.Context

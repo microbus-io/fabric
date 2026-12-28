@@ -71,6 +71,22 @@ func sendMail(port int, subject string) error {
 		"sender@example.com", []string{"rcpt@example.com"}, []byte(msg))
 }
 
+// visited waits until the ingress has passed a checkpoint the given number of times, and reports whether it did
+func visited(svc *Service, checkpoint string, visits int) bool {
+	deadline := time.After(5 * time.Second)
+	for {
+		reached := svc.seams.Waiter(checkpoint)
+		if svc.seams.Visits(checkpoint) >= visits {
+			return true
+		}
+		select {
+		case <-reached:
+		case <-deadline:
+			return false
+		}
+	}
+}
+
 func TestSMTPIngress_PortInUseAtStartup(t *testing.T) { // MARKER: Port
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -276,33 +292,19 @@ func TestSMTPIngress_OnChangedWorkers(t *testing.T) { // MARKER: Workers
 	if assert.NoError(err) {
 		defer unsub()
 	}
-	// waitQueued waits until the bytes of more messages are held
-	waitQueued := func(more int64) {
-		for range 500 {
-			if svc.memUsed.Load() >= more {
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		t.Error("message not received")
-	}
-
 	// The first message holds the only slot, and the second waits for it
 	go sendMail(port, "Processing")
 	assert.Equal("Processing", <-entered)
 	one := svc.memUsed.Load()
+	reserved := svc.seams.Visits(checkpointBytesReserved)
 	go sendMail(port, "Queued")
-	waitQueued(one + 1)
+	assert.True(visited(svc, checkpointBytesReserved, reserved+1))
 
 	// The message that waited is dropped when its server is replaced, and releases its memory. The server that replaces
 	// it counts the message still being processed
+	released := svc.seams.Visits(checkpointBytesReleased)
 	assert.NoError(svc.SetMaxSize(5))
-	for range 100 {
-		if svc.memUsed.Load() == one {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	assert.True(visited(svc, checkpointBytesReleased, released+1))
 	assert.Equal(one, svc.memUsed.Load())
 	after := make(chan error, 1)
 	go func() { after <- sendMail(port, "After") }()
@@ -314,16 +316,12 @@ func TestSMTPIngress_OnChangedWorkers(t *testing.T) { // MARKER: Workers
 	}
 
 	// The message that waited is not delivered, as its sender retries it
+	released = svc.seams.Visits(checkpointBytesReleased)
 	close(release)
 	assert.NoError(<-after)
 	assert.Equal("After", <-entered)
 	assert.Len(entered, 0)
-	for range 100 {
-		if svc.memUsed.Load() == 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	assert.True(visited(svc, checkpointBytesReleased, released+2)) // That of the first message, whose client is gone
 	assert.Zero(svc.memUsed.Load())
 }
 
@@ -353,16 +351,14 @@ func TestSMTPIngress_ResizeWorkers(t *testing.T) { // MARKER: Workers
 	if assert.NoError(err) {
 		defer unsub()
 	}
-	// reaches reports whether the number of messages processed reaches n and stays there
-	reaches := func(n int32) bool {
-		for range 200 {
-			if processing.Load() == n {
-				time.Sleep(200 * time.Millisecond)
-				return processing.Load() == n
-			}
-			time.Sleep(10 * time.Millisecond)
+	// reaches reports whether the messages that took a worker reach the number given, and no more take one, with as many
+	// of them being processed as given
+	reaches := func(taken int, n int32) bool {
+		if !visited(svc, checkpointWorkerTaken, taken) {
+			return false
 		}
-		return false
+		time.Sleep(200 * time.Millisecond) // No more take one
+		return svc.seams.Visits(checkpointWorkerTaken) == taken && processing.Load() == n
 	}
 
 	const total = 8
@@ -370,18 +366,18 @@ func TestSMTPIngress_ResizeWorkers(t *testing.T) { // MARKER: Workers
 	for range total {
 		go func() { sent <- sendMail(port, "Resize") }()
 	}
-	assert.True(reaches(2))
+	assert.True(reaches(2, 2))
 
 	// Below the number being processed, none starts until enough of them finish
 	assert.NoError(svc.SetWorkers(1))
 	release <- struct{}{}
-	assert.True(reaches(1))
+	assert.True(reaches(2, 1))
 	release <- struct{}{}
-	assert.True(reaches(1))
+	assert.True(reaches(3, 1))
 
 	// Above it, those waiting start, on the connections they came on
 	assert.NoError(svc.SetWorkers(3))
-	assert.True(reaches(3))
+	assert.True(reaches(5, 3))
 	close(release)
 	for range total {
 		assert.NoError(<-sent)
@@ -930,10 +926,12 @@ func TestSMTPIngress_ReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 
 		conn := openTransaction(t, port)
 		defer conn.Close()
+		released := svc.seams.Visits(checkpointBytesReleased)
 		conn.PrintfLine("DATA")
 		_, _, err := conn.ReadResponse(354)
 		assert.NoError(err)
 		assert.True(keepSending(t, conn, "Hello") < 5*time.Second)
+		assert.True(visited(svc, checkpointBytesReleased, released+1)) // The client can see the close first
 		assert.Zero(svc.memUsed.Load())
 	})
 
@@ -974,13 +972,17 @@ func TestSMTPIngress_ReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 
 		conn := openTransaction(t, port)
 		defer conn.Close()
+		reserved := svc.seams.Visits(checkpointBytesReserved)
 		conn.PrintfLine("BDAT %d", len(chunk))
 		conn.W.WriteString(chunk)
 		conn.W.Flush()
 		_, _, err := conn.ReadResponse(250)
 		assert.NoError(err)
+		assert.True(visited(svc, checkpointBytesReserved, reserved+1)) // The reply can come first
 		assert.Equal(int64(len(chunk)), svc.memUsed.Load())
+		released := svc.seams.Visits(checkpointBytesReleased)
 		assert.True(keepSending(t, conn, "NOOP") < 5*time.Second)
+		assert.True(visited(svc, checkpointBytesReleased, released+1)) // The client can see the close first
 		assert.Zero(svc.memUsed.Load())
 	})
 
@@ -1376,16 +1378,13 @@ func TestSMTPIngress_OnChangedMemoryLimit(t *testing.T) { // MARKER: MemoryLimit
 		assert.Equal(452, replyCode(declare(600<<10)))
 		assert.NoError(sendMail(port, "Small"))
 
-		// The memory is released with it
+		// The memory is released with it, which the reply can come before
+		released := svc.seams.Visits(checkpointBytesReleased)
 		conn.PrintfLine("RSET")
 		_, _, err = conn.ReadResponse(250)
 		assert.NoError(err)
-		for range 100 {
-			if svc.memUsed.Load() == 0 {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		assert.True(visited(svc, checkpointBytesReleased, released+1))
+		assert.Zero(svc.memUsed.Load())
 		assert.NoError(send(600 << 10))
 	})
 
