@@ -12,14 +12,14 @@ require (
 	github.com/go-letters/letters v0.4.3
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/invopop/jsonschema v0.14.0
-	github.com/microbus-io/bespa v0.1.5
+	github.com/microbus-io/bespa v0.2.0
 	github.com/microbus-io/boolexp v1.4.0
 	github.com/microbus-io/dv8 v0.4.1
-	github.com/microbus-io/dwarf v0.21.0
+	github.com/microbus-io/dwarf v0.22.0
 	github.com/microbus-io/errors v1.4.0
-	github.com/microbus-io/pyvenv v1.2.0
+	github.com/microbus-io/pyvenv v1.3.0
 	github.com/microbus-io/seamster v0.5.0
-	github.com/microbus-io/sequel v1.22.0
+	github.com/microbus-io/sequel v1.23.0
 	github.com/microbus-io/testarossa v0.7.5
 	github.com/nats-io/jwt/v2 v2.9.1
 	github.com/nats-io/nats-server/v2 v2.15.4
@@ -59,7 +59,7 @@ require (
 	github.com/buger/jsonparser v1.7.0 // indirect
 	github.com/cenkalti/backoff/v7 v7.1.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/dlclark/regexp2/v2 v2.17.0 // indirect
+	github.com/dlclark/regexp2/v2 v2.18.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
@@ -68,7 +68,7 @@ require (
 	github.com/go-sql-driver/mysql v1.11.0 // indirect
 	github.com/golang-sql/civil v0.0.0-20220223132316-b832511892a9 // indirect
 	github.com/golang-sql/sqlexp v0.1.0 // indirect
-	github.com/gomarkdown/markdown v0.0.0-20261226210230-f7f645aedc71 // indirect
+	github.com/gomarkdown/markdown v0.0.0-20261227231109-59453900a357 // indirect
 	github.com/google/go-tpm v0.9.8 // indirect
 	github.com/google/pprof v0.0.0-20261226191747-6a9d7e0fa8d5 // indirect
 	github.com/google/uuid v1.6.0 // indirect
@@ -84,7 +84,7 @@ require (
 	github.com/minio/highwayhash v1.0.4 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/nats-io/nuid v1.0.1 // indirect
-	github.com/ncruces/go-strftime v1.2.2 // indirect
+	github.com/ncruces/go-strftime v1.3.0 // indirect
 	github.com/pandatix/go-abnf v0.6.0 // indirect
 	github.com/pb33f/go-yaml v0.2.0 // indirect
 	github.com/pb33f/ordered-map/v2 v2.3.2 // indirect
