@@ -426,7 +426,8 @@ server supports it.
 
 - **JSON**: read and write JSON that crosses the bus yourself, such as in a web handler, with `httpx.UnmarshalPayload` and
   `httpx.MarshalPayload`. They read and write it as the generated code does: a `time.Duration` as an integer of
-  nanoseconds, and the keys of a map in a fixed order.
+  nanoseconds, and the keys of a map in a fixed order. JSON in a format of its own, such as that of a remote API or of
+  a protocol such as MCP, takes `encoding/json/v2` and that format's rules instead.
 
 ### Config Callbacks
 

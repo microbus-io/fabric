@@ -59,7 +59,9 @@ fields silently disables the magic; there is no compile-time check.
 The two functions are the one place that says how Microbus writes and reads JSON: `encoding/json/v2`, with a
 `time.Duration` as an integer of nanoseconds, since v2 has no default for it, and the keys of maps in a fixed order.
 `httpx` uses the same options for bodies, query arguments and deep objects, the generated code reads and writes JSON
-only through these functions and `pub.Body`, and downstream code that writes JSON by hand calls them too. Do not export
+only through these functions and `pub.Body`, and downstream code that writes such a body by hand, as a web handler
+does, calls them too. JSON in a format of its own is not a payload, and does not take them: the requests to a remote
+API, the JSON-RPC of the MCP portal, or a value shown on a page. Do not export
 the options instead: a variable of options can be changed by any package, and a list of them would have every caller
 repeat it. `frame` and `internal/utils`, which `httpx` imports, cannot call them, and spell the duration option out.
 

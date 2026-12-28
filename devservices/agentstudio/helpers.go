@@ -13,7 +13,6 @@ import (
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
-	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/utils"
 
 	yaml "go.yaml.in/yaml/v3"
@@ -233,12 +232,11 @@ func jsonValueString(v any, present bool) string {
 	if s, ok := v.(string); ok {
 		return s
 	}
-	var b strings.Builder
-	err := httpx.MarshalPayload(&b, v)
+	b, err := json.Marshal(v, json.Deterministic(true))
 	if err != nil {
 		return fmt.Sprintf("%v", v)
 	}
-	return b.String()
+	return string(b)
 }
 
 type flatStep struct {

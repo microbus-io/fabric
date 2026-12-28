@@ -93,8 +93,8 @@ Follow the `add-config` skill:
 #### Step 5: Add the Shared Request Helpers (Once)
 
 Add these helpers to `service.go` exactly once, not per endpoint. They are the only delegation logic;
-every handler becomes a single call into them. Add imports `bytes`, `context`, `io`, `net/http`, `strings`,
-`errors`, `github.com/microbus-io/fabric/httpx`, and the `httpegressapi` package.
+every handler becomes a single call into them. Add imports `bytes`, `context`, `encoding/json/v2`, `io`, `net/http`,
+`strings`, `errors`, `github.com/microbus-io/fabric/httpx`, and the `httpegressapi` package.
 
 ```go
 // remoteURL joins the configured base with an operation path, tolerating a configured base that
@@ -119,12 +119,11 @@ func (svc *Service) authenticate(req *http.Request) {
 func (svc *Service) makeFunctionRequest(ctx context.Context, method, rawURL string, in, out any) (status int, err error) {
 	var body io.Reader
 	if in != nil {
-		var b bytes.Buffer
-		err := httpx.MarshalPayload(&b, in)
+		b, err := json.Marshal(in)
 		if err != nil {
 			return 0, errors.Trace(err)
 		}
-		body = &b
+		body = bytes.NewReader(b)
 	}
 	req, err := http.NewRequest(method, rawURL, body)
 	if err != nil {
@@ -140,7 +139,7 @@ func (svc *Service) makeFunctionRequest(ctx context.Context, method, rawURL stri
 	}
 	defer resp.Body.Close()
 	if out != nil {
-		err = httpx.UnmarshalPayload(resp.Body, out)
+		err = json.UnmarshalRead(resp.Body, out)
 		if err != nil {
 			return resp.StatusCode, errors.Trace(err)
 		}
