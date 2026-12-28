@@ -273,7 +273,8 @@ func TestClaudeLLM_OnResolveProvider(t *testing.T) { // MARKER: OnResolveProvide
 	*/
 }
 
-// TestClaudeLLM_RefusedKey checks that a refusal of the API key is not reported as the fault of the caller.
+// TestClaudeLLM_RefusedKey checks that a refusal of the API key is not reported as the fault of the caller, and that the
+// message of the API is kept as it is, a % sign included.
 func TestClaudeLLM_RefusedKey(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -287,7 +288,8 @@ func TestClaudeLLM_RefusedKey(t *testing.T) {
 	app.RunInTest(t)
 	svc.SetAPIKey("test-key")
 
-	const body = `{"error":{"message":"message of the API"}}`
+	const message = "message of the API, 100% %s"
+	const body = `{"error":{"message":"` + message + `"}}`
 	for _, tc := range []struct {
 		status   int
 		body     string
@@ -309,6 +311,9 @@ func TestClaudeLLM_RefusedKey(t *testing.T) {
 		_, _, _, err := client.Turn(t.Context(), "claude-haiku-4-5", items, nil, nil)
 		if assert.Error(err) {
 			assert.Equal(tc.expected, errors.StatusCode(err), "status %d", tc.status)
+			if tc.body == body {
+				assert.Equal(message, err.Error())
+			}
 			_, retryable := errors.Convert(err).Properties["retryAfter"]
 			assert.False(retryable)
 		}

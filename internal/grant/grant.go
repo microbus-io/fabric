@@ -53,7 +53,7 @@ func Parse(methodURL string) (Endpoint, error) {
 	}
 	u, err := httpx.ParseURL(rawURL)
 	if err != nil {
-		return Endpoint{}, errors.New("grant '%s' has an invalid URL", methodURL, err)
+		return Endpoint{}, errors.New("grant '%s' has an invalid URL: %w", methodURL, err)
 	}
 	if u.RawQuery != "" || u.Fragment != "" || u.User != nil || strings.HasSuffix(rawURL, "?") {
 		return Endpoint{}, errors.New("grant '%s' may not have a query, a fragment or a user", methodURL)

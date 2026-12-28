@@ -829,7 +829,7 @@ func determineCloudLocality(cloudProvider string) (locality string, err error) {
 	locality = localityOfZone(cloudProvider, string(body))
 	err = httpx.ValidateHostname(locality)
 	if err != nil {
-		return "", errors.New("unexpected %s AZ '%s'", strings.ToUpper(cloudProvider), string(body), err)
+		return "", errors.New("unexpected %s AZ '%s': %w", strings.ToUpper(cloudProvider), string(body), err)
 	}
 	return locality, nil
 }

@@ -565,20 +565,20 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		if message == "" {
 			message = "Claude API error"
 		}
-		props := []any{httpResp.StatusCode}
+		args := []any{message, httpResp.StatusCode}
 		switch httpResp.StatusCode {
 		case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusProxyAuthRequired:
 			// The provider refuses the API key or its account, not the caller
-			props = []any{http.StatusBadGateway}
+			args[1] = http.StatusBadGateway
 		}
 		// retryAfter is the retry signal to ChatLoop; Anthropic sends Retry-After only on retryable errors.
 		wait, ok := retryAfterSeconds(httpResp.Header.Get("Retry-After"))
 		if ok {
-			props = append(props, "retryAfter", wait.String(), "retryAfter!", wait.String())
+			args = append(args, "retryAfter", wait.String(), "retryAfter!", wait.String())
 			svc.blockModel(model, wait)
 		}
-		props = append(props, errorDetailAttrs(httpResp.Header, respBody)...)
-		return nil, "", llmapi.Usage{}, errors.New(message, props...)
+		args = append(args, errorDetailAttrs(httpResp.Header, respBody)...)
+		return nil, "", llmapi.Usage{}, errors.New("%s", args...)
 	}
 
 	// Parse the response

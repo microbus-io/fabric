@@ -308,7 +308,8 @@ func TestChatGPTLLM_OnResolveProvider(t *testing.T) { // MARKER: OnResolveProvid
 	*/
 }
 
-// TestChatGPTLLM_RefusedKey checks that a refusal of the API key is not reported as the fault of the caller.
+// TestChatGPTLLM_RefusedKey checks that a refusal of the API key is not reported as the fault of the caller, and that the
+// message of the API is kept as it is, a % sign included.
 func TestChatGPTLLM_RefusedKey(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -322,7 +323,8 @@ func TestChatGPTLLM_RefusedKey(t *testing.T) {
 	app.RunInTest(t)
 	svc.SetAPIKey("test-key")
 
-	const body = `{"error":{"message":"message of the API"}}`
+	const message = "message of the API, 100% %s"
+	const body = `{"error":{"message":"` + message + `"}}`
 	for _, tc := range []struct {
 		status   int
 		body     string
@@ -344,6 +346,9 @@ func TestChatGPTLLM_RefusedKey(t *testing.T) {
 		_, _, _, err := client.Turn(t.Context(), "gpt-5.4-mini", items, nil, nil)
 		if assert.Error(err) {
 			assert.Equal(tc.expected, errors.StatusCode(err), "status %d", tc.status)
+			if tc.body == body {
+				assert.Equal(message, err.Error())
+			}
 			_, retryable := errors.Convert(err).Properties["retryAfter"]
 			assert.False(retryable)
 		}

@@ -99,7 +99,7 @@ func (c *Connector) SetConfig(name string, value any) error {
 		if config.Secret {
 			v = c.printableConfigValue(v, true)
 		}
-		return c.captureInitErr(errors.New("invalid value '%s' for config property '%s'", v, name, err))
+		return c.captureInitErr(errors.New("invalid value '%s' for config property '%s': %w", v, name, err))
 	}
 	c.configLock.Lock()
 	changed := config.Value != v
@@ -359,17 +359,17 @@ func (c *Connector) fetchConfigValues(ctx context.Context) (values map[string]st
 		pub.Body(req),
 	)
 	if errors.FaultCode(err) == "undelivered" {
-		return nil, errors.New("no response from configurator", err, http.StatusServiceUnavailable)
+		return nil, errors.New("no response from configurator: %w", err, http.StatusServiceUnavailable)
 	}
 	if err != nil {
-		return nil, errors.New("fetching config", err)
+		return nil, errors.New("fetching config: %w", err)
 	}
 	var responseObj struct {
 		Values map[string]string `json:"values"`
 	}
 	err = json.NewDecoder(response.Body).Decode(&responseObj)
 	if err != nil {
-		return nil, errors.New("decoding config", err)
+		return nil, errors.New("decoding config: %w", err)
 	}
 	maps.Copy(values, responseObj.Values)
 	return values, nil

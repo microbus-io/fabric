@@ -238,9 +238,8 @@ func TestConnector_Error(t *testing.T) {
 	beta := New("beta.error.connector")
 	beta.Subscribe("Err",
 		func(w http.ResponseWriter, r *http.Request) error {
-			return errors.New("pattern %s %d", "XYZ", 123,
+			return errors.New("pattern %s %d: %w", "XYZ", 123, errors.New("original error"),
 				http.StatusBadRequest,
-				errors.New("original error"),
 				"int", 888,
 				"str", "ABC",
 				"bool", true,

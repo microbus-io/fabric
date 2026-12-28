@@ -585,7 +585,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				}
 			}
 		}
-		props := []any{httpResp.StatusCode}
+		args := []any{message, httpResp.StatusCode}
 		switch {
 		case keyInvalid,
 			httpResp.StatusCode == http.StatusUnauthorized,
@@ -593,7 +593,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			httpResp.StatusCode == http.StatusForbidden,
 			httpResp.StatusCode == http.StatusProxyAuthRequired:
 			// The provider refuses the API key or its account, not the caller
-			props = []any{http.StatusBadGateway}
+			args[1] = http.StatusBadGateway
 		}
 		// retryAfter is the retry signal to ChatLoop; attached only for a retryable per-minute overflow (the request
 		// fits the quota, not a PerDay quota), with a 1s margin for retryDelay's truncation. A token spans at least
@@ -622,18 +622,18 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				retryAfter = wait.String()
 				svc.blockModel(model, wait)
 			}
-			props = append(props, "retryAfter", retryAfter, "retryAfter!", retryAfter)
+			args = append(args, "retryAfter", retryAfter, "retryAfter!", retryAfter)
 		}
 		// 503 UNAVAILABLE is a transient overload (the model is momentarily swamped), not a permanent
 		// failure. Gemini attaches no retryDelay to it, so we retry with a modest default wait, keeping
 		// the provider symmetric with Anthropic's retryable 529 overload.
 		if httpResp.StatusCode == http.StatusServiceUnavailable {
 			wait := 5 * time.Second
-			props = append(props, "retryAfter", wait.String(), "retryAfter!", wait.String())
+			args = append(args, "retryAfter", wait.String(), "retryAfter!", wait.String())
 			svc.blockModel(model, wait)
 		}
-		props = append(props, errorDetailAttrs(httpResp.Header, rawBody)...)
-		return nil, "", llmapi.Usage{}, errors.New(message, props...)
+		args = append(args, errorDetailAttrs(httpResp.Header, rawBody)...)
+		return nil, "", llmapi.Usage{}, errors.New("%s", args...)
 	}
 
 	var gemResp geminiResponse

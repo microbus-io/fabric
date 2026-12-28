@@ -418,11 +418,11 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		if message == "" {
 			message = "OpenAI API error"
 		}
-		props := []any{httpResp.StatusCode}
+		args := []any{message, httpResp.StatusCode}
 		switch httpResp.StatusCode {
 		case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusProxyAuthRequired:
 			// The provider refuses the API key or its account, not the caller
-			props = []any{http.StatusBadGateway}
+			args[1] = http.StatusBadGateway
 		}
 		// retryAfter is the retry signal to ChatLoop; only a genuine throttle (429 rate_limit_exceeded whose request
 		// fits the limit) gets one. Poison (Requested > Limit) and insufficient_quota get none.
@@ -438,14 +438,14 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				if ra == "" {
 					ra = "60s"
 				}
-				props = append(props, "retryAfter", ra, "retryAfter!", ra)
+				args = append(args, "retryAfter", ra, "retryAfter!", ra)
 				if d, perr := time.ParseDuration(ra); perr == nil {
 					svc.blockModel(model, d)
 				}
 			}
 		}
-		props = append(props, errorDetailAttrs(httpResp.Header, respBody)...)
-		return nil, "", llmapi.Usage{}, errors.New(message, props...)
+		args = append(args, errorDetailAttrs(httpResp.Header, respBody)...)
+		return nil, "", llmapi.Usage{}, errors.New("%s", args...)
 	}
 
 	rawBody, err := io.ReadAll(httpResp.Body)

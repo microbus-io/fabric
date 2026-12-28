@@ -579,7 +579,7 @@ func (c *Cache) unanswered(ctx context.Context, key string, owner string, ownerA
 		c.mux.RUnlock()
 		if !moved {
 			c.triggerDiscover()
-			return errors.New("outcome of cache write unknown", http.StatusServiceUnavailable, cause)
+			return errors.New("outcome of cache write unknown: %w", cause, http.StatusServiceUnavailable)
 		}
 	}
 	if err != nil {

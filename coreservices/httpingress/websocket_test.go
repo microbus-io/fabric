@@ -361,7 +361,7 @@ func findDuringStartup(ctx context.Context, svc *Service) error {
 	const base = "http://127.0.0.1:22050"
 	allocation, status, err := allocateSocket(ctx, base, nil)
 	if err != nil {
-		return errors.New("allocate during startup: %d", status, err)
+		return errors.New("allocate during startup: %d: %w", status, err)
 	}
 	conn, res, err := openSocket(ctx, base, allocation)
 	if err != nil {

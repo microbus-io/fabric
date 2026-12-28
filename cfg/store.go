@@ -110,14 +110,14 @@ func ReadConfigStore(dir string, conceal bool) (*ConfigStore, error) {
 			}
 			found = true
 			if err != nil {
-				errs = append(errs, errors.New("config file '%s'", fileName, "file", fileName, err))
+				errs = append(errs, errors.New("config file '%s': %w", fileName, err, "file", fileName))
 				continue
 			}
 			err = s.load(data)
 			if err != nil && conceal {
 				errs = append(errs, errors.New("cannot unmarshal YAML file '%s'", fileName, "file", fileName))
 			} else if err != nil {
-				errs = append(errs, errors.New("cannot unmarshal YAML file '%s'", fileName, "file", fileName, err))
+				errs = append(errs, errors.New("cannot unmarshal YAML file '%s': %w", fileName, err, "file", fileName))
 			}
 		}
 	}

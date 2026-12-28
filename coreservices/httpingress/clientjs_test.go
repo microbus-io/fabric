@@ -863,9 +863,9 @@ func TestHTTPIngress_PageArguments(t *testing.T) {
 	f := newSocketFixture(t, true)
 	got := make(chan string, 1)
 	err := f.gateway.Subscribe("ConnectArgs", func(w http.ResponseWriter, r *http.Request) error {
-		body, err := io.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
 		got <- string(body)
-		return errors.New("", http.StatusUnauthorized, err)
+		return errors.New("", http.StatusUnauthorized)
 	}, sub.At("POST", "/connect-args"), sub.Web())
 	if err != nil {
 		t.Fatal(err)

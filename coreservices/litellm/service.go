@@ -461,24 +461,24 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		if message == "" {
 			message = "LiteLLM API error"
 		}
-		props := []any{httpResp.StatusCode}
+		args := []any{message, httpResp.StatusCode}
 		switch httpResp.StatusCode {
 		case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusProxyAuthRequired:
 			// The provider refuses the API key or its account, not the caller
-			props = []any{http.StatusBadGateway}
+			args[1] = http.StatusBadGateway
 		}
 		// retryAfter is the retry signal to ChatLoop. LiteLLM's retry decision is status-code-only and cannot detect
 		// the poison case, so we treat any 429 as retryable and rely on CallLLM's bounded retry cap plus metrics to
 		// contain a permanently-too-large request (the litellm exception - no per-provider poison heuristic here).
 		if httpResp.StatusCode == http.StatusTooManyRequests {
 			ra := litellmRetryAfter(httpResp.Header)
-			props = append(props, "retryAfter", ra, "retryAfter!", ra)
+			args = append(args, "retryAfter", ra, "retryAfter!", ra)
 			if d, perr := time.ParseDuration(ra); perr == nil {
 				svc.blockModel(model, d)
 			}
 		}
-		props = append(props, errorDetailAttrs(httpResp.Header, respBody)...)
-		return nil, "", llmapi.Usage{}, errors.New(message, props...)
+		args = append(args, errorDetailAttrs(httpResp.Header, respBody)...)
+		return nil, "", llmapi.Usage{}, errors.New("%s", args...)
 	}
 
 	var oaiResp openaiResponse

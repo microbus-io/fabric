@@ -165,7 +165,7 @@ func normalizeLabels(labels map[string]any) (map[string][]string, error) {
 		}
 		values, err := labelValues(value)
 		if err != nil {
-			return nil, errors.New("invalid value of WebSocket label '%s'", name, http.StatusBadRequest, err)
+			return nil, errors.New("invalid value of WebSocket label '%s': %w", name, err, http.StatusBadRequest)
 		}
 		normalized[name] = values
 	}

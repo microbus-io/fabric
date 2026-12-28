@@ -699,7 +699,7 @@ func TestChatroom_ShowUsers(t *testing.T) { // MARKER: ShowUsers
 			var in chatroomapi.ShowUsersIn
 			err = httpx.ReadInputPayload(r, chatroomapi.ShowUsers.Route, &in)
 			if err != nil || in.Room != selector.Values(labelRoom)[0] {
-				return errors.New("%v at %v", in, selector, err)
+				return errors.New("%v at %v: %v", in, selector, err)
 			}
 			if in.Room == "random" {
 				shown <- in

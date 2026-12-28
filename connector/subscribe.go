@@ -325,11 +325,10 @@ func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string)
 		return errors.New("subscription '%s' was activated again while it was being deactivated", name, http.StatusConflict)
 	}
 	if undrained > 0 {
-		args := []any{"inFlight", int(undrained), http.StatusServiceUnavailable}
 		if ctx.Err() != nil {
-			args = append(args, ctx.Err())
+			return errors.New("requests still in flight: %w", ctx.Err(), "inFlight", int(undrained), http.StatusServiceUnavailable)
 		}
-		return errors.New("requests still in flight", args...)
+		return errors.New("requests still in flight", "inFlight", int(undrained), http.StatusServiceUnavailable)
 	}
 	return nil
 }
@@ -1180,15 +1179,6 @@ func (c *Connector) recordError(replyErr *errors.TracedError) (rr *httpx.Respons
 	}
 	err = encoder.Encode(serializedErr)
 	if err != nil {
-		// Leave out the properties that JSON cannot hold, such as a NaN, rather than leave the caller without a reply
-		replyErr.Properties = maps.Clone(replyErr.Properties)
-		maps.DeleteFunc(replyErr.Properties, func(_ string, v any) bool {
-			_, err := json.Marshal(v)
-			return err != nil
-		})
-		err = encoder.Encode(serializedErr)
-	}
-	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	return rr, nil
@@ -1345,7 +1335,7 @@ func (c *Connector) verifyToken(ctx context.Context, token string, requiredClaim
 			return nil, errors.Trace(fetchErr) // The request ended while it waited for the key, which says nothing of the token
 		}
 		if fetchErr != nil {
-			return nil, errors.New("", http.StatusUnauthorized, fetchErr)
+			return nil, errors.New("unauthorized: %w", fetchErr, http.StatusUnauthorized)
 		}
 		return nil, errors.New("", http.StatusUnauthorized)
 	}

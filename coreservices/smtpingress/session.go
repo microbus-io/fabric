@@ -381,7 +381,7 @@ func (svc *Service) deliver(ctx context.Context, email *smtpingressapi.Email) (e
 		sinkErr := i.Get()
 		if sinkErr != nil {
 			svc.LogError(ctx, "Handling incoming email", "error", sinkErr)
-			err = errors.New("dispatching email", sinkErr, http.StatusInternalServerError)
+			err = errors.New("dispatching email: %w", sinkErr, http.StatusInternalServerError)
 		}
 	}
 	return err

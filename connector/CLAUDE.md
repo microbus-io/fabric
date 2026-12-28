@@ -604,9 +604,9 @@ the error's own status.
 ### A handler's error is copied, and always answered
 
 `handleRequest` sets the trace ID, and sometimes the status and fault code, of the error that a handler returns. It does
-so on a copy, since a handler may return a shared error, such as a package-level variable, to many requests at once. If
-the error does not encode as JSON, because of a property such as a NaN or a function, it is sent without those
-properties: the request was acked, so a caller that gets no reply waits out its whole time budget.
+so on a copy, since a handler may return a shared error, such as a package-level variable, to many requests at once. A
+property that JSON cannot hold, such as a NaN or a function, does not keep the error from encoding: `errors` writes a
+`!BADVALUE_` member in its place. The request was acked, so a caller that gets no reply waits out its whole time budget.
 
 ### An error reply keeps its response
 

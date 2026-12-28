@@ -22,9 +22,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"io"
-	"maps"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -115,12 +113,12 @@ type socketRequest struct {
 func (r *socketRequest) prepare() (count int, err error) {
 	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(r.start + "\r\n\r\n")))
 	if err != nil {
-		return 0, errors.New("invalid WebSocket message", http.StatusBadRequest, err)
+		return 0, errors.New("invalid WebSocket message: %w", err, http.StatusBadRequest)
 	}
 	req.Header, req.Body = r.header, httpx.NewBodyReader(r.body)
 	r.chunks, err = httpx.NewFragRequest(req, socketChunkBytes)
 	if err != nil {
-		return 0, errors.New("invalid WebSocket message", http.StatusBadRequest, err)
+		return 0, errors.New("invalid WebSocket message: %w", err, http.StatusBadRequest)
 	}
 	count = r.chunks.N()
 	// Chunks differ only in the digits of Content-Length and Microbus-Fragment, so the last two are the largest
@@ -232,12 +230,5 @@ func socketReplyError(res *http.Response) error {
 	message := cmp.Or(envelope.Err.Error(), strings.ToLower(http.StatusText(statusCode)), "error of the WebSocket client")
 	replyErr := errors.Convert(errors.New("%s", utils.TruncateString(message, maxSocketErrorMessage), statusCode))
 	replyErr.Properties = envelope.Err.Properties
-	maps.DeleteFunc(replyErr.Properties, func(name string, _ any) bool {
-		// encoding/json ignores the case of names, so a property such as FaultCode would be read as the fault code upstream
-		return slices.ContainsFunc(
-			[]string{"error", "statusCode", "faultCode", "stack", "trace"},
-			func(reserved string) bool { return strings.EqualFold(name, reserved) },
-		)
-	})
 	return replyErr
 }

@@ -57,7 +57,7 @@ func (grp group) Startup(ctx context.Context) (started group, err error) {
 				})
 			}
 			if err != nil {
-				startErrs[i] = errors.New("starting '%s'", s.Hostname(), err)
+				startErrs[i] = errors.New("starting '%s': %w", s.Hostname(), err)
 			}
 			startedByUs[i] = s.IsStarted()
 		}(s, delay)
@@ -95,7 +95,7 @@ func (grp group) Shutdown(ctx context.Context) error {
 				return s.Shutdown(ctx)
 			})
 			if err != nil {
-				shutdownErrs[i] = errors.New("shutting down '%s'", s.Hostname(), err)
+				shutdownErrs[i] = errors.New("shutting down '%s': %w", s.Hostname(), err)
 			}
 		}(s, delay)
 		delay += time.Millisecond

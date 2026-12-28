@@ -77,7 +77,7 @@ func Select(labels ...any) pub.Option {
 			}
 			values, err := labelValues(labels[i+1])
 			if err != nil {
-				return errors.New("invalid value of WebSocket label '%s'", name, http.StatusBadRequest, err)
+				return errors.New("invalid value of WebSocket label '%s': %w", name, err, http.StatusBadRequest)
 			}
 			if len(values) == 0 {
 				return errors.New("no values of WebSocket label '%s'", name, http.StatusBadRequest)
@@ -98,7 +98,7 @@ func SelectorOf(r *http.Request) (SocketSelector, error) {
 	}
 	parsed, err := url.ParseQuery(encoded)
 	if err != nil {
-		return nil, errors.New("invalid WebSocket selector", http.StatusBadRequest, err)
+		return nil, errors.New("invalid WebSocket selector: %w", err, http.StatusBadRequest)
 	}
 	selector := make(SocketSelector, len(parsed))
 	for name, values := range parsed {
@@ -106,7 +106,7 @@ func SelectorOf(r *http.Request) (SocketSelector, error) {
 	}
 	err = selector.Validate()
 	if err != nil {
-		return nil, errors.New("invalid WebSocket selector", http.StatusBadRequest, err)
+		return nil, errors.New("invalid WebSocket selector: %w", err, http.StatusBadRequest)
 	}
 	return selector, nil
 }

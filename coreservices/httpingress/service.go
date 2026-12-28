@@ -317,7 +317,7 @@ func (svc *Service) applyHTTPServers(ctx context.Context) (err error) {
 		}
 	}
 	var failedPorts []string
-	var failures []any
+	var failures []error
 	for _, port := range slices.Sorted(maps.Keys(desired)) {
 		if svc.listeners[port] != nil {
 			continue
@@ -334,8 +334,7 @@ func (svc *Service) applyHTTPServers(ctx context.Context) (err error) {
 	l443 := svc.listeners[443]
 	svc.secure443.Store(l443 != nil && l443.spec.tls)
 	if len(failedPorts) > 0 {
-		args := append([]any{strings.Join(failedPorts, ", ")}, failures...)
-		return errors.New("failed to listen on port %s", args...)
+		return errors.New("failed to listen on port %s: %w", strings.Join(failedPorts, ", "), errors.Join(failures...))
 	}
 	return nil
 }
@@ -1445,7 +1444,7 @@ func (svc *Service) LabelSocket(ctx context.Context, address string, labels http
 			_, replicaID, _ := svc.parseSocketAddress(successor)
 			err := httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).LabelSocket(ctx, successor, labels)
 			if err != nil && !isSocketGone(err) {
-				return errors.New("a connection that takes the place of this one was not labeled", http.StatusServiceUnavailable, err)
+				return errors.New("a connection that takes the place of this one was not labeled: %w", err, http.StatusServiceUnavailable)
 			}
 			return nil
 		}

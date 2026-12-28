@@ -504,21 +504,22 @@ if count == 0 {
 }
 ```
 
-`errors.New` supports `fmt`-style formatting, `slog` name=value properties, HTTP status codes as unpaired arguments, a fault code as an unpaired string in square brackets, and error wrapping (unpaired error argument, equivalent to `%w`). All can be combined:
+`errors.New` supports `fmt`-style formatting, `slog` name=value properties, HTTP status codes as unpaired arguments, a fault code as an unpaired string in square brackets, and error wrapping with `%w`. All can be combined:
 
 ```go
 file, err := os.Open(fileName)
 if err != nil {
-	return errors.New("failed to open file '%s'", fileName,
+	return errors.New("failed to open file '%s': %w", fileName, err,
 		"fileName", fileName,
 		http.StatusInternalServerError,
 		"[file_not_opened]",
-		err,
 	)
 }
 ```
 
-Outside `LOCAL` and `TESTING`, an external client sees the message of a `4xx`, which includes that of an error it wraps, and only the standard text of the status of a `5xx`. So wrap an internal error, such as that of a database or a file, in a `5xx` only. Give a `4xx` a message of its own, and keep the cause for the logs in a property:
+An error passed as an unpaired argument is wrapped too, so `errors.Is` and `errors.As` find it, but its message is left out of that of the new error: `errors.New("failed to open file", err)` says only `failed to open file`. Write `%w` wherever the cause belongs in the message.
+
+Outside `LOCAL` and `TESTING`, an external client sees the message of a `4xx`, which includes that of an error it wraps with `%w`, and only the standard text of the status of a `5xx`. So wrap an internal error, such as that of a database or a file, with `%w` in a `5xx` only. Give a `4xx` a message of its own, and keep the cause for the logs in a property:
 
 ```go
 return errors.New("another person has this email", http.StatusConflict, "cause", err.Error())

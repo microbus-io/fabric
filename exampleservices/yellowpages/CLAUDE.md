@@ -34,7 +34,7 @@ index closes.
 
 **The demo page redacts errors as the ingress does.** `Demo` shows the outcome of its request in a page of status 200,
 which the ingress does not redact. In LAB and PROD the page shows only the message of a 4xx or the status text of a 5xx,
-so a 4xx error must not wrap a driver's error, whose text it would show.
+so a 4xx error must not include a driver's error with `%w`, which puts its text in the message.
 
 **The endpoints are open.** They sit on `:443` with no `requiredClaims`, so that the tour can drive them from a
 browser. An application would gate them with `requiredClaims`, or move the ones meant only for other

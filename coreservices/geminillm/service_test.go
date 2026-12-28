@@ -672,7 +672,8 @@ func TestGeminiLLM_OnResolveProvider(t *testing.T) { // MARKER: OnResolveProvide
 	*/
 }
 
-// TestGeminiLLM_RefusedKey checks that a refusal of the API key is not reported as the fault of the caller.
+// TestGeminiLLM_RefusedKey checks that a refusal of the API key is not reported as the fault of the caller, and that the
+// message of the API is kept as it is, a % sign included.
 func TestGeminiLLM_RefusedKey(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -686,7 +687,8 @@ func TestGeminiLLM_RefusedKey(t *testing.T) {
 	app.RunInTest(t)
 	svc.SetAPIKey("test-key")
 
-	const body = `{"error":{"message":"message of the API"}}`
+	const message = "message of the API, 100% %s"
+	const body = `{"error":{"message":"` + message + `"}}`
 	for _, tc := range []struct {
 		status   int
 		body     string
@@ -709,6 +711,9 @@ func TestGeminiLLM_RefusedKey(t *testing.T) {
 		_, _, _, err := client.Turn(t.Context(), "gemini-3.5-flash", items, nil, nil)
 		if assert.Error(err) {
 			assert.Equal(tc.expected, errors.StatusCode(err), "status %d", tc.status)
+			if tc.body == body {
+				assert.Equal(message, err.Error())
+			}
 			_, retryable := errors.Convert(err).Properties["retryAfter"]
 			assert.False(retryable)
 		}

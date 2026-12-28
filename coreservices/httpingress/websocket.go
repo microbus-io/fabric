@@ -266,7 +266,7 @@ func (svc *Service) changeSocketLabels(
 		jobs = append(jobs, func(ctx context.Context) error {
 			err := httpingressapi.NewClient(svc).ForHost(svc.replicaHost(replicaID)).RelabelSockets(ctx, selector, change, labels)
 			if err != nil {
-				return errors.New("connections that take the place of others may not be labeled", http.StatusServiceUnavailable, err)
+				return errors.New("connections that take the place of others may not be labeled: %w", err, http.StatusServiceUnavailable)
 			}
 			return nil
 		})

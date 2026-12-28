@@ -136,7 +136,8 @@ func ErrorPrinter(redact func() bool) Middleware {
 }
 
 // printedProperties returns the properties of an error by the names under which they are printed: the public ones without
-// their bang, and the others only if not redacted. A public property is printed rather than another of the same name.
+// their bang, and the others only if not redacted. A public property is printed rather than another of the same name, and
+// not at all if its name without the bang is that of a field of the error, such as "statusCode!".
 func printedProperties(properties map[string]any, redact bool) map[string]any {
 	printed := make(map[string]any, len(properties))
 	for name, value := range properties {
@@ -146,9 +147,12 @@ func printedProperties(properties map[string]any, redact bool) map[string]any {
 	}
 	for name, value := range properties {
 		publicName, isPublic := strings.CutSuffix(name, "!")
-		if isPublic && publicName != "" {
+		if isPublic && publicName != "" && !slices.Contains(reservedErrorFields, publicName) {
 			printed[publicName] = value
 		}
 	}
 	return printed
 }
+
+// reservedErrorFields are the names of the fields of an error, which a property cannot take.
+var reservedErrorFields = []string{"error", "statusCode", "faultCode", "severity", "stack", "trace"}

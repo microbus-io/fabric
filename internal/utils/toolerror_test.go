@@ -40,7 +40,7 @@ func TestUtils_ToolError(t *testing.T) {
 		{"bad_gateway", errors.New("dial db.internal", 502), 502, "dial db.internal", 502, "bad gateway"},
 		{"bad_request", errors.New("city is required", 400), 400, "city is required", 400, "city is required"},
 		{"not_found", errors.New("no such order", 404), 404, "no such order", 404, "no such order"},
-		{"timeout", errors.New("SELECT secret", context.DeadlineExceeded, 504),
+		{"timeout", errors.New("SELECT secret: %w", context.DeadlineExceeded, 504),
 			504, "SELECT secret: context deadline exceeded", 504, "gateway timeout"},
 		{"undelivered", errors.New("ack timeout: https://my.host/path", 404, "[undelivered]"),
 			502, "ack timeout: https://my.host/path", 502, "bad gateway"},
