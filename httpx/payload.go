@@ -29,9 +29,12 @@ import (
 var payloadOptions = json.JoinOptions(json.Deterministic(true), jsonv1.FormatDurationAsNano(true))
 
 /*
-MarshalPayload writes the payload as JSON, as Microbus writes the bodies of requests and responses: with the keys of
-maps in a fixed order, and a time.Duration as an integer of nanoseconds. The payload is encoded whole before it is
-written, so that nothing is written if it fails to encode.
+MarshalPayload writes the payload of a request or a response between microservices, such as the body of a call that is
+made or served by hand rather than by generated code. It writes JSON as the bus carries it: with encoding/json/v2, a
+time.Duration as an integer of nanoseconds, and the keys of maps in a fixed order. The payload is encoded whole before
+it is written, so that nothing is written if it fails to encode.
+
+Use [UnmarshalPayload] to read it back. JSON in a format of its own, such as that of a remote API, is not a payload.
 */
 func MarshalPayload(w io.Writer, payload any) error {
 	b, err := json.Marshal(payload, payloadOptions)
@@ -43,8 +46,9 @@ func MarshalPayload(w io.Writer, payload any) error {
 }
 
 /*
-UnmarshalPayload reads JSON into the payload, as Microbus reads the bodies of requests and responses: with a
-time.Duration as an integer of nanoseconds. It reads to the end of the reader, and fails on anything after the value.
+UnmarshalPayload reads the payload of a request or a response between microservices, as [MarshalPayload] writes it:
+JSON, with encoding/json/v2 and a time.Duration as an integer of nanoseconds. It reads to the end of the reader, and
+fails on anything after the value.
 */
 func UnmarshalPayload(r io.Reader, payload any) error {
 	return errors.Trace(json.UnmarshalRead(r, payload, payloadOptions))

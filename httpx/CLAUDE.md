@@ -65,6 +65,11 @@ API, the JSON-RPC of the MCP portal, or a value shown on a page. Do not export
 the options instead: a variable of options can be changed by any package, and a list of them would have every caller
 repeat it. `frame` and `internal/utils`, which `httpx` imports, cannot call them, and spell the duration option out.
 
+The godoc promises JSON, rather than an encoding of the framework's that could change. The bus's format is public
+already: external clients, pages and replicas of older versions send JSON to functional endpoints, and JWT claims,
+config values and Dwarf's carriers are JSON whatever `httpx` writes. Another encoding would be a breaking change, and
+would need content negotiation, whatever the godoc said.
+
 `MarshalPayload` encodes whole before it writes, since `json.MarshalWrite` can leave part of the output behind when it
 fails, and a response with half a body is worse than an error. `UnmarshalPayload` reads to the end, and refuses anything
 after the value, as a body holds one.
