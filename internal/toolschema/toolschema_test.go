@@ -139,13 +139,13 @@ func TestToolSchema_Input(t *testing.T) {
 			"IN":    `{"type":"object","properties":{"z":{"$ref":"#/components/schemas/Point"},"a":{"type":"string"}}}`,
 			"Point": `{"type":"object","properties":{"y":{"type":"integer"},"x":{"type":"integer"}}}`,
 		})
-		before, err := json.Marshal(doc)
+		before, err := json.Marshal(doc, json.Deterministic(true))
 		assert.NoError(err)
 		schema, err := json.Marshal(Input(doc, operation(t, `{"$ref":"#/components/schemas/IN"}`)))
 		assert.NoError(err)
 		assert.Equal(`{"properties":{"z":{"properties":{"y":{"type":"integer"},"x":{"type":"integer"}},"type":"object"},`+
 			`"a":{"type":"string"}},"type":"object"}`, string(schema))
-		after, err := json.Marshal(doc)
+		after, err := json.Marshal(doc, json.Deterministic(true))
 		assert.NoError(err)
 		assert.Equal(string(before), string(after))
 	})
