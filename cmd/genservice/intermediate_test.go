@@ -82,7 +82,7 @@ func TestSubOptions(t *testing.T) {
 	assert := testarossa.For(t)
 	for attrs, expected := range map[string]string{
 		"": "",
-		`RequiredClaims: "roles.a", TimeBudget: "5s", LoadBalancing: "workers", Manual: true, Tags: []string{"a", "b"},`: "sub.RequiredClaims(svcapi.F.RequiredClaims), sub.TimeBudget(5 * time.Second), " +
+		`RequiredClaims: "roles->'a'", TimeBudget: "5s", LoadBalancing: "workers", Manual: true, Tags: []string{"a", "b"},`: "sub.RequiredClaims(svcapi.F.RequiredClaims), sub.TimeBudget(5 * time.Second), " +
 			"sub.Queue(svcapi.F.LoadBalancing), sub.Manual(), sub.Tag(svcapi.F.Tags...)",
 		"LoadBalancing: define.None, Tags: nil,": "sub.NoQueue()",
 		"LoadBalancing: define.Default,":         "sub.DefaultQueue()",

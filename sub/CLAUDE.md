@@ -120,9 +120,9 @@ Pair with `Tag(...)` to group related subscriptions and operate on them as a set
 
 ### `RequiredClaims` is parsed at Subscribe-time, evaluated per-request
 
-The `RequiredClaims(boolExp)` option calls `boolexp.Eval(boolExp, nil)` at option-application time to validate the
-expression syntax. A malformed expression therefore fails at `Subscribe`, not at the first request. The actual
-evaluation against an actor's claims happens in the connector's request handler.
+The `RequiredClaims(boolExp)` option parses the expression when it is applied, and keeps the `boolexp.Expr`, which is
+safe for concurrent use, on the subscription. A malformed expression therefore fails at `Subscribe`, not at the first
+request, and no request parses it again. The connector's request handler evaluates it against an actor's claims.
 
 ### Method validation accepts only known HTTP verbs (case-insensitive) plus `ANY`
 

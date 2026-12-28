@@ -411,7 +411,7 @@ func TestOpenAPIPortal_DocumentCachedByClaims(t *testing.T) { // MARKER: Documen
 			func(w http.ResponseWriter, r *http.Request) error { return nil },
 			sub.At("GET", "/admin-page"),
 			sub.Web(),
-			sub.RequiredClaims("roles.admin"),
+			sub.RequiredClaims("roles->'admin'"),
 		)
 	})
 	app := application.New()

@@ -86,7 +86,7 @@ functions:
     description: Greet returns a greeting for a name.
     method: POST
     route: :443/greet
-    requiredClaims: roles.user
+    requiredClaims: roles->'user'
     timeBudget: 5s
   Adopt:
     signature: Adopt(pet Pet) (since time.Time)
@@ -139,7 +139,7 @@ webs:
       the end of a block comment.
     method: POST
     route: /upload
-    requiredClaims: roles.admin || nick=="a`b" || path=~"^x*/"
+    requiredClaims: roles->'admin' || nick=="a`b" || path=~"^x*/"
 
 inboundEvents:
   OnSrcEvent:

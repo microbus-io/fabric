@@ -23,11 +23,11 @@ Five web handler endpoints:
 
 - `Logout` on `ANY /logout` - clears the `Authorization` cookie by setting `MaxAge: -1`, then redirects with a `303` to the externalized `Login` URL.
 
-- `Welcome` on `ANY /welcome`, `requiredClaims: roles.a || roles.m || roles.u` - parses the actor from the request frame using `frame.Of(r).ParseActor(&actor)`, then renders `resources/welcome.html` with the `Actor` struct and the raw actor header (`r.Header.Get(frame.HeaderActor)`). Accessible to any authenticated user.
+- `Welcome` on `ANY /welcome`, `requiredClaims: roles->'a' || roles->'m' || roles->'u'` - parses the actor from the request frame using `frame.Of(r).ParseActor(&actor)`, then renders `resources/welcome.html` with the `Actor` struct and the raw actor header (`r.Header.Get(frame.HeaderActor)`). Accessible to any authenticated user.
 
-- `AdminOnly` on `GET /admin-only`, `requiredClaims: roles.a` - renders `resources/admin-only.html`. Accessible only to admins.
+- `AdminOnly` on `GET /admin-only`, `requiredClaims: roles->'a'` - renders `resources/admin-only.html`. Accessible only to admins.
 
-- `ManagerOnly` on `GET /manager-only`, `requiredClaims: roles.m` - renders `resources/manager-only.html`. Accessible only to managers.
+- `ManagerOnly` on `GET /manager-only`, `requiredClaims: roles->'m'` - renders `resources/manager-only.html`. Accessible only to managers.
 
 ## Downstream Dependency
 

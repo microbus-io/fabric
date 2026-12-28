@@ -301,7 +301,7 @@ func TestMcpportal_OwnPaths(t *testing.T) {
 		err = httpx.Copy(w, res)
 		return errors.Trace(err)
 	}
-	support, sales := sub.RequiredClaims("roles.support"), sub.RequiredClaims("roles.sales")
+	support, sales := sub.RequiredClaims("roles->'support'"), sub.RequiredClaims("roles->'sales'")
 	assert.NoError(toolSvc.Subscribe("OpenTool", double, sub.Function(doubleIn{}, doubleOut{})))
 	assert.NoError(toolSvc.Subscribe("SupportTool", double, sub.Function(doubleIn{}, doubleOut{}), support))
 	assert.NoError(toolSvc.Subscribe("SalesTool", double, sub.Function(doubleIn{}, doubleOut{}), sales))

@@ -15,7 +15,7 @@ const Hostname = "banksupport.example"
 const Name = "BankSupport"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 9
+const Version = 10
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `BankSupport is an LLM agent that answers a signed-in customer's banking questions using their own balance and transactions as tools, gated by actor-claims authentication.`
@@ -36,7 +36,7 @@ var Logout = define.Web{ // MARKER: Logout
 var Demo = define.Web{ // MARKER: Demo
 	Name: "Demo",
 	Host: Hostname, Method: "ANY", Route: "/demo",
-	RequiredClaims: "roles.customer",
+	RequiredClaims: "roles->'customer'",
 }
 
 // Balance returns the signed-in customer's current balance. It derives the customer from the actor claim, never
@@ -44,7 +44,7 @@ var Demo = define.Web{ // MARKER: Demo
 var Balance = define.Function{ // MARKER: Balance
 	Name: "Balance",
 	Host: Hostname, Method: "ANY", Route: "/balance",
-	RequiredClaims: "roles.customer",
+	RequiredClaims: "roles->'customer'",
 	In:             BalanceIn{}, Out: BalanceOut{},
 }
 
@@ -63,7 +63,7 @@ type BalanceOut struct { // MARKER: Balance
 var Transactions = define.Function{ // MARKER: Transactions
 	Name: "Transactions",
 	Host: Hostname, Method: "ANY", Route: "/transactions",
-	RequiredClaims: "roles.customer",
+	RequiredClaims: "roles->'customer'",
 	In:             TransactionsIn{}, Out: TransactionsOut{},
 }
 
@@ -130,7 +130,7 @@ type RunSupportOut struct { // MARKER: RunSupport
 var DemoStatus = define.Function{ // MARKER: DemoStatus
 	Name: "DemoStatus",
 	Host: Hostname, Method: "ANY", Route: "/demo-status",
-	RequiredClaims: "roles.customer",
+	RequiredClaims: "roles->'customer'",
 	In:             DemoStatusIn{}, Out: DemoStatusOut{},
 }
 

@@ -140,7 +140,7 @@ func TestSvc_Greet(t *testing.T) { // MARKER: Greet
 // and says what the foreman needs to mint the token of each task.
 func TestTestScaffoldGatedWorkflow(t *testing.T) {
 	assert := testarossa.For(t)
-	claims := map[string]ast.Expr{"RequiredClaims": &ast.BasicLit{Kind: token.STRING, Value: `"roles.manager"`}}
+	claims := map[string]ast.Expr{"RequiredClaims": &ast.BasicLit{Kind: token.STRING, Value: `"roles->'manager'"`}}
 	svc := &service{
 		name:     "Svc",
 		apiPkg:   "svcapi",
@@ -153,7 +153,7 @@ func TestTestScaffoldGatedWorkflow(t *testing.T) {
 	if assert.NoError(err) {
 		assert.Contains(string(out), "exec := svcapi.NewExecutor(tester)\n")
 		assert.Contains(string(out), "status, err := exec.WithOptions(pub.Actor(actor)).Approve(ctx)")
-		assert.Contains(string(out), "// actor's claims must satisfy: roles.manager")
+		assert.Contains(string(out), "// actor's claims must satisfy: roles->'manager'")
 		assert.Contains(string(out), "accesstoken.NewService()")
 	}
 }

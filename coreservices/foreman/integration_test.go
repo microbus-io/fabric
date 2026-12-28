@@ -981,7 +981,7 @@ func TestForemanIntegration_SubgraphRequiredClaims(t *testing.T) {
 			g.SetURL("K", host+":428/k")
 			g.AddTransition("K", workflow.End)
 			return g
-		}), sub.At("GET", ":428/child"), sub.Workflow(struct{}{}, struct{}{}), sub.RequiredClaims("roles.admin"))
+		}), sub.At("GET", ":428/child"), sub.Workflow(struct{}{}, struct{}{}), sub.RequiredClaims("roles->'admin'"))
 		subscribeTask(c, "K", ":428/k", func(f *workflow.Flow) error {
 			f.SetBool("done", true)
 			return nil
@@ -1150,7 +1150,7 @@ func TestForemanIntegration_GraphLoadedAsCaller(t *testing.T) {
 			g.SetURL("P", host+":428/p")
 			g.AddTransition("P", workflow.End)
 			return g
-		}), sub.At("GET", ":428/protected"), sub.Workflow(struct{}{}, struct{}{}), sub.RequiredClaims("roles.admin"))
+		}), sub.At("GET", ":428/protected"), sub.Workflow(struct{}{}, struct{}{}), sub.RequiredClaims("roles->'admin'"))
 	})
 	tokenMock := accesstoken.NewMock()
 	tokenMock.MockMint(func(ctx context.Context, claims any) (token string, err error) {

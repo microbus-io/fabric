@@ -241,7 +241,7 @@ alongside events.
 ### Multi-Tenancy
 
 If the application has tenants whose data must be kept apart, one option is a tenant column. On the endpoints that need a
-tenant, require the claim that names it, such as with `RequiredClaims: "tid"` or `"tid && roles.manager"`, which denies a
+tenant, require the claim that names it, such as with `RequiredClaims: "tid"` or `"tid && roles->'manager'"`, which denies a
 caller whose claim is missing or empty before the handler runs. Do not write it as `tid!=""`, which a missing claim
 satisfies. In the handler, read the tenant from the claims of the actor. The name and the type of the claim are the
 application's own:

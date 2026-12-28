@@ -80,6 +80,8 @@ default them, because `definition.go` has more readers than the subscription: th
 generated client and manifest, `gencreds` and `gentopology` each take the route as written, and a default would have to
 be repeated, and kept in step, in every one of them.
 
+A `RequiredClaims` that `sub.RequiredClaims` cannot parse is refused, since the microservice would fail to start with it.
+
 An outbound event takes no `RequiredClaims`, `TimeBudget` or `LoadBalancing`, which `define.OutboundEvent` does not
 have: each sink sets its own on its inbound event, and the event takes the deadline of the context that fires it.
 `validateAttrs` names the field, since genservice reads `definition.go` before the compiler would.

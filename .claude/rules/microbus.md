@@ -103,7 +103,7 @@ with `http.StatusNotFound` when absent.
 
 ### Authentication and Authorization
 
-Microbus uses JWT-based authentication. Endpoints can require specific claims using `requiredClaims` boolean expressions (e.g. `roles.admin`); the expression syntax is in Required JWT Claims below.
+Microbus uses JWT-based authentication. Endpoints can require specific claims using `requiredClaims` boolean expressions (e.g. `roles->'admin'`); the expression syntax is in Required JWT Claims below.
 
 For functions and web handlers outside the trust-root tier, use `requiredClaims` to express which actors may
 call a sensitive endpoint. An empty expression admits every caller who can reach the route. Use the Ports table
@@ -116,13 +116,16 @@ operations are intentionally public.
 
 `requiredClaims` is a boolean expression over access token claims. Supported syntax:
 
-- Boolean operators `&&`, `||` and `!`
-- Comparison operators `==` and `!=`
-- Order operators `>`, `>=`, `<` and `<=`
-- Regexp operators `=~` and `!~`. The regular expression must be quoted and on the right, e.g. `prop=~"regexp"`
-- Grouping operators `(` and `)`
-- String quotation marks `"` or `'`
-- Dot notation `.` for traversing nested objects. For this purpose, arrays are treated as sets, enabling expressions such as `roles.admin` to check whether the value `"admin"` is present in the claim `"roles": ["admin", "elevated"]`
+- Boolean operators `&&`, `||` and `!`. `&&` binds tighter than `||`
+- Comparison operators `==`, `!=`, `<`, `<=`, `>` and `>=`
+- Regexp operators `=~` and `!~`, with the value on the left and the quoted regular expression on the right, e.g. `email=~"@example\.com$"`
+- Contains operator `->`, with a list on the left, e.g. `roles->'admin'` checks whether the value `"admin"` is present in the claim `"roles": ["admin", "elevated"]`
+- Length `len(claim)` of a list or an object, e.g. `len(roles)>=2`
+- Grouping operators `(` and `)`, also to negate a condition, e.g. `!(roles->'admin')`
+- Constants `true`, `false` and `nil`, numbers, and strings in `'`, `"` or `` ` ``
+- Paths: `.` for a property of a nested object, `['any key']` for a key that is not a name of letters, digits and underscores, e.g. `['https://example.com/roles']->'admin'`, and `[0]` for an element of a list
+
+A claim on its own is true unless it is absent, `nil`, `false`, zero, or an empty string, list or object. Quote a value only if it is a string: `roles->admin` looks for the value of the claim `admin`.
 
 Issuer verification is enforced at the framework layer: the connector pins JWKS lookup to the framework's token services, and the `iss` claim of every verified token is guaranteed to match a pinned hostname. Adding an `iss=~"access.token.core"` predicate to `requiredClaims` is therefore redundant and should be omitted. The original identity provider is available in the `idp` claim.
 

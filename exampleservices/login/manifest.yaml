@@ -19,7 +19,7 @@ general:
   hostname: login.example
   description: The Login microservice demonstrates usage of authentication and authorization.
   package: github.com/microbus-io/fabric/exampleservices/login
-  modifiedAt: "2026-06-30T01:49:25Z"
+  modifiedAt: "2026-12-28T16:48:44Z"
 
 webs:
   Login:
@@ -39,14 +39,14 @@ webs:
       Rendering is adjusted based on the user's roles.
     method: ANY
     route: /welcome
-    requiredClaims: roles.a || roles.m || roles.u
+    requiredClaims: roles->'a' || roles->'m' || roles->'u'
   AdminOnly:
     description: AdminOnly is only accessible by admins.
     method: GET
     route: /admin-only
-    requiredClaims: roles.a
+    requiredClaims: roles->'a'
   ManagerOnly:
     description: ManagerOnly is only accessible by managers.
     method: GET
     route: /manager-only
-    requiredClaims: roles.m
+    requiredClaims: roles->'m'

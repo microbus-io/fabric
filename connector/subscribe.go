@@ -157,6 +157,10 @@ func (c *Connector) Subscriptions() []SubscriptionInfo {
 		if len(s.Tags) > 0 {
 			tags = append([]string(nil), s.Tags...)
 		}
+		var requiredClaims string
+		if s.RequiredClaims != nil {
+			requiredClaims = s.RequiredClaims.String()
+		}
 		out = append(out, SubscriptionInfo{
 			Name:           s.Name,
 			Description:    s.Description,
@@ -166,7 +170,7 @@ func (c *Connector) Subscriptions() []SubscriptionInfo {
 			Path:           s.Path,
 			Queue:          s.Queue,
 			Type:           s.Type,
-			RequiredClaims: s.RequiredClaims,
+			RequiredClaims: requiredClaims,
 			Tags:           tags,
 			Manual:         s.Manual,
 			NoTrace:        s.NoTrace,
@@ -948,7 +952,7 @@ func (c *Connector) handleRequest(
 	if handlerErr == nil {
 		actor := httpReq.Header.Get(frame.HeaderActor)
 		if actor == "" || !utils.LooksLikeJWT(actor) {
-			if s.RequiredClaims != "" {
+			if s.RequiredClaims != nil {
 				handlerErr = errors.New("", http.StatusUnauthorized)
 			}
 		} else {
@@ -1283,11 +1287,11 @@ var (
 	testingActorTokenMethods = []string{"EdDSA", "none"}
 )
 
-// verifyToken verifies the signature of an actor JWT and evaluates requiredClaims, unless empty, against
+// verifyToken verifies the signature of an actor JWT and evaluates requiredClaims, unless nil, against
 // its payload. On success it returns the verified claims, which the caller may cache for
 // downstream non-security uses such as logging.
 // The issuer's public key comes from the actor key store, which fetches the issuer's JWKS when it has no valid key.
-func (c *Connector) verifyToken(ctx context.Context, token string, requiredClaims string) (jwt.MapClaims, error) {
+func (c *Connector) verifyToken(ctx context.Context, token string, requiredClaims *boolexp.Expr) (jwt.MapClaims, error) {
 	validMethods := actorTokenMethods
 	if c.deployment == TESTING {
 		validMethods = testingActorTokenMethods
@@ -1345,8 +1349,8 @@ func (c *Connector) verifyToken(ctx context.Context, token string, requiredClaim
 	}
 
 	// Check the required claims against the access token's claims
-	if requiredClaims != "" {
-		satisfy, err := boolexp.Eval(requiredClaims, map[string]any(claims))
+	if requiredClaims != nil {
+		satisfy, err := requiredClaims.Eval(map[string]any(claims))
 		if err != nil {
 			return nil, errors.Trace(err)
 		}

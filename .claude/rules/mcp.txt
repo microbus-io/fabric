@@ -31,7 +31,7 @@ forward to the portal:
 var SupportMCP = define.Web{ // MARKER: SupportMCP
 	Name: "SupportMCP",
 	Host: Hostname, Method: "ANY", Route: "//support-mcp",
-	RequiredClaims: "roles.support",
+	RequiredClaims: "roles->'support'",
 }
 ```
 
@@ -57,7 +57,7 @@ func (svc *Service) SupportMCP(w http.ResponseWriter, r *http.Request) (err erro
 **By claims.** Set `requiredClaims` on the functions that are the tools. On the MCP endpoint, they decide only who gets
 in. Use the claims that fit the application, such as:
 
-- `roles`, for what the user may do, e.g. `roles.support || roles.sales`.
+- `roles`, for what the user may do, e.g. `roles->'support' || roles->'sales'`.
 - `scope`, for what the user let the client do. OAuth has it as one string separated by spaces, of which `scope.support`
   is always false: use `scope=~"(^| )support( |$)"`.
 - `toolset`, or another claim of your own, for which tools a token is for, where the clients of one user should see

@@ -232,11 +232,26 @@ func TestParseServiceRejectsInvalidQueue(t *testing.T) {
 	}
 }
 
+// TestParseServiceRejectsInvalidRequiredClaims pins that an expression that a subscription refuses is rejected, rather
+// than fail the microservice when it starts.
+func TestParseServiceRejectsInvalidRequiredClaims(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, decl := range []string{
+		`define.Function{Name: "Feature", Host: Hostname, Method: "GET", Route: "/f", RequiredClaims: %q}`,
+		`define.InboundEvent{Name: "Feature", RequiredClaims: %q}`,
+	} {
+		for _, claims := range []string{"roles->", "(roles->'a'", "x=~'['", "scopes.read:orders"} {
+			_, err := parseService(writeDefinition(t, "var Feature = "+fmt.Sprintf(decl, claims)))
+			assert.Contains(err, "RequiredClaims field of Feature", claims)
+		}
+	}
+}
+
 // TestParseServiceAcceptsLiteralAttributes pins that the literal forms of each define.* field parse, and that the
 // readers return their values.
 func TestParseServiceAcceptsLiteralAttributes(t *testing.T) {
 	assert := testarossa.For(t)
-	body := "var F = define.Function{Name: \"F\", Host: Hostname, Method: \"GET\", Route: `/f`, RequiredClaims: \"roles.a\",\n" +
+	body := "var F = define.Function{Name: \"F\", Host: Hostname, Method: \"GET\", Route: `/f`, RequiredClaims: \"roles->'a'\",\n" +
 		"\tTimeBudget: \"5s\", LoadBalancing: \"my.queue\", Manual: true, Tags: []string{\"python\", `gpu`}, In: FIn{}, Out: FOut{}}\n" +
 		"var G = define.Function{Name: \"G\", Host: Hostname, Method: \"GET\", Route: \"/g\", TimeBudget: `1m`, LoadBalancing: define.None, Manual: false,\n" +
 		"\tIn: GIn{}, Out: GOut{}}\n" +
@@ -895,7 +910,7 @@ func TestParseServiceRejectsUnusableMetricLabels(t *testing.T) {
 // balancing, which each sink sets on its inbound event.
 func TestParseServiceRejectsOutboundEventSettings(t *testing.T) {
 	assert := testarossa.For(t)
-	for _, field := range []string{`RequiredClaims: "roles.admin"`, `TimeBudget: "5s"`, `LoadBalancing: define.None`} {
+	for _, field := range []string{`RequiredClaims: "roles->'admin'"`, `TimeBudget: "5s"`, `LoadBalancing: define.None`} {
 		body := `var OnX = define.OutboundEvent{Name: "OnX", Host: Hostname, Method: "POST", Route: ":417/on-x", ` + field + `, In: OnXIn{}, Out: OnXOut{}}` + "\n" +
 			"type OnXIn struct{}\ntype OnXOut struct{}\n"
 		_, err := parseService(writeDefinition(t, body))
@@ -962,14 +977,14 @@ func TestParseServiceFieldTypes(t *testing.T) {
 // does.
 func TestManifestSubscriptionOptions(t *testing.T) {
 	assert := testarossa.For(t)
-	svc, err := parseService(writeDefinition(t, `var F = define.Workflow{Name: "F", Host: Hostname, Method: "GET", Route: ":428/f", RequiredClaims: "roles.admin", TimeBudget: "5s", LoadBalancing: define.None, In: FIn{}, Out: FOut{}}`+
+	svc, err := parseService(writeDefinition(t, `var F = define.Workflow{Name: "F", Host: Hostname, Method: "GET", Route: ":428/f", RequiredClaims: "roles->'admin'", TimeBudget: "5s", LoadBalancing: define.None, In: FIn{}, Out: FOut{}}`+
 		"\ntype FIn struct{}\ntype FOut struct{}\n"))
 	if !assert.NoError(err) {
 		return
 	}
 	manifest, err := renderManifest(svc, "my.service/svc", "", "2026-01-01T00:00:00Z", nil)
 	assert.NoError(err)
-	assert.Contains(string(manifest), "    route: :428/f\n    loadBalancing: none\n    requiredClaims: roles.admin\n    timeBudget: 5s\n")
+	assert.Contains(string(manifest), "    route: :428/f\n    loadBalancing: none\n    requiredClaims: roles->'admin'\n    timeBudget: 5s\n")
 }
 
 // TestManifestScalar pins that a value written to the manifest reads back as the same string.
@@ -977,7 +992,7 @@ func TestManifestScalar(t *testing.T) {
 	assert := testarossa.For(t)
 	for _, s := range []string{
 		"#ffffff", "- a", ",x", "true", "100", "a: b", "plain text", "x\ty", "it's", " lead", "a #b", "*.env",
-		"int [0,60]", `roles.admin || nick=="a` + "`" + `b"`, "null", "~", "@x", "{a}", "]x", "x:", `back\slash`,
+		"int [0,60]", `roles->'admin' || nick=="a` + "`" + `b"`, "null", "~", "@x", "{a}", "]x", "x:", `back\slash`,
 		"one\ntwo", "one\n\n  two\n three", "\n  indented\nsecond", "  indented\nsecond", "\n\nsecond", "ends\n", "a\n \nb", "a\r\nb", "\tx\ny",
 	} {
 		var sb strings.Builder

@@ -86,7 +86,7 @@ Describe **what the task does and the effect it produces**, not who or what is e
 
 #### Step 5: Determine the Required Claims
 
-Determine if the task endpoint should be restricted to authorized actors only. Compose a boolean expression over the JWT claims associated with the request that if not met will cause the request to be denied. For example: `roles.manager && level>2`. Leave empty if the task should be accessible by all.
+Determine if the task endpoint should be restricted to authorized actors only. Compose a boolean expression over the JWT claims associated with the request that if not met will cause the request to be denied. For example: `roles->'manager' && level>2`. Leave empty if the task should be accessible by all.
 
 #### Step 6: Define Complex Types
 
@@ -130,7 +130,7 @@ type MyTaskOut struct { // MARKER: MyTask
 - For an output field with the `Out` suffix, strip the suffix from the JSON tag so it maps to the same state key as the input (e.g. `CounterOut int` with `json:"counter,omitzero"`)
 - If an In/Out field's type comes from another package (e.g. a `time.Time` field needs `"time"`), add that import to `definition.go`
 - Add the gating fields only when needed:
-  - `RequiredClaims: "roles.manager && level>2"` for the claims from Step 5 (omit when open)
+  - `RequiredClaims: "roles->'manager' && level>2"` for the claims from Step 5 (omit when open)
   - `TimeBudget: "5m"` if the task has a known runtime ceiling shorter than the foreman default (2m, hard ceiling 15m). For work that does not fit within 15m, use the Interrupt-and-Resume or Polling-with-Retry pattern
 
 #### Step 8: Generate the Boilerplate

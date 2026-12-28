@@ -70,17 +70,17 @@ func DefaultQueue() Option {
 }
 
 // RequiredClaims requires that the properties of the actor associated with the request satisfy the boolean expression.
-// For example: iss=='my_issuer' && (roles.admin || roles.manager) && region=="US".
+// For example: iss=='my_issuer' && (roles->'admin' || roles->'manager') && region=="US".
 // The =~ and !~ operators evaluate the left operand against a regexp.
 // String constants, including regexp patterns, must be quoted using single quotes, double quotes or backticks.
 // A request that doesn't satisfy the constraint is denied with a 403 forbidden error.
 func RequiredClaims(boolExp string) Option {
 	return func(sub *Subscription) error {
-		_, err := boolexp.Eval(boolExp, nil)
+		expr, err := boolexp.Parse(boolExp)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		sub.RequiredClaims = boolExp
+		sub.RequiredClaims = expr
 		return nil
 	}
 }

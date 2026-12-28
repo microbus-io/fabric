@@ -29,7 +29,7 @@ in-memory store keeps the focus there.
 `Balance` and `Transactions` take **no** customer-id argument. Each reads the username from `frame.Of(ctx)` and
 scopes its lookup to that account. This is the whole point of exposing a data-backed endpoint as an LLM tool:
 because the identity comes from the verified claim and never from tool input, the model (or any caller) can only
-ever read the signed-in customer's own data. `requiredClaims: "roles.customer"` additionally guarantees
+ever read the signed-in customer's own data. `requiredClaims: "roles->'customer'"` additionally guarantees
 there *is* an authenticated customer, and makes the tools disappear from the OpenAPI tool list for anyone who
 is not one.
 

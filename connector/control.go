@@ -118,7 +118,7 @@ func (c *Connector) handleOpenAPI(w http.ResponseWriter, r *http.Request) error 
 		default:
 			continue
 		}
-		if s.RequiredClaims != "" {
+		if s.RequiredClaims != nil {
 			if actor == "" || !utils.LooksLikeJWT(actor) {
 				continue
 			}

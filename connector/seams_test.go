@@ -646,7 +646,7 @@ func TestConnector_JWKSFetchErrRotation(t *testing.T) {
 		},
 		sub.At("GET", "gated"),
 		sub.Web(),
-		sub.RequiredClaims(`roles.student`),
+		sub.RequiredClaims(`roles->'student'`),
 	)
 
 	err = issuer.Startup(ctx)

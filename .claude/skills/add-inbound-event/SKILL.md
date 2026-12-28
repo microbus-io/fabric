@@ -70,7 +70,7 @@ var OnMyEvent = define.InboundEvent{ // MARKER: OnMyEvent
 - `Source` is the typed reference to the source's `OutboundEvent` var, so a renamed or removed source event becomes a compile error here
 - Add the gating and routing fields only when needed:
   - `LoadBalancing: define.None` to process the event on every replica of this service (broadcast, e.g. cache invalidation), or `LoadBalancing: "my-queue"` for a named queue; omit for the default queue (one replica processes each delivery)
-  - `RequiredClaims: "roles.user"` to process the event only when its carried actor satisfies the expression; omit to accept all
+  - `RequiredClaims: "roles->'user'"` to process the event only when its carried actor satisfies the expression; omit to accept all
   - `TimeBudget: "30s"` to cap the handler's duration
 
 #### Step 5: Generate the Boilerplate

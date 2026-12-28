@@ -80,7 +80,7 @@ Do not write per-argument descriptions in the godoc. Put them in `jsonschema_des
 #### Step 5: Determine the Required Claims
 
 For sensitive endpoints outside the trust-root tier, use `requiredClaims` to express who may call them,
-for example `roles.manager && level>2`. Check the Ports table in `.claude/rules/microbus.md` for reachability.
+for example `roles->'manager' && level>2`. Check the Ports table in `.claude/rules/microbus.md` for reachability.
 A route on `:0` can match `:443`, and `:444` can be reachable through ingress in `LOCAL`. Leave an ingress-reachable
 endpoint ungated only when its operation is intentionally public. On `:666` trust-root endpoints, leave
 `requiredClaims` empty and apply the trust-root ACL and process isolation rules.
@@ -124,7 +124,7 @@ type MyFunctionOut struct { // MARKER: MyFunction
 - For a magic HTTP argument (`httpRequestBody`, `httpResponseBody`, `httpStatusCode`), set the field's `json` tag to `-`. A `jsonschema_description` tag still applies to a body field (`HTTPRequestBody`/`HTTPResponseBody`) and describes the whole body payload in the OpenAPI doc, e.g. `` `json:"-" jsonschema_description:"The object to create"` ``
 - If an In/Out field's type comes from another package (e.g. a `time.Time` field needs `"time"`), add that import to `definition.go`
 - Add the gating and routing fields only when needed:
-  - `RequiredClaims: "roles.manager && level>2"` for the claims from Step 5 (omit when public)
+  - `RequiredClaims: "roles->'manager' && level>2"` for the claims from Step 5 (omit when public)
   - `TimeBudget: "30s"` to cap the handler's duration (omit for the default)
   - `LoadBalancing: define.None` to multicast to all replicas, or `LoadBalancing: "my-queue"` for a named queue; omit for the default hostname queue (load-balanced among peers)
 

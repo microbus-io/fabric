@@ -5,7 +5,7 @@ general:
   hostname: banksupport.example
   description: BankSupport is an LLM agent that answers a signed-in customer's banking questions using their own balance and transactions as tools, gated by actor-claims authentication.
   package: github.com/microbus-io/fabric/exampleservices/banksupport
-  modifiedAt: "2026-07-05T21:42:17Z"
+  modifiedAt: "2026-12-28T16:48:43Z"
 
 functions:
   Balance:
@@ -15,7 +15,7 @@ functions:
       from an argument, and is exposed to the LLM as a tool.
     method: ANY
     route: /balance
-    requiredClaims: roles.customer
+    requiredClaims: roles->'customer'
   Transactions:
     signature: Transactions(fromDate string, toDate string) (transactions []TxnView)
     description: |-
@@ -23,7 +23,7 @@ functions:
       actor claim, never from an argument, and is exposed to the LLM as a tool for spend analysis over time.
     method: ANY
     route: /transactions
-    requiredClaims: roles.customer
+    requiredClaims: roles->'customer'
   DemoStatus:
     signature: DemoStatus(flowKey string) (status string, advice string, blockCard bool, risk int, errorMsg string)
     description: |-
@@ -31,7 +31,7 @@ functions:
       when the flow has stopped, or a running status so the demo page can re-poll immediately with no client delay.
     method: ANY
     route: /demo-status
-    requiredClaims: roles.customer
+    requiredClaims: roles->'customer'
 
 webs:
   Login:
@@ -46,7 +46,7 @@ webs:
     description: Demo is the signed-in support console where a customer asks natural-language banking questions.
     method: ANY
     route: /demo
-    requiredClaims: roles.customer
+    requiredClaims: roles->'customer'
 
 tasks:
   RunSupport:

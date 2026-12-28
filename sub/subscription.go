@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/microbus-io/boolexp"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/transport"
@@ -75,7 +76,7 @@ type Subscription struct {
 	Stopped        context.Context    // Done once the connector cancels the requests in flight
 	Stop           context.CancelFunc // Cancels the requests in flight, for good
 	specPath       string
-	RequiredClaims string
+	RequiredClaims *boolexp.Expr // Nil if the subscription requires no claims
 	TimeBudget     time.Duration
 	Type           string
 	Inputs         any

@@ -1295,10 +1295,10 @@ parser's key callback, which sees the header and claims before the signature is 
 second time, unverified, just to find its key would double the decoding work and the allocations, and would leave
 claims in hand before the signature was checked.
 
-The `requiredClaims` expression is evaluated from its text on every request rather than compiled when the
-subscription is registered. The Ed25519 signature check is nearly all of the cost of `verifyToken`
-(`BenchmarkConnector_VerifyToken`); evaluating a typical expression adds about 2%, and one with a `=~` regexp
-about 7%. A compiled form in `boolexp` would cost a rewrite of its evaluator for little gain.
+The `requiredClaims` expression is parsed once, by `sub.RequiredClaims`, which keeps the `boolexp.Expr` on the
+subscription, so a malformed one fails `Subscribe`. Evaluating it against the claims allocates nothing, and the Ed25519
+signature check is nearly all of the cost of `verifyToken`: about 46us on an Apple M1 Pro, with or without an
+expression, a `=~` regexp included (`BenchmarkConnector_VerifyToken`).
 
 ### An unreachable configurator is its own startup error
 

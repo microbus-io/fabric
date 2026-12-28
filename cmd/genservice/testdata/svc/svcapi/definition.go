@@ -43,7 +43,7 @@ const Description = `The svc microservice is a fixture exercising every feature 
 var Greet = define.Function{
 	Name: "Greet",
 	Host: Hostname, Method: "POST", Route: ":443/greet",
-	RequiredClaims: "roles.user",
+	RequiredClaims: "roles->'user'",
 	TimeBudget:     "5s",
 	In:             GreetIn{}, Out: GreetOut{},
 }
@@ -185,7 +185,7 @@ var Status = define.Web{
 var Upload = define.Web{
 	Name: "Upload",
 	Host: Hostname, Method: "POST", Route: "/upload",
-	RequiredClaims: "roles.admin || nick==\"a`b\" || path=~\"^x*/\"",
+	RequiredClaims: "roles->'admin' || nick==\"a`b\" || path=~\"^x*/\"",
 }
 
 // ProcessStep is a workflow task that processes an item.

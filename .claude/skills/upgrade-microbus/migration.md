@@ -17,8 +17,9 @@ DEST   = v1.54.0
 *Phase 1 of `SKILL.md` applies this after it pins `go.mod` to `DEST`, and then regenerates the boilerplate and runs
 `go vet` itself.*
 
-`errors.New` no longer includes the message of an error that it is given as an argument of its own (1). Then tell the user
-what else changed (2).
+`errors.New` no longer includes the message of an error that it is given as an argument of its own (1). Boolean
+expressions, such as `requiredClaims`, check for an element of a list with `->` (2). Then tell the user what else changed
+(3).
 
 ### 1. Include the Cause in the Message of an Error (Grep-Guided)
 
@@ -60,7 +61,38 @@ functions of the project that make its errors, and at errors whose names it does
 
 Run the tests of the packages that changed, and correct the messages that they expect.
 
-### 2. Tell the User
+### 2. Update the Boolean Expressions (Grep-Guided)
+
+The `boolexp` module v1.4.0 evaluates the expressions of `requiredClaims`, `IfActor` and the `when` of a transition of a
+workflow. It adds `->`, which checks whether a list contains a value, as in `roles->'admin'`, `['any key']` for a key that
+is not a name of letters, digits and underscores, `[0]` for an element of a list, `len(x)` and the constant `nil`. Most
+expressions that it no longer takes fail to parse, so the microservice fails to start, and `genservice` refuses one in
+`RequiredClaims` when Phase 1 regenerates the boilerplate. A few change their result without an error. Find the
+expressions:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude \
+  'RequiredClaims|IfActor\(|AddTransition(When|Switch)\(|boolexp\.(Eval|Parse|Validate)\(' .
+```
+
+Look also for expressions that the project builds at run time, or reads from a config or a database. In each:
+
+- **Check for an element of a list with `->`.** `roles.admin` still means `roles->'admin'` where `roles` is a list, but the
+  dot is the older notation, which a later version removes. It matches an element by its text, so `ids.5` is true for `5`
+  and `"5"`, and it cannot name an element such as `read:orders`. Rewrite each `list.value` as `list->'value'`, with the
+  value quoted, and a negated `!roles.admin` as `!(roles->'admin')`. Leave a dot that reads a property of a nested object,
+  such as `address.country`: ask the user where the claims or the state do not tell which it is.
+- **A key that holds a dot is written `['a.b']`.** `a.b` reads `b` in the object `a`, and no longer the key `a.b` at the
+  top. A claim named by a URL, such as `https://example.com/roles`, is written `['https://example.com/roles']`.
+- **An empty list or object is false on its own.** A bare `roles` was true for `"roles": []`, and is false now, like an
+  absent claim. Check that a condition such as `roles` or `!items` still means what it should.
+- **`nil` is a constant.** `x==nil` and `x!=nil` compared `x` with a symbol named `nil`, which was absent unless a claim or
+  a field had that name, so they mostly keep their result. A nil slice or map in a struct that is evaluated is now an empty
+  list or object, and not `nil`, so `x!=nil` is true for it.
+
+Run the tests of the packages whose expressions changed.
+
+### 3. Tell the User
 
 The `errors` module v1.4.0 encodes errors as JSON differently in a few cases, which a client that reads the JSON of an error
 may notice. A property that has the name of a field of the error, which is `error`, `statusCode`, `faultCode`, `severity`,

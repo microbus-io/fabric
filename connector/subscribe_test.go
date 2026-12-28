@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/microbus-io/boolexp"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/frame"
@@ -1649,7 +1650,7 @@ func TestConnector_Actor(t *testing.T) {
 		},
 		sub.At("GET", "student"),
 		sub.Web(),
-		sub.RequiredClaims(`iss=="https://access.token.core" && (roles.student || roles.professor)`),
+		sub.RequiredClaims(`iss=="https://access.token.core" && (roles->'student' || roles->'professor')`),
 	)
 	con.Subscribe("Professor",
 		func(w http.ResponseWriter, r *http.Request) error {
@@ -1658,7 +1659,7 @@ func TestConnector_Actor(t *testing.T) {
 		},
 		sub.At("GET", "professor"),
 		sub.Web(),
-		sub.RequiredClaims(`iss=="https://access.token.core" && roles.professor`),
+		sub.RequiredClaims(`iss=="https://access.token.core" && roles->'professor'`),
 	)
 
 	// Startup both connectors
@@ -1764,7 +1765,7 @@ func TestConnector_ActorVerifiedWithoutRequiredClaims(t *testing.T) {
 	con.Subscribe("Open",
 		func(w http.ResponseWriter, r *http.Request) error {
 			entered++
-			sawAdmin, _ = frame.Of(r).IfActor("roles.admin")
+			sawAdmin, _ = frame.Of(r).IfActor("roles->'admin'")
 			return nil
 		},
 		sub.At("GET", "open"),
@@ -2142,7 +2143,7 @@ func TestConnector_ActorPinnedIssuer(t *testing.T) {
 		},
 		sub.At("GET", "admin"),
 		sub.Web(),
-		sub.RequiredClaims(`roles.admin`),
+		sub.RequiredClaims(`roles->'admin'`),
 	)
 
 	ctx := t.Context()
@@ -3746,7 +3747,7 @@ func TestConnector_UnsignedTokenDeploymentGate(t *testing.T) {
 			},
 			sub.At("GET", "admin"),
 			sub.Web(),
-			sub.RequiredClaims(`roles.admin`),
+			sub.RequiredClaims(`roles->'admin'`),
 		)
 		return con, &entered
 	}
@@ -3849,26 +3850,26 @@ func TestConnector_VerifyTokenRejections(t *testing.T) {
 			)
 
 			// A valid token is accepted with or without requiredClaims, which are evaluated when present
+			isAdmin, err := boolexp.Parse("roles->'admin'")
+			assert.NoError(err)
+			isViewer, err := boolexp.Parse("roles->'viewer'")
+			assert.NoError(err)
 			token := signed(jwt.SigningMethodEdDSA, priv25519, jwt.MapClaims{"roles": []string{"admin"}, "exp": future})
-			claims, err := con.verifyToken(ctx, token, "")
+			claims, err := con.verifyToken(ctx, token, nil)
 			if assert.NoError(err) {
 				assert.Equal("https://access.token.core", claims["iss"])
 			}
-			_, err = con.verifyToken(ctx, token, "roles.admin")
+			_, err = con.verifyToken(ctx, token, isAdmin)
 			assert.NoError(err)
-			_, err = con.verifyToken(ctx, token, "roles.viewer")
+			_, err = con.verifyToken(ctx, token, isViewer)
 			assert.Equal(http.StatusForbidden, errors.StatusCode(err))
-
-			// A malformed expression fails closed
-			_, err = con.verifyToken(ctx, token, "(((")
-			assert.Equal(http.StatusInternalServerError, errors.StatusCode(err))
 
 			// Expired and not yet valid tokens are rejected
 			token = signed(jwt.SigningMethodEdDSA, priv25519, jwt.MapClaims{"exp": past})
-			_, err = con.verifyToken(ctx, token, "")
+			_, err = con.verifyToken(ctx, token, nil)
 			assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 			token = signed(jwt.SigningMethodEdDSA, priv25519, jwt.MapClaims{"nbf": future})
-			_, err = con.verifyToken(ctx, token, "")
+			_, err = con.verifyToken(ctx, token, nil)
 			assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 
 			// A token with an unknown kid triggers a JWKS fetch, whose failure is wrapped into the 401. A kid-less
@@ -3884,14 +3885,14 @@ func TestConnector_VerifyTokenRejections(t *testing.T) {
 				signedWithKid(jwt.SigningMethodEdDSA, priv25519, "", jwt.MapClaims{}),
 				signedWithKid(jwt.SigningMethodHS256, []byte(pub25519), "unknown", jwt.MapClaims{}),
 			} {
-				_, err = con.verifyToken(ctx, token, "")
+				_, err = con.verifyToken(ctx, token, nil)
 				if assert.Equal(http.StatusUnauthorized, errors.StatusCode(err)) {
 					assert.NotContains(err.Error(), "injected JWKS fetch failure")
 				}
 			}
 			assert.Equal(trips, con.seams.Trips(fault))
 			token = signedWithKid(jwt.SigningMethodEdDSA, priv25519, "unknown", jwt.MapClaims{})
-			_, err = con.verifyToken(ctx, token, "")
+			_, err = con.verifyToken(ctx, token, nil)
 			if assert.Equal(http.StatusUnauthorized, errors.StatusCode(err)) {
 				assert.Contains(err.Error(), "injected JWKS fetch failure")
 			}
@@ -3899,15 +3900,15 @@ func TestConnector_VerifyTokenRejections(t *testing.T) {
 
 			// An unsigned token is accepted only in TESTING, only with an empty signature, and only until it expires
 			token = unsigned(jwt.MapClaims{"roles": []string{"admin"}})
-			_, err = con.verifyToken(ctx, token, "roles.admin")
+			_, err = con.verifyToken(ctx, token, isAdmin)
 			if deployment == TESTING {
 				assert.NoError(err)
 			} else {
 				assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 			}
-			_, err = con.verifyToken(ctx, token+"c2lnbmVk", "roles.admin")
+			_, err = con.verifyToken(ctx, token+"c2lnbmVk", isAdmin)
 			assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
-			_, err = con.verifyToken(ctx, unsigned(jwt.MapClaims{"exp": past}), "")
+			_, err = con.verifyToken(ctx, unsigned(jwt.MapClaims{"exp": past}), nil)
 			assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 		})
 	}
@@ -3943,14 +3944,19 @@ func BenchmarkConnector_VerifyToken(b *testing.B) {
 		requiredClaims string
 	}{
 		{"none", ""},
-		{"roles", "roles.student"},
+		{"roles", "roles->'student'"},
 		{"regexp", `sub=~"@hogwarts\.edu$"`},
 	}
 	for _, tc := range cases {
 		b.Run(tc.name, func(b *testing.B) {
+			var requiredClaims *boolexp.Expr
+			if tc.requiredClaims != "" {
+				requiredClaims, err = boolexp.Parse(tc.requiredClaims)
+				assert.NoError(err)
+			}
 			b.ReportAllocs()
 			for b.Loop() {
-				_, err := con.verifyToken(ctx, signed, tc.requiredClaims)
+				_, err := con.verifyToken(ctx, signed, requiredClaims)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -3962,9 +3968,9 @@ func BenchmarkConnector_VerifyToken(b *testing.B) {
 	// goarch: arm64
 	// pkg: github.com/microbus-io/fabric/connector
 	// cpu: Apple M1 Pro
-	// BenchmarkConnector_VerifyToken/none-10      	   26910	     44685 ns/op	    2173 B/op	      42 allocs/op
-	// BenchmarkConnector_VerifyToken/roles-10     	   26259	     45487 ns/op	    2631 B/op	      51 allocs/op
-	// BenchmarkConnector_VerifyToken/regexp-10    	   24844	     47882 ns/op	    5023 B/op	      76 allocs/op
+	// BenchmarkConnector_VerifyToken/none-10      	   26160	     45680 ns/op	    2255 B/op	      46 allocs/op
+	// BenchmarkConnector_VerifyToken/roles-10     	   26248	     45846 ns/op	    2254 B/op	      46 allocs/op
+	// BenchmarkConnector_VerifyToken/regexp-10    	   26205	     45892 ns/op	    2293 B/op	      46 allocs/op
 }
 
 // TestConnector_DeclaredContentLength checks that a response without a body keeps the Content-Length its handler

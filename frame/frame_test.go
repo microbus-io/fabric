@@ -378,11 +378,11 @@ func TestFrame_IfActor(t *testing.T) {
 	if assert.NoError(err) {
 		assert.True(ok)
 	}
-	ok, err = f.IfActor("roles.manager && sub!~'example.com'")
+	ok, err = f.IfActor("roles->'manager' && sub!~'example.com'")
 	if assert.NoError(err) {
 		assert.True(ok)
 	}
-	ok, err = f.IfActor("groups.sales && groups.engineering && !groups.hr")
+	ok, err = f.IfActor("groups->'sales' && groups->'engineering' && !(groups->'hr')")
 	if assert.NoError(err) {
 		assert.True(ok)
 	}
@@ -392,7 +392,7 @@ func TestFrame_IfActor(t *testing.T) {
 	if assert.NoError(err) {
 		assert.False(ok)
 	}
-	ok, err = f.IfActor("groups.hr || roles.director")
+	ok, err = f.IfActor("groups->'hr' || roles->'director'")
 	if assert.NoError(err) {
 		assert.False(ok)
 	}

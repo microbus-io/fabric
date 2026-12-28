@@ -54,7 +54,7 @@ Describe **what the endpoint does and the effect it produces**, not who is expec
 #### Step 4: Determine the Required Claims
 
 For sensitive endpoints outside the trust-root tier, use `requiredClaims` to express who may call them,
-for example `roles.manager && level>2`. Check the Ports table in `.claude/rules/microbus.md` for reachability.
+for example `roles->'manager' && level>2`. Check the Ports table in `.claude/rules/microbus.md` for reachability.
 A route on `:0` can match `:443`, and `:444` can be reachable through ingress in `LOCAL`. Leave an ingress-reachable
 endpoint ungated only when its operation is intentionally public. On `:666` trust-root endpoints, leave
 `requiredClaims` empty and apply the trust-root ACL and process isolation rules.
@@ -75,7 +75,7 @@ var MyWeb = define.Web{ // MARKER: MyWeb
 
 - `Host` is always `Hostname`. `Method` and `Route` come from Step 2
 - Add the gating and routing fields only when needed:
-  - `RequiredClaims: "roles.manager && level>2"` for the claims from Step 4 (omit when public)
+  - `RequiredClaims: "roles->'manager' && level>2"` for the claims from Step 4 (omit when public)
   - `TimeBudget: "30s"` to cap the handler's duration (omit for the default)
   - `LoadBalancing: define.None` to multicast to all replicas, or `LoadBalancing: "my-queue"` for a named queue; omit for the default hostname queue
 

@@ -140,7 +140,7 @@ Most authorization needs no code at all - declare `requiredClaims` on the endpoi
 
 ```go
 func (svc *Service) MyEndpoint(ctx context.Context) error {
-	admin, err := frame.Of(ctx).IfActor("roles.admin")
+	admin, err := frame.Of(ctx).IfActor("roles->'admin'")
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -178,7 +178,7 @@ func (svc *Service) ElevatedAction(ctx context.Context) error {
 }
 ```
 
-An endpoint that also admits the elevated actor says so in its `requiredClaims`, e.g. `roles.admin || alt_roles.admin`.
+An endpoint that also admits the elevated actor says so in its `requiredClaims`, e.g. `roles->'admin' || alt_roles->'admin'`.
 
 Since no transformer manages the claim, nothing removes it either. It stays with a workflow that the elevated actor starts, through all of its steps. It is also taken from a bearer token, so an authenticator must not copy a claim of that name from an outside identity provider.
 
