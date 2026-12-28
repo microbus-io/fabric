@@ -95,7 +95,7 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		if in.Room == "secret" {
 			return errors.New("no access", http.StatusForbidden)
 		}
-		err = httpingressapi.NewClient(f.gateway).LabelSocket(r.Context(), in.Address, httpingressapi.SocketLabels{"room": in.Room})
+		err = httpingressapi.NewClient(f.gateway).LabelSocket(r.Context(), in.Address, httpingressapi.SocketLabels{"room": {in.Room}})
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -159,7 +159,7 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 		return url
 	}
 	// push sends a message to the page
-	push := func(t *testing.T, m message, labels ...any) {
+	push := func(t *testing.T, m message, labels ...string) {
 		t.Helper()
 		for r := range f.gateway.Publish(f.ctx, pub.POST("https://"+chatroomHost+":435/message"), pub.Body(m), httpingressapi.Select(labels...)) {
 			_, err := r.Get()
@@ -435,7 +435,7 @@ func TestHTTPIngress_RulesPage(t *testing.T) {
 			reconnect(t)
 			rejoin := next(t, "general")
 			// The page is labeled, and is yet to get the answer
-			err := f.api.LabelSocket(f.ctx, onlySocket(t, f.svc).address, httpingressapi.SocketLabels{"room": "general"})
+			err := f.api.LabelSocket(f.ctx, onlySocket(t, f.svc).address, httpingressapi.SocketLabels{"room": {"general"}})
 			if err != nil {
 				t.Fatal(err)
 			}

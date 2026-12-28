@@ -41,11 +41,11 @@ goes only to clients that act as the host of the microservice that defines it.
 		// ...
 	}
 
-The arguments are the names and the values of labels, in pairs. A client matches if it has every one of the labels. A value may
-be a slice, of which the client has any. The ingress refuses an event without any labels with a 400.
+The arguments are the names and the values of labels, in pairs. A client matches if it has every one of the labels. A name that
+is given more than once takes any of its values. The ingress refuses an event without any labels with a 400.
 
-	httpingressapi.Select("room", "lobby", "role", "admin")    // In the lobby, and an admin
-	httpingressapi.Select("room", []string{"lobby", "annex"}) // In the lobby, or in the annex
+	httpingressapi.Select("room", "lobby", "role", "admin") // In the lobby, and an admin
+	httpingressapi.Select("room", "lobby", "room", "annex") // In the lobby, or in the annex
 
 Each client that matches gets the event, and its reply is a response of its own, whose frame tells which client it is
 from. Its OnBehalfOf is the address of the client's connection, which can be given to [Client.ForHost] to call
@@ -56,9 +56,9 @@ matches, there are no responses.
 To send work to one of many clients, such as a step to a worker, find them with [MulticastClient.FindSockets], pick one, and
 call its address.
 
-The event fails before it is sent if a name or a value is not valid, or if a name has no values.
+The event fails before it is sent if a name or a value is not valid.
 */
-func Select(labels ...any) pub.Option {
+func Select(labels ...string) pub.Option {
 	return func(req *pub.Request) error {
 		if req.Header.Get(headerSocketSelect) != "" {
 			return errors.New("Select is given twice: name all labels in one", http.StatusBadRequest)
@@ -68,21 +68,11 @@ func Select(labels ...any) pub.Option {
 		}
 		selector := url.Values{}
 		for i := 0; i < len(labels); i += 2 {
-			name, ok := labels[i].(string)
-			if !ok || !validLabelName(name) {
-				return errors.New("invalid name of WebSocket label '%v'", labels[i], http.StatusBadRequest)
-			}
-			if selector.Has(name) {
-				return errors.New("WebSocket label '%s' is given twice: give its values as a slice", name, http.StatusBadRequest)
-			}
-			values, err := labelValues(labels[i+1])
-			if err != nil {
-				return errors.New("invalid value of WebSocket label '%s': %w", name, err, http.StatusBadRequest)
-			}
-			if len(values) == 0 {
-				return errors.New("no values of WebSocket label '%s'", name, http.StatusBadRequest)
-			}
-			selector[name] = values
+			selector.Add(labels[i], labels[i+1])
+		}
+		err := validateLabels(selector)
+		if err != nil {
+			return errors.Trace(err)
 		}
 		req.Header.Set(headerSocketSelect, selector.Encode())
 		return nil
@@ -100,10 +90,7 @@ func SelectorOf(r *http.Request) (SocketSelector, error) {
 	if err != nil {
 		return nil, errors.New("invalid WebSocket selector: %w", err, http.StatusBadRequest)
 	}
-	selector := make(SocketSelector, len(parsed))
-	for name, values := range parsed {
-		selector[name] = values
-	}
+	selector := SocketSelector(parsed)
 	err = selector.Validate()
 	if err != nil {
 		return nil, errors.New("invalid WebSocket selector: %w", err, http.StatusBadRequest)

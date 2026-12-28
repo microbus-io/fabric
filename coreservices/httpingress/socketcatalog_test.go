@@ -71,8 +71,8 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 	f := newSocketFixture(t, true)
 	conn, host, id := f.dial()
 	other, _, otherID := f.dial()
-	selector := httpingressapi.SocketSelector{"audience": "fixture"}
-	one := httpingressapi.SocketSelector{"audience": "fixture", "client": f.labelsOf(id)["client"]}
+	selector := httpingressapi.SocketSelector{"audience": {"fixture"}}
+	one := httpingressapi.SocketSelector{"audience": {"fixture"}, "client": f.labelsOf(id)["client"]}
 	switch operation {
 	case "list":
 		seen := 0
@@ -87,7 +87,7 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 			if list[0].Address != host || list[0].Address != "ext-"+id+"."+f.svc.ID()+"."+httpingressapi.Hostname {
 				t.Fatalf("connection host: %s", list[0].Address)
 			}
-			if !slices.Equal(list[0].Labels.Values("audience"), []string{"fixture"}) {
+			if !slices.Equal(list[0].Labels["audience"], []string{"fixture"}) {
 				t.Fatalf("labels: %v", list[0].Labels)
 			}
 			seen++
@@ -103,7 +103,7 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 			}
 		}
 	case "add":
-		err := f.api.AddSocketLabels(f.ctx, one, httpingressapi.SocketLabels{"room": []string{"lobby", "annex"}})
+		err := f.api.AddSocketLabels(f.ctx, one, httpingressapi.SocketLabels{"room": {"lobby", "annex"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,13 +111,13 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 			t.Fatalf("labels after the add: %v, %v", f.labelsOf(id), f.labelsOf(otherID))
 		}
 	case "set":
-		err := f.api.AddSocketLabels(f.ctx, selector, httpingressapi.SocketLabels{"room": []string{"lobby", "annex"}, "team": "red"})
+		err := f.api.AddSocketLabels(f.ctx, selector, httpingressapi.SocketLabels{"room": {"lobby", "annex"}, "team": {"red"}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		// It replaces the values that a label has, also the one that selects the connection, and leaves the other labels
-		inLobby := httpingressapi.SocketSelector{"room": "lobby", "client": one["client"]}
-		err = f.api.SetSocketLabels(f.ctx, inLobby, httpingressapi.SocketLabels{"room": []string{"hall", "attic", "hall"}, "seat": 5})
+		inLobby := httpingressapi.SocketSelector{"room": {"lobby"}, "client": one["client"]}
+		err = f.api.SetSocketLabels(f.ctx, inLobby, httpingressapi.SocketLabels{"room": {"hall", "attic", "hall"}, "seat": {"5"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,17 +131,17 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 		}
 		// The connection is found by its new values and not by the old ones
 		for room, count := range map[string]int{"attic": 1, "hall": 1, "lobby": 1, "annex": 1} {
-			found, err := f.findWebSockets(httpingressapi.SocketSelector{"room": room})
+			found, err := f.findWebSockets(httpingressapi.SocketSelector{"room": {room}})
 			if err != nil || len(found) != count || (found[0].ID == id) != (room == "attic" || room == "hall") {
 				t.Fatalf("connections in the %s: %+v, %v", room, found, err)
 			}
 		}
 	case "remove":
-		err := f.api.AddSocketLabels(f.ctx, selector, httpingressapi.SocketLabels{"room": []string{"lobby", "annex"}})
+		err := f.api.AddSocketLabels(f.ctx, selector, httpingressapi.SocketLabels{"room": {"lobby", "annex"}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = f.api.RemoveSocketLabels(f.ctx, one, httpingressapi.SocketLabels{"room": "lobby", "audience": "fixture"})
+		err = f.api.RemoveSocketLabels(f.ctx, one, httpingressapi.SocketLabels{"room": {"lobby"}, "audience": {"fixture"}})
 		if err != nil {
 			t.Fatal(err)
 		}

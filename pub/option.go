@@ -19,8 +19,6 @@ package pub
 import (
 	"bytes"
 	"encoding/base64"
-	jsonv1 "encoding/json"
-	"encoding/json/v2"
 	"net/http"
 	"net/url"
 	"slices"
@@ -440,10 +438,12 @@ func Actor(claims any) Option {
 			req.Header.Del(frame.HeaderActor)
 			return nil
 		}
-		b, err := json.Marshal(claims, jsonv1.FormatDurationAsNano(true))
+		var buf bytes.Buffer
+		err := httpx.MarshalPayload(&buf, claims)
 		if err != nil {
 			return errors.Trace(err)
 		}
+		b := buf.Bytes()
 		if !bytes.HasPrefix(b, []byte("{")) || !bytes.HasSuffix(b, []byte("}")) {
 			return errors.New("claims must marshal to a JSON object")
 		}

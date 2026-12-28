@@ -292,7 +292,6 @@ func mockImports(m *mockModel) importLines {
 		imports.addPaths(impWorkflow)
 	}
 	if hasGraph {
-		imports.add(jsonV2Ref)
 		imports.addPaths(impHTTPX)
 		imports.addPaths(impSub)
 		imports.addPaths(impRand)

@@ -54,6 +54,19 @@ typed-endpoint signatures are function arguments - there is no syntactic surface
 The magic names are the only available channel for expressing this contract in pure Go signatures. Renaming any of these
 fields silently disables the magic; there is no compile-time check.
 
+### `MarshalPayload` and `UnmarshalPayload` are the JSON of the bus
+
+The two functions are the one place that says how Microbus writes and reads JSON: `encoding/json/v2`, with a
+`time.Duration` as an integer of nanoseconds, since v2 has no default for it, and the keys of maps in a fixed order.
+`httpx` uses the same options for bodies, query arguments and deep objects, the generated code reads and writes JSON
+only through these functions and `pub.Body`, and downstream code that writes JSON by hand calls them too. Do not export
+the options instead: a variable of options can be changed by any package, and a list of them would have every caller
+repeat it. `frame` and `internal/utils`, which `httpx` imports, cannot call them, and spell the duration option out.
+
+`MarshalPayload` encodes whole before it writes, since `json.MarshalWrite` can leave part of the output behind when it
+fails, and a response with half a body is worse than an error. `UnmarshalPayload` reads to the end, and refuses anything
+after the value, as a body holds one.
+
 ### Input payload precedence: body < query < path
 
 `ReadInputPayload` populates the input struct in this order:

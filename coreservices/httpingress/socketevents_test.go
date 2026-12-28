@@ -78,7 +78,7 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 		conn, host, id := f.dial()
 		conns[name], hosts[name] = conn, host
 		one := httpingressapi.SocketSelector{"client": f.labelsOf(id)["client"]}
-		err := f.api.AddSocketLabels(f.ctx, one, httpingressapi.SocketLabels{"name": name, "team": "red"})
+		err := f.api.AddSocketLabels(f.ctx, one, httpingressapi.SocketLabels{"name": {name}, "team": {"red"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,13 +97,13 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 	t.Run("selected_clients", func(t *testing.T) {
 		assert := testarossa.For(t)
 		for _, tc := range []struct {
-			selector []any
+			selector []string
 			expected []string
 		}{
-			{[]any{"team", "red"}, []string{"one", "two", "three"}},
-			{[]any{"name", []string{"one", "two"}}, []string{"one", "two"}},
-			{[]any{"name", []string{"one", "two"}, "team", "red"}, []string{"one", "two"}},
-			{[]any{"name", "one", "team", "blue"}, nil},
+			{[]string{"team", "red"}, []string{"one", "two", "three"}},
+			{[]string{"name", "one", "name", "two"}, []string{"one", "two"}},
+			{[]string{"name", "one", "team", "red", "name", "two"}, []string{"one", "two"}},
+			{[]string{"name", "one", "team", "blue"}, nil},
 		} {
 			responses := f.fireOnMessage(httpingressapi.Select(tc.selector...))
 			want := map[string]string{}
@@ -117,7 +117,7 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 
 	t.Run("a_reply_comes_as_soon_as_it_is_in", func(t *testing.T) {
 		assert := testarossa.For(t)
-		responses := f.fireOnMessage(httpingressapi.Select("name", []string{"one", "two"}))
+		responses := f.fireOnMessage(httpingressapi.Select("name", "one", "name", "two"))
 		reply(t, "two")
 		for r := range responses {
 			res, err := r.Get()
@@ -176,8 +176,8 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 		assert := testarossa.For(t)
 		older, olderHost, _ := f.dial()
 		newer, newerHost, newerID := f.dial()
-		f.label(older, httpingressapi.SocketLabels{"tab": "same"})
-		f.label(newer, httpingressapi.SocketLabels{"tab": "same"})
+		f.label(older, httpingressapi.SocketLabels{"tab": {"same"}})
+		f.label(newer, httpingressapi.SocketLabels{"tab": {"same"}})
 		responses := f.fireOnMessage(httpingressapi.Select("tab", "same"))
 		first, second := f.read(older), f.read(newer) // Until the client gives up one of them
 		id := first.h.Get(frame.HeaderMsgId)
@@ -246,17 +246,17 @@ func TestHTTPIngress_WebSocketInvalidSelector(t *testing.T) {
 	assert := testarossa.For(t)
 	f := newSocketFixture(t, true)
 	_, address, id := f.dial()
-	invalid := httpingressapi.SocketLabels{"room": "a\nb"} // As a user may type
+	invalid := httpingressapi.SocketLabels{"room": {"a\nb"}} // As a user may type
 	err := f.api.LabelSocket(f.ctx, address, invalid)
 	assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
-	err = f.api.SetSocketLabels(f.ctx, httpingressapi.SocketSelector{"room": "lobby"}, invalid)
+	err = f.api.SetSocketLabels(f.ctx, httpingressapi.SocketSelector{"room": {"lobby"}}, invalid)
 	assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	_, err = f.api.FindSockets(f.ctx, httpingressapi.SocketSelector(invalid))
 	assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
-	for _, labels := range [][]any{
+	for _, labels := range [][]string{
 		{"room", "a\nb"},
 		{"room", ""},
-		{"room", []string{}},
+		{"room b", "lobby"},
 		{"room"},
 	} {
 		errs := 0
@@ -269,14 +269,14 @@ func TestHTTPIngress_WebSocketInvalidSelector(t *testing.T) {
 	}
 
 	// One without labels is refused on the bus, and matches nothing also if the ingress is called directly
-	lobby := httpingressapi.SocketLabels{"room": "lobby"}
+	lobby := httpingressapi.SocketLabels{"room": {"lobby"}}
 	for _, selector := range []httpingressapi.SocketSelector{nil, {}} {
 		_, err := f.api.FindSockets(f.ctx, selector)
 		for _, err := range []error{
 			err,
 			f.api.AddSocketLabels(f.ctx, selector, lobby),
 			f.api.SetSocketLabels(f.ctx, selector, lobby),
-			f.api.RemoveSocketLabels(f.ctx, selector, httpingressapi.SocketLabels{"audience": "fixture"}),
+			f.api.RemoveSocketLabels(f.ctx, selector, httpingressapi.SocketLabels{"audience": {"fixture"}}),
 			f.api.KillSockets(f.ctx, selector),
 		} {
 			assert.Equal(http.StatusBadRequest, errors.StatusCode(err))

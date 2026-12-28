@@ -424,6 +424,10 @@ server supports it.
   }
   ```
 
+- **JSON**: read and write JSON that crosses the bus yourself, such as in a web handler, with `httpx.UnmarshalPayload` and
+  `httpx.MarshalPayload`. They read and write it as the generated code does: a `time.Duration` as an integer of
+  nanoseconds, and the keys of a map in a fixed order.
+
 ### Config Callbacks
 
 A config's value is validated before it is committed. At startup an invalid value fails `Startup`, and a refresh that

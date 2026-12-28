@@ -31,6 +31,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/fabric/exampleservices/calculator/calculatorapi"
 	"github.com/microbus-io/fabric/exampleservices/chatbox/chatboxapi"
+	"github.com/microbus-io/fabric/httpx"
 )
 
 var (
@@ -193,11 +194,7 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 	}
 
 	// Return the conversation as JSON
-	body, err := json.Marshal(result)
-	if err != nil {
-		return errors.Trace(err)
-	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Write(body)
-	return nil
+	err = httpx.MarshalPayload(w, result)
+	return errors.Trace(err)
 }

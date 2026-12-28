@@ -4,7 +4,6 @@ package flightbooking
 
 import (
 	"context"
-	jsonv2 "encoding/json/v2"
 	"net/http"
 
 	"github.com/microbus-io/dv8"
@@ -13,6 +12,7 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/exampleservices/flightbooking/flightbookingapi"
 	"github.com/microbus-io/fabric/exampleservices/flightbooking/resources"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/sub"
 )
 
@@ -186,7 +186,7 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 // doSearchFlights handles marshaling for SearchFlights.
 func (svc *Intermediate) doSearchFlights(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: SearchFlights
 	var flow workflow.Flow
-	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
+	err = httpx.UnmarshalPayload(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -214,19 +214,15 @@ func (svc *Intermediate) doSearchFlights(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
-	if err != nil {
-		return errors.Trace(err)
-	}
 	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(_body)
+	err = httpx.MarshalPayload(w, workflow.ResultCarrier(&flow))
 	return errors.Trace(err)
 }
 
 // doProposeFlight handles marshaling for ProposeFlight.
 func (svc *Intermediate) doProposeFlight(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ProposeFlight
 	var flow workflow.Flow
-	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
+	err = httpx.UnmarshalPayload(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -254,19 +250,15 @@ func (svc *Intermediate) doProposeFlight(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
-	if err != nil {
-		return errors.Trace(err)
-	}
 	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(_body)
+	err = httpx.MarshalPayload(w, workflow.ResultCarrier(&flow))
 	return errors.Trace(err)
 }
 
 // doAwaitDecision handles marshaling for AwaitDecision.
 func (svc *Intermediate) doAwaitDecision(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: AwaitDecision
 	var flow workflow.Flow
-	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
+	err = httpx.UnmarshalPayload(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -294,19 +286,15 @@ func (svc *Intermediate) doAwaitDecision(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
-	if err != nil {
-		return errors.Trace(err)
-	}
 	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(_body)
+	err = httpx.MarshalPayload(w, workflow.ResultCarrier(&flow))
 	return errors.Trace(err)
 }
 
 // doChooseSeat handles marshaling for ChooseSeat.
 func (svc *Intermediate) doChooseSeat(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ChooseSeat
 	var flow workflow.Flow
-	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
+	err = httpx.UnmarshalPayload(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -330,19 +318,15 @@ func (svc *Intermediate) doChooseSeat(w http.ResponseWriter, r *http.Request) (e
 	if err != nil {
 		return errors.Trace(err)
 	}
-	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
-	if err != nil {
-		return errors.Trace(err)
-	}
 	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(_body)
+	err = httpx.MarshalPayload(w, workflow.ResultCarrier(&flow))
 	return errors.Trace(err)
 }
 
 // doConfirmBooking handles marshaling for ConfirmBooking.
 func (svc *Intermediate) doConfirmBooking(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ConfirmBooking
 	var flow workflow.Flow
-	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
+	err = httpx.UnmarshalPayload(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -374,19 +358,15 @@ func (svc *Intermediate) doConfirmBooking(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return errors.Trace(err)
 	}
-	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
-	if err != nil {
-		return errors.Trace(err)
-	}
 	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(_body)
+	err = httpx.MarshalPayload(w, workflow.ResultCarrier(&flow))
 	return errors.Trace(err)
 }
 
 // doNoFlights handles marshaling for NoFlights.
 func (svc *Intermediate) doNoFlights(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: NoFlights
 	var flow workflow.Flow
-	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
+	err = httpx.UnmarshalPayload(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -410,19 +390,15 @@ func (svc *Intermediate) doNoFlights(w http.ResponseWriter, r *http.Request) (er
 	if err != nil {
 		return errors.Trace(err)
 	}
-	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
-	if err != nil {
-		return errors.Trace(err)
-	}
 	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(_body)
+	err = httpx.MarshalPayload(w, workflow.ResultCarrier(&flow))
 	return errors.Trace(err)
 }
 
 // doPickSeat handles marshaling for PickSeat.
 func (svc *Intermediate) doPickSeat(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: PickSeat
 	var flow workflow.Flow
-	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
+	err = httpx.UnmarshalPayload(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -446,12 +422,8 @@ func (svc *Intermediate) doPickSeat(w http.ResponseWriter, r *http.Request) (err
 	if err != nil {
 		return errors.Trace(err)
 	}
-	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
-	if err != nil {
-		return errors.Trace(err)
-	}
 	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(_body)
+	err = httpx.MarshalPayload(w, workflow.ResultCarrier(&flow))
 	return errors.Trace(err)
 }
 
@@ -468,14 +440,10 @@ func (svc *Intermediate) doBookFlight(w http.ResponseWriter, r *http.Request) (e
 	if err != nil {
 		return errors.Trace(err)
 	}
-	_body, err := jsonv2.Marshal(struct {
+	w.Header().Set("Content-Type", "application/json")
+	err = httpx.MarshalPayload(w, struct {
 		Graph *workflow.Graph `json:"graph"`
 	}{Graph: graph})
-	if err != nil {
-		return errors.Trace(err)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(_body)
 	return errors.Trace(err)
 }
 
@@ -492,13 +460,9 @@ func (svc *Intermediate) doChooseSeatAgent(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return errors.Trace(err)
 	}
-	_body, err := jsonv2.Marshal(struct {
+	w.Header().Set("Content-Type", "application/json")
+	err = httpx.MarshalPayload(w, struct {
 		Graph *workflow.Graph `json:"graph"`
 	}{Graph: graph})
-	if err != nil {
-		return errors.Trace(err)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(_body)
 	return errors.Trace(err)
 }

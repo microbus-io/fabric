@@ -4,7 +4,6 @@ package banksupport
 
 import (
 	"context"
-	jsonv2 "encoding/json/v2"
 	"net/http"
 
 	"github.com/microbus-io/dv8"
@@ -232,7 +231,7 @@ func (svc *Intermediate) doDemoStatus(w http.ResponseWriter, r *http.Request) (e
 // doRunSupport handles marshaling for RunSupport.
 func (svc *Intermediate) doRunSupport(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: RunSupport
 	var flow workflow.Flow
-	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
+	err = httpx.UnmarshalPayload(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -264,12 +263,8 @@ func (svc *Intermediate) doRunSupport(w http.ResponseWriter, r *http.Request) (e
 	if err != nil {
 		return errors.Trace(err)
 	}
-	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
-	if err != nil {
-		return errors.Trace(err)
-	}
 	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(_body)
+	err = httpx.MarshalPayload(w, workflow.ResultCarrier(&flow))
 	return errors.Trace(err)
 }
 
@@ -286,13 +281,9 @@ func (svc *Intermediate) doSupport(w http.ResponseWriter, r *http.Request) (err 
 	if err != nil {
 		return errors.Trace(err)
 	}
-	_body, err := jsonv2.Marshal(struct {
+	w.Header().Set("Content-Type", "application/json")
+	err = httpx.MarshalPayload(w, struct {
 		Graph *workflow.Graph `json:"graph"`
 	}{Graph: graph})
-	if err != nil {
-		return errors.Trace(err)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(_body)
 	return errors.Trace(err)
 }

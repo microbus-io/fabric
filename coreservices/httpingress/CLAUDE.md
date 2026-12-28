@@ -835,7 +835,8 @@ which labels the connection or fails.
 - **The connection of a user is labeled for that user.** The replica that holds the connection compares the `sub` claim
   of the actor of the call with that of the actor to whom it was allocated, so an address that leaks is of no use to
   another user, and an application can trust a label for the user that it gives. A connection without an actor is
-  protected by its address alone, which has the 100 random bits of the connection ID. The functions that take a selector
+  protected by its address alone, which has the 100 random bits of the connection ID, and so is one whose actor has a
+  `sub` that is not a string, which RFC 7519 does not allow. The functions that take a selector
   have no such check, since they are for the backend, which acts on the connections of others.
 - **Labels are flat.** Every microservice can give, change and select every label of every connection. Do not take the
   hostname that the client acts as for an argument, here or in the functions that take a selector, nor keep the labels
@@ -1048,17 +1049,19 @@ remove instead: the caller would have to know the old room, and the two argument
 catch one passed for the other.
 
 `SocketLabels` are a connection's labels and `SocketSelector` picks connections. They are two types over the same
-`map[string]any`, so that the compiler catches one passed for the other, as in `AddSocketLabels(ctx, selector, labels)`.
-A value is one value of any scalar type, or a slice for several, so that the common case of one value needs no list. On
-a connection, several values of a label are all of them, and in a selector any one of them. Both marshal to JSON as a
-list of strings per label, and read back one value as well as a list, so a caller that sends a
-`map[string]string` still works. A value is any text in UTF-8, not empty, without control characters: text that is not
-UTF-8 cannot be written in JSON, and a control character would reach the logs. Values match byte
-for byte. The ingress does not normalize them, which would change values that the application compares, so an
-application normalizes the text that users type. Their `Validate` method is the one place that the rules of names and
-values live: `dv8` calls it on the input of every catalog endpoint, and the relay and the edge call it themselves.
-Inside the ingress, labels are `map[string][]string`, indexed by name and value, and a lookup starts with the smallest
-bucket of the selector's names.
+`map[string][]string`, so that the compiler catches one passed for the other, as in `AddSocketLabels(ctx, selector,
+labels)`. On a connection, several values of a label are all of them, and in a selector any one of them. A value is text,
+and nothing else: labels match by text, so a number, a bool or a type that writes itself as text would only add ways to
+write one value, such as `1e+21` for a large float, or a `String` and a `MarshalText` that differ. Do not take `any`
+for a value to spare a caller the braces of a single value or a call to `strconv`. `Select` takes names and values as
+strings in pairs, and a name given more than once takes any of its values, as `url.Values` adds them.
+
+A value is any text in UTF-8, not empty, without control characters: text that is not UTF-8 cannot be written in JSON, and
+a control character would reach the logs. Values match byte for byte. The ingress does not normalize them, which would
+change values that the application compares, so an application normalizes the text that users type. Their `Validate`
+method is the one place that the rules of names and values live: `dv8` calls it on the input of every catalog endpoint,
+and the relay and the edge call it themselves. Inside the ingress, labels are indexed by name and value, and a lookup
+starts with the smallest bucket of the selector's names.
 
 The metrics of the connections have the hostname that the client acts as for a label, which the application gives to
 `AllocateSocket`, and no other label of the application, whose values can be without number, such as `room`. A gauge keeps

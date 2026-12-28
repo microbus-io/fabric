@@ -4,7 +4,6 @@ package flightbooking
 
 import (
 	"context"
-	jsonv2 "encoding/json/v2"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -190,7 +189,7 @@ func (svc *Mock) MockBookFlight(handler func(ctx context.Context, flow *workflow
 	}
 	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
 		var _f workflow.Flow
-		err := jsonv2.UnmarshalRead(_r.Body, workflow.RequestCarrier(&_f))
+		err := httpx.UnmarshalPayload(_r.Body, workflow.RequestCarrier(&_f))
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -220,12 +219,8 @@ func (svc *Mock) MockBookFlight(handler func(ctx context.Context, flow *workflow
 		if err != nil {
 			return errors.Trace(err)
 		}
-		_body, err := jsonv2.Marshal(workflow.ResultCarrier(&_f))
-		if err != nil {
-			return errors.Trace(err)
-		}
 		_w.Header().Set("Content-Type", "application/json")
-		_, err = _w.Write(_body)
+		err = httpx.MarshalPayload(_w, workflow.ResultCarrier(&_f))
 		return errors.Trace(err)
 	},
 		sub.At("POST", mockRoute),
@@ -268,7 +263,7 @@ func (svc *Mock) MockChooseSeatAgent(handler func(ctx context.Context, flow *wor
 	}
 	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
 		var _f workflow.Flow
-		err := jsonv2.UnmarshalRead(_r.Body, workflow.RequestCarrier(&_f))
+		err := httpx.UnmarshalPayload(_r.Body, workflow.RequestCarrier(&_f))
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -286,12 +281,8 @@ func (svc *Mock) MockChooseSeatAgent(handler func(ctx context.Context, flow *wor
 		if err != nil {
 			return errors.Trace(err)
 		}
-		_body, err := jsonv2.Marshal(workflow.ResultCarrier(&_f))
-		if err != nil {
-			return errors.Trace(err)
-		}
 		_w.Header().Set("Content-Type", "application/json")
-		_, err = _w.Write(_body)
+		err = httpx.MarshalPayload(_w, workflow.ResultCarrier(&_f))
 		return errors.Trace(err)
 	},
 		sub.At("POST", mockRoute),

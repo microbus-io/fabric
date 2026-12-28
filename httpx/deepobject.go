@@ -46,7 +46,7 @@ written as [] or {}. The text "null" is written in double quotes, to tell it fro
 "{}" in a list.
 */
 func EncodeDeepObject(obj any) (url.Values, error) {
-	buf, err := json.Marshal(obj, jsonv1.FormatDurationAsNano(true))
+	buf, err := json.Marshal(obj, payloadOptions)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
@@ -222,7 +222,7 @@ func setDeepLevel(v reflect.Value, entries []deepEntry, pos int) error {
 	}
 	if hasOwnDecoder(v.Type()) {
 		// A type that decodes itself takes the arguments under it as one JSON document
-		err := json.Unmarshal(appendDeepLevel(nil, entries, pos), v.Addr().Interface(), jsonv1.FormatDurationAsNano(true))
+		err := json.Unmarshal(appendDeepLevel(nil, entries, pos), v.Addr().Interface(), payloadOptions)
 		if err != nil {
 			return deepValueError(entries[0].key[:max(pos-1, 0)], v.Type())
 		}
@@ -336,7 +336,7 @@ func setDeepChild(v reflect.Value, entries []deepEntry, end int, element bool) e
 func setDeepValue(v reflect.Value, e *deepEntry, element bool) error {
 	if e.val == "null" && (v.Kind() != reflect.String || v.Type() == jsonNumberType) {
 		// As in a JSON body: null sets a pointer, map, slice or interface to nil, and any other value to zero
-		err := json.Unmarshal([]byte("null"), v.Addr().Interface(), jsonv1.FormatDurationAsNano(true))
+		err := json.Unmarshal([]byte("null"), v.Addr().Interface(), payloadOptions)
 		if err != nil {
 			return deepValueError(e.key, v.Type())
 		}
@@ -392,14 +392,14 @@ func setDeepValue(v reflect.Value, e *deepEntry, element bool) error {
 	if isDeepLiteral(e.val, element || !holdsText) {
 		before := reflect.New(v.Type()).Elem()
 		before.Set(v)
-		err := json.Unmarshal([]byte(e.val), target, jsonv1.FormatDurationAsNano(true))
+		err := json.Unmarshal([]byte(e.val), target, payloadOptions)
 		if err == nil {
 			return nil
 		}
 		// A failed decode can leave part of a value, such as a zero number in an interface
 		v.Set(before)
 	}
-	err := json.Unmarshal(appendJSONString(nil, text), target, jsonv1.FormatDurationAsNano(true))
+	err := json.Unmarshal(appendJSONString(nil, text), target, payloadOptions)
 	if err != nil {
 		return deepValueError(e.key, v.Type())
 	}

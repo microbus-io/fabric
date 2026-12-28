@@ -119,7 +119,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		}),
 {{else if not .Scalar}}		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v {{.GoType}}
-			err := jsonv2.Unmarshal([]byte(_value), &v, jsonv1.FormatDurationAsNano(true))
+			err := httpx.UnmarshalPayload(strings.NewReader(_value), &v)
 			if err != nil {
 				return errors.Trace(err)
 			}
@@ -194,7 +194,7 @@ func (svc *Intermediate) do{{.Name}}(w http.ResponseWriter, r *http.Request) (er
 {{end}}{{range .Tasks}}// do{{.Name}} handles marshaling for {{.Name}}.
 func (svc *Intermediate) do{{.Name}}(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: {{.Name}}
 	var flow workflow.Flow
-	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
+	err = httpx.UnmarshalPayload(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -218,12 +218,8 @@ func (svc *Intermediate) do{{.Name}}(w http.ResponseWriter, r *http.Request) (er
 	if err != nil {
 		return errors.Trace(err)
 	}
-	{{end}}	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
-	if err != nil {
-		return errors.Trace(err)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(_body)
+	{{end}}	w.Header().Set("Content-Type", "application/json")
+	err = httpx.MarshalPayload(w, workflow.ResultCarrier(&flow))
 	return errors.Trace(err)
 }
 
@@ -240,14 +236,10 @@ func (svc *Intermediate) do{{.Name}}(w http.ResponseWriter, r *http.Request) (er
 	if err != nil {
 		return errors.Trace(err)
 	}
-	_body, err := jsonv2.Marshal(struct {
+	w.Header().Set("Content-Type", "application/json")
+	err = httpx.MarshalPayload(w, struct {
 		Graph *workflow.Graph `json:"graph"`
 	}{Graph: graph})
-	if err != nil {
-		return errors.Trace(err)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(_body)
 	return errors.Trace(err)
 }
 
@@ -273,7 +265,7 @@ func (svc *Intermediate) do{{.Name}}(w http.ResponseWriter, r *http.Request) (er
 	return _dur
 {{end}}{{else if .NamedString}}	return {{.GoType}}(svc.Config({{$.APIPkg}}.{{.Name}}.Name))
 {{else}}	_val := svc.Config({{$.APIPkg}}.{{.Name}}.Name)
-	_ = jsonv2.Unmarshal([]byte(_val), &value, jsonv1.FormatDurationAsNano(true))
+	_ = httpx.UnmarshalPayload(strings.NewReader(_val), &value)
 	_ = dv8.Validate(svc.Lifetime(), &value) // Apply normalizing directives
 	return value
 {{end}}}
@@ -286,11 +278,12 @@ func (svc *Intermediate) Set{{.Name}}(value {{.GoType}}) (err error) { // MARKER
 {{else if eq .Type "float64"}}	return svc.SetConfig({{$.APIPkg}}.{{.Name}}.Name, strconv.FormatFloat(value, 'f', -1, 64))
 {{else if eq .Type "time.Duration"}}	return svc.SetConfig({{$.APIPkg}}.{{.Name}}.Name, value.String())
 {{end}}{{else if .NamedString}}	return svc.SetConfig({{$.APIPkg}}.{{.Name}}.Name, string(value))
-{{else}}	_data, err := jsonv2.Marshal(value, jsonv1.FormatDurationAsNano(true))
+{{else}}	var _data strings.Builder
+	err = httpx.MarshalPayload(&_data, value)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return svc.SetConfig({{$.APIPkg}}.{{.Name}}.Name, string(_data))
+	return svc.SetConfig({{$.APIPkg}}.{{.Name}}.Name, _data.String())
 {{end}}}
 
 {{end}}

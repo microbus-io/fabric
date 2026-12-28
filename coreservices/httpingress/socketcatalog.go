@@ -31,12 +31,11 @@ import (
 	"github.com/microbus-io/fabric/lru"
 )
 
-// socketLabelsOf returns the values of each label as text, as validated input has them. An invalid value has none, so
-// that a selector with one matches nothing.
-func socketLabelsOf(labels map[string]any) map[string][]string {
+// socketLabelsOf returns a copy of labels, for the catalog to keep.
+func socketLabelsOf(labels map[string][]string) map[string][]string {
 	result := make(map[string][]string, len(labels))
-	for name := range labels {
-		result[name] = httpingressapi.SocketLabels(labels).Values(name)
+	for name, values := range labels {
+		result[name] = slices.Clone(values)
 	}
 	return result
 }

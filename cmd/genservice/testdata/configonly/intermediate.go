@@ -4,9 +4,8 @@ package configonly
 
 import (
 	"context"
-	jsonv1 "encoding/json"
-	jsonv2 "encoding/json/v2"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/microbus-io/dv8"
@@ -15,6 +14,7 @@ import (
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/configonly/configonlyapi"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/configonly/resources"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/httpx"
 )
 
 const (
@@ -88,7 +88,7 @@ and the qualification of the value type into the service package.`),
 		cfg.Validation(configonlyapi.Retry.Validation),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v configonlyapi.RetryPolicy
-			err := jsonv2.Unmarshal([]byte(_value), &v, jsonv1.FormatDurationAsNano(true))
+			err := httpx.UnmarshalPayload(strings.NewReader(_value), &v)
 			if err != nil {
 				return errors.Trace(err)
 			}
@@ -165,16 +165,17 @@ and the qualification of the value type into the service package.
 */
 func (svc *Intermediate) Retry() (value configonlyapi.RetryPolicy) { // MARKER: Retry
 	_val := svc.Config(configonlyapi.Retry.Name)
-	_ = jsonv2.Unmarshal([]byte(_val), &value, jsonv1.FormatDurationAsNano(true))
+	_ = httpx.UnmarshalPayload(strings.NewReader(_val), &value)
 	_ = dv8.Validate(svc.Lifetime(), &value) // Apply normalizing directives
 	return value
 }
 
 // SetRetry sets the value of the configuration property.
 func (svc *Intermediate) SetRetry(value configonlyapi.RetryPolicy) (err error) { // MARKER: Retry
-	_data, err := jsonv2.Marshal(value, jsonv1.FormatDurationAsNano(true))
+	var _data strings.Builder
+	err = httpx.MarshalPayload(&_data, value)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return svc.SetConfig(configonlyapi.Retry.Name, string(_data))
+	return svc.SetConfig(configonlyapi.Retry.Name, _data.String())
 }

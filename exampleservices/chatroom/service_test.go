@@ -100,7 +100,7 @@ func TestChatroom_Message(t *testing.T) { // MARKER: Message
 
 			ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 				selector, err := httpingressapi.SelectorOf(r)
-				// Verify the labels of the remote clients that the event is for, such as selector.Values("room")
+				// Verify the labels of the remote clients that the event is for, such as selector["room"]
 				var in chatroomapi.MessageIn
 				err = httpx.ReadInputPayload(r, chatroomapi.Message.Route, &in)
 				// Verify what the remote clients get, and reply as one of them would
@@ -118,7 +118,7 @@ func TestChatroom_Message(t *testing.T) { // MARKER: Message
 		ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 			selector, err := httpingressapi.SelectorOf(r)
 			assert.NoError(err)
-			assert.Equal([]string{"random"}, selector.Values(labelRoom))
+			assert.Equal([]string{"random"}, selector[labelRoom])
 			var in chatroomapi.MessageIn
 			err = httpx.ReadInputPayload(r, chatroomapi.Message.Route, &in)
 			assert.NoError(err)
@@ -138,7 +138,7 @@ func TestChatroom_Message(t *testing.T) { // MARKER: Message
 		ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 			selector, err := httpingressapi.SelectorOf(r)
 			assert.NoError(err)
-			assert.Equal([]string{"confidential"}, selector.Values(labelRoom))
+			assert.Equal([]string{"confidential"}, selector[labelRoom])
 			var in chatroomapi.MessageIn
 			err = httpx.ReadInputPayload(r, chatroomapi.Message.Route, &in)
 			assert.NoError(err)
@@ -255,7 +255,7 @@ func TestChatroom_JoinRoom(t *testing.T) { // MARKER: JoinRoom
 		if address != "here" {
 			return errors.New("not at '%s'", address, http.StatusGone)
 		}
-		room = labels.Values(labelRoom)[0]
+		room = labels[labelRoom][0]
 		return nil
 	})
 
@@ -608,7 +608,7 @@ func TestChatroom_Introduce(t *testing.T) { // MARKER: Introduce
 
 			ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 				selector, err := httpingressapi.SelectorOf(r)
-				// Verify the labels of the remote clients that the event is for, such as selector.Values("room")
+				// Verify the labels of the remote clients that the event is for, such as selector["room"]
 				var in chatroomapi.IntroduceIn
 				err = httpx.ReadInputPayload(r, chatroomapi.Introduce.Route, &in)
 				// Verify what the remote clients get, and reply as one of them would
@@ -630,7 +630,7 @@ func TestChatroom_Introduce(t *testing.T) { // MARKER: Introduce
 				var in chatroomapi.IntroduceIn
 				err = httpx.ReadInputPayload(r, chatroomapi.Introduce.Route, &in)
 				assert.NoError(err)
-				assert.Equal([]string{in.Room}, selector.Values(labelRoom))
+				assert.Equal([]string{in.Room}, selector[labelRoom])
 				asked <- in.Room
 			}
 			return httpx.WriteOutputPayload(w, chatroomapi.IntroduceOut{})
@@ -674,7 +674,7 @@ func TestChatroom_ShowUsers(t *testing.T) { // MARKER: ShowUsers
 
 			ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 				selector, err := httpingressapi.SelectorOf(r)
-				// Verify the labels of the remote clients that the event is for, such as selector.Values("room")
+				// Verify the labels of the remote clients that the event is for, such as selector["room"]
 				var in chatroomapi.ShowUsersIn
 				err = httpx.ReadInputPayload(r, chatroomapi.ShowUsers.Route, &in)
 				// Verify what the remote clients get, and reply as one of them would
@@ -698,7 +698,7 @@ func TestChatroom_ShowUsers(t *testing.T) { // MARKER: ShowUsers
 		if r.URL.Path == "/show-users" {
 			var in chatroomapi.ShowUsersIn
 			err = httpx.ReadInputPayload(r, chatroomapi.ShowUsers.Route, &in)
-			if err != nil || in.Room != selector.Values(labelRoom)[0] {
+			if err != nil || in.Room != selector[labelRoom][0] {
 				return errors.New("%v at %v: %v", in, selector, err)
 			}
 			if in.Room == "random" {
@@ -708,7 +708,7 @@ func TestChatroom_ShowUsers(t *testing.T) { // MARKER: ShowUsers
 		}
 		answerer := w.(httpx.Answerer)
 		answerer.AnswerNothing()
-		if selector.Values(labelRoom)[0] != "random" {
+		if selector[labelRoom][0] != "random" {
 			return nil // No page is there
 		}
 		for _, user := range names {

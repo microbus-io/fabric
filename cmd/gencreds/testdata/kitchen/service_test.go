@@ -298,7 +298,7 @@ func TestKitchen_RoomMessage(t *testing.T) { // MARKER: RoomMessage
 
 			ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 				selector, err := httpingressapi.SelectorOf(r)
-				// Verify the labels of the remote clients that the event is for, such as selector.Values("room")
+				// Verify the labels of the remote clients that the event is for, such as selector["room"]
 				var in kitchenapi.RoomMessageIn
 				err = httpx.ReadInputPayload(r, kitchenapi.RoomMessage.Route, &in)
 				// Verify what the remote clients get, and reply as one of them would

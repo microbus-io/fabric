@@ -3,8 +3,6 @@ package petstore
 import (
 	"bytes"
 	"context"
-	jsonv1 "encoding/json"
-	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
@@ -100,11 +98,12 @@ func (svc *Service) authenticate(req *http.Request) {
 func (svc *Service) makeFunctionRequest(ctx context.Context, method, rawURL string, in, out any) (status int, err error) {
 	var body io.Reader
 	if in != nil {
-		b, err := json.Marshal(in, jsonv1.FormatDurationAsNano(true))
+		var b bytes.Buffer
+		err := httpx.MarshalPayload(&b, in)
 		if err != nil {
 			return 0, errors.Trace(err)
 		}
-		body = bytes.NewReader(b)
+		body = &b
 	}
 	req, err := http.NewRequest(method, rawURL, body)
 	if err != nil {
@@ -120,7 +119,7 @@ func (svc *Service) makeFunctionRequest(ctx context.Context, method, rawURL stri
 	}
 	defer resp.Body.Close()
 	if out != nil {
-		err = json.UnmarshalRead(resp.Body, out)
+		err = httpx.UnmarshalPayload(resp.Body, out)
 		if err != nil {
 			return resp.StatusCode, errors.Trace(err)
 		}

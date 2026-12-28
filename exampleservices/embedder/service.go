@@ -20,7 +20,6 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
-	"encoding/json/v2"
 	"net/http"
 	"sync"
 	"time"
@@ -28,6 +27,7 @@ import (
 	"github.com/microbus-io/errors"
 
 	"github.com/microbus-io/fabric/exampleservices/embedder/embedderapi"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/pyvenv"
 )
 
@@ -279,12 +279,8 @@ func (svc *Service) demoStatusSnapshot() demoSnapshot {
 }
 
 func writeJSON(w http.ResponseWriter, body any) error {
-	b, err := json.Marshal(body)
-	if err != nil {
-		return errors.Trace(err)
-	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_, err = w.Write(b)
+	err := httpx.MarshalPayload(w, body)
 	return errors.Trace(err)
 }

@@ -320,7 +320,7 @@ func TestHTTPIngress_WebSocketOfUser(t *testing.T) {
 	assert.Len(f.labelsOf(id), 0)
 	for _, user := range []string{"mallory", "jos\u00e9"} {
 		err = f.api.WithOptions(pub.Actor(map[string]any{"sub": user})).
-			LabelSocket(f.ctx, address, httpingressapi.SocketLabels{"user": user})
+			LabelSocket(f.ctx, address, httpingressapi.SocketLabels{"user": {user}})
 		if user == "mallory" {
 			assert.Equal(http.StatusForbidden, errors.StatusCode(err))
 			assert.Len(f.labelsOf(id), 0)
@@ -383,12 +383,12 @@ func findDuringStartup(ctx context.Context, svc *Service) error {
 	if err != nil {
 		return errors.Trace(err)
 	}
-	err = httpingressapi.NewClient(svc).LabelSocket(ctx, in.Address, httpingressapi.SocketLabels{"tab": "startup"})
+	err = httpingressapi.NewClient(svc).LabelSocket(ctx, in.Address, httpingressapi.SocketLabels{"tab": {"startup"}})
 	if err != nil {
 		return errors.Trace(err)
 	}
 	var found []httpingressapi.Socket
-	for r := range httpingressapi.NewMulticastClient(svc).FindSockets(ctx, httpingressapi.SocketSelector{"tab": "startup"}) {
+	for r := range httpingressapi.NewMulticastClient(svc).FindSockets(ctx, httpingressapi.SocketSelector{"tab": {"startup"}}) {
 		connections, err := r.Get()
 		if err != nil {
 			return errors.Trace(err)
@@ -703,7 +703,7 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 		}
 	}
 	// The draining connection is found by its labels and takes calls, as the catalog stays on the bus
-	listed, err := f.findWebSockets(httpingressapi.SocketSelector{"audience": "fixture"})
+	listed, err := f.findWebSockets(httpingressapi.SocketSelector{"audience": {"fixture"}})
 	if err != nil || len(listed) != 1 || listed[0].Address != host || !listed[0].Draining {
 		t.Fatalf("list during drain: %+v, %v", listed, err)
 	}
@@ -772,7 +772,7 @@ func TestHTTPIngress_WebSocketDrainingTakesCalls(t *testing.T) {
 	if err != nil || len(listed) != 1 || !listed[0].Draining {
 		t.Fatalf("list before the reply: %+v, %v", listed, err)
 	}
-	err = f.api.AddSocketLabels(f.ctx, one, httpingressapi.SocketLabels{"example": "value"})
+	err = f.api.AddSocketLabels(f.ctx, one, httpingressapi.SocketLabels{"example": {"value"}})
 	if err != nil || !slices.Equal(f.labelsOf(id)["example"], []string{"value"}) {
 		t.Fatalf("labels added to a draining connection: %v, %v", f.labelsOf(id), err)
 	}
@@ -922,7 +922,7 @@ func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 	if errors.StatusCode(result.err) != http.StatusBadRequest {
 		t.Fatalf("relay to an ID rather than a host: %v", result.err)
 	}
-	listed, err := f.findWebSockets(httpingressapi.SocketSelector{"audience": "fixture"})
+	listed, err := f.findWebSockets(httpingressapi.SocketSelector{"audience": {"fixture"}})
 	if err != nil || len(listed) != 1 || listed[0].ID != id || listed[0].Address != host {
 		t.Fatalf("list connections: %+v, %v", listed, err)
 	}
@@ -1113,7 +1113,7 @@ func TestHTTPIngress_WebSocketTwoReplicas(t *testing.T) {
 				t.Fatalf("upgrade to replica %d: %v, %v", i, res, err)
 			}
 			t.Cleanup(func() { conn.CloseNow() })
-			f.label(conn, httpingressapi.SocketLabels{"tab": tab, "audience": "two-replicas"})
+			f.label(conn, httpingressapi.SocketLabels{"tab": {tab}, "audience": {"two-replicas"}})
 			return conn
 		}
 	}
@@ -1125,7 +1125,7 @@ func TestHTTPIngress_WebSocketTwoReplicas(t *testing.T) {
 	for i := range replicas {
 		tab := fmt.Sprintf("replica%d", i)
 		conns[i] = connect(i, tab)
-		found, err := f.findWebSockets(httpingressapi.SocketSelector{"tab": tab})
+		found, err := f.findWebSockets(httpingressapi.SocketSelector{"tab": {tab}})
 		if err != nil || len(found) != 1 {
 			t.Fatalf("connection to replica %d: %+v, %v", i, found, err)
 		}
@@ -1136,21 +1136,21 @@ func TestHTTPIngress_WebSocketTwoReplicas(t *testing.T) {
 	}
 
 	// The multicast find hears both replicas
-	found, err := f.findWebSockets(httpingressapi.SocketSelector{"audience": "two-replicas"})
+	found, err := f.findWebSockets(httpingressapi.SocketSelector{"audience": {"two-replicas"}})
 	if err != nil || len(found) != 2 {
 		t.Fatalf("connections across replicas: %+v, %v", found, err)
 	}
 
 	// The labels are added on the replica that holds the connection, and the multicast waits for both
 	for r := range httpingressapi.NewMulticastClient(gateway).AddSocketLabels(ctx,
-		httpingressapi.SocketSelector{"tab": "replica0"}, httpingressapi.SocketLabels{"example": "value"},
+		httpingressapi.SocketSelector{"tab": {"replica0"}}, httpingressapi.SocketLabels{"example": {"value"}},
 	) {
 		err = r.Get()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	found, err = f.findWebSockets(httpingressapi.SocketSelector{"example": "value"})
+	found, err = f.findWebSockets(httpingressapi.SocketSelector{"example": {"value"}})
 	if err != nil || len(found) != 1 || found[0].ID != ids[0] {
 		t.Fatalf("connections labeled across replicas: %+v, %v", found, err)
 	}
@@ -1237,7 +1237,7 @@ func TestHTTPIngress_WebSocketForReplicasOnly(t *testing.T) {
 	assert.NoError(err)
 	conn, address, id := f.dial()
 	f.readAddress(conn)
-	lobby := httpingressapi.SocketLabels{"room": "lobby"}
+	lobby := httpingressapi.SocketLabels{"room": {"lobby"}}
 
 	_, _, err = f.api.ClaimSocket(f.ctx, allocation)
 	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
@@ -1246,7 +1246,7 @@ func TestHTTPIngress_WebSocketForReplicasOnly(t *testing.T) {
 	assert.Contains(err.Error(), "only a replica")
 	err = f.api.InheritSocketLabels(f.ctx, address, lobby)
 	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
-	err = f.api.RelabelSockets(f.ctx, httpingressapi.SocketSelector{"audience": "fixture"}, "set", lobby)
+	err = f.api.RelabelSockets(f.ctx, httpingressapi.SocketSelector{"audience": {"fixture"}}, "set", lobby)
 	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
 	assert.Nil(f.labelsOf(id)["room"])
 
@@ -1258,7 +1258,7 @@ func TestHTTPIngress_WebSocketForReplicasOnly(t *testing.T) {
 	}
 }
 
-// TestHTTPIngress_ActorSubject checks that the sub claim is read as text, a number with all its digits.
+// TestHTTPIngress_ActorSubject checks that the sub claim is read as a string, and that one of another type counts as none.
 func TestHTTPIngress_ActorSubject(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -1268,9 +1268,9 @@ func TestHTTPIngress_ActorSubject(t *testing.T) {
 		want string
 	}{
 		{"harry@hogwarts.edu", "harry@hogwarts.edu"},
-		{int64(856049323422744577), "856049323422744577"},
-		{int64(856049323422744578), "856049323422744578"},
-		{7, "7"},
+		{"856049323422744577", "856049323422744577"},
+		{int64(856049323422744577), ""},
+		{true, ""},
 		{nil, ""},
 	} {
 		ctx := frame.ContextWithFrame(t.Context())

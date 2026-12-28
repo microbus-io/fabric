@@ -4,8 +4,6 @@ package aliasedapi
 
 import (
 	"context"
-	jsonv1 "encoding/json"
-	jsonv2 "encoding/json/v2"
 	"iter"
 	"net/http"
 	"net/netip"
@@ -207,19 +205,14 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 // marshalWorkflow supports workflow execution via the Executor.
 // It calls the Run endpoint of the foreman by its URL.
 func marshalWorkflow(ctx context.Context, svc service.Publisher, opts []pub.Option, flowOptions *workflow.FlowOptions, workflowURL string, in any, out any) (status string, err error) {
-	body, err := jsonv2.Marshal(map[string]any{
-		"workflowURL":  workflowURL,
-		"initialState": in,
-		"opts":         flowOptions,
-	}, jsonv1.FormatDurationAsNano(true))
-	if err != nil {
-		return "", errors.Trace(err)
-	}
 	httpRes, err := svc.Request(
 		ctx,
 		pub.POST("https://foreman.core:444/run"),
-		pub.Body(body),
-		pub.ContentType("application/json"),
+		pub.Body(map[string]any{
+			"workflowURL":  workflowURL,
+			"initialState": in,
+			"opts":         flowOptions,
+		}),
 		pub.Options(opts...),
 		pub.Confine("POST", "foreman.core", ":444/run"),
 	)
@@ -229,7 +222,7 @@ func marshalWorkflow(ctx context.Context, svc service.Publisher, opts []pub.Opti
 	var result struct {
 		Outcome workflow.FlowOutcome `json:"outcome"`
 	}
-	err = jsonv2.UnmarshalRead(httpRes.Body, &result)
+	err = httpx.UnmarshalPayload(httpRes.Body, &result)
 	if err != nil {
 		return "", errors.Trace(err)
 	}

@@ -17,7 +17,7 @@ limitations under the License.
 package connector
 
 import (
-	jsonv1 "encoding/json"
+	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -28,6 +28,7 @@ import (
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/openapi"
 	"github.com/microbus-io/fabric/sub"
@@ -149,13 +150,17 @@ func (c *Connector) handleOpenAPI(w http.ResponseWriter, r *http.Request) error 
 			OutputArgs:  s.Outputs,
 		})
 	}
-	opts := []json.Options{json.Deterministic(true), jsonv1.FormatDurationAsNano(true)}
-	if c.deployment == LOCAL {
-		opts = append(opts, jsontext.WithIndent("  "))
-	}
-	doc, err := json.Marshal(openapi.Render(oapiSvc), opts...)
+	var buf bytes.Buffer
+	err := httpx.MarshalPayload(&buf, openapi.Render(oapiSvc))
 	if err != nil {
 		return errors.Trace(err)
+	}
+	doc := jsontext.Value(buf.Bytes())
+	if c.deployment == LOCAL {
+		err = doc.Indent(jsontext.WithIndent("  "))
+		if err != nil {
+			return errors.Trace(err)
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "private, no-store")

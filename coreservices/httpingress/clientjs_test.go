@@ -114,7 +114,7 @@ func (f *socketFixture) waitListed(tab string, count int) {
 func (f *socketFixture) waitLabeled(name string, value string, count int) {
 	f.t.Helper()
 	f.waitUntil(fmt.Sprintf("%s %s had %d connections", name, value, count), func() bool {
-		found, err := f.findWebSockets(httpingressapi.SocketSelector{name: value})
+		found, err := f.findWebSockets(httpingressapi.SocketSelector{name: {value}})
 		if err != nil {
 			f.t.Fatal(err)
 		}
@@ -330,7 +330,7 @@ func TestHTTPIngress_PageReconnects(t *testing.T) {
 
 	t.Run("killed", func(t *testing.T) {
 		assert := testarossa.For(t)
-		err := f.api.KillSockets(f.ctx, httpingressapi.SocketSelector{"tab": "a"})
+		err := f.api.KillSockets(f.ctx, httpingressapi.SocketSelector{"tab": {"a"}})
 		assert.NoError(err)
 		page.expect("disconnected")
 		page.expectRetrying("connected") // It was accepted anew
@@ -523,7 +523,7 @@ func TestHTTPIngress_PageReplacesConnection(t *testing.T) {
 		old := replace(t)
 		page.run(`joinTab("b").then(() => record("moved"))`)
 		page.expect("moved")
-		err := f.api.KillSockets(f.ctx, httpingressapi.SocketSelector{"tab": "a"}) // Which the page has left
+		err := f.api.KillSockets(f.ctx, httpingressapi.SocketSelector{"tab": {"a"}}) // Which the page has left
 		assert.NoError(err)
 		receiveSocketFixture(t, f.ctx, old.done)
 		page.run(`joinTab("a").then(() => record("moved"))`)
@@ -940,7 +940,7 @@ func TestHTTPIngress_PageHeaders(t *testing.T) {
 		},`))
 		page.expect("asked 1", "connected")
 		token.Store("Bearer t3")
-		for r := range httpingressapi.NewMulticastClient(f.gateway).KillSockets(f.ctx, httpingressapi.SocketSelector{"tab": "a"}) {
+		for r := range httpingressapi.NewMulticastClient(f.gateway).KillSockets(f.ctx, httpingressapi.SocketSelector{"tab": {"a"}}) {
 			err := r.Get()
 			if err != nil {
 				t.Error(err)

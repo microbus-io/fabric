@@ -17,9 +17,9 @@ limitations under the License.
 package mcpportal
 
 import (
+	"bytes"
 	"cmp"
 	"context"
-	jsonv1 "encoding/json"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -473,16 +473,12 @@ func (svc *Service) errorContent(err error) map[string]any {
 // writeRPCResult writes a successful JSON-RPC response. `id` is echoed back as raw JSON so
 // numeric and string IDs round-trip unchanged.
 func writeRPCResult(w http.ResponseWriter, id jsontext.Value, result any) error {
-	body, err := json.Marshal(map[string]any{
+	w.Header().Set("Content-Type", "application/json")
+	err := httpx.MarshalPayload(w, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      id,
 		"result":  result,
-	}, json.Deterministic(true), jsonv1.FormatDurationAsNano(true))
-	if err != nil {
-		return errors.Trace(err)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(body)
+	})
 	return errors.Trace(err)
 }
 
@@ -499,13 +495,14 @@ func writeRPCError(w http.ResponseWriter, id jsontext.Value, rpcErr *jsonrpcErro
 	} else {
 		resp["id"] = nil
 	}
-	body, err := json.Marshal(resp)
+	var body bytes.Buffer
+	err := httpx.MarshalPayload(&body, resp)
 	if err != nil {
 		return errors.Trace(err)
 	}
 	if rpcErr.statusCode != 0 {
 		w.WriteHeader(rpcErr.statusCode)
 	}
-	_, err = w.Write(body)
+	_, err = w.Write(body.Bytes())
 	return errors.Trace(err)
 }

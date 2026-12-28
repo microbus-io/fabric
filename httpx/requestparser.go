@@ -18,7 +18,6 @@ package httpx
 
 import (
 	"bytes"
-	jsonv1 "encoding/json"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
@@ -58,7 +57,7 @@ func ParseRequestBody(r *http.Request, data any) error {
 		if len(bytes.TrimSpace(b)) == 0 {
 			return errors.Trace(io.EOF, http.StatusBadRequest)
 		}
-		return errors.Trace(json.Unmarshal(b, data, jsonv1.FormatDurationAsNano(true)), http.StatusBadRequest)
+		return errors.Trace(json.Unmarshal(b, data, payloadOptions), http.StatusBadRequest)
 	case "application/x-www-form-urlencoded":
 		err = r.ParseForm()
 		if err != nil {
@@ -141,7 +140,7 @@ func WriteInputPayload(method string, in any) (query url.Values, body any, err e
 				case string, []byte, url.Values, QArgs:
 					// Sent as JSON like any other type, rather than as raw bytes or a form
 					if !utils.IsNil(bodySource) {
-						encoded, err := json.Marshal(bodySource, json.Deterministic(true), jsonv1.FormatDurationAsNano(true))
+						encoded, err := json.Marshal(bodySource, payloadOptions)
 						if err != nil {
 							return nil, nil, errors.Trace(err)
 						}
@@ -177,7 +176,7 @@ func ReadOutputPayload(res *http.Response, out any) (err error) {
 		}
 	}
 	if res.Body != nil && res.Body != http.NoBody {
-		err = json.UnmarshalRead(res.Body, _decodeTarget, jsonv1.FormatDurationAsNano(true))
+		err = json.UnmarshalRead(res.Body, _decodeTarget, payloadOptions)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -211,7 +210,7 @@ func WriteOutputPayload(w http.ResponseWriter, out any) (err error) {
 		}
 	}
 	// Encoded whole before it is written, so that a failure leaves the response untouched
-	b, err := json.Marshal(body, json.Deterministic(true), jsonv1.FormatDurationAsNano(true))
+	b, err := json.Marshal(body, payloadOptions)
 	if err != nil {
 		return errors.Trace(err)
 	}

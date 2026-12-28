@@ -217,7 +217,7 @@ func joinSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return errors.Trace(err)
 	}
-	err = httpingressapi.NewClient(gateway).LabelSocket(r.Context(), in.Address, httpingressapi.SocketLabels{"tab": in.Tab})
+	err = httpingressapi.NewClient(gateway).LabelSocket(r.Context(), in.Address, httpingressapi.SocketLabels{"tab": {in.Tab}})
 	return errors.Trace(err)
 }
 
@@ -341,7 +341,7 @@ func (f *socketFixture) startShutdown() (done <-chan error) {
 // dial opens a connection, and returns its address and ID. It is the only one with its label named client.
 func (f *socketFixture) dial() (conn *websocket.Conn, host string, id string) {
 	f.t.Helper()
-	conn = f.connect(httpingressapi.SocketLabels{"audience": "fixture", "client": rand.Text()})
+	conn = f.connect(httpingressapi.SocketLabels{"audience": {"fixture"}, "client": {rand.Text()}})
 	host = f.readAddress(conn)
 	id, _, _ = strings.Cut(strings.TrimPrefix(host, "ext-"), ".")
 	return conn, host, id
@@ -360,7 +360,7 @@ func (f *socketFixture) dialHeld() (conn *websocket.Conn, host string, id string
 	}
 	f.t.Cleanup(func() { conn.CloseNow() })
 	s := onlySocket(f.t, f.svc)
-	err = f.api.LabelSocket(f.ctx, s.address, httpingressapi.SocketLabels{"audience": "fixture", "client": rand.Text()})
+	err = f.api.LabelSocket(f.ctx, s.address, httpingressapi.SocketLabels{"audience": {"fixture"}, "client": {rand.Text()}})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -516,7 +516,7 @@ func (f *socketFixture) kill(id string) error {
 // isListed reports whether the catalog lists the connection, which it does until the connection takes no more calls.
 func (f *socketFixture) isListed(id string) bool {
 	f.t.Helper()
-	listed, err := f.findWebSockets(httpingressapi.SocketSelector{"audience": "fixture"})
+	listed, err := f.findWebSockets(httpingressapi.SocketSelector{"audience": {"fixture"}})
 	if err != nil {
 		f.t.Fatal(err)
 	}

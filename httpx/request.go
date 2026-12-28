@@ -20,7 +20,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	jsonv1 "encoding/json"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
@@ -102,7 +101,7 @@ func SetRequestBody(r *http.Request, body any) error {
 		if utils.IsNil(v) {
 			return SetRequestBody(r, nil)
 		}
-		j, err := json.Marshal(body, json.Deterministic(true), jsonv1.FormatDurationAsNano(true))
+		j, err := json.Marshal(body, payloadOptions)
 		if err != nil {
 			return errors.Trace(err)
 		}

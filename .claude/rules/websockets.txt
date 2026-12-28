@@ -63,7 +63,7 @@ const labelRoom = chatroomapi.Hostname + ".room"
 
 func (svc *Service) JoinRoom(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) { // MARKER: JoinRoom
 	// Check that the user may enter the room
-	err = httpingressapi.NewClient(svc).LabelSocket(ctx, address, httpingressapi.SocketLabels{labelRoom: room})
+	err = httpingressapi.NewClient(svc).LabelSocket(ctx, address, httpingressapi.SocketLabels{labelRoom: {room}})
 	if err != nil {
 		return nil, errors.Trace(err) // The client is not in the room, and tries again
 	}
@@ -89,7 +89,7 @@ func (svc *Service) JoinRoom(ctx context.Context, address string, room string, s
   your own after your hostname, such as `chatroom.example.room`, so that it is not taken for the room of another
   microservice. Leave the prefix out of one that they are to share.
 - To reach the connections of a user later, such as to sign them out, give them a label for the user in the same call,
-  with the ID by which the application knows the user: `SocketLabels{labelRoom: room, "user": userID}`. Another user
+  with the ID by which the application knows the user: `SocketLabels{labelRoom: {room}, "user": {userID}}`. Another user
   cannot label that connection.
 - Give the address to `LabelSocket` only. Do not pass it to `ForHost`, since a client could then have you call any
   microservice.
@@ -187,6 +187,9 @@ signed in:
 httpingressapi.Select(labelPage, pageKey, "user", userID)
 ```
 
+A label's values are text, so write a number in one way, such as with `strconv.Itoa`. To select any of several values,
+give the name once for each: `httpingressapi.Select(labelRoom, "lobby", labelRoom, "annex")`.
+
 ### Finding Who Is Connected
 
 Nothing tells the application that a client connected or went away. To show who is there, ask the clients from a ticker,
@@ -199,7 +202,7 @@ To take a user out of a room while they have pages open in it:
 1. Store the change, so that the functions that check access refuse the user.
 2. Remove the label from their connections, so that they get no more of the room. Call this with the multicast client, and
    range over the responses:
-   `RemoveSocketLabels(ctx, SocketSelector{"user": userID}, SocketLabels{labelRoom: room})`.
+   `RemoveSocketLabels(ctx, SocketSelector{"user": {userID}}, SocketLabels{labelRoom: {room}})`.
 3. Fire an event to their pages, such as `AccessChanged`, on which a page joins its room again, is refused, and removes what
    it shows.
 
@@ -234,7 +237,7 @@ only on `socket_gone`, since the first worker may already have done the job afte
 ```go
 func (svc *Service) renderOne(ctx context.Context, job string) (string, error) {
 	var sockets []httpingressapi.Socket
-	selector := httpingressapi.SocketSelector{labelKind: "gpu"} // As the workers are labeled
+	selector := httpingressapi.SocketSelector{labelKind: {"gpu"}} // As the workers are labeled
 	for r := range httpingressapi.NewMulticastClient(svc).FindSockets(ctx, selector) {
 		found, err := r.Get()
 		if err != nil {
@@ -297,7 +300,7 @@ finds none, arms `flow.Retry`.
 ## Changing Labels, and Dropping Connections
 
 A client labels its own connection, with `LabelSocket`. An empty list removes a label, such as
-`SocketLabels{labelRoom: []string{}}` for a page that is in no room any more.
+`SocketLabels{labelRoom: {}}` for a page that is in no room any more.
 
 To act on the connections of others, such as to take a user out of a room on all their pages, use `AddSocketLabels`,
 `SetSocketLabels`, `RemoveSocketLabels`, `KillSockets` and `FindSockets` of `httpingressapi`. They act on every
@@ -343,7 +346,7 @@ ingress := httpingress.NewMock()
 ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 	selector, err := httpingressapi.SelectorOf(r)
 	assert.NoError(err)
-	assert.Equal([]string{"lobby"}, selector.Values(labelRoom))
+	assert.Equal([]string{"lobby"}, selector[labelRoom])
 	var in chatroomapi.MessageIn
 	err = httpx.ReadInputPayload(r, chatroomapi.Message.Route, &in)
 	assert.NoError(err)
@@ -353,8 +356,6 @@ ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err erro
 
 - Always check the selector. The mock answers whatever the labels are, so a test that does not check them passes when
   the wrong clients are selected.
-- Labels and selectors reach a mock as lists of text. Read them with `labels.Values(labelRoom)`, rather than compare them
-  with those that the code gave.
 - To reply as several clients, call `w.(httpx.Answerer).Answer()` after each reply, or `AnswerError(err)` for a client
   that fails.
 - A call to one of many has no selector, and `SelectorOf` returns an error for it. Mock `FindSockets`, check its

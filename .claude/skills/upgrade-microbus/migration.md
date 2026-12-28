@@ -147,6 +147,16 @@ a field is left unfilled, or a value is written that was left out.
   user of any such field in a type that crosses the bus, since replicas of the old and the new version cannot exchange
   it. A `[]byte` is base64 in both.
 
+- **WebSocket labels are lists of strings.** `SocketLabels` and `SocketSelector` are `map[string][]string`, and
+  `httpingressapi.Select` takes names and values as strings, in pairs, where a name given more than once takes any of its
+  values. The compiler finds the calls. Write a single value in braces, `SocketLabels{"room": {room}}`, a number as text
+  with `strconv`, and a slice of values in `Select` as one pair for each. Read a label as `labels["room"]`, where it was
+  `labels.Values("room")`.
+
+Code that writes JSON for the bus by hand, such as a web handler that returns JSON, can call `httpx.MarshalPayload` and
+`httpx.UnmarshalPayload`, which write a `time.Duration` as nanoseconds and the keys of maps in a fixed order, as the
+generated code does. With `encoding/json/v2` alone, a `time.Duration` fails to encode.
+
 Run the tests of the microservices. A test struct without tags fails the same way, as does one that compares the JSON of
 a map with its keys in order: encode it with `json.Deterministic(true)`.
 

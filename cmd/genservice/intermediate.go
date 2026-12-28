@@ -187,8 +187,7 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 		imports.addPaths(impErrors)
 	}
 	if m.HasTask() || m.HasWorkflow() {
-		imports.add(jsonV2Ref)
-		imports.addPaths(impWorkflow)
+		imports.addPaths(impHTTPX, impWorkflow)
 	}
 	imports.add(srcRefs...)
 	if len(m.Configs) > 0 {
@@ -214,7 +213,7 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 					"config %s: a value of type %s is stored as JSON, so its validation must be `json` or `optional json`, not `%s`",
 					c.Name, c.Type, c.Validation)
 			}
-			imports.add(jsonV2Ref, jsonV1Ref)
+			imports.addPaths(impHTTPX, impStrings)
 			imports.addPaths(impErrors)
 			imports.addPaths(impDV8)
 		}

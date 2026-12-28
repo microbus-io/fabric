@@ -4,7 +4,6 @@ package weather
 
 import (
 	"context"
-	jsonv2 "encoding/json/v2"
 	"net/http"
 
 	"github.com/microbus-io/dv8"
@@ -201,7 +200,7 @@ func (svc *Intermediate) doAsk(w http.ResponseWriter, r *http.Request) (err erro
 // doAnswer handles marshaling for Answer.
 func (svc *Intermediate) doAnswer(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Answer
 	var flow workflow.Flow
-	err = jsonv2.UnmarshalRead(r.Body, workflow.RequestCarrier(&flow))
+	err = httpx.UnmarshalPayload(r.Body, workflow.RequestCarrier(&flow))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -225,12 +224,8 @@ func (svc *Intermediate) doAnswer(w http.ResponseWriter, r *http.Request) (err e
 	if err != nil {
 		return errors.Trace(err)
 	}
-	_body, err := jsonv2.Marshal(workflow.ResultCarrier(&flow))
-	if err != nil {
-		return errors.Trace(err)
-	}
 	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(_body)
+	err = httpx.MarshalPayload(w, workflow.ResultCarrier(&flow))
 	return errors.Trace(err)
 }
 
@@ -247,13 +242,9 @@ func (svc *Intermediate) doAskAgent(w http.ResponseWriter, r *http.Request) (err
 	if err != nil {
 		return errors.Trace(err)
 	}
-	_body, err := jsonv2.Marshal(struct {
+	w.Header().Set("Content-Type", "application/json")
+	err = httpx.MarshalPayload(w, struct {
 		Graph *workflow.Graph `json:"graph"`
 	}{Graph: graph})
-	if err != nil {
-		return errors.Trace(err)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(_body)
 	return errors.Trace(err)
 }

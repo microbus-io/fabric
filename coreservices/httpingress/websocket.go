@@ -19,8 +19,6 @@ package httpingress
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"io"
 	"net/http"
 	"slices"
@@ -241,23 +239,17 @@ func errAllocationNotFound() error {
 	return errors.New("socket allocation not found", http.StatusNotFound)
 }
 
-// actorSubject returns the sub claim of the actor of the call as text, a number as it is written, or "" if there is none.
+// actorSubject returns the sub claim of the actor of the call, or "" if there is none. The claim is a string (RFC 7519,
+// section 4.1.2), and one that is not counts as none.
 func actorSubject(ctx context.Context) (sub string) {
 	var actor struct {
-		Sub jsontext.Value `json:"sub"`
+		Sub string `json:"sub"`
 	}
 	ok, err := frame.Of(ctx).ParseActor(&actor)
 	if !ok || err != nil {
 		return ""
 	}
-	switch actor.Sub.Kind() {
-	case '"':
-		_ = json.Unmarshal(actor.Sub, &sub)
-		return sub
-	case 0, 'n':
-		return ""
-	}
-	return string(actor.Sub)
+	return actor.Sub
 }
 
 // changeSocketLabels changes labels of the connections of this replica that match the selector. It has the replicas that hold the
