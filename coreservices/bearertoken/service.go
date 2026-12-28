@@ -186,7 +186,7 @@ func (svc *Service) OnChangedAltPrivateKey(ctx context.Context) (err error) { //
 
 /*
 Mint signs a JWT with the given claims.
-Claims with a number of 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
+Claims with a number of magnitude 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
 */
 func (svc *Service) Mint(ctx context.Context, claims any) (token string, err error) { // MARKER: Mint
 	now := time.Now().UTC()

@@ -10,7 +10,7 @@ The `:0` wildcard means the MCP server accepts connections on any ingress port. 
 
 ### JSON-RPC Dispatch
 
-Read the entire request body, unmarshal as `jsonrpcRequest` (preserving `id` and `params` as `json.RawMessage` to echo IDs back unchanged and defer param decoding to each handler). Dispatch on `method`:
+Read the entire request body, unmarshal as `jsonrpcRequest` (preserving `id` and `params` as `jsontext.Value` to echo IDs back unchanged and defer param decoding to each handler). Dispatch on `method`:
 
 - `tools/list` - fetch the OpenAPI portal aggregate and convert each function to an MCP tool descriptor (name, description, inputSchema). Web handlers, which have no typed input, are not exposed, and neither are tasks and workflows: an MCP tool call is synchronous and a workflow is not.
 - `tools/call` - re-fetch the aggregate, locate the named tool, reconstruct its bus URL as `"https:/" + pathKey`, send the arguments as JSON with the method of the operation, return the response body as the items of `content`.

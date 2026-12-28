@@ -25,8 +25,7 @@ import (
 )
 
 /*
-SocketLabels are the labels of a WebSocket connection, by which a [SocketSelector] finds it. A label has a name and one or more
-values.
+SocketLabels are the labels of a WebSocket connection, by which a [SocketSelector] finds it. A label has a name and one or more values.
 
 	httpingressapi.SocketLabels{"room": {room}, "user": {userID}}
 	httpingressapi.SocketLabels{"room": {"lobby", "annex"}} // In both rooms

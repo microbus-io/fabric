@@ -115,13 +115,13 @@ Pre-v1.27 code used `openapi.Doc`. The type was renamed to `Document` to match O
 
 ### JSON output is byte-stable across renders
 
-Downstream cache mechanisms (notably Anthropic's prompt cache via `claudellm`) depend on the rendered JSON being byte-identical for the same input across multiple calls. Two facts make this hold today:
+Downstream cache mechanisms (notably Anthropic's prompt cache via `claudellm`) depend on the rendered JSON being byte-identical for the same input across multiple calls. Three facts make this hold:
 
 1. **`Document` is reflected from Go structs.** `encoding/json` marshals struct fields in declaration order, deterministically.
 2. **Maps inside `Document`** (`Paths`, `Components.Schemas`, etc.) are marshaled with their keys sorted, since the
    connector and the OpenAPI portal encode the document with `json.Deterministic`. `encoding/json/v2` writes maps in
    random order without it. So even though Go map iteration order is randomized, JSON output isn't.
-3. **`invopop/jsonschema`** emits schema definitions whose property maps marshal alphabetically too, for the same reason.
+3. **`invopop/jsonschema`** keeps the properties of a schema in an ordered map, in the order the struct declares them.
 
 If you change anything in this package that introduces a non-deterministic ordering - for example, replacing a map with a custom slice traversed in an order derived from `range` over another map without sorting - you can silently destroy cache hit rates in `claudellm` (and any future consumer that depends on byte-stable schemas). Tests would still pass; the failure would only surface as a worsening cache hit ratio in production.
 

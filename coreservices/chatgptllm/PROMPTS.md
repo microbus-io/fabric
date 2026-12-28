@@ -13,7 +13,7 @@ Expose one endpoint:
    - `user` messages become `message` items with a `content` part of type `input_text`.
    - `assistant` messages: text becomes a `message` item with an `output_text` content part; each entry in the `ToolCalls` JSON becomes a `function_call` item with `call_id`, `name`, and `arguments` (arguments is a JSON-encoded string).
    - `tool` messages become `function_call_output` items with `call_id` from `msg.ToolCallID` and `output` from the content.
-2. Convert `[]llmapi.Tool` to the flat Responses tool shape: `type: "function"` with `name`, `description`, and `parameters` (as `json.RawMessage`) directly on the object (no nested `function` wrapper).
+2. Convert `[]llmapi.Tool` to the flat Responses tool shape: `type: "function"` with `name`, `description`, and `parameters` (as `jsontext.Value`) directly on the object (no nested `function` wrapper).
 3. Map `options.MaxTokens` to `max_output_tokens`.
 4. POST to `svc.ResponsesURL()` with `Authorization: Bearer <APIKey>`.
 5. On non-200 status, parse OpenAI's `{error:{message,type,code}}` envelope and attach `retryAfter` only on a genuinely transient `429 rate_limit_exceeded` (see the error-classification and rate-limit-preemption notes in `CLAUDE.md`). A refusal of the API key or its account (`401`, `402`, `403` or `407`) is returned as a `502`.

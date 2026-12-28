@@ -60,7 +60,8 @@ functions of the project that make its errors, and at errors whose names it does
 - A pattern that is not a string literal, such as a message from a remote API, is read as a format, so a `%` in it takes
   the place of an argument. Make the message the argument of a `"%s"`: `errors.New("%s", message, http.StatusBadGateway)`.
 
-Run the tests of the packages that changed, and correct the messages that they expect.
+A test that expects the message of such an error fails when the upgrade runs the tests at its end: correct the message
+that it expects then.
 
 ### 2. Update the Boolean Expressions (Grep-Guided)
 
@@ -93,12 +94,11 @@ Look also for expressions that the project builds at run time, or reads from a c
 - **A number of 2^53 or more is an error,** since a `float64`, which every number of an expression is, may round it.
   Write such an ID as a string, as in `uid=='7300000000000000001'`, and carry it as a string in the claims or the state.
 
-Run the tests of the packages whose expressions changed.
-
 ### 3. Check the Types That Cross the Bus (Grep-Guided)
 
 Microbus reads and writes JSON with `encoding/json/v2`: the generated code, the bodies, query arguments and replies of
-endpoints, the configs, the distributed caches and the claims of actors. Code of the project that imports
+endpoints, the configs, the distributed caches, the claims of actors and the results of Python workers. Code of the
+project that imports
 `encoding/json` itself keeps working, and can move later. Check the types of the api packages, and those that the project
 passes to `svc.Request`, caches or configs, for what v2 reads and writes differently. A mismatch is mostly not an error:
 a field is left unfilled, or a value is written that was left out.
@@ -174,14 +174,17 @@ a field is left unfilled, or a value is written that was left out.
   `httpingressapi.Select` takes names and values as strings, in pairs, where a name given more than once takes any of its
   values. The compiler finds the calls. Write a single value in braces, `SocketLabels{"room": {room}}`, a number as text
   with `strconv`, and a slice of values in `Select` as one pair for each. Read a label as `labels["room"]`, where it was
-  `labels.Values("room")`.
+  `labels.Values("room")`. A `sub` claim that is not a string counts as none for a connection, which is then protected by
+  its address alone: if the project issues `sub` as a number, tell the user to issue it as a string.
+- **Raw JSON is a `jsontext.Value`** of `encoding/json/jsontext`, where it was a `json.RawMessage`: the schemas and the
+  arguments of `llmapi.Tool` and `llmapi.ToolCall`, and what `llmapi.ToolArguments` returns. The compiler finds the uses.
 
 Code that writes JSON for the bus by hand, such as a web handler that returns JSON, can call `httpx.MarshalPayload` and
 `httpx.UnmarshalPayload`, which write a `time.Duration` as nanoseconds and the keys of maps in a fixed order, as the
 generated code does. With `encoding/json/v2` alone, a `time.Duration` fails to encode.
 
-Run the tests of the microservices. A test struct without tags fails the same way, as does one that compares the JSON of
-a map with its keys in order: encode it with `json.Deterministic(true)`.
+When the upgrade runs the tests at its end, a test struct without tags fails the same way, as does a test that compares
+the JSON of a map with its keys in order: encode it with `json.Deterministic(true)`.
 
 ### 4. Update the Workflows (Grep-Guided)
 
@@ -200,6 +203,8 @@ for what a task writes to state, and these:
   output. Look at the tasks that return a nil slice or map, or call `flow.Set` with one, to delete a field, and have them
   call `flow.Del` instead. A `when` that tests `items != nil` is true for an empty list now: use `len(items) > 0` where
   it means that there are items.
+- **`GetJSON` and `SetJSON` of the state take a `jsontext.Value`,** where they took a `json.RawMessage`, and
+  `Reducer.Reduce` is gone. The compiler finds the uses.
 - **Text that is not valid UTF-8 fails `flow.Set`,** with an error that names the field, where its bytes were replaced.
   Check that the tasks do not ignore the error of `flow.Set`, and store binary data as a `[]byte`.
 - **A number in the state is a `float64` to a `when` and to a reducer,** exact only up to 2^53. A `when` with a number of
@@ -208,7 +213,16 @@ for what a task writes to state, and these:
   one. A `when` that compares a duration of more than about 104 days, which passes 2^53 nanoseconds, compares it in
   seconds or milliseconds instead, from a field that holds them.
 
-### 5. Tell the User
+### 5. Pin `modernc.org/libc`
+
+If `go.mod` requires `modernc.org/libc` at a version above v1.80.1, the version that `modernc.org/sqlite` v1.64.0 is built
+against, pin it back, since upgrading Microbus does not lower it:
+
+```bash
+go get modernc.org/libc@v1.80.1
+```
+
+### 6. Tell the User
 
 The `errors` module v1.4.0 encodes errors as JSON differently in a few cases, which a client that reads the JSON of an error
 may notice. A property that has the name of a field of the error, which is `error`, `statusCode`, `faultCode`, `severity`,

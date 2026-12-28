@@ -565,8 +565,8 @@ func (f Frame) ParseActor(obj any) (ok bool, err error) {
 // The =~ and !~ operators evaluate the left operand against a regexp.
 // String constants, including regexp patterns, must be quoted using single quotes, double quotes or backticks.
 //
-// For example, "iss=='my_issuer' && (roles->'admin' || roles->'manager') && foo!='baz' && level>=5 && region=~'US'" evaluates to true
-// for the actor {"iss":"my_issuer","sub":"harry@hogwarts.edu","roles":["admin"],"foo":"bar","level":5,"region":"AMER US"}.
+// For example, "iss=='my_issuer' && (roles->'admin' || roles->'manager') && foo!='baz' && level>=5 && region=~'US'"
+// evaluates to true for the actor {"iss":"my_issuer","sub":"harry@hogwarts.edu","roles":["admin"],"foo":"bar","level":5,"region":"AMER US"}.
 func (f Frame) IfActor(boolExp string) (ok bool, err error) {
 	claims, err := f.actorClaims()
 	if err != nil {

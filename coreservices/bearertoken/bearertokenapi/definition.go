@@ -33,7 +33,7 @@ const Hostname = "bearer.token.core"
 const Name = "BearerToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 12
+const Version = 13
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `BearerToken signs long-lived JWTs with Ed25519 keys for external actor authentication.`
@@ -88,7 +88,7 @@ var JWKSMaxAge = define.Config{ // MARKER: JWKSMaxAge
 
 /*
 Mint signs a JWT with the given claims.
-Claims with a number of 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
+Claims with a number of magnitude 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
 */
 var Mint = define.Function{ // MARKER: Mint
 	Name: "Mint",

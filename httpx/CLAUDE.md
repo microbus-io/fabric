@@ -61,9 +61,8 @@ The two functions are the one place that says how Microbus writes and reads JSON
 `httpx` uses the same options for bodies, query arguments and deep objects, the generated code reads and writes JSON
 only through these functions and `pub.Body`, and downstream code that writes such a body by hand, as a web handler
 does, calls them too. JSON in a format of its own is not a payload, and does not take them: the requests to a remote
-API, the JSON-RPC of the MCP portal, or a value shown on a page. Do not export
-the options instead: a variable of options can be changed by any package, and a list of them would have every caller
-repeat it. `frame` and `internal/utils`, which `httpx` imports, cannot call them, and spell the duration option out.
+API, the JSON-RPC of the MCP portal, or a value shown on a page. Do not export the options instead: a variable of options
+can be changed by any package, and a list of them would have every caller repeat it. `frame` and `internal/utils`, which `httpx` imports, cannot call them, and spell the duration option out.
 
 The godoc promises JSON, rather than an encoding of the framework's that could change. The bus's format is public
 already: external clients, pages and replicas of older versions send JSON to functional endpoints, and JWT claims,
@@ -311,7 +310,7 @@ extensions for the conflict check, groups the keys under one map value or slice 
 and lists slice indexes in order, which lets a slice grow one element at a time. An empty input returns at once,
 because every functional endpoint decodes its path arguments and its query string even when both are empty.
 
-The walk allocates nil pointers and creates nil maps on the way. Struct fields are matched as `encoding/json` matches
+The walk allocates nil pointers and creates nil maps on the way. Struct fields are matched as `encoding/json/v2` matches
 the members of a body: by json tag or name, exactly, including fields promoted from embedded structs, those of a struct
 field with the `embed` option, and embedded non-struct types, with the shallowest field winning. A field with the
 `case:ignore` option also matches regardless of case, dashes and underscores. A field promoted through a struct embedded
@@ -331,11 +330,11 @@ A query value has no type of its own: `?x=42` may mean a number or the string `"
 value sets, so the field's type decides. A string, bool, integer or float that does not decode itself is parsed
 directly: a string takes the value as it is, so a zip code needs no quoting, and a number, a bool or a `json.Number`
 must follow JSON syntax, as it would in a body. Any other type, and a type with its own `UnmarshalJSON`, `UnmarshalText`
-or `UnmarshalJSONFrom`, is decoded by `encoding/json` from the value alone, as a JSON literal and then as a JSON string.
+or `UnmarshalJSONFrom`, is decoded by `encoding/json/v2` from the value alone, as a JSON literal and then as a JSON string.
 That covers `time.Time`, `[]byte`, `jsontext.Value`, an interface, and a custom ID type whose `UnmarshalJSON` takes
 only a string. Apart from `null`, a query argument therefore means the same as the same field in the body.
 
-`null` can be the word or the JSON null. In a type other than a string, it is the null, decoded by `encoding/json` as in
+`null` can be the word or the JSON null. In a type other than a string, it is the null, decoded by `encoding/json/v2` as in
 a body: it sets a pointer, map, slice or interface to nil, and any other value to its zero value, also one that the body
 set. In a string, which cannot be nil, it is the word: a person can be named
 Null, and neither a browser nor a v1.51 client adds quotes. The word in double quotes is always the word, which is how

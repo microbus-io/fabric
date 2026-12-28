@@ -99,7 +99,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		accesstokenapi.Mint.Name, svc.doMint,
 		sub.At(accesstokenapi.Mint.Method, accesstokenapi.Mint.Route),
 		sub.Description(`Mint signs a JWT with the given claims. The token's lifetime is the request's time budget, capped at MaxTokenLifetime.
-Claims with a number of 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.`),
+Claims with a number of magnitude 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.`),
 		sub.Function(accesstokenapi.MintIn{}, accesstokenapi.MintOut{}),
 	)
 	svc.Subscribe( // MARKER: JWKS

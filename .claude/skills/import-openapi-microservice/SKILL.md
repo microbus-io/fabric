@@ -202,10 +202,11 @@ Skip endpoints already scaffolded (their `// MARKER` comment, keyed by the endpo
 For every type a selected endpoint references via `$ref: 'Name'` in its `params`, `requestBody`, or
 `response`, define a Go struct from `types['Name']` in the specs (a `$ref` value is the bare type name and
 keys the `types` map directly; nested `$ref`s inside a type schema work the same way). Follow the
-`add-function` skill's "Define Complex Types" conventions (one file per type under `myserviceapi/`, `json`
-camelCase `omitzero`, `jsonschema_description:"..."` from the schema's `description`) for the Go mapping.
-For `oneOf`/`anyOf`/`allOf` or free-form objects with no `properties`, fall back to `jsontext.Value` and
-note the fallback in the type's godoc.
+`add-function` skill's "Define Complex Types" conventions (one file per type under `myserviceapi/`, `omitzero`,
+`jsonschema_description:"..."` from the schema's `description`) for the Go mapping, except that each `json` tag is the
+schema's property name as it is written, since a name matches its field only exactly, case included. For
+`oneOf`/`anyOf`/`allOf` or free-form objects with no `properties`, fall back to `jsontext.Value`, of
+`encoding/json/jsontext`, and note the fallback in the type's godoc.
 
 #### Step 8: Declare the Endpoints in `definition.go`
 

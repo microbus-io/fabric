@@ -430,7 +430,7 @@ func Noop() Option {
 // Actor sets the actor of the request as an unsigned JWT with the given claims.
 // The claims object is marshaled to JSON and used as the JWT payload.
 // A nil claims object clears the actor.
-// The claims must be a JSON object, and may not hold a number of 2^53 or more, as the access token service requires.
+// The claims must be a JSON object, and may not hold a number of magnitude 2^53 or more, as the access token service requires.
 // Unsigned tokens are only accepted in the TESTING deployment.
 // Use [Token] with a signed JWT from the access token service in production code.
 func Actor(claims any) Option {

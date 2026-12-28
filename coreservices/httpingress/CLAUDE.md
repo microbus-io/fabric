@@ -836,8 +836,8 @@ which labels the connection or fails.
   of the actor of the call with that of the actor to whom it was allocated, so an address that leaks is of no use to
   another user, and an application can trust a label for the user that it gives. A connection without an actor is
   protected by its address alone, which has the 100 random bits of the connection ID, and so is one whose actor has a
-  `sub` that is not a string, which RFC 7519 does not allow. The functions that take a selector
-  have no such check, since they are for the backend, which acts on the connections of others.
+  `sub` that is not a string, which RFC 7519 does not allow. The functions that take a selector have no such check,
+  since they are for the backend, which acts on the connections of others.
 - **Labels are flat.** Every microservice can give, change and select every label of every connection. Do not take the
   hostname that the client acts as for an argument, here or in the functions that take a selector, nor keep the labels
   of each hostname apart. The caller would state the hostname itself, so it would keep no one from anything, and only

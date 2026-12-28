@@ -19,7 +19,7 @@ Identical to the ChatGPT provider (OpenAI Responses schema):
    `assistant` become `message` items (`input_text`/`output_text` content parts), assistant `ToolCalls` JSON
    expands into `function_call` items, and `tool` messages become `function_call_output` items keyed by
    `call_id`.
-2. Convert `[]llmapi.Tool` to the flat Responses `function` tool shape (parameters as `json.RawMessage`).
+2. Convert `[]llmapi.Tool` to the flat Responses `function` tool shape (parameters as `jsontext.Value`).
 3. Always send `num_retries: 0` to disable LiteLLM's internal retries. Map `options.MaxTokens` to
    `max_output_tokens`.
 4. POST the request to `svc.ResponsesURL()` with `Authorization: Bearer <APIKey>`.

@@ -26,8 +26,8 @@ import (
 )
 
 // NormalizeClaims returns the claims of a token as those who read the token decode them from JSON. It returns a 400 if
-// the claims are not an object, or if one of them holds a number of 2^53 or more, which a reader would round. Nil claims
-// are an empty object.
+// the claims are not an object, or if one of them holds a number of magnitude 2^53 or more, which a reader would round.
+// Nil claims are an empty object.
 func NormalizeClaims(claims any) (normalized map[string]any, err error) {
 	b, err := json.Marshal(claims, jsonv1.FormatDurationAsNano(true))
 	if err != nil {
@@ -42,7 +42,7 @@ func NormalizeClaims(claims any) (normalized map[string]any, err error) {
 	}
 	for name, value := range normalized {
 		if holdsRoundedNumber(value) {
-			return nil, errors.New("claim '%s' holds a number of 2^53 or more, which must be a string", name,
+			return nil, errors.New("claim '%s' holds a number of magnitude 2^53 or more, which must be a string", name,
 				http.StatusBadRequest,
 			)
 		}

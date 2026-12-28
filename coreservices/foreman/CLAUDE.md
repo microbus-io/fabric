@@ -214,7 +214,7 @@ it awaits only ~80% (`pollBudgetFraction`) of the request's remaining budget so 
 `banksupport.example`'s `DemoStatus`. That is strictly more reliable than the removed fire-once event, which reached
 only a receiver live on the bus at the instant of the stop. Because notification is now ordinary workflow
 authoring, `resolveOptions` stamps no delivery host into baggage, and `mintActorToken` copies every baggage
-key into the actor claims with nothing to scrub (baggage is purely actor identity again). The claims stay raw JSON from
+key into the actor claims with nothing to scrub (baggage holds only actor identity). The claims stay raw JSON from
 the token to the baggage and back (`map[string]jsontext.Value`), so a number keeps the digits it was written with.
 
 **`Shards` is applied once at startup, not live.** `OnStartup` calls `eng.SetShard` once per entry before

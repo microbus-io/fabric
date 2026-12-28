@@ -164,8 +164,8 @@ slice when its keys are the indexes 0 to n-1, and a map otherwise. For example, 
 empty interface as []any{"a", "b", "c"}.
 
 A value is parsed by the type it sets. Strings, numbers and bools are parsed directly. Any other type, and a type with
-its own UnmarshalJSON, UnmarshalText or UnmarshalJSONFrom, is decoded by encoding/json, as a JSON literal and then as a
-JSON string. Only the last value of a repeated argument is used.
+its own UnmarshalJSON, UnmarshalText or UnmarshalJSONFrom, is decoded by encoding/json/v2, as a JSON literal and then as
+a JSON string. Only the last value of a repeated argument is used.
 
 The value null is the null of a JSON body, which sets a pointer, map, slice or interface to nil, and any other value to
 its zero value. In a string, which cannot be nil, it is the text "null". The word in

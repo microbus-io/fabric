@@ -247,9 +247,8 @@ one name in a generated file, or for a package whose name a local of the generat
 and writes JSON only through `httpx`, with `httpx.MarshalPayload` and `httpx.UnmarshalPayload`, or `pub.Body`. Do not
 have it import `encoding/json` or `encoding/json/v2`: an api package may import either as `json`, such as for a
 `json.Number` field, which `client.go` then imports too, and a second `json` would not compile.
-`featureRefs(svc, kinds)`
-takes a `kinds` filter because the emitters render different feature subsets, and an import that no emitted code
-uses is a compile error in a file the agent may not hand-edit:
+`featureRefs(svc, kinds)` takes a `kinds` filter because the emitters render different feature subsets, and an import
+that no emitted code uses is a compile error in a file the agent may not hand-edit:
 
 - `client.go` renders the In/Out of *every* feature, so it passes `nil` (all kinds). An outbound event's field
   types reach `client.go` through its `Trigger`, and an inbound event's through its `Hook`.
@@ -278,22 +277,22 @@ config.
 A `define.Config` value carrier is usually a scalar (`string("")`, `int(0)`, `time.Duration(0)`), but it may be an
 api-package struct (`Value: RetryPolicy{}`) for a configuration knob whose shape is structured. The config value is
 always stored as a string in the connector, so a struct config is just `cfg.Validation("json")` over a JSON-text value;
-the typed accessor does the marshaling. `configView` carries both the raw `Type` (a scalar name or the bare struct name
-- used by the scalar getter switch and the manifest signature, which documents the api-level contract unqualified) and
-`GoType`, the same type qualified for the service package via `qualifyTypes` (`RetryPolicy` -> `svcapi.RetryPolicy`,
+the typed accessor does the marshaling. `configView` carries both the raw `Type` (a scalar name or the bare struct
+name - used by the scalar getter switch and the manifest signature, which documents the api-level contract unqualified)
+and `GoType`, the same type qualified for the service package via `qualifyTypes` (`RetryPolicy` -> `svcapi.RetryPolicy`,
 scalars unchanged). The generated getter (`func (svc *Intermediate) Retry() (value svcapi.RetryPolicy)`) reads
 `svc.Config`, decodes it with `httpx.UnmarshalPayload` (swallowing the error to a zero value the same way the scalar
 getters swallow parse errors), and runs `dv8.Validate` over the result to apply normalizing directives (`default=`,
 `trim`); the setter encodes it with `httpx.MarshalPayload` and `errors.Trace`s a failure. The registration also wires a
-`cfg.Validator` closure that unmarshals the raw string into the carrier type and runs `dv8.Validate`, so the connector rejects a value that is not a
-`RetryPolicy` (or that fails its dv8 tags or custom `Validate` method) before it is committed - the getter can therefore
-keep swallowing errors, because an invalid value never reaches it. A struct config's declared `Validation` may only be
-`json` or `optional json` (or empty); emitIntermediate rejects anything else. The empty value of an `optional json`
-config fails to decode and leaves the zero struct, which `dv8` fills, so the getter reads it as `{}`. The struct type
-lives in the api package, or in another package that `definition.go` imports, such as `url.URL`, but not in the service
-package, which imports the api package and would close an import cycle - which is exactly what lets a test in the
-service package name `svcapi.RetryPolicy{...}` and call the typed setter. `httpx`, `strings`, `errors` and `dv8` are added
-to `intermediate.go`'s imports only when a non-scalar config is present.
+`cfg.Validator` closure that unmarshals the raw string into the carrier type and runs `dv8.Validate`, so the connector
+rejects a value that is not a `RetryPolicy` (or that fails its dv8 tags or custom `Validate` method) before it is
+committed - the getter can therefore keep swallowing errors, because an invalid value never reaches it. A struct
+config's declared `Validation` may only be `json` or `optional json` (or empty); emitIntermediate rejects anything else.
+The empty value of an `optional json` config fails to decode and leaves the zero struct, which `dv8` fills, so the
+getter reads it as `{}`. The struct type lives in the api package, or in another package that `definition.go` imports,
+such as `url.URL`, but not in the service package, which imports the api package and would close an import cycle - which
+is exactly what lets a test in the service package name `svcapi.RetryPolicy{...}` and call the typed setter. `httpx`,
+`strings`, `errors` and `dv8` are added to `intermediate.go`'s imports only when a non-scalar config is present.
 `mock.go` is unaffected (a config surfaces there only as its `OnChanged` callback, which carries no value type).
 
 A config whose type is an alias that the api package declares takes the type the alias stands for (`resolveAlias`), so
