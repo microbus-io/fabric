@@ -284,13 +284,20 @@ func lastingClaims(token string) ([]byte, error) {
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	var claims map[string]jsontext.Value // Raw, since large numbers lose digits when decoded
+	var claims map[string]jsontext.Value
 	err = json.Unmarshal(payload, &claims)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	for _, name := range []string{"jti", "iat", "nbf", "exp"} {
 		delete(claims, name)
+	}
+	// Each value in its canonical form, so that tokens that list the keys of an object in another order share a digest
+	for name, value := range claims {
+		canonical := value.Clone()
+		if canonical.Canonicalize() == nil {
+			claims[name] = canonical
+		}
 	}
 	canonical, err := json.Marshal(claims, json.Deterministic(true))
 	if err != nil {

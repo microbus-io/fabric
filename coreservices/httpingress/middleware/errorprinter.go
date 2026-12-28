@@ -124,7 +124,8 @@ func ErrorPrinter(redact func() bool) Middleware {
 				Err: printedError,
 			}, jsontext.AllowInvalidUTF8(true), jsontext.WithIndent("  "))
 			if err != nil {
-				return errors.Trace(err)
+				// The error cannot be encoded, so the client gets the status alone
+				body = fmt.Appendf(nil, `{"err":{"error":%q,"statusCode":%d}}`, strings.ToLower(http.StatusText(statusCode)), statusCode)
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-cache, no-store, max-age=0")

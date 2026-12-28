@@ -195,11 +195,12 @@ func (svc *Service) PeriodicRefresh(ctx context.Context) (err error) {
 }
 
 // repoText returns the values of the repo as JSON text in the canonical form of RFC 8785, which is the same for two
-// repos only if their values are, also on replicas of different builds.
+// repos only if their values are, also on replicas of different builds. The values are valid UTF-8, since the YAML of
+// the config files and the JSON of the peers' repos refuse anything else, so the text cannot fail to encode.
 func repoText(repo *cfg.ConfigStore) []byte {
 	text, _ := json.Marshal(repo.Values())
 	value := jsontext.Value(text)
-	value.Canonicalize()
+	_ = value.Canonicalize()
 	return value
 }
 

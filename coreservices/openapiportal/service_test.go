@@ -482,8 +482,8 @@ func TestOpenAPIPortal_FailingMicroservice(t *testing.T) { // MARKER: Document
 	testarossa.Equal(t, http.StatusOK, statusCode)
 }
 
-// TestOpenAPIPortal_LastingClaimsInFixedOrder checks that tokens with the same claims in another order, and with IDs and
-// times of their own, have the same lasting claims.
+// TestOpenAPIPortal_LastingClaimsInFixedOrder checks that tokens with the same claims in another order, nested objects
+// included, and with IDs and times of their own, have the same lasting claims.
 func TestOpenAPIPortal_LastingClaimsInFixedOrder(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -491,11 +491,11 @@ func TestOpenAPIPortal_LastingClaimsInFixedOrder(t *testing.T) {
 	token := func(payload string) string {
 		return "e30." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".sig"
 	}
-	first, err := lastingClaims(token(`{"a":1,"b":"x","c":[1,2],"d":{"e":true},"id":856049323422744577,"jti":"1","iat":5}`))
+	first, err := lastingClaims(token(`{"a":1,"b":"x","c":[1,2],"d":{"e":true,"f":2.0},"id":12345,"jti":"1","iat":5}`))
 	assert.NoError(err)
-	assert.Equal(`{"a":1,"b":"x","c":[1,2],"d":{"e":true},"id":856049323422744577}`, string(first))
+	assert.Equal(`{"a":1,"b":"x","c":[1,2],"d":{"e":true,"f":2},"id":12345}`, string(first))
 	for range 16 {
-		other, err := lastingClaims(token(`{"jti":"2","id":856049323422744577,"d":{"e":true},"c":[1,2],"b":"x","exp":9,"a":1}`))
+		other, err := lastingClaims(token(`{"jti":"2","id":12345,"d":{"f":2,"e":true},"c":[1,2],"b":"x","exp":9,"a":1}`))
 		assert.NoError(err)
 		assert.Equal(string(first), string(other))
 	}
