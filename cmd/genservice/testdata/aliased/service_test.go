@@ -5,7 +5,7 @@ import (
 
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/aliased/aliasedapi"
-	src "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrc/aliasedsrcapi"
+	client "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrc/aliasedsrcapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/foreman"
 )
@@ -86,7 +86,7 @@ func TestAliased_OnTock(t *testing.T) { // MARKER: OnTock
 
 	// Initialize the testers
 	tester := connector.New("tester.client")
-	trigger := src.NewMulticastTrigger(tester)
+	trigger := client.NewMulticastTrigger(tester)
 	_ = trigger
 
 	// Run the testing app
@@ -104,15 +104,18 @@ func TestAliased_OnTock(t *testing.T) { // MARKER: OnTock
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
+			responses := 0
 			for e := range trigger.OnTock(ctx, origin) {
-				delay, err := e.Get()
 				if frame.Of(e.HTTPResponse).FromHost() == svc.Hostname() {
+					delay, err := e.Get()
 					assert.Expect(
 						delay, expectedDelay,
 						err, nil,
 					)
+					responses++
 				}
 			}
+			assert.Equal(1, responses)
 		})
 	*/
 }

@@ -218,6 +218,7 @@ func TestEventSource_OnAllowRegister(t *testing.T) { // MARKER: OnAllowRegister
 			if assert.NoError(err) {
 				defer unsub()
 			}
+			responses := 0
 			for e := range trigger.OnAllowRegister(ctx, email) {
 				if frame.Of(e.HTTPResponse).FromHost() == tester.Hostname() {
 					allow, err := e.Get()
@@ -225,8 +226,10 @@ func TestEventSource_OnAllowRegister(t *testing.T) { // MARKER: OnAllowRegister
 						allow, expectedAllow,
 						err, nil,
 					)
+					responses++
 				}
 			}
+			assert.Equal(1, responses)
 		})
 	*/
 
@@ -240,10 +243,13 @@ func TestEventSource_OnAllowRegister(t *testing.T) { // MARKER: OnAllowRegister
 		}
 
 		for _, tc := range testCases {
+			responses := 0
 			for i := range trigger.OnAllowRegister(ctx, tc) {
+				responses++
 				allow, err := i.Get()
 				assert.Expect(allow, true, err, nil)
 			}
+			assert.Equal(1, responses)
 		}
 	})
 
@@ -257,10 +263,13 @@ func TestEventSource_OnAllowRegister(t *testing.T) { // MARKER: OnAllowRegister
 		}
 
 		for _, tc := range testCases {
+			responses := 0
 			for i := range trigger.OnAllowRegister(ctx, tc) {
+				responses++
 				allow, err := i.Get()
 				assert.Expect(allow, false, err, nil)
 			}
+			assert.Equal(1, responses)
 		}
 	})
 
@@ -296,10 +305,13 @@ func TestEventSource_OnAllowRegister(t *testing.T) { // MARKER: OnAllowRegister
 		}
 
 		for _, tc := range testCases {
+			responses := 0
 			for i := range trigger.OnAllowRegister(ctx, tc) {
+				responses++
 				allow, err := i.Get()
 				assert.Expect(allow, false, err, nil)
 			}
+			assert.Equal(1, responses)
 		}
 	})
 
@@ -325,10 +337,12 @@ func TestEventSource_OnAllowRegister(t *testing.T) { // MARKER: OnAllowRegister
 		for n := range 32 {
 			wg.Go(func() {
 				email := strconv.Itoa(n) + "@example.com"
+				responses := 0
 				for e := range trigger.OnAllowRegister(ctx, email) {
 					if frame.Of(e.HTTPResponse).FromHost() != tester.Hostname() {
 						continue
 					}
+					responses++
 					allow, err := e.Get()
 					if n%2 == 1 {
 						assert.Contains(err, "rejected "+email)
@@ -337,6 +351,7 @@ func TestEventSource_OnAllowRegister(t *testing.T) { // MARKER: OnAllowRegister
 						assert.Expect(allow, true, err, nil)
 					}
 				}
+				assert.Equal(1, responses)
 			})
 		}
 		wg.Wait()
@@ -383,12 +398,15 @@ func TestEventSource_OnRegistered(t *testing.T) { // MARKER: OnRegistered
 			if assert.NoError(err) {
 				defer unsub()
 			}
+			responses := 0
 			for e := range trigger.OnRegistered(ctx, email) {
 				if frame.Of(e.HTTPResponse).FromHost() == tester.Hostname() {
 					err := e.Get()
 					assert.NoError(err)
+					responses++
 				}
 			}
+			assert.Equal(1, responses)
 		})
 	*/
 

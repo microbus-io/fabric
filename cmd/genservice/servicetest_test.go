@@ -203,6 +203,32 @@ func TestIsRemote(t *testing.T) {
 	}
 }
 
+// TestTestScaffoldCountsResponses pins that the HINT of an inbound event and that of an outbound one count the responses, so
+// that a test written after them fails when no sink answers.
+func TestTestScaffoldCountsResponses(t *testing.T) {
+	assert := testarossa.For(t)
+	svc, err := parseService("testdata/svc/svcapi")
+	if !assert.NoError(err) {
+		return
+	}
+	resolveSource := func(string) (*service, error) { return parseService("testdata/src/srcapi") }
+	views, err := testScaffoldViews(svc, "example.com/svc/svcapi", resolveSource)
+	assert.NoError(err)
+	kinds := map[string]int{}
+	for _, v := range views {
+		if v.Kind != "InboundEvent" && v.Kind != "OutboundEvent" {
+			continue
+		}
+		kinds[v.Kind]++
+		out, err := renderTestScaffolds([]scaffoldView{v})
+		assert.NoError(err)
+		_, loop, _ := strings.Cut(string(out), "\t\t\tresponses := 0\n\t\t\tfor e := range trigger.")
+		assert.Contains(loop, "\t\t\t\t\tresponses++\n\t\t\t\t}\n\t\t\t}\n\t\t\tassert.Equal(1, responses)\n", v.Marker)
+	}
+	assert.Equal(1, kinds["InboundEvent"])
+	assert.Equal(1, kinds["OutboundEvent"])
+}
+
 // TestTestScaffoldRemote pins that the test of an outbound event that remote clients serve mocks the HTTP ingress, whose relay
 // stands in for a remote client, that the test of a web handler on the same port is an ordinary one, and that both parse.
 func TestTestScaffoldRemote(t *testing.T) {

@@ -48,6 +48,7 @@ func TestSrc_OnSrcEvent(t *testing.T) { // MARKER: OnSrcEvent
 			if assert.NoError(err) {
 				defer unsub()
 			}
+			responses := 0
 			for e := range trigger.OnSrcEvent(ctx, detail, origin) {
 				if frame.Of(e.HTTPResponse).FromHost() == tester.Hostname() {
 					ok, err := e.Get()
@@ -55,8 +56,10 @@ func TestSrc_OnSrcEvent(t *testing.T) { // MARKER: OnSrcEvent
 						ok, expectedOk,
 						err, nil,
 					)
+					responses++
 				}
 			}
+			assert.Equal(1, responses)
 		})
 	*/
 }

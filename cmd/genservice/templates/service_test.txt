@@ -121,19 +121,20 @@
 {{end}}			)
 {{end}}
 
-{{- define "hintInbound"}}			for e := range trigger{{template "asActor" .}}.{{.Marker}}({{.Call.Args}}) {
-{{if .Call.SingleErr}}				err := e.Get()
+{{- define "hintInbound"}}			responses := 0
+			for e := range trigger{{template "asActor" .}}.{{.Marker}}({{.Call.Args}}) {
 				if frame.Of(e.HTTPResponse).FromHost() == svc.Hostname() {
+{{if .Call.SingleErr}}					err := e.Get()
 					assert.NoError(err)
-				}
-{{else}}				{{.Call.LValues}} := e.Get()
-				if frame.Of(e.HTTPResponse).FromHost() == svc.Hostname() {
+{{else}}					{{.Call.LValues}} := e.Get()
 					assert.Expect(
 {{range .Outputs}}						{{.}}, expected{{pascal .}},
 {{end}}						err, nil,
 					)
+{{end}}					responses++
 				}
-{{end}}			}
+			}
+			assert.Equal(1, responses)
 {{end}}
 
 {{- define "hintOutbound"}}			unsub, err := hook.WithOptions(sub.Queue("UniqueQueueName")).{{.Marker}}(
@@ -145,6 +146,7 @@
 			if assert.NoError(err) {
 				defer unsub()
 			}
+			responses := 0
 			for e := range trigger.{{.Marker}}({{.Call.Args}}) {
 				if frame.Of(e.HTTPResponse).FromHost() == tester.Hostname() {
 {{if .Call.SingleErr}}					err := e.Get()
@@ -154,6 +156,8 @@
 {{range .Outputs}}						{{.}}, expected{{pascal .}},
 {{end}}						err, nil,
 					)
-{{end}}				}
+{{end}}					responses++
+				}
 			}
+			assert.Equal(1, responses)
 {{end}}

@@ -373,15 +373,18 @@ func TestSvc_OnSrcEvent(t *testing.T) { // MARKER: OnSrcEvent
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
+			responses := 0
 			for e := range trigger.OnSrcEvent(ctx, detail, origin) {
-				ok, err := e.Get()
 				if frame.Of(e.HTTPResponse).FromHost() == svc.Hostname() {
+					ok, err := e.Get()
 					assert.Expect(
 						ok, expectedOk,
 						err, nil,
 					)
+					responses++
 				}
 			}
+			assert.Equal(1, responses)
 		})
 	*/
 }
@@ -426,6 +429,7 @@ func TestSvc_OnPeerSeen(t *testing.T) { // MARKER: OnPeerSeen
 			if assert.NoError(err) {
 				defer unsub()
 			}
+			responses := 0
 			for e := range trigger.OnPeerSeen(ctx, peer) {
 				if frame.Of(e.HTTPResponse).FromHost() == tester.Hostname() {
 					ack, err := e.Get()
@@ -433,8 +437,10 @@ func TestSvc_OnPeerSeen(t *testing.T) { // MARKER: OnPeerSeen
 						ack, expectedAck,
 						err, nil,
 					)
+					responses++
 				}
 			}
+			assert.Equal(1, responses)
 		})
 	*/
 }

@@ -103,10 +103,13 @@ func TestEventSink_Registered(t *testing.T) { // MARKER: Registered
 		// Register multiple users
 		emails := []string{"jose@example.com", "maria@example.com", "lee@example.com"}
 		for _, email := range emails {
+			responses := 0
 			for i := range eventsourceTrigger.OnRegistered(ctx, email) {
+				responses++
 				err := i.Get()
 				assert.NoError(err)
 			}
+			assert.Equal(1, responses)
 		}
 
 		// Verify all users are registered
@@ -122,10 +125,13 @@ func TestEventSink_Registered(t *testing.T) { // MARKER: Registered
 		assert := testarossa.For(t)
 
 		// Register with mixed case
+		responses := 0
 		for i := range eventsourceTrigger.OnRegistered(ctx, "ALEX@Example.COM") {
+			responses++
 			err := i.Get()
 			assert.NoError(err)
 		}
+		assert.Equal(1, responses)
 
 		// Should be stored as lowercase
 		registered, err := client.Registered(ctx)
@@ -143,14 +149,20 @@ func TestEventSink_Registered(t *testing.T) { // MARKER: Registered
 
 		// Register same email twice
 		email := "duplicate@example.com"
+		responses := 0
 		for i := range eventsourceTrigger.OnRegistered(ctx, email) {
+			responses++
 			err := i.Get()
 			assert.NoError(err)
 		}
+		assert.Equal(1, responses)
+		responses = 0
 		for i := range eventsourceTrigger.OnRegistered(ctx, email) {
+			responses++
 			err := i.Get()
 			assert.NoError(err)
 		}
+		assert.Equal(1, responses)
 
 		// Both registrations succeed (service doesn't prevent duplicates)
 		after, err := client.Registered(ctx)
@@ -187,15 +199,18 @@ func TestEventSink_OnAllowRegister(t *testing.T) { // MARKER: OnAllowRegister
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
+			responses := 0
 			for e := range trigger.OnAllowRegister(ctx, email) {
-				allow, err := e.Get()
 				if frame.Of(e.HTTPResponse).FromHost() == svc.Hostname() {
+					allow, err := e.Get()
 					assert.Expect(
 						allow, expectedAllow,
 						err, nil,
 					)
+					responses++
 				}
 			}
+			assert.Equal(1, responses)
 		})
 	*/
 
@@ -319,12 +334,15 @@ func TestEventSink_OnRegistered(t *testing.T) { // MARKER: OnRegistered
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
+			responses := 0
 			for e := range trigger.OnRegistered(ctx, email) {
-				err := e.Get()
 				if frame.Of(e.HTTPResponse).FromHost() == svc.Hostname() {
+					err := e.Get()
 					assert.NoError(err)
+					responses++
 				}
 			}
+			assert.Equal(1, responses)
 		})
 	*/
 
@@ -342,11 +360,14 @@ func TestEventSink_OnRegistered(t *testing.T) { // MARKER: OnRegistered
 		}
 
 		for _, tc := range testCases {
+			responses := 0
 			for e := range trigger.OnRegistered(ctx, tc.registered) {
+				responses++
 				err := e.Get()
 				assert.NoError(err)
 			}
-			responses := 0
+			assert.Equal(1, responses)
+			responses = 0
 			for e := range trigger.OnAllowRegister(ctx, tc.repeated) {
 				responses++
 				allow, err := e.Get()

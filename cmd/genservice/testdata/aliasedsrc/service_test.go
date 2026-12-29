@@ -48,6 +48,7 @@ func TestAliasedSrc_OnTock(t *testing.T) { // MARKER: OnTock
 			if assert.NoError(err) {
 				defer unsub()
 			}
+			responses := 0
 			for e := range trigger.OnTock(ctx, origin) {
 				if frame.Of(e.HTTPResponse).FromHost() == tester.Hostname() {
 					delay, err := e.Get()
@@ -55,8 +56,10 @@ func TestAliasedSrc_OnTock(t *testing.T) { // MARKER: OnTock
 						delay, expectedDelay,
 						err, nil,
 					)
+					responses++
 				}
 			}
+			assert.Equal(1, responses)
 		})
 	*/
 }
