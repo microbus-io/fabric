@@ -145,6 +145,9 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate
 start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run
 as the caller's actor, or with no actor if the caller has none.
+
+An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 func (_c Client) Create(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (flowKey string, err error) { // MARKER: Create
 	_in := CreateIn{WorkflowURL: workflowURL, InitialState: initialState, Opts: opts}
@@ -166,6 +169,9 @@ func (_res *CreateResponse) Get() (flowKey string, err error) { // MARKER: Creat
 Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate
 start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run
 as the caller's actor, or with no actor if the caller has none.
+
+An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 func (_c MulticastClient) Create(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) iter.Seq[*CreateResponse] { // MARKER: Create
 	_in := CreateIn{WorkflowURL: workflowURL, InitialState: initialState, Opts: opts}
@@ -260,6 +266,9 @@ func (_c MulticastClient) Fingerprint(ctx context.Context, flowKey string) iter.
 
 /*
 Resume continues an interrupted flow, delivering resumeData to the task that armed flow.Interrupt.
+
+An integer of 2^53 or more in resumeData is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 func (_c Client) Resume(ctx context.Context, flowKey string, resumeData any) (err error) { // MARKER: Resume
 	_in := ResumeIn{FlowKey: flowKey, ResumeData: resumeData}
@@ -278,6 +287,9 @@ func (_res *ResumeResponse) Get() (err error) { // MARKER: Resume
 
 /*
 Resume continues an interrupted flow, delivering resumeData to the task that armed flow.Interrupt.
+
+An integer of 2^53 or more in resumeData is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 func (_c MulticastClient) Resume(ctx context.Context, flowKey string, resumeData any) iter.Seq[*ResumeResponse] { // MARKER: Resume
 	_in := ResumeIn{FlowKey: flowKey, ResumeData: resumeData}
@@ -385,6 +397,9 @@ history starts there, and the earlier steps stay in the original.
 The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
 of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
 unless one is set.
+
+An integer of 2^53 or more in stateOverrides is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 func (_c Client) Fork(ctx context.Context, stepKey string, stateOverrides any, opts *workflow.FlowOptions) (newFlowKey string, err error) { // MARKER: Fork
 	_in := ForkIn{StepKey: stepKey, StateOverrides: stateOverrides, Opts: opts}
@@ -411,6 +426,9 @@ history starts there, and the earlier steps stay in the original.
 The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
 of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
 unless one is set.
+
+An integer of 2^53 or more in stateOverrides is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 func (_c MulticastClient) Fork(ctx context.Context, stepKey string, stateOverrides any, opts *workflow.FlowOptions) iter.Seq[*ForkResponse] { // MARKER: Fork
 	_in := ForkIn{StepKey: stepKey, StateOverrides: stateOverrides, Opts: opts}
@@ -823,7 +841,8 @@ func (_c MulticastClient) ShardInfo(ctx context.Context) iter.Seq[*ShardInfoResp
 
 /*
 Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted
-flow that is being terminated or cancelled has not stopped yet.
+flow that is being terminated or cancelled has not stopped yet. If the time budget of the request runs out first, Await
+fails with a 408 and the flow keeps running.
 */
 func (_c Client) Await(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) { // MARKER: Await
 	_in := AwaitIn{FlowKey: flowKey}
@@ -843,7 +862,8 @@ func (_res *AwaitResponse) Get() (outcome *workflow.FlowOutcome, err error) { //
 
 /*
 Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted
-flow that is being terminated or cancelled has not stopped yet.
+flow that is being terminated or cancelled has not stopped yet. If the time budget of the request runs out first, Await
+fails with a 408 and the flow keeps running.
 */
 func (_c MulticastClient) Await(ctx context.Context, flowKey string) iter.Seq[*AwaitResponse] { // MARKER: Await
 	_in := AwaitIn{FlowKey: flowKey}
@@ -908,6 +928,9 @@ caller's actor, or with no actor if the caller has none.
 Run is a convenience for tests and for short flows. If the time budget of the request runs out first, Run fails with a 408
 and the flow keeps running, with no key by which to await or cancel it, and running it again starts a second flow. In
 production, use Create, keep the key that it returns, and wait for the flow with Await.
+
+An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 func (_c Client) Run(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) { // MARKER: Run
 	_in := RunIn{WorkflowURL: workflowURL, InitialState: initialState, Opts: opts}
@@ -932,6 +955,9 @@ caller's actor, or with no actor if the caller has none.
 Run is a convenience for tests and for short flows. If the time budget of the request runs out first, Run fails with a 408
 and the flow keeps running, with no key by which to await or cancel it, and running it again starts a second flow. In
 production, use Create, keep the key that it returns, and wait for the flow with Await.
+
+An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 func (_c MulticastClient) Run(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) iter.Seq[*RunResponse] { // MARKER: Run
 	_in := RunIn{WorkflowURL: workflowURL, InitialState: initialState, Opts: opts}
@@ -956,6 +982,9 @@ chain continues the key the last Continue returned. A flow that is not completed
 The new flow runs as the actor of the flow that it continues, whoever calls Continue. An option that is left unset, or nil
 opts, keeps that of the flow that it continues, except that DeleteOnCompletion is never kept, and that another FairnessKey
 takes the default FairnessWeight unless one is set.
+
+An integer of 2^53 or more in additionalState is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 func (_c Client) Continue(ctx context.Context, flowKey string, additionalState any, opts *workflow.FlowOptions) (newFlowKey string, err error) { // MARKER: Continue
 	_in := ContinueIn{FlowKey: flowKey, AdditionalState: additionalState, Opts: opts}
@@ -981,6 +1010,9 @@ chain continues the key the last Continue returned. A flow that is not completed
 The new flow runs as the actor of the flow that it continues, whoever calls Continue. An option that is left unset, or nil
 opts, keeps that of the flow that it continues, except that DeleteOnCompletion is never kept, and that another FairnessKey
 takes the default FairnessWeight unless one is set.
+
+An integer of 2^53 or more in additionalState is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 func (_c MulticastClient) Continue(ctx context.Context, flowKey string, additionalState any, opts *workflow.FlowOptions) iter.Seq[*ContinueResponse] { // MARKER: Continue
 	_in := ContinueIn{FlowKey: flowKey, AdditionalState: additionalState, Opts: opts}
@@ -995,32 +1027,4 @@ func (_c MulticastClient) Continue(ctx context.Context, flowKey string, addition
 			}
 		}
 	}
-}
-
-/*
-HistoryMermaid renders an HTML page with a Mermaid diagram of the flow's execution history.
-*/
-func (_c Client) HistoryMermaid(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: HistoryMermaid
-	return _c.svc.Request(
-		ctx,
-		pub.Method(HistoryMermaid.Method),
-		pub.URL(httpx.JoinHostAndPath(_c.host, HistoryMermaid.Route)),
-		pub.RelativeURL(relativeURL),
-		pub.Options(_c.opts...),
-		pub.Confine(HistoryMermaid.Method, _c.host, HistoryMermaid.Route),
-	)
-}
-
-/*
-HistoryMermaid renders an HTML page with a Mermaid diagram of the flow's execution history.
-*/
-func (_c MulticastClient) HistoryMermaid(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: HistoryMermaid
-	return _c.svc.Publish(
-		ctx,
-		pub.Method(HistoryMermaid.Method),
-		pub.URL(httpx.JoinHostAndPath(_c.host, HistoryMermaid.Route)),
-		pub.RelativeURL(relativeURL),
-		pub.Options(_c.opts...),
-		pub.Confine(HistoryMermaid.Method, _c.host, HistoryMermaid.Route),
-	)
 }

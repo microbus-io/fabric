@@ -8,8 +8,10 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/pub"
@@ -505,7 +508,6 @@ func TestForeman_Await(t *testing.T) { // MARKER: Await
 func TestForeman_Poll(t *testing.T) { // MARKER: Poll
 	t.Parallel()
 	ctx := t.Context()
-	_ = ctx
 
 	// Initialize the microservice under test
 	svc := NewService()
@@ -513,30 +515,58 @@ func TestForeman_Poll(t *testing.T) { // MARKER: Poll
 	// Initialize the tester client
 	tester := connector.New("tester.client")
 	client := foremanapi.NewClient(tester)
-	_ = client
 
 	// Run the testing app
+	const host = "poll.test"
+	release := make(chan struct{})
+	wf := connector.New(host)
+	subscribeGraph(wf, "Graph", ":428/graph", func() *workflow.Graph {
+		g := workflow.NewGraph("Poll")
+		g.SetURL("W", host+":428/w")
+		g.AddTransition("W", workflow.End)
+		return g
+	})
+	subscribeTask(wf, "W", ":428/w", func(f *workflow.Flow) error {
+		<-release
+		f.SetBool("done", true)
+		return nil
+	})
 	app := application.New()
 	app.Add(
 		// HINT: Add microservices or mocks required for this test
 		svc,
+		wf,
 		tester,
 	)
 	app.RunInTest(t)
 
-	/*
-		HINT: Fill in test cases using the following pattern
+	flowKey, err := client.Create(ctx, host+":428/graph", nil, nil)
+	testarossa.For(t).MustNoError(err)
 
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
+	t.Run("still_running", func(t *testing.T) {
+		assert := testarossa.For(t)
 
-			outcome, err := client.Poll(ctx, flowKey)
-			assert.Expect(
-				outcome, expectedOutcome,
-				err, nil,
-			)
-		})
-	*/
+		// Returns ahead of the caller's deadline, with time left for the response to reach the caller
+		t0 := time.Now()
+		outcome, err := client.WithOptions(pub.Timeout(3*time.Second)).Poll(ctx, flowKey)
+		if assert.NoError(err) {
+			assert.True(time.Since(t0) < 2800*time.Millisecond, "returned after %v", time.Since(t0))
+			assert.Equal(workflow.StatusRunning, outcome.Status)
+			assert.False(outcome.Stopped())
+		}
+	})
+
+	close(release)
+
+	t.Run("stopped", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		outcome, err := client.Poll(ctx, flowKey)
+		if assert.NoError(err) {
+			assert.Equal(workflow.StatusCompleted, outcome.Status)
+			assert.True(outcome.State.GetBool("done"))
+		}
+	})
 }
 
 func TestForeman_Run(t *testing.T) { // MARKER: Run
@@ -609,42 +639,6 @@ func TestForeman_Continue(t *testing.T) { // MARKER: Continue
 				newFlowKey, expectedNewFlowKey,
 				err, nil,
 			)
-		})
-	*/
-}
-
-func TestForeman_HistoryMermaid(t *testing.T) { // MARKER: HistoryMermaid
-	t.Parallel()
-	ctx := t.Context()
-	_ = ctx
-
-	// Initialize the microservice under test
-	svc := NewService()
-
-	// Initialize the tester client
-	tester := connector.New("tester.client")
-	client := foremanapi.NewClient(tester)
-	_ = client
-
-	// Run the testing app
-	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-		tester,
-	)
-	app.RunInTest(t)
-
-	/*
-		HINT: Fill in test cases using the following pattern
-
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
-
-			res, err := client.HistoryMermaid(ctx, "")
-			if assert.NoError(err) {
-				assert.Expect(res.StatusCode, http.StatusOK)
-			}
 		})
 	*/
 }
@@ -1040,4 +1034,72 @@ func TestForeman_ActorWithoutIssuer(t *testing.T) {
 	svc := NewService()
 	err = svc.ExecuteTask(workflow.ContextWithBaggage(t.Context(), baggage), "https://no.such.host:428/task", workflow.NewFlow())
 	assert.Contains(err, "no iss claim")
+}
+
+// TestForeman_CallAfterShutdown checks that a request that is still being handled when the microservice shuts down fails
+// with a 503 rather than panics.
+func TestForeman_CallAfterShutdown(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	err := svc.Shutdown(t.Context())
+	assert.NoError(err)
+	err = errors.CatchPanic(func() error {
+		_, err := svc.Snapshot(t.Context(), "1-1-1-0123456789abcdef")
+		return err
+	})
+	assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+}
+
+// TestForeman_UndeliveredTasks checks that the metric counts each time that a step is sent again for lack of a
+// microservice to take its task, and the one time that the foreman gives up on it.
+func TestForeman_UndeliveredTasks(t *testing.T) { // MARKER: UndeliveredTasks
+	// No parallel: sets environment variables
+	env.Push("MICROBUS_PROMETHEUS_EXPORTER", "1")
+	defer env.Pop("MICROBUS_PROMETHEUS_EXPORTER")
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	const host = "undelivered.tasks.test"
+	wf := connector.New(host)
+	subscribeGraph(wf, "Graph", ":428/graph", func() *workflow.Graph {
+		g := workflow.NewGraph("Absent")
+		g.SetURL("Gone", "absent.host:428/gone")
+		g.AddTransition("Gone", workflow.End)
+		return g
+	})
+	svc := NewService()
+	// The first redelivery waits about a second, and the second would wait two more
+	svc.SetRedeliveryHorizon(2 * time.Second)
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(svc, wf, tester)
+	app.RunInTest(t)
+
+	outcome, err := foremanapi.NewClient(tester).Run(ctx, host+":428/graph", nil, nil)
+	if assert.NoError(err) {
+		assert.Equal(workflow.StatusFailed, outcome.Status)
+	}
+	res, err := tester.Request(ctx, pub.GET("https://"+foremanapi.Hostname+":888/metrics"))
+	assert.MustNoError(err)
+	body, err := io.ReadAll(res.Body)
+	assert.NoError(err)
+	counts := map[string]string{}
+	for line := range strings.Lines(string(body)) {
+		if !strings.HasPrefix(line, "microbus_foreman_undelivered_tasks_total{") {
+			continue
+		}
+		assert.Contains(line, `task_url="absent.host:428/gone"`)
+		for _, result := range []string{"retry", "giveup"} {
+			if strings.Contains(line, `outcome="`+result+`"`) {
+				counts[result] = strings.TrimSpace(line[strings.LastIndex(line, " "):])
+			}
+		}
+	}
+	assert.Equal(map[string]string{"retry": "1", "giveup": "1"}, counts)
 }

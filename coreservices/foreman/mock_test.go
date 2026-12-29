@@ -4,14 +4,12 @@ package foreman
 
 import (
 	"context"
-	"net/http"
 	"testing"
 	"time"
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
-	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -332,19 +330,6 @@ func TestForeman_Mock(t *testing.T) {
 			return
 		})
 		_, err := _local.mock.Continue(ctx, _sublocal.in.FlowKey, _sublocal.in.AdditionalState, _sublocal.in.Opts)
-		_sublocal.assert.NoError(err)
-	})
-
-	t.Run("history_mermaid", func(t *testing.T) { // MARKER: HistoryMermaid
-		_sublocal := struct {
-			assert *testarossa.Asserter
-		}{}
-		_sublocal.assert = testarossa.For(t)
-
-		_local.mock.MockHistoryMermaid(func(w http.ResponseWriter, r *http.Request) (err error) {
-			return nil
-		})
-		err := _local.mock.HistoryMermaid(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 

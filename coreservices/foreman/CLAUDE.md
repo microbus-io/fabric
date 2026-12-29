@@ -8,11 +8,11 @@ This microservice does not maintain a `PROMPTS.md`. Skip the prompts step when r
 
 The foreman is the orchestrator for agentic workflows in Microbus. It is a **thin Microbus adapter over the
 embedded [dwarf](https://github.com/microbus-io/dwarf) workflow engine** (`dwarf/engine`). The engine owns
-all orchestration logic — scheduling, execution, fan-out/fan-in, transitions, retries, subgraphs, the SQL
-schema, metrics, and tracing. This service owns only the Microbus seam:
+all orchestration logic: scheduling, execution, fan-out/fan-in, transitions, retries, subgraphs, the SQL
+schema, metrics, and tracing. This microservice owns only the Microbus seam:
 
-- **Bus endpoints** delegate 1:1 to engine methods (`Create`, `Run`, `Resume`, `Cancel`, `Terminate`, …). The
-  service struct holds the engine as a member (`svc.engine`), built in `OnStartup`, shut down in `OnShutdown`.
+- **Bus endpoints** delegate 1:1 to engine methods (`Create`, `Run`, `Resume`, `Cancel`, `Terminate`, ...). The
+  `Service` struct holds the engine as a member (`svc.engine`), built in `OnStartup`, shut down in `OnShutdown`.
 - **`engine.Host` implementation** (`host.go`): two methods - `LoadGraph` (GET the graph over the bus) and `ExecuteTask`
   (mint the actor token from baggage, POST the flow to the task URL, send again a step it could not deliver, and return
   any other error undecorated). The engine has no stop-notification callback and no cross-replica transport, so `Host`
@@ -23,7 +23,7 @@ schema, metrics, and tracing. This service owns only the Microbus seam:
   `MaxPriority`, `Retention`, `FlowExpiration`), injects the connector's meter/tracer/slog providers, and starts it.
 
 The engine's internal design rationale lives in dwarf's own `CLAUDE.md`; this file covers only the adapter
-and the decisions that are non-obvious *because* the foreman is now a delegating shell.
+and the decisions that are non-obvious *because* the foreman is a delegating shell.
 
 ## Non-obvious decisions
 
@@ -86,9 +86,8 @@ flow that gave up is recovered with `Fork` at the step that failed.
 
 **There is no cross-replica messaging.** The engine sends nothing to its peers: replicas sharing a database
 discover pending work, flow outcomes, and fleet membership entirely by polling it. The foreman therefore wires
-no inter-replica transport - the `Signal` endpoint, the `SignalPeers` host method, and the self-delivery echo
-filter they needed are all gone with no replacement. A multi-replica fixture is simply several foreman
-replicas resolving to the same databases.
+no inter-replica transport. A multi-replica fixture is simply several foreman replicas resolving to the same
+databases.
 
 **Replica identity is pinned from the microservice ID (`SetEngineID`).** The engine registers an identity in
 the shared peer registry so each replica's share of a shard's connection budget can be computed. Its default is
@@ -96,7 +95,7 @@ random per process; the foreman pins it to a hash of `svc.ID()` instead, which s
 requirement (a positive `int64`, unique among replicas concurrently sharing the databases) and ties the registry
 entry to the identity the rest of Microbus already uses for the replica.
 
-**Telemetry providers are set before `Startup` — and only there.** `SetLogger` / `SetMeterProvider` /
+**Telemetry providers are set before `Startup`, and only there.** `SetLogger` / `SetMeterProvider` /
 `SetTracerProvider` are construction-time-only on the engine (it resolves them once at `Startup`; calling
 them on a running engine returns an error). So `OnStartup` calls `eng.SetLogger(svc.Logger())` etc. *before*
 `eng.Startup(ctx)`. (The engine's config API is `Set*`, each returning an `error`; the pre-`Startup` sets
@@ -184,12 +183,10 @@ workflow itself - an entry task that calls `flow.Interrupt`, released by `Resume
 
 **Terminal flows are immutable; the bus surface offers no in-place re-run.** A `completed`/`failed`/`terminated`/
 `cancelled` flow is frozen - the only operations on it are read (`Snapshot`/`History`) and removal
-(`Delete`/`Purge`/`PurgeBefore`, and the archive's retention). The old mutate-in-place endpoints
-(`Restart`/`RestartFrom`/`Recover`) and the breakpoint endpoints (`BreakBefore`/`ResumeBreak`) are gone with no
-replacement; recovery is `Fork`, which
-re-runs the chosen step in a *new* flow and never touches the original. The invariant itself is the
-engine's (its rationale lives in dwarf's `CLAUDE.md`); the adapter consequence is simply that no foreman
-endpoint can move a terminal flow off its frozen outcome.
+(`Delete`/`Purge`/`PurgeBefore`, and the archive's retention). Recovery is `Fork`, which re-runs the chosen step in a
+*new* flow and never touches the original. The invariant itself is the engine's (its rationale lives in dwarf's
+`CLAUDE.md`); the adapter consequence is simply that no foreman endpoint can move a terminal flow off its frozen
+outcome.
 
 **The foreman does not derive a fairness key.** Which claim tells the tenant, if any, and in what form, is up to the
 application, and a key guessed from the claims would leave a project whose claims differ with no fairness and no sign of it.
@@ -211,11 +208,9 @@ an error returned to the bus is auto-logged on the server, so a client-side "tra
 be too late. The one non-delegating bit in the `Poll` **handler** is the HTTP-bridge headroom:
 it awaits only ~80% (`pollBudgetFraction`) of the request's remaining budget so the running outcome returns
 *before* the ingress cuts the request, letting the caller re-poll immediately with no client-side delay - see
-`banksupport.example`'s `DemoStatus`. That is strictly more reliable than the removed fire-once event, which reached
-only a receiver live on the bus at the instant of the stop. Because notification is now ordinary workflow
-authoring, `resolveOptions` stamps no delivery host into baggage, and `mintActorToken` copies every baggage
-key into the actor claims with nothing to scrub (baggage holds only actor identity). The claims stay raw JSON from
-the token to the baggage and back (`map[string]jsontext.Value`), so a number keeps the digits it was written with.
+`banksupport.example`'s `DemoStatus`. Do not add an event that fires when a flow stops: it would reach only a receiver
+that is live on the bus at that instant. `mintActorToken` copies every baggage key into the actor claims with nothing
+to scrub, since the baggage holds only the actor's identity.
 
 **`Shards` is applied once at startup, not live.** `OnStartup` calls `eng.SetShard` once per entry before
 `Startup`, and the config has **no** `Callback`, so a runtime change to `Shards` does not re-shard a running
@@ -285,14 +280,15 @@ steps come up for dispatch, so the flow is still open when the call returns. The
 caller that needs it calls `Await`, which treats an interrupted flow on its way down as not stopped.
 
 **The engine's shutdown keeps to `OnShutdown`'s deadline.** `OnShutdown` passes its context to `engine.Shutdown`, which
-takes no new work, cancels the calls to tasks still running at 80% of the time to the deadline, and returns by it. The
-task of a call it cancelled is not told and may run on, so the engine hands its step back to run again no sooner than
-its time budget plus 30 seconds, by when that run is over unless it ignores its context. `ExecuteTask` meets what the
-engine asks of a host for this: a call on a context that has ended is not sent, the time budget travels with the call to
-the task and ends it there, and a call cancelled while it waits returns an error that wraps `context.Canceled`, never a
-success. A call cancelled within its ack window ends with `undelivered`, for which `ExecuteTask` arms `flow.Redeliver`;
-the engine still waits the time budget plus 30 seconds, since its `Shutdown` cancelled the call
-(`TestForemanIntegration_ShutdownHandsBackTask`).
+takes no new work, cancels the calls to tasks still running at 80% of the time to the deadline, and returns by it.
+`svc.engine` stays set after that, since a handler that outlasts the connector's drain may still call the engine, which
+answers it with a 503. The task of a call that the engine cancelled is not told and may run on, so the engine hands its
+step back to run again no sooner than its time budget plus 30 seconds, by when that run is over unless it ignores its context.
+`ExecuteTask` meets what the engine asks of a host for this: a call on a context that has ended is not sent, the time
+budget travels with the call to the task and ends it there, and a call cancelled while it waits returns an error that
+wraps `context.Canceled`, never a success. A call cancelled within its ack window ends with `undelivered`, for which
+`ExecuteTask` arms `flow.Redeliver`; the engine still waits the time budget plus 30 seconds, since its `Shutdown`
+cancelled the call (`TestForemanIntegration_ShutdownHandsBackTask`).
 
 **The foreman has a group of its own in the application.** It comes after the microservices that host tasks and before
 the ingresses. The application shuts its groups down in reverse, so the foreman stops first: its shutdown hands back the

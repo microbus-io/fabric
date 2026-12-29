@@ -3,7 +3,6 @@ package foreman
 import (
 	"cmp"
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
 	"net/http"
@@ -189,13 +188,12 @@ func (svc *Service) mintActorToken(ctx context.Context) (string, error) {
 	if baggage.Len() == 0 {
 		return "", nil
 	}
-	var actorClaims map[string]jsontext.Value // Raw, so that a large number keeps its digits
+	var actorClaims map[string]any
 	err := baggage.Parse(&actorClaims)
 	if err != nil {
 		return "", errors.Trace(err, http.StatusBadRequest)
 	}
-	var iss string
-	json.Unmarshal(actorClaims["iss"], &iss)
+	iss, _ := actorClaims["iss"].(string)
 	if iss == "" {
 		return "", errors.New("actor has no iss claim", http.StatusBadRequest)
 	}

@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/json/jsontext"
-	"fmt"
 	"math"
 	"net/http"
 	"time"
@@ -117,11 +115,10 @@ func engineID(id string) int64 {
 
 // OnShutdown is called when the microservice is shut down. It shuts down the engine within the deadline of ctx: the
 // engine takes no new work, cancels the calls to tasks still running at 80% of the time to the deadline, hands their
-// steps back to run again later, and closes its database connections.
+// steps back to run again later, and closes its database connections. A request still being handled fails with a 503.
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	if svc.engine != nil {
 		err = svc.engine.Shutdown(ctx)
-		svc.engine = nil
 	}
 	return errors.Trace(err)
 }
@@ -146,7 +143,7 @@ func (svc *Service) resolveOptions(opts *workflow.FlowOptions) (*workflow.FlowOp
 
 // actorBaggage returns the claims of the caller's actor as the baggage of a new flow, or nil for a caller with no actor.
 func actorBaggage(ctx context.Context) any {
-	var claims map[string]jsontext.Value // Raw, so that a large number keeps its digits
+	var claims map[string]any
 	frame.Of(ctx).ParseActor(&claims)
 	if len(claims) == 0 {
 		return nil
@@ -158,6 +155,9 @@ func actorBaggage(ctx context.Context) any {
 Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate
 start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run
 as the caller's actor, or with no actor if the caller has none.
+
+An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 func (svc *Service) Create(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (flowKey string, err error) { // MARKER: Create
 	ro, err := svc.resolveOptions(opts)
@@ -185,6 +185,9 @@ func (svc *Service) Fingerprint(ctx context.Context, flowKey string) (fingerprin
 
 /*
 Resume continues an interrupted flow, delivering resumeData to the task that armed flow.Interrupt.
+
+An integer of 2^53 or more in resumeData is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 func (svc *Service) Resume(ctx context.Context, flowKey string, resumeData any) (err error) { // MARKER: Resume
 	return svc.engine.Resume(ctx, flowKey, resumeData)
@@ -209,6 +212,9 @@ history starts there, and the earlier steps stay in the original.
 The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
 of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
 unless one is set.
+
+An integer of 2^53 or more in stateOverrides is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 func (svc *Service) Fork(ctx context.Context, stepKey string, stateOverrides any, opts *workflow.FlowOptions) (newFlowKey string, err error) { // MARKER: Fork
 	ro, err := svc.resolveOptions(opts)
@@ -285,7 +291,8 @@ func (svc *Service) ShardInfo(ctx context.Context) (shards []foremanapi.ShardSum
 
 /*
 Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted
-flow that is being terminated or cancelled has not stopped yet.
+flow that is being terminated or cancelled has not stopped yet. If the time budget of the request runs out first, Await
+fails with a 408 and the flow keeps running.
 */
 func (svc *Service) Await(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) { // MARKER: Await
 	return svc.engine.Await(ctx, flowKey)
@@ -319,6 +326,9 @@ caller's actor, or with no actor if the caller has none.
 Run is a convenience for tests and for short flows. If the time budget of the request runs out first, Run fails with a 408
 and the flow keeps running, with no key by which to await or cancel it, and running it again starts a second flow. In
 production, use Create, keep the key that it returns, and wait for the flow with Await.
+
+An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 func (svc *Service) Run(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) { // MARKER: Run
 	ro, err := svc.resolveOptions(opts)
@@ -340,6 +350,9 @@ chain continues the key the last Continue returned. A flow that is not completed
 The new flow runs as the actor of the flow that it continues, whoever calls Continue. An option that is left unset, or nil
 opts, keeps that of the flow that it continues, except that DeleteOnCompletion is never kept, and that another FairnessKey
 takes the default FairnessWeight unless one is set.
+
+An integer of 2^53 or more in additionalState is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 func (svc *Service) Continue(ctx context.Context, flowKey string, additionalState any, opts *workflow.FlowOptions) (newFlowKey string, err error) { // MARKER: Continue
 	ro, err := svc.resolveOptions(opts)
@@ -347,50 +360,6 @@ func (svc *Service) Continue(ctx context.Context, flowKey string, additionalStat
 		return "", errors.Trace(err)
 	}
 	return svc.engine.Continue(ctx, flowKey, additionalState, ro)
-}
-
-/*
-HistoryMermaid renders an HTML page with a Mermaid diagram of the flow's execution history.
-*/
-func (svc *Service) HistoryMermaid(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: HistoryMermaid
-	flowKey := r.URL.Query().Get("flowKey")
-	if flowKey == "" {
-		return errors.New("flowKey is required", http.StatusBadRequest)
-	}
-
-	steps, err := svc.engine.History(r.Context(), flowKey)
-	if err != nil {
-		return errors.Trace(err)
-	}
-
-	mmd := workflow.NewFlowRenderer(steps).WithLinks("step").Render()
-
-	if r.URL.Query().Get("format") == "raw" {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		fmt.Fprint(w, mmd)
-		return nil
-	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprintf(w, `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>Flow History - %s</title>
-<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
-<style>
-body { font-family: sans-serif; margin: 2em; background: #fafafa; }
-.mermaid { background: #fff; padding: 1em; border-radius: 8px; border: 1px solid #ddd; }
-</style>
-</head>
-<body>
-<pre class="mermaid">
-%s
-</pre>
-<script>mermaid.initialize({startOnLoad:true, securityLevel:'loose'});</script>
-</body>
-</html>`, flowKey, mmd)
-	return nil
 }
 
 /*

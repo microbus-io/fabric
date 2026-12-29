@@ -277,25 +277,12 @@ func (svc *Service) runWorkflow(ctx context.Context, initialState creditflowapi.
 	}
 	result.status = outcome.Status
 
-	// Fetch history and Mermaid diagram in parallel
-	svc.Parallel(ctx,
-		func(ctx context.Context) error {
-			steps, err := foremanapi.NewClient(svc).History(ctx, flowKey)
-			if err == nil {
-				result.steps = flattenSteps(steps, false)
-			}
-			return nil
-		},
-		func(ctx context.Context) error {
-			res, err := foremanapi.NewClient(svc).HistoryMermaid(ctx, "?flowKey="+flowKey+"&format=raw")
-			if err == nil {
-				defer res.Body.Close()
-				b, _ := io.ReadAll(res.Body)
-				result.mermaid = string(b)
-			}
-			return nil
-		},
-	)
+	// The demo shows the outcome also without the history
+	steps, err := foremanapi.NewClient(svc).History(ctx, flowKey)
+	if err == nil {
+		result.steps = flattenSteps(steps, false)
+		result.mermaid = workflow.NewFlowRenderer(steps).Render()
+	}
 	return result, nil
 }
 

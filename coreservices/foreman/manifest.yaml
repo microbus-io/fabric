@@ -5,7 +5,7 @@ general:
   hostname: foreman.core
   description: Foreman orchestrates agentic workflow execution.
   package: github.com/microbus-io/fabric/coreservices/foreman
-  modifiedAt: "2026-12-24T04:22:57Z"
+  modifiedAt: "2026-12-29T15:19:54Z"
 
 configs:
   Shards:
@@ -18,7 +18,7 @@ configs:
       fleet to weighted placement), and Cordoned (excludes the shard from new-flow placement while everything already
       resident keeps running). Shards can be added but never removed, and a change takes effect only on restart,
       after a coordinated restart of every replica. Left empty, a LOCAL deployment falls back to a single SQLite
-      file shard.
+      file shard, and a PROD or LAB deployment fails to start.
     validation: json
     default: "[]"
     secret: true
@@ -90,7 +90,10 @@ functions:
       Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate
       start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run
       as the caller's actor, or with no actor if the caller has none.
-    method: ANY
+
+      An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
+      that large as a string.
+    method: POST
     route: :444/create
   Snapshot:
     signature: Snapshot(flowKey string) (outcome *workflow.FlowOutcome)
@@ -106,7 +109,11 @@ functions:
     route: :444/fingerprint
   Resume:
     signature: Resume(flowKey string, resumeData any)
-    description: Resume continues an interrupted flow, delivering resumeData to the task that armed flow.Interrupt.
+    description: |-
+      Resume continues an interrupted flow, delivering resumeData to the task that armed flow.Interrupt.
+
+      An integer of 2^53 or more in resumeData is rounded, even if it comes from an int64 field. Pass an ID that can be
+      that large as a string.
     method: POST
     route: :444/resume
   Cancel:
@@ -137,6 +144,9 @@ functions:
       The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
       of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
       unless one is set.
+
+      An integer of 2^53 or more in stateOverrides is rounded, even if it comes from an int64 field. Pass an ID that can be
+      that large as a string.
     method: POST
     route: :444/fork
   History:
@@ -214,9 +224,10 @@ functions:
     signature: Await(flowKey string) (outcome *workflow.FlowOutcome)
     description: |-
       Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted
-      flow that is being terminated or cancelled has not stopped yet.
+      flow that is being terminated or cancelled has not stopped yet. If the time budget of the request runs out first, Await
+      fails with a 408 and the flow keeps running.
     method: POST
-    route: :444/wait-for-stop
+    route: :444/await
   Poll:
     signature: Poll(flowKey string) (outcome *workflow.FlowOutcome)
     description: |-
@@ -234,6 +245,9 @@ functions:
       Run is a convenience for tests and for short flows. If the time budget of the request runs out first, Run fails with a 408
       and the flow keeps running, with no key by which to await or cancel it, and running it again starts a second flow. In
       production, use Create, keep the key that it returns, and wait for the flow with Await.
+
+      An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
+      that large as a string.
     method: POST
     route: :444/run
   Continue:
@@ -246,11 +260,8 @@ functions:
       The new flow runs as the actor of the flow that it continues, whoever calls Continue. An option that is left unset, or nil
       opts, keeps that of the flow that it continues, except that DeleteOnCompletion is never kept, and that another FairnessKey
       takes the default FairnessWeight unless one is set.
+
+      An integer of 2^53 or more in additionalState is rounded, even if it comes from an int64 field. Pass an ID that can be
+      that large as a string.
     method: POST
     route: :444/continue
-
-webs:
-  HistoryMermaid:
-    description: HistoryMermaid renders an HTML page with a Mermaid diagram of the flow's execution history.
-    method: GET
-    route: :444/history-mermaid

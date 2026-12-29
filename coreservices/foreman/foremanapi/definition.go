@@ -17,7 +17,7 @@ const Hostname = "foreman.core"
 const Name = "Foreman"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 72
+const Version = 73
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Foreman orchestrates agentic workflow execution.`
@@ -30,7 +30,7 @@ engine derive it), Weight (the shard's relative share of new-flow placement; any
 fleet to weighted placement), and Cordoned (excludes the shard from new-flow placement while everything already
 resident keeps running). Shards can be added but never removed, and a change takes effect only on restart,
 after a coordinated restart of every replica. Left empty, a LOCAL deployment falls back to a single SQLite
-file shard.
+file shard, and a PROD or LAB deployment fails to start.
 */
 var Shards = define.Config{ // MARKER: Shards
 	Name:       "Shards",
@@ -117,10 +117,13 @@ var RedeliveryHorizon = define.Config{ // MARKER: RedeliveryHorizon
 Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate
 start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run
 as the caller's actor, or with no actor if the caller has none.
+
+An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 var Create = define.Function{ // MARKER: Create
 	Name: "Create",
-	Host: Hostname, Method: "ANY", Route: ":444/create",
+	Host: Hostname, Method: "POST", Route: ":444/create",
 	In: CreateIn{}, Out: CreateOut{},
 }
 
@@ -172,7 +175,12 @@ type FingerprintOut struct { // MARKER: Fingerprint
 	Status      string `json:"status,omitzero"`
 }
 
-// Resume continues an interrupted flow, delivering resumeData to the task that armed flow.Interrupt.
+/*
+Resume continues an interrupted flow, delivering resumeData to the task that armed flow.Interrupt.
+
+An integer of 2^53 or more in resumeData is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
+*/
 var Resume = define.Function{ // MARKER: Resume
 	Name: "Resume",
 	Host: Hostname, Method: "POST", Route: ":444/resume",
@@ -241,6 +249,9 @@ history starts there, and the earlier steps stay in the original.
 The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
 of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
 unless one is set.
+
+An integer of 2^53 or more in stateOverrides is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 var Fork = define.Function{ // MARKER: Fork
 	Name: "Fork",
@@ -459,11 +470,12 @@ type ShardInfoOut struct { // MARKER: ShardInfo
 
 /*
 Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted
-flow that is being terminated or cancelled has not stopped yet.
+flow that is being terminated or cancelled has not stopped yet. If the time budget of the request runs out first, Await
+fails with a 408 and the flow keeps running.
 */
 var Await = define.Function{ // MARKER: Await
 	Name: "Await",
-	Host: Hostname, Method: "POST", Route: ":444/wait-for-stop",
+	Host: Hostname, Method: "POST", Route: ":444/await",
 	In: AwaitIn{}, Out: AwaitOut{},
 }
 
@@ -505,6 +517,9 @@ caller's actor, or with no actor if the caller has none.
 Run is a convenience for tests and for short flows. If the time budget of the request runs out first, Run fails with a 408
 and the flow keeps running, with no key by which to await or cancel it, and running it again starts a second flow. In
 production, use Create, keep the key that it returns, and wait for the flow with Await.
+
+An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 var Run = define.Function{ // MARKER: Run
 	Name: "Run",
@@ -532,6 +547,9 @@ chain continues the key the last Continue returned. A flow that is not completed
 The new flow runs as the actor of the flow that it continues, whoever calls Continue. An option that is left unset, or nil
 opts, keeps that of the flow that it continues, except that DeleteOnCompletion is never kept, and that another FairnessKey
 takes the default FairnessWeight unless one is set.
+
+An integer of 2^53 or more in additionalState is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.
 */
 var Continue = define.Function{ // MARKER: Continue
 	Name: "Continue",
@@ -549,12 +567,6 @@ type ContinueIn struct { // MARKER: Continue
 // ContinueOut are the output arguments of Continue.
 type ContinueOut struct { // MARKER: Continue
 	NewFlowKey string `json:"newFlowKey,omitzero"`
-}
-
-// HistoryMermaid renders an HTML page with a Mermaid diagram of the flow's execution history.
-var HistoryMermaid = define.Web{ // MARKER: HistoryMermaid
-	Name: "HistoryMermaid",
-	Host: Hostname, Method: "GET", Route: ":444/history-mermaid",
 }
 
 /*

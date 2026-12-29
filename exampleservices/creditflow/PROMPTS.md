@@ -127,9 +127,8 @@ return values.
      creates the flow, which starts it
   2. `foremanClient.AwaitAndParse(ctx, flowKey, &out)` waits for it to stop and parses the outputs into a
      `CreditApprovalOut`; the outcome's status is shown on the page
-  3. Fetches the history (`foremanClient.History`) and the Mermaid diagram
-     (`foremanClient.HistoryMermaid(ctx, "?flowKey="+flowKey+"&format=raw")`) in parallel using `svc.Parallel`,
-     ignoring failures of either
+  3. Fetches the history (`foremanClient.History`), ignoring a failure, and renders its Mermaid diagram with
+     `workflow.NewFlowRenderer(steps).Render()`
   Renders the template with the status, the approval results, the step history, and the Mermaid diagram. If the
   workflow cannot be run, the endpoint returns the error.
 
@@ -139,4 +138,4 @@ from `SubHistory`.
 
 ## Downstream Dependency
 
-Imports `foremanapi` to run and inspect the demo's flow (`Create`, `AwaitAndParse`, `History`, `HistoryMermaid`).
+Imports `foremanapi` to run and inspect the demo's flow (`Create`, `AwaitAndParse`, `History`).

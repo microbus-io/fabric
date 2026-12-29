@@ -4,7 +4,6 @@ package foreman
 
 import (
 	"context"
-	"net/http"
 	"time"
 
 	"github.com/microbus-io/dwarf/workflow"
@@ -37,7 +36,6 @@ type Mock struct {
 	mockPoll               func(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error)                                                   // MARKER: Poll
 	mockRun                func(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) // MARKER: Run
 	mockContinue           func(ctx context.Context, flowKey string, additionalState any, opts *workflow.FlowOptions) (newFlowKey string, err error)              // MARKER: Continue
-	mockHistoryMermaid     func(w http.ResponseWriter, r *http.Request) (err error)                                                                               // MARKER: HistoryMermaid
 }
 
 // NewMock creates a new mockable version of the microservice.
@@ -353,18 +351,4 @@ func (svc *Mock) Continue(ctx context.Context, flowKey string, additionalState a
 		newFlowKey, err = svc.mockContinue(ctx, flowKey, additionalState, opts)
 	}
 	return newFlowKey, errors.Trace(err)
-}
-
-// MockHistoryMermaid sets up a mock handler for HistoryMermaid.
-func (svc *Mock) MockHistoryMermaid(handler func(w http.ResponseWriter, r *http.Request) (err error)) *Mock { // MARKER: HistoryMermaid
-	svc.mockHistoryMermaid = handler
-	return svc
-}
-
-// HistoryMermaid executes the mock handler.
-func (svc *Mock) HistoryMermaid(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: HistoryMermaid
-	if svc.mockHistoryMermaid != nil {
-		err = svc.mockHistoryMermaid(w, r)
-	}
-	return errors.Trace(err)
 }

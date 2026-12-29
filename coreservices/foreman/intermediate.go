@@ -52,7 +52,6 @@ type ToDo interface {
 	Poll(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error)                                                  // MARKER: Poll
 	Run(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) // MARKER: Run
 	Continue(ctx context.Context, flowKey string, additionalState any, opts *workflow.FlowOptions) (newFlowKey string, err error)         // MARKER: Continue
-	HistoryMermaid(w http.ResponseWriter, r *http.Request) (err error)                                                                    // MARKER: HistoryMermaid
 }
 
 // NewService creates a new instance of the microservice.
@@ -122,7 +121,10 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		sub.At(foremanapi.Create.Method, foremanapi.Create.Route),
 		sub.Description(`Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate
 start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run
-as the caller's actor, or with no actor if the caller has none.`),
+as the caller's actor, or with no actor if the caller has none.
+
+An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.`),
 		sub.Function(foremanapi.CreateIn{}, foremanapi.CreateOut{}),
 	)
 	svc.Subscribe( // MARKER: Snapshot
@@ -141,7 +143,10 @@ steps was last updated changes, across the flow and its nested subgraphs.`),
 	svc.Subscribe( // MARKER: Resume
 		foremanapi.Resume.Name, svc.doResume,
 		sub.At(foremanapi.Resume.Method, foremanapi.Resume.Route),
-		sub.Description(`Resume continues an interrupted flow, delivering resumeData to the task that armed flow.Interrupt.`),
+		sub.Description(`Resume continues an interrupted flow, delivering resumeData to the task that armed flow.Interrupt.
+
+An integer of 2^53 or more in resumeData is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.`),
 		sub.Function(foremanapi.ResumeIn{}, foremanapi.ResumeOut{}),
 	)
 	svc.Subscribe( // MARKER: Cancel
@@ -171,7 +176,10 @@ history starts there, and the earlier steps stay in the original.
 
 The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
 of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
-unless one is set.`),
+unless one is set.
+
+An integer of 2^53 or more in stateOverrides is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.`),
 		sub.Function(foremanapi.ForkIn{}, foremanapi.ForkOut{}),
 	)
 	svc.Subscribe( // MARKER: History
@@ -251,7 +259,8 @@ whatever the retention. A time after today is a 400.`),
 		foremanapi.Await.Name, svc.doAwait,
 		sub.At(foremanapi.Await.Method, foremanapi.Await.Route),
 		sub.Description(`Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted
-flow that is being terminated or cancelled has not stopped yet.`),
+flow that is being terminated or cancelled has not stopped yet. If the time budget of the request runs out first, Await
+fails with a 408 and the flow keeps running.`),
 		sub.Function(foremanapi.AwaitIn{}, foremanapi.AwaitOut{}),
 	)
 	svc.Subscribe( // MARKER: Poll
@@ -270,7 +279,10 @@ caller's actor, or with no actor if the caller has none.
 
 Run is a convenience for tests and for short flows. If the time budget of the request runs out first, Run fails with a 408
 and the flow keeps running, with no key by which to await or cancel it, and running it again starts a second flow. In
-production, use Create, keep the key that it returns, and wait for the flow with Await.`),
+production, use Create, keep the key that it returns, and wait for the flow with Await.
+
+An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.`),
 		sub.Function(foremanapi.RunIn{}, foremanapi.RunOut{}),
 	)
 	svc.Subscribe( // MARKER: Continue
@@ -282,14 +294,11 @@ chain continues the key the last Continue returned. A flow that is not completed
 
 The new flow runs as the actor of the flow that it continues, whoever calls Continue. An option that is left unset, or nil
 opts, keeps that of the flow that it continues, except that DeleteOnCompletion is never kept, and that another FairnessKey
-takes the default FairnessWeight unless one is set.`),
+takes the default FairnessWeight unless one is set.
+
+An integer of 2^53 or more in additionalState is rounded, even if it comes from an int64 field. Pass an ID that can be
+that large as a string.`),
 		sub.Function(foremanapi.ContinueIn{}, foremanapi.ContinueOut{}),
-	)
-	svc.Subscribe( // MARKER: HistoryMermaid
-		foremanapi.HistoryMermaid.Name, svc.HistoryMermaid,
-		sub.At(foremanapi.HistoryMermaid.Method, foremanapi.HistoryMermaid.Route),
-		sub.Description(`HistoryMermaid renders an HTML page with a Mermaid diagram of the flow's execution history.`),
-		sub.Web(),
 	)
 	svc.DescribeCounter(foremanapi.UndeliveredTasks.OTelName, `UndeliveredTasks counts the dispatches of tasks that no handler took, because no microservice acked them, or the one
 that did was shutting down or did not receive the whole request, keyed by the task endpoint and the outcome: "retry"
@@ -304,7 +313,7 @@ engine derive it), Weight (the shard's relative share of new-flow placement; any
 fleet to weighted placement), and Cordoned (excludes the shard from new-flow placement while everything already
 resident keeps running). Shards can be added but never removed, and a change takes effect only on restart,
 after a coordinated restart of every replica. Left empty, a LOCAL deployment falls back to a single SQLite
-file shard.`),
+file shard, and a PROD or LAB deployment fails to start.`),
 		cfg.DefaultValue(foremanapi.Shards.Default),
 		cfg.Validation(foremanapi.Shards.Validation),
 		cfg.Secret(),
@@ -671,7 +680,7 @@ engine derive it), Weight (the shard's relative share of new-flow placement; any
 fleet to weighted placement), and Cordoned (excludes the shard from new-flow placement while everything already
 resident keeps running). Shards can be added but never removed, and a change takes effect only on restart,
 after a coordinated restart of every replica. Left empty, a LOCAL deployment falls back to a single SQLite
-file shard.
+file shard, and a PROD or LAB deployment fails to start.
 */
 func (svc *Intermediate) Shards() (value []foremanapi.ShardSpec) { // MARKER: Shards
 	_val := svc.Config(foremanapi.Shards.Name)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
@@ -299,24 +298,11 @@ type demoData struct {
 
 // loadHistory fills the step history and Mermaid diagram for a flow into the view model.
 func (svc *Service) loadHistory(ctx context.Context, flowKey string, data *demoData) {
-	svc.Parallel(ctx,
-		func(ctx context.Context) error {
-			steps, err := foremanapi.NewClient(svc).History(ctx, flowKey)
-			if err == nil {
-				data.Steps = flattenSteps(steps, false)
-			}
-			return nil
-		},
-		func(ctx context.Context) error {
-			res, err := foremanapi.NewClient(svc).HistoryMermaid(ctx, "?flowKey="+flowKey+"&format=raw")
-			if err == nil {
-				defer res.Body.Close()
-				b, _ := io.ReadAll(res.Body)
-				data.MermaidDiagram = string(b)
-			}
-			return nil
-		},
-	)
+	steps, err := foremanapi.NewClient(svc).History(ctx, flowKey)
+	if err == nil {
+		data.Steps = flattenSteps(steps, false)
+		data.MermaidDiagram = workflow.NewFlowRenderer(steps).Render()
+	}
 }
 
 // render decodes a stopped flow's outcome into the view model.

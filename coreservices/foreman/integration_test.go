@@ -594,6 +594,51 @@ func TestForemanIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("step_has_the_state_that_history_omits", func(t *testing.T) {
+		assert := testarossa.For(t)
+		flowKey, err := client.Create(ctx, host+":428/linear", map[string]any{"n": 1}, nil)
+		if !assert.NoError(err) {
+			return
+		}
+		_, err = client.Await(ctx, flowKey)
+		assert.NoError(err)
+		steps, err := client.History(ctx, flowKey)
+		if !assert.NoError(err) || !assert.Len(steps, 3) {
+			return
+		}
+		assert.Zero(steps[0].State.Len())
+		step, err := client.Step(ctx, steps[0].StepKey)
+		if assert.NoError(err) {
+			assert.Equal("A", step.TaskName)
+			assert.Equal(1, step.State.GetInt("n"))
+			assert.Equal(2, step.Changes.GetInt("n"))
+		}
+	})
+
+	t.Run("archive_takes_a_window", func(t *testing.T) {
+		assert := testarossa.For(t)
+		// The times of the window reach the engine, which refuses a query without them
+		now := time.Now()
+		window := foremanapi.Query{
+			Limit:    10,
+			FromTime: now.Add(-time.Hour),
+			ToTime:   now.Add(time.Hour),
+		}
+		_, err := client.ListClosed(ctx, foremanapi.Query{Limit: 10})
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+		_, err = client.ListClosed(ctx, window)
+		assert.NoError(err)
+		_, _, err = client.Purge(ctx, foremanapi.Query{Limit: 10})
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+		_, done, err := client.Purge(ctx, window)
+		assert.NoError(err)
+		assert.True(done)
+		err = client.PurgeBefore(ctx, now.Add(48*time.Hour))
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+		err = client.PurgeBefore(ctx, now.Add(-24*time.Hour))
+		assert.NoError(err)
+	})
+
 	t.Run("interrupt_then_resume", func(t *testing.T) {
 		assert := testarossa.For(t)
 		// foreman.Run does not return the flow key; use Create (which auto-runs) + Await so we have the key

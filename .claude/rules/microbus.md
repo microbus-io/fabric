@@ -438,10 +438,11 @@ server supports it.
   nanoseconds, and the keys of a map in a fixed order. JSON in a format of its own, such as that of a remote API or of
   a protocol such as MCP, takes `encoding/json/v2` and that format's rules instead.
 
-- **Large integers**: a number that passes through an untyped value, such as an `any` or a `map[string]any`, the claims
-  of an actor, a `requiredClaims` or `when` expression, or the reducer of a workflow, is a `float64`, exact only up to
-  2^53, about 9 * 10^15. A field of an integer type, such as `int64`, is exact at any size. Carry an ID that can be
-  larger, such as a Snowflake ID, as a `string` wherever it is not in such a field.
+- **Large integers**: a number that passes through an untyped value, such as an `any` or a `map[string]any`, the initial
+  state or resume data of a flow, the claims of an actor, a `requiredClaims` or `when` expression, or the reducer of a
+  workflow, is a `float64`, exact only up to 2^53, about 9 * 10^15. A field of an integer type, such as `int64`, is
+  exact at any size. Carry an ID that can be larger, such as a Snowflake ID, as a `string` wherever it is not in such a
+  field.
 
 ### Config Callbacks
 
