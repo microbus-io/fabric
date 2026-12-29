@@ -134,8 +134,42 @@ working on the package.
 
 ## Writing prose
 
-User-facing documentation lives on a documentation site maintained apart from this repo. When writing prose in this repo - READMEs, `CLAUDE.md` files, code comments - the following conventions apply:
+Write as one experienced engineer explaining something to another: plainly and precisely, without dumbing it down. The
+baseline is the [Google developer documentation style guide](https://developers.google.com/style). Address the reader as
+"you", use the active voice and the present tense, and put a condition before the instruction that depends on it. Keep
+the technical terms that the reader knows, and replace those that come from the implementation with what they mean to
+the reader.
 
+This applies in full to external prose: the documentation site, which is maintained apart from this repo, the release
+notes, the READMEs and the godoc of exported identifiers. Rules, skills and package `CLAUDE.md` files are written for
+agents and can be denser, but are held to the three habits below as well.
+
+### Three habits that make prose cryptic
+
+A sentence that has to be read twice usually has one of these. When editing, fix that sentence and leave alone the ones
+that read well.
+
+- **Qualifiers piled up at the end.** Work each one into the sentence where it belongs, or give it a sentence of its own.
+  - No: "Once connected, a microservice reconnects for as long as it takes, also when its credentials are refused, such
+    as for having expired."
+  - Yes: "Once connected, a microservice never stops trying to reconnect, even if NATS rejects its credentials."
+- **"It", "one" or "that" with nothing clear to point to.** Repeat the noun instead.
+  - No: "Both only refused any value. One that is still set is now ignored."
+  - Yes: "Setting either config kept the ingress from starting. A leftover setting is now ignored."
+- **A consequence left for the reader to work out.** Say what happens, and to whom.
+  - No: "A negation such as `!(a==b)` is therefore true then."
+  - Yes: "`!(a==b)` is true when both claims are missing, so it can admit an actor that it was meant to refuse."
+
+Do not fix these by chopping the text into a string of short rules, as in "If this, do this. This does that, except if
+this", which reads like a program rather than an explanation. Let sentences connect cause and effect, and do not explain
+what the reader already knows. When rewording, check each claim against the code, so that no condition is lost.
+
+### Conventions
+
+These win over the style guide where the two differ:
+
+- **No em-dashes.** Use a comma, a period or a colon.
+- **Title Case for the headings of the documentation site,** where the style guide asks for sentence case.
 - **Link text is a description, not a path.** A markdown link's display text must describe what the reader will find at the destination. `[../../cmd/gencreds](../../cmd/gencreds)` is wrong because the display text is just the file path. Write `[gencreds](../../cmd/gencreds)` instead, using the tool's name or a short noun phrase. Wrapping a canonical name in code formatting (e.g. `` [`gencreds`](../../cmd/gencreds) ``) is fine when the name is the most natural descriptor.
 - **No link-stuffing.** Cross-references should be woven into sentences that genuinely advance the reader's understanding, not appear as subjects of weak announcement verbs. "For X, see [Y](z)." is the most obvious form, but "[Y](z) covers X" and "[Y](z) walks through X" and "[Y](z) has the details" are the same anti-pattern in disguise: the link title is the subject and the verb is just a filler signal that another doc exists. Either integrate the link as a noun in a substantive sentence ("...which is what makes [interservice ACL](z) work end-to-end"), or remove the cross-reference and trust the reader to follow the load-bearing link in surrounding prose. If a sentence's only function is to announce another doc, delete the sentence.
 - **Prefer "microservice" over "service".** When referring to a Microbus microservice (a unit with its own hostname and code), always use "microservice", not the bare "service". Compounds like `service-to-service`, `cross-service`, `per-service`, `single-service`, `service mesh` are established terms and stay as-is. Standalone references ("this service", "every service", "the service's hostname") should be rewritten to use "microservice".
