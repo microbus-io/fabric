@@ -18,6 +18,8 @@ package login
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"net/http"
 	"strings"
 	"time"
@@ -53,6 +55,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	return nil
 }
 
@@ -72,12 +77,12 @@ func (svc *Service) Login(w http.ResponseWriter, r *http.Request) (err error) { 
 	// Read submitted values
 	err = r.ParseForm()
 	if err != nil {
-		return errors.Trace(err)
+		return errors.Trace(err, http.StatusBadRequest)
 	}
-	u := r.FormValue("u")
-	p := r.FormValue("p")
-	src := r.FormValue("src")
-	submitted := r.FormValue("l") != ""
+	u := r.PostFormValue("u")
+	p := r.PostFormValue("p")
+	submitted := r.PostFormValue("l") != ""
+	src := r.FormValue("src") // In the query at first, and in the form after
 
 	// Validate credentials (hardcoded)
 	userRoles := map[string][]string{
@@ -95,10 +100,13 @@ func (svc *Service) Login(w http.ResponseWriter, r *http.Request) (err error) { 
 		if err != nil {
 			return errors.Trace(err)
 		}
-		token, _ := jwt.Parse(signedJWT, nil)
-		exp := time.Unix(int64(token.Claims.(jwt.MapClaims)["exp"].(float64)), 0)
-		// Set it as a cookie
-		cookie := svc.tokenCookie(signedJWT, int(time.Until(exp).Round(time.Second).Seconds()))
+		// Set it as a cookie that expires with it. There is no need to verify a JWT that comes straight from its issuer
+		var claims jwt.RegisteredClaims
+		_, _, err = jwt.NewParser().ParseUnverified(signedJWT, &claims)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		cookie := svc.tokenCookie(signedJWT, int(time.Until(claims.ExpiresAt.Time).Round(time.Second).Seconds()))
 		http.SetCookie(w, cookie)
 		// Redirect
 		if isLocalPath(src) {
@@ -160,8 +168,7 @@ Logout renders a page that logs out the user.
 func (svc *Service) Logout(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Logout
 	ctx := r.Context()
 	// Clear the cookie
-	cookie := svc.tokenCookie("", -1) // Expire
-	w.Header().Add("Set-Cookie", cookie.String())
+	http.SetCookie(w, svc.tokenCookie("", -1)) // Expire
 
 	// Redirect to Login page
 	http.Redirect(w, r, svc.ExternalizeURL(ctx, loginapi.Login.URL()), http.StatusSeeOther)
@@ -178,12 +185,22 @@ func (svc *Service) Welcome(w http.ResponseWriter, r *http.Request) (err error) 
 	if err != nil {
 		return errors.Trace(err)
 	}
+	// The same claims, as they are in the token. The token itself is internal, and is not for the browser
+	var claims map[string]any
+	_, err = frame.Of(r).ParseActor(&claims)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	claimsJSON, err := json.Marshal(claims, json.Deterministic(true), jsontext.WithIndent("  "))
+	if err != nil {
+		return errors.Trace(err)
+	}
 	data := struct {
-		Actor Actor
-		Raw   string
+		Actor  Actor
+		Claims string
 	}{
-		Actor: actor,
-		Raw:   r.Header.Get(frame.HeaderActor),
+		Actor:  actor,
+		Claims: string(claimsJSON),
 	}
 	w.Header().Set("Content-Type", "text/html")
 	w.Header().Set("Content-Language", "en-US")

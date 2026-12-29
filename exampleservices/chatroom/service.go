@@ -67,6 +67,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up. It opens the database and applies its migrations.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	dataSourceName := svc.SQLDataSourceName()
 	if dataSourceName == "" && svc.Deployment() == connector.LOCAL {
 		dataSourceName = "file:local.sqlite"
@@ -175,6 +178,9 @@ func (svc *Service) Send(ctx context.Context, room string, user string, text str
 	if !slices.Contains(rooms, room) {
 		return 0, errors.New("no such room", http.StatusNotFound)
 	}
+	// An application whose users sign in checks here whether this one may send to the room, and takes the name from the claims of the
+	// actor rather than from the page, which can give any
+
 	// Stored before it is sent, so that a page that misses it loads it when it connects again
 	newID, err := svc.db.InsertReturnID(ctx, "id",
 		"INSERT INTO chat_messages (room, user_name, message_text, sent_at) VALUES (?, ?, ?, NOW_UTC())",

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/dlru"
 	"github.com/microbus-io/fabric/exampleservices/messaging/messagingapi"
 	"github.com/microbus-io/fabric/frame"
@@ -49,6 +50,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	svc.cache, err = svc.NewDistribCache(ctx, "Messages", 32<<20, time.Hour)
 	if err != nil {
 		return errors.Trace(err)
@@ -190,7 +194,7 @@ CacheLoad looks up an element in the distributed cache of the microservice.
 func (svc *Service) CacheLoad(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: CacheLoad
 	key := r.URL.Query().Get("key")
 	if key == "" {
-		return errors.New("missing key")
+		return errors.New("missing key", http.StatusBadRequest)
 	}
 	var value []byte
 	ok, err := svc.cache.Get(r.Context(), key, &value)
@@ -222,11 +226,11 @@ CacheStore stores an element in the distributed cache of the microservice.
 func (svc *Service) CacheStore(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: CacheStore
 	key := r.URL.Query().Get("key")
 	if key == "" {
-		return errors.New("missing key")
+		return errors.New("missing key", http.StatusBadRequest)
 	}
 	value := r.URL.Query().Get("value")
 	if value == "" {
-		return errors.New("missing value")
+		return errors.New("missing value", http.StatusBadRequest)
 	}
 	err = svc.cache.Set(r.Context(), key, []byte(value))
 	if err != nil {

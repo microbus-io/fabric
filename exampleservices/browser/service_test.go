@@ -21,11 +21,13 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/httpegress"
@@ -69,8 +71,13 @@ func TestBrowser_Browse(t *testing.T) { // MARKER: Browse
 		// HINT: Add microservices or mocks required for this test
 		httpegress.NewMock().
 			MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+				if r.Header.Get("Max-Response-Size") != "1048576" {
+					return errors.New("the size of the response is not limited")
+				}
 				req, _ := http.ReadRequest(bufio.NewReader(r.Body))
-				if req.Method == "GET" && req.URL.String() == "https://lorem.ipsum/" {
+				if req.Method == "GET" && req.URL.String() == "https://script.ipsum/" {
+					w.Write([]byte(`</pre><script>alert(1)</script>`))
+				} else if req.Method == "GET" && req.URL.String() == "https://lorem.ipsum/" {
 					w.Header().Set("Content-Type", "text/html")
 					w.Write([]byte(`<html><body>Lorem Ipsum<body></html>`))
 				} else {
@@ -138,6 +145,27 @@ func TestBrowser_Browse(t *testing.T) { // MARKER: Browse
 				assert.HTMLMatch(body, `PRE`, "^"+regexp.QuoteMeta(expectedContent)+"$")
 			}
 		}
+	})
+
+	t.Run("markup_is_escaped", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// Neither the URL nor the content of the site is to become part of the page
+		res, err := client.Browse(ctx, "GET", "?url="+url.QueryEscape(`https://script.ipsum/#"><script>`), nil)
+		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusOK) {
+			body, err := io.ReadAll(res.Body)
+			if assert.NoError(err) {
+				assert.HTMLNotMatch(body, "SCRIPT", "")
+				assert.HTMLMatch(body, "PRE", "^"+regexp.QuoteMeta(`</pre><script>alert(1)</script>`)+"$")
+			}
+		}
+	})
+
+	t.Run("invalid_url", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		_, err := client.Browse(ctx, "GET", "?url="+url.QueryEscape("https://lorem.ipsum:port/"), nil)
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	})
 
 	t.Run("url_without_scheme", func(t *testing.T) {

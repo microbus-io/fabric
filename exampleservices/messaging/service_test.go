@@ -21,8 +21,10 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"testing"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/pub"
@@ -121,6 +123,24 @@ func TestMessaging_NoQueue(t *testing.T) { // MARKER: NoQueue
 			}
 		}
 	})
+
+	t.Run("all_replicas_respond_to_multicast", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		var got []string
+		for r := range messagingapi.NewMulticastClient(tester).NoQueue(ctx, "") {
+			res, err := r.Get()
+			if assert.NoError(err) {
+				body, err := io.ReadAll(res.Body)
+				assert.NoError(err)
+				got = append(got, string(body))
+			}
+		}
+		want := []string{"NoQueue " + svc1.ID(), "NoQueue " + svc2.ID()}
+		slices.Sort(got)
+		slices.Sort(want)
+		assert.Equal(want, got)
+	})
 }
 
 func TestMessaging_DefaultQueue(t *testing.T) { // MARKER: DefaultQueue
@@ -156,6 +176,18 @@ func TestMessaging_DefaultQueue(t *testing.T) { // MARKER: DefaultQueue
 				assert.True(bytes.Contains(body, []byte(svc1.ID())) || bytes.Contains(body, []byte(svc2.ID())))
 			}
 		}
+	})
+
+	t.Run("one_replica_responds_to_multicast", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		count := 0
+		for r := range messagingapi.NewMulticastClient(tester).DefaultQueue(ctx, "") {
+			_, err := r.Get()
+			assert.NoError(err)
+			count++
+		}
+		assert.Equal(1, count)
 	})
 }
 
@@ -212,6 +244,7 @@ func TestMessaging_CacheLoad(t *testing.T) { // MARKER: CacheLoad
 
 		_, err := client.CacheLoad(ctx, "")
 		assert.Contains(err, "missing")
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	})
 }
 
@@ -285,9 +318,11 @@ func TestMessaging_CacheStore(t *testing.T) { // MARKER: CacheStore
 
 		_, err := client.CacheStore(ctx, "")
 		assert.Contains(err, "missing")
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 
 		_, err = client.CacheStore(ctx, "?value=nokey")
 		assert.Contains(err, "missing")
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	})
 
 	t.Run("missing_value", func(t *testing.T) {
@@ -295,6 +330,7 @@ func TestMessaging_CacheStore(t *testing.T) { // MARKER: CacheStore
 
 		_, err := client.CacheStore(ctx, "?key=novalue")
 		assert.Contains(err, "missing")
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 
 		res, err := client.CacheLoad(ctx, "?key=novalue")
 		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusOK) {

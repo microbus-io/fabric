@@ -21,10 +21,13 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/httpegress/httpegressapi"
+	"github.com/microbus-io/fabric/pub"
 
 	"github.com/microbus-io/fabric/exampleservices/browser/browserapi"
 )
@@ -49,6 +52,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	return nil
 }
 
@@ -81,7 +87,9 @@ func (svc *Service) Browse(w http.ResponseWriter, r *http.Request) (err error) {
 
 	// Source code
 	if u != "" {
-		resp, err := httpegressapi.NewClient(svc).Get(ctx, u)
+		// The user chose the URL, so do not trust the site to keep its response small
+		maxSize := pub.Header("Max-Response-Size", strconv.Itoa(1<<20)) // 1MB
+		resp, err := httpegressapi.NewClient(svc).WithOptions(maxSize).Get(ctx, u)
 		if err != nil {
 			return errors.Trace(err)
 		}

@@ -22,6 +22,7 @@ that shows how a microservice calls the pages of browsers over the WebSockets of
   for each room, such as "#general", who is in the room, the messages, and a form to send one. It uses
   `/sockets/client.js`. It joins the room that it shows when it is connected, at first the first one. When the user
   picks another room, it shows that one, and then joins it. It makes one call to join at a time, in a queue. If one
-  fails, it asks the user to pick the room again. It shows whether it is connected apart from errors of calls. It
+  fails, it asks the user to pick the room again. On a `403`, which only an application that checks access returns, it
+  clears the room and stays connected. It shows whether it is connected apart from errors of calls. It
   ignores a message of another room, and shows the latest 100 messages at most.
 - Do not require a login. Say in comments where an application checks who the user is.

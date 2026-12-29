@@ -26,6 +26,7 @@ limitations under the License.
             .card td { vertical-align: top; padding: 4px 8px; font-size: 14px; }
             .card td:first-child { width: 12ch; font-weight: bold; white-space: nowrap; }
             .card td:last-child { overflow-wrap: anywhere; word-break: break-all; }
+            .card pre { margin: 0; white-space: pre-wrap; }
             a { color: #1976d2; text-decoration: none; }
             a:hover { text-decoration: underline; }
             .links { margin-top: 16px; }
@@ -35,7 +36,7 @@ limitations under the License.
         <h1>Welcome</h1>
         <div class="card">
             <table>
-                <tr><td>Actor header</td><td>{{ .Raw }}</td></tr>
+                <tr><td>Claims</td><td><pre>{{ .Claims }}</pre></td></tr>
                 <tr><td>Parsed actor</td><td>{{ .Actor }}</td></tr>
                 <tr><td>Admin?</td><td>{{ if .Actor.IsAdmin }}YES, you're all powerful{{ else }}no{{ end }}</td></tr>
                 <tr><td>Manager?</td><td>{{ if .Actor.IsManager }}YES, you rule{{ else }}no{{ end }}</td></tr>

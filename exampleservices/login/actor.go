@@ -33,29 +33,14 @@ func (a Actor) IsAdmin() bool {
 	return a.HasRole("a")
 }
 
-// SetAdmin claims the admin role for the actor.
-func (a *Actor) SetAdmin() {
-	a.Roles = append(a.Roles, "a")
-}
-
-// IsAdmin indicates if the can claim the manager role.
+// IsManager indicates if the actor can claim the manager role.
 func (a Actor) IsManager() bool {
 	return a.HasRole("m")
 }
 
-// SetManager claims the manager role for the actor.
-func (a *Actor) SetManager() {
-	a.Roles = append(a.Roles, "m")
-}
-
-// IsAdmin indicates if the actor can claim the user role.
+// IsUser indicates if the actor can claim the user role.
 func (a Actor) IsUser() bool {
 	return a.HasRole("u")
-}
-
-// SetUser claims the user role for the actor.
-func (a *Actor) SetUser() {
-	a.Roles = append(a.Roles, "u")
 }
 
 // HasRole checks if the actor can claim the indicated role.

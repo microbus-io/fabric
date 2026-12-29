@@ -100,10 +100,24 @@
 			}
 			const joined = room
 			const args = { address: client.address, room: joined.name, sinceID: joined.loadedID }
-			const { messages = [] } = await call("join-room", args, dropped.signal)
+			let result, failure
+			try {
+				result = await call("join-room", args, dropped.signal)
+			} catch (err) {
+				failure = err
+			}
 			if (joined !== room) {
 				return // The page shows another one by now, and has a later call for it
 			}
+			if (failure?.status === 403) { // In an application that checks access. The page stays connected
+				showRoom(room.name) // Without its messages, since the user may have lost access while the page showed them
+				showNotice(`No access to #${room.name}, pick another room`)
+				return
+			}
+			if (failure) {
+				throw failure // The client connects again, if onConnected made the call
+			}
+			const { messages = [] } = result // An empty list is left out
 			for (const message of messages) {
 				showMessage(message)
 				room.loadedID = message.id
@@ -140,7 +154,7 @@
 			})
 			const body = await res.json()
 			if (!res.ok) {
-				throw new Error(body.err.error)
+				throw Object.assign(new Error(body.err.error), { status: res.status })
 			}
 			return body
 		}

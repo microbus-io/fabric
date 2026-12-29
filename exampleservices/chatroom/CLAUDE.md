@@ -58,8 +58,9 @@ the labels of all connections, and another one may have rooms too.
 in the other order. A page that loads the later one first does not load the earlier one again, and relies on its event.
 
 **There is no login.** The visitor types a name, and all rooms are open, so that the tour can start with the page. The
-comments in `Connect` and `JoinRoom` say where an application checks who the user is. So anyone can enter
-`#confidential` here.
+comments in `Connect`, `JoinRoom`, `LoadMessage` and `Send` say where an application checks who the user is. So anyone can
+enter `#confidential` here, and send under any name. The page handles a `403` of `JoinRoom`, which the example never returns,
+since without it the page of an application that adds the check would connect again and again.
 
 **The rooms are a constant,** since the example is about the pages rather than about managing rooms.
 

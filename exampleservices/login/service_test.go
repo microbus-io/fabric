@@ -23,7 +23,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/accesstoken"
@@ -89,20 +92,62 @@ func TestLogin_Login(t *testing.T) { // MARKER: Login
 	t.Run("successful_login", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		formData := url.Values{
-			"u": {"manager@example.com"},
-			"p": {"password"},
-			"l": {"Login"},
+		for user, roles := range map[string][]string{
+			"admin@example.com":   {"a"},
+			"manager@example.com": {"m", "u"},
+			"user@example.com":    {"u"},
+		} {
+			formData := url.Values{
+				"u": {user},
+				"p": {"password"},
+				"l": {"Login"},
+			}
+			res, err := client.Login(ctx, "POST", "", formData)
+			if !assert.NoError(err) || !assert.Expect(res.StatusCode, http.StatusSeeOther) || !assert.Len(res.Cookies(), 1) {
+				continue
+			}
+			// The cookie holds a token of the user, with the user's own roles, for as long as the token is valid
+			cookie := res.Cookies()[0]
+			var claims struct {
+				jwt.RegisteredClaims
+				Roles []string `json:"roles"`
+			}
+			_, _, err = jwt.NewParser().ParseUnverified(cookie.Value, &claims)
+			assert.Expect(
+				err, nil,
+				claims.Subject, user,
+				claims.Roles, roles,
+				cookie.Name, "Authorization",
+				cookie.HttpOnly, true,
+				cookie.SameSite, http.SameSiteLaxMode,
+			)
+			if assert.NotNil(claims.ExpiresAt) {
+				ttl := time.Until(claims.ExpiresAt.Time)
+				assert.True(ttl > 0 && (ttl-time.Duration(cookie.MaxAge)*time.Second).Abs() < time.Minute)
+			}
 		}
-		res, err := client.Login(ctx, "POST", "", formData)
-		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusSeeOther) {
-			// Check that a cookie was set with the authorization token
-			cookies := res.Header.Values("Set-Cookie")
-			found := slices.ContainsFunc(cookies, func(cookie string) bool {
-				return strings.HasPrefix(cookie, "Authorization=ey") && strings.Contains(cookie, "; SameSite=Lax")
-			})
-			assert.True(found, "Expected Authorization cookie to be set with JWT token")
+	})
+
+	t.Run("form_is_submitted_by_post", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		query := "?u=manager@example.com&p=password&l=Login"
+		for _, method := range []string{"GET", "POST"} {
+			res, err := client.Login(ctx, method, query, nil)
+			if assert.NoError(err) {
+				assert.Expect(
+					res.StatusCode, http.StatusOK,
+					len(res.Cookies()), 0,
+				)
+			}
 		}
+	})
+
+	t.Run("malformed_form", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		_, err := client.Login(ctx, "GET", "?src=%zz", nil)
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	})
 
 	t.Run("denied_login", func(t *testing.T) {
@@ -282,6 +327,18 @@ func TestLogin_Welcome(t *testing.T) { // MARKER: Welcome
 	)
 	app.RunInTest(t)
 
+	t.Run("no_role_denied", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		_, err := client.Welcome(ctx, "GET", "", nil)
+		assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+
+		actorJWT, err := accesstokenapi.NewClient(tester).Mint(ctx, Actor{Subject: "someone@example.com"})
+		assert.NoError(err)
+		_, err = client.WithOptions(pub.Token(actorJWT)).Welcome(ctx, "GET", "", nil)
+		assert.Equal(http.StatusForbidden, errors.StatusCode(err))
+	})
+
 	t.Run("manager_and_user_welcome", func(t *testing.T) {
 		assert := testarossa.For(t)
 
@@ -297,6 +354,8 @@ func TestLogin_Welcome(t *testing.T) { // MARKER: Welcome
 			body, err := io.ReadAll(res.Body)
 			if assert.NoError(err) {
 				assert.Contains(body, "YES, you rule")
+				assert.HTMLMatch(body, "TD PRE", `"sub": "someone@example.com"`)
+				assert.NotContains(body, actorJWT)
 			}
 		}
 	})
@@ -348,7 +407,7 @@ func TestLogin_AdminOnly(t *testing.T) { // MARKER: AdminOnly
 
 		// No actor set - should be denied
 		_, err := client.AdminOnly(ctx, "")
-		assert.Error(err)
+		assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 	})
 
 	t.Run("manager_and_user_denied", func(t *testing.T) {
@@ -362,7 +421,7 @@ func TestLogin_AdminOnly(t *testing.T) { // MARKER: AdminOnly
 		actorJWT, err := accesstokenapi.NewClient(tester).Mint(ctx, actor)
 		assert.NoError(err)
 		_, err = client.WithOptions(pub.Token(actorJWT)).AdminOnly(ctx, "")
-		assert.Error(err)
+		assert.Equal(http.StatusForbidden, errors.StatusCode(err))
 	})
 
 	t.Run("admin_allowed", func(t *testing.T) {
@@ -407,7 +466,7 @@ func TestLogin_ManagerOnly(t *testing.T) { // MARKER: ManagerOnly
 
 		// No actor set - should be denied
 		_, err := client.ManagerOnly(ctx, "")
-		assert.Error(err)
+		assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 	})
 
 	t.Run("admin_denied", func(t *testing.T) {
@@ -421,7 +480,7 @@ func TestLogin_ManagerOnly(t *testing.T) { // MARKER: ManagerOnly
 		actorJWT, err := accesstokenapi.NewClient(tester).Mint(ctx, actor)
 		assert.NoError(err)
 		_, err = client.WithOptions(pub.Token(actorJWT)).ManagerOnly(ctx, "")
-		assert.Error(err)
+		assert.Equal(http.StatusForbidden, errors.StatusCode(err))
 	})
 
 	t.Run("manager_allowed", func(t *testing.T) {

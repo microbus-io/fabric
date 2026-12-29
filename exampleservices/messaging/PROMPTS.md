@@ -18,9 +18,9 @@ Five web handler endpoints:
 
 - `DefaultQueue` on `GET /default-queue` - responds with `"DefaultQueue <instanceID>"`. Standard load-balanced subscription; only one instance responds per request.
 
-- `CacheLoad` on `GET /cache-load` - reads `?key=` from the query string (returns error if missing), looks up the key in the distributed cache using `Get(ctx, key, &value)`, and returns a plain-text report indicating whether the key was found, its value, and which instance served the request.
+- `CacheLoad` on `GET /cache-load` - reads `?key=` from the query string (a `400` if missing), looks up the key in the distributed cache using `Get(ctx, key, &value)`, and returns a plain-text report indicating whether the key was found, its value, and which instance served the request.
 
-- `CacheStore` on `GET /cache-store` - reads `?key=` and `?value=` from the query string (returns error if either is missing), stores the value in the distributed cache via `Set(ctx, key, []byte(value))`, and returns a plain-text confirmation with the storing instance's ID.
+- `CacheStore` on `GET /cache-store` - reads `?key=` and `?value=` from the query string (a `400` if either is missing), stores the value in the distributed cache via `Set(ctx, key, []byte(value))`, and returns a plain-text confirmation with the storing instance's ID.
 
 ## Non-obvious Details
 
