@@ -267,6 +267,8 @@ func TestAuthorization_OwnTokenRemoved(t *testing.T) {
 	}{
 		{"header", []string{"Bearer " + good}, "a=1", accepted, nil, "a=1"},
 		{"header_any_case", []string{"bearer  " + good}, "", accepted, nil, ""},
+		{"header_tab", []string{"Bearer\t" + good}, "", accepted, nil, ""},
+		{"refused_header_tab", []string{"Bearer \t" + refused}, "", unauthorized, nil, ""},
 		{"cookie", nil, "a=1; Authorization=" + good + "; b=2", accepted, nil, "a=1; b=2"},
 		{"quoted_cookie", nil, `Authorization="` + good + `"`, accepted, nil, ""},
 		{"repeated_cookie", nil, "Authorization=" + good + "; Authorization=" + refused, accepted, nil, ""},

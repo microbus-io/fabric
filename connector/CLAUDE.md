@@ -803,9 +803,9 @@ pins a specific replica, and an explicit locality is the caller's choice. An `id
 ### Subject encoding
 
 NATS subjects are derived from `(plane, trust, port, src, dest, idOrLocality, method, path)`. The trust segment is
-`danger` for the port `:666`, `private` for `:127`, `safe` for all others, or `reply` for response subjects. A dedicated `id_or_locality` slot
-sits between the dest and the method, carrying an instance prefix (`id-XXXX`), a locality slot (`loc-flat-suffix`), or
-`_` when neither is present. Subject layout:
+`danger` for the port `:666`, `private` for `:127`, `safe` for all others, or `reply` for response subjects. A dedicated
+`id_or_locality` slot sits between the dest and the method, carrying an instance prefix (`id-XXXX`), a locality slot
+(`loc-flat-suffix`), or `_` when neither is present. Subject layout:
 
 ```
 <plane>.<trust>.<port>.<src_flat>.<dest_flat>.<id_or_locality>.<method>.<path...>
@@ -1050,8 +1050,9 @@ caller was acked, so a response that is not sent would have it wait out its time
 Reassembly state lives in `defragCache` (`defragcache.go`), a plain map keyed by transfer. Each entry carries its
 assembler and a lifetime deadline. The map has no count cap; a stalled transfer is reclaimed by the cache's own sweeper
 on inactivity. The key (`transferKey`) is the sender's verified hostname, its instance ID and the message ID, for a
-request also the activation of the subscription, and for a response the index of the answer. The two IDs are the sender's word, and with them alone another sender
-could add to a transfer, or complete a request on another subscription, whose handler and claims would then apply to it.
+request also the activation of the subscription, and for a response the index of the answer. The two IDs are the
+sender's word, and with them alone another sender could add to a transfer, or complete a request on another
+subscription, whose handler and claims would then apply to it.
 One invariant carries the design:
 
 **Only fragment 1 creates an entry, and it is created synchronously in `onRequest` before the ack**
@@ -1376,9 +1377,10 @@ so the commits and callbacks of two refreshes do not interleave and a callback n
 waiting for it gives up when its request's context ends, with an error saying that a refresh is still running, which
 tells the configurator which replica is stuck. The startup refresh takes the lock too. The revision is committed under
 one hold of `configLock`, so a getter never sees part of it. Running the callbacks on a goroutine of their own, so that
-a stuck callback could not hold back later commits, was considered and dropped: a stuck callback holds back only the refreshes of its own microservice, each of
-which reports it. The configurator waits for the answers to a periodic refresh, and cuts it short after a minute, so that one
-stuck callback does not hold up the next refresh of all the others.
+a stuck callback could not hold back later commits, was considered and dropped: a stuck callback holds back only the
+refreshes of its own microservice, each of which reports it. The configurator waits for the answers to a periodic
+refresh, and cuts it short after a minute, so that one stuck callback does not hold up the next refresh of all the
+others.
 
 A refresh is live while the runtime context is not done. Once it is not, the refresh commits nothing, and
 the callbacks it has not called yet are skipped and reported. A refresh is a request on an automatic control
@@ -1411,9 +1413,10 @@ keep between collections.
 The observers are called one last time during the shutdown (`observeLastMetrics`), or the last export would miss what they
 have to tell since the one before, up to a minute earlier. This is once the requests in flight are drained, and before
 `OnShutdown`, which releases what the observers read, such as a database. It takes only what the drain left of its share
-of the budget, and is left out if something still runs, which can be an observer itself. A microservice that failed to start is not asked, since its observers may rely on what `OnStartup` did not
-get to set. A gauge of something that `OnShutdown` itself brings down, such as open connections, is to be recorded there
-again: the last value stays with the collector for some minutes after the microservice is gone.
+of the budget, and is left out if something still runs, which can be an observer itself. A microservice that failed to
+start is not asked, since its observers may rely on what `OnStartup` did not get to set. A gauge of something that
+`OnShutdown` itself brings down, such as open connections, is to be recorded there again: the last value stays with the
+collector for some minutes after the microservice is gone.
 
 ### The connector times the OTLP metric exports itself
 

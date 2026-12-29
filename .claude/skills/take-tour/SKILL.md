@@ -68,6 +68,7 @@ app.Add(
 	claudellm.NewService(),
 	chatgptllm.NewService(),
 	geminillm.NewService(),
+	litellm.NewService(),
 )
 ```
 
@@ -96,6 +97,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/claudellm"
 	"github.com/microbus-io/fabric/coreservices/chatgptllm"
 	"github.com/microbus-io/fabric/coreservices/geminillm"
+	"github.com/microbus-io/fabric/coreservices/litellm"
 )
 ```
 

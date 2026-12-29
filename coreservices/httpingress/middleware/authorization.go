@@ -83,8 +83,10 @@ func isOwnToken(token string) bool {
 func takeHeaderToken(r *http.Request) (token string) {
 	var kept []string
 	for _, value := range r.Header.Values("Authorization") {
-		scheme, credentials, _ := strings.Cut(value, " ")
-		credentials = strings.TrimSpace(credentials)
+		scheme, credentials := value, ""
+		if i := strings.IndexAny(value, " \t"); i >= 0 {
+			scheme, credentials = value[:i], strings.TrimSpace(value[i:])
+		}
 		if strings.EqualFold(scheme, "Bearer") && isOwnToken(credentials) {
 			token = cmp.Or(token, credentials)
 		} else {
