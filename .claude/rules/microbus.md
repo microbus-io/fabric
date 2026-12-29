@@ -575,6 +575,13 @@ A time budget that runs out is a `504`, with no fault code.
 A request whose time budget is longer than 20 seconds asks its responder to ack it again every 5 seconds while it works
 on it, outside `LOCAL`, and fails with `severed` when the responder goes silent for 20 seconds after its ack.
 
+#### Retrying
+
+Microbus does not retry a request that failed. Do not add a loop that does, such as on a `503` or a `429`: it adds load to a
+microservice when it can bear it the least, and loops at each level multiply. Return the error. If the work must be done, make it a
+task of a workflow, which the foreman runs again after an outage or a restart, and which can wait out a failure of what it
+calls with `flow.Retry`, over hours or days.
+
 ### Caching
 
 A distributed cache lets the replicas of a microservice share one cache, each replica holding a shard of it. Create it

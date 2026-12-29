@@ -594,6 +594,18 @@ site has to write the code in brackets anyway. Each check is a single expression
 The configurator's `503` in `refreshConfig` wraps the error of a request that no configurator took, and inherits its
 fault code: the status says that the microservice cannot start, and the fault code why.
 
+### The connector does not retry a request
+
+A request that fails is not sent again, and `pub` has no option for it. A `503` or a `429` tells of a microservice that is
+short of capacity, and a retry adds load when it can bear it the least. Retries at each level multiply: three attempts at each
+of five levels are 243 calls to the last. After `severed` or a `504`, the work may have been done. Waiting for a microservice
+that is not running takes from the time budget of the handler that gets the request in the end, and only the caller can tell
+how much it can spare.
+
+Work that must be done belongs in a workflow. The foreman keeps its state in a database, and tries again over hours rather than
+within the deadline of one request. The locality fallback is not a retry in this sense: it sends the request to all replicas
+once none in the nearby locality took it, so nothing ran.
+
 ### An error reply travels under a status that has a body
 
 An error reply carries the error, its status code included, as JSON in its body, and the caller takes everything from
