@@ -1190,15 +1190,15 @@ func TestConnector_TimeoutSlow(t *testing.T) {
 	defer con.Shutdown(ctx)
 
 	// Shorten the timeout using a ctx with timeout
+	t0 := time.Now() // Before the deadline is set, or the request can take less than 500ms from here
 	shortCtx, cancel := context.WithTimeout(ctx, time.Millisecond*500)
 	defer cancel()
-	t0 := time.Now()
 	_, err = con.Request(
 		shortCtx,
 		pub.GET("https://timeout.slow.connector/slow"),
 	)
 	dur := time.Since(t0)
-	assert.True(dur >= 500*time.Millisecond && dur < 600*time.Millisecond)
+	assert.True(dur >= 500*time.Millisecond && dur < 600*time.Millisecond, dur)
 	assert.Error(err)
 
 	// Shorten the timeout using a pub option: Request
