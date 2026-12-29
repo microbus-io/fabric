@@ -128,10 +128,13 @@ func TestLLM_ChatAnyResolution(t *testing.T) {
 
 	// A configured Claude provider: it answers the resolve event and returns a canned turn.
 	claudeMock := claudellm.NewMock()
+	var asked, used string
 	claudeMock.MockOnResolveProvider(func(ctx context.Context, model string) (ok bool, err error) {
+		asked = model
 		return true, nil
 	})
 	claudeMock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
+		used = model
 		return []llmapi.Item{llmapi.NewMessage("assistant", "Resolved!").AsItem()}, llmapi.StopReasonEndTurn, llmapi.Usage{Turns: 1, Model: "claude-sonnet-4-6"}, nil
 	})
 
@@ -153,6 +156,18 @@ func TestLLM_ChatAnyResolution(t *testing.T) {
 		assert.NoError(err)
 		assert.Expect(resolvedProvider, claudellmapi.Hostname)
 		assert.Expect(llmapi.LastAssistantMessage(result), "Resolved!")
+	})
+
+	t.Run("empty provider and model are any and default", func(t *testing.T) {
+		assert := testarossa.For(t)
+		items := []llmapi.Item{llmapi.NewMessage("user", "Hello").AsItem()}
+		_, _, resolvedProvider, err := client.Chat(ctx, "", "", items, nil, nil)
+		assert.Expect(
+			err, nil,
+			resolvedProvider, claudellmapi.Hostname,
+			asked, llmapi.ModelDefault,
+			used, llmapi.ModelDefault,
+		)
 	})
 }
 
@@ -184,25 +199,32 @@ func TestLLM_ChatNoProvider(t *testing.T) {
 		assert := testarossa.For(t)
 		items := []llmapi.Item{llmapi.NewMessage("user", "Hello").AsItem()}
 		_, _, _, err := client.Chat(ctx, "any", "default", items, nil, nil)
-		assert.Error(err)
+		if assert.Error(err) {
+			assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+			assert.Contains(err, "no LLM provider configured")
+		}
 	})
 }
 
+// TestLLM_ChatLive calls the real providers, and is skipped unless LLM_LIVE is set. It reads their API keys from the
+// environment.
 func TestLLM_ChatLive(t *testing.T) {
-	t.Skip("Manual test - set real API keys and comment this line to run")
+	if os.Getenv("LLM_LIVE") == "" {
+		t.Skip("set LLM_LIVE=1, ANTHROPIC_API_KEY, GEMINI_API_KEY and OPENAI_API_KEY to run")
+	}
 	t.Parallel()
 	ctx := t.Context()
 
 	svc := NewService()
 
 	claude := claudellm.NewService()
-	claude.SetAPIKey("") // sk-...
+	claude.SetAPIKey(os.Getenv("ANTHROPIC_API_KEY"))
 
 	gemini := geminillm.NewService()
-	gemini.SetAPIKey("") // AI...
+	gemini.SetAPIKey(os.Getenv("GEMINI_API_KEY"))
 
 	chatgpt := chatgptllm.NewService()
-	chatgpt.SetAPIKey("") // sk-...
+	chatgpt.SetAPIKey(os.Getenv("OPENAI_API_KEY"))
 
 	egressSvc := httpegress.NewService()
 	calcSvc := calculator.NewService()
@@ -626,6 +648,157 @@ func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
 			}
 		}
 	})
+
+	t.Run("continuation_after_round_limit_has_tools", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		var offered []int // The number of tools offered in each turn
+		providerMock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
+			offered = append(offered, len(tools))
+			if len(tools) == 0 {
+				return []llmapi.Item{llmapi.NewMessage("assistant", "2").AsItem()}, llmapi.StopReasonEndTurn, llmapi.Usage{Model: model, Turns: 1}, nil
+			}
+			return []llmapi.Item{llmapi.ToolCall{
+				ID:        "call_" + strconv.Itoa(len(offered)),
+				Name:      tools[0].Name,
+				Arguments: jsontext.Value(`{"x":1,"op":"+","y":1}`),
+			}.AsItem()}, llmapi.StopReasonToolUse, llmapi.Usage{Model: model, Turns: 1}, nil
+		})
+		defer providerMock.MockTurn(nil)
+
+		fm := foremanapi.NewClient(tester)
+		user := []llmapi.Item{llmapi.NewMessage("user", "What is 1 + 1?").AsItem()}
+		flowKey, err := fm.Create(ctx, llmapi.ChatLoop.URL(), llmapi.ChatLoopIn{
+			Provider: claudellmapi.Hostname,
+			Model:    "claude-haiku-4-5",
+			Items:    user,
+			ToolURLs: []string{calculatorapi.Arithmetic.MethodURL()},
+			Options:  &llmapi.ChatOptions{MaxToolRounds: 1},
+		}, nil)
+		assert.Must(assert.NoError(err))
+		outcome, err := fm.Await(ctx, flowKey)
+		assert.Must(assert.NoError(err))
+		assert.Equal(workflow.StatusCompleted, outcome.Status, outcome.Error)
+		assert.Equal([]int{1, 0}, offered)
+
+		flowKey, err = fm.Continue(ctx, flowKey, map[string]any{"items": user}, nil)
+		assert.Must(assert.NoError(err))
+		outcome, err = fm.Await(ctx, flowKey)
+		assert.Must(assert.NoError(err))
+		assert.Equal(workflow.StatusCompleted, outcome.Status, outcome.Error)
+		assert.Equal([]int{1, 0, 1, 0}, offered)
+
+		// The usage is that of the whole conversation
+		var out llmapi.ChatLoopOut
+		assert.NoError(outcome.State.Parse(&out))
+		assert.Equal(4, out.Usage.Turns)
+	})
+
+	t.Run("options_reach_every_turn", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		var seen []*llmapi.TurnOptions
+		providerMock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
+			seen = append(seen, options)
+			if len(tools) == 0 {
+				return []llmapi.Item{llmapi.NewMessage("assistant", "2").AsItem()}, llmapi.StopReasonEndTurn, llmapi.Usage{Model: model, Turns: 1}, nil
+			}
+			return []llmapi.Item{llmapi.ToolCall{
+				ID:        "a",
+				Name:      tools[0].Name,
+				Arguments: jsontext.Value(`{"x":1,"op":"+","y":1}`),
+			}.AsItem()}, llmapi.StopReasonToolUse, llmapi.Usage{Model: model, Turns: 1}, nil
+		})
+		defer providerMock.MockTurn(nil)
+
+		items := []llmapi.Item{llmapi.NewMessage("user", "What is 1 + 1?").AsItem()}
+		toolURLs := []string{calculatorapi.Arithmetic.MethodURL()}
+		for _, tc := range []struct {
+			options  llmapi.ChatOptions
+			expected *llmapi.TurnOptions
+		}{
+			{llmapi.ChatOptions{}, nil},
+			{llmapi.ChatOptions{MaxTokens: 100}, &llmapi.TurnOptions{MaxTokens: 100}},
+			{llmapi.ChatOptions{Temperature: 0.5}, &llmapi.TurnOptions{Temperature: 0.5}},
+			{llmapi.ChatOptions{Effort: "low"}, &llmapi.TurnOptions{Effort: "low"}},
+		} {
+			tc.options.MaxToolRounds = 1
+			seen = nil
+			_, _, _, err := llmapi.NewClient(tester).Chat(ctx, claudellmapi.Hostname, "claude-haiku-4-5", items, toolURLs, &tc.options)
+			assert.NoError(err)
+			assert.Equal([]*llmapi.TurnOptions{tc.expected, tc.expected}, seen)
+
+			seen = nil
+			_, _, _, err = exec.ChatLoop(ctx, claudellmapi.Hostname, "claude-haiku-4-5", items, toolURLs, &tc.options)
+			assert.NoError(err)
+			assert.Equal([]*llmapi.TurnOptions{tc.expected, tc.expected}, seen)
+		}
+	})
+}
+
+// TestLLM_ShutdownCutsOff checks that a shutdown that cuts off a tool or the resolution of a provider is reported as such, for
+// which the foreman runs the task again, rather than as a failure of the tool or as a missing provider.
+func TestLLM_ShutdownCutsOff(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	running := make(chan bool, 2)
+	release := make(chan bool)
+	slow := connector.New("slow.test")
+	err := slow.Subscribe("Work", func(w http.ResponseWriter, r *http.Request) error {
+		running <- true
+		<-release
+		return httpx.WriteOutputPayload(w, struct{}{})
+	}, sub.At("POST", "/work"), sub.Function(struct{}{}, struct{}{}))
+	assert.NoError(err)
+
+	svc := NewService()
+	providerMock := claudellm.NewMock()
+	providerMock.MockOnResolveProvider(func(ctx context.Context, model string) (ok bool, err error) {
+		running <- true
+		<-release
+		return true, nil
+	})
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(svc, providerMock, slow, tester)
+	app.RunInTest(t)
+	defer close(release)
+
+	tools, err := svc.fetchTools(ctx, []string{"https://slow.test/work"})
+	assert.Must(assert.NoError(err))
+
+	// A tool that runs out of time is a failure that the LLM is told of
+	briefCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	result, err := svc.executeTool(briefCtx, llmapi.ToolCall{ID: "a", Name: tools[0].Name}, tools)
+	assert.NoError(err)
+	assert.Contains(result.Output, `{"error":`)
+	<-running
+
+	flow := workflow.NewRawFlow()
+	flow.Set("toolSchemas", tools)
+	failures := make(chan error, 2)
+	go func() {
+		_, err := llmapi.NewExecutor(tester).WithInputFlow(flow).ExecuteTool(ctx, llmapi.ToolCall{ID: "a", Name: tools[0].Name})
+		failures <- err
+	}()
+	go func() {
+		failures <- llmapi.NewExecutor(tester).InitChat(ctx, llmapi.ProviderAny, "", nil, nil, nil)
+	}()
+	<-running
+	<-running
+
+	shutdownCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	err = svc.Shutdown(shutdownCtx)
+	assert.NoError(err)
+	for range 2 {
+		err = <-failures
+		assert.Equal("severed", errors.FaultCode(err), "%v", err)
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+	}
 }
 
 // TestLLM_CallLLMRateLimitRetry verifies CallLLM's reactive backoff: a provider error carrying a retryAfter is
@@ -697,6 +870,30 @@ func TestLLM_CallLLMRateLimitRetry(t *testing.T) {
 		assert.True(callCount >= 2, "expected at least one retry before giving up, got %d calls", callCount)
 	})
 
+	t.Run("waits_for_a_provider_that_is_off_the_bus", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		lateMock := claudellm.NewMock()
+		lateMock.SetHostname("late.llm.test")
+		lateMock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
+			return []llmapi.Item{llmapi.NewMessage("assistant", "Back").AsItem()}, llmapi.StopReasonEndTurn, llmapi.Usage{Model: model, Turns: 1}, nil
+		})
+		lateMock.SetDeployment(svc.Deployment())
+		lateMock.SetPlane(svc.Plane())
+		started := make(chan error, 1)
+		time.AfterFunc(400*time.Millisecond, func() { started <- lateMock.Startup(ctx) })
+		defer lateMock.Shutdown(ctx)
+
+		items := []llmapi.Item{llmapi.NewMessage("user", "Hello").AsItem()}
+		out, _, status, err := exec.ChatLoop(ctx, "late.llm.test", "claude-haiku-4-5", items, nil, nil)
+		assert.NoError(<-started)
+		assert.Expect(err, nil, status, workflow.StatusCompleted, llmapi.LastAssistantMessage(out), "Back")
+
+		// One that stays away fails the flow when the horizon is over
+		_, _, status, _ = exec.ChatLoop(ctx, "missing.llm.test", "claude-haiku-4-5", items, nil, nil)
+		assert.Expect(status, workflow.StatusFailed)
+	})
+
 	t.Run("no_retry_after_is_permanent", func(t *testing.T) {
 		assert := testarossa.For(t)
 
@@ -713,124 +910,6 @@ func TestLLM_CallLLMRateLimitRetry(t *testing.T) {
 		// No retryAfter => permanent => a single attempt, no retries.
 		assert.Expect(callCount, 1)
 	})
-}
-
-// TestLLM_ErrorProbe sends a ~1MB system prompt (well over 200k tokens) to each provider once and
-// catalogs the shape of the resulting error. It is a manual investigation aid for the 429 / rate-limit
-// classification work: paste real provider API keys below and enable with LLM_PROBE=1. The providers also
-// log the raw status, headers, and body of every non-OK response, so run with -v to see both the
-// normalized TracedError (statusCode / message / properties) and the raw response of the provider.
-//
-// Do not commit real keys.
-func TestLLM_ErrorProbe(t *testing.T) {
-	if os.Getenv("LLM_PROBE") == "" {
-		t.Skip("Live error-shape probe; paste provider API keys and set LLM_PROBE=1 to run")
-	}
-	ctx := t.Context()
-
-	const (
-		claudeKey  = "" // sk-ant-...
-		geminiKey  = "" // AQ...
-		chatgptKey = "" // sk-proj-...
-	)
-
-	svc := NewService()
-	claude := claudellm.NewService()
-	claude.SetAPIKey(claudeKey)
-	gemini := geminillm.NewService()
-	gemini.SetAPIKey(geminiKey)
-	chatgpt := chatgptllm.NewService()
-	chatgpt.SetAPIKey(chatgptKey)
-	egressSvc := httpegress.NewService()
-
-	tester := connector.New("tester.client")
-	client := llmapi.NewClient(tester)
-
-	app := application.New()
-	app.Add(svc, claude, gemini, chatgpt, egressSvc, tester)
-	app.RunInTest(t)
-
-	// System prompt sized per provider at ~4 chars/token. unit is 20 chars; 50k units = ~1MB = ~250k tokens
-	// (over the 200k context of claude/gpt-4o). Gemini's window is ~1M tokens, so it needs ~6MB (~1.5M tokens).
-	prompt := func(units int) string { return strings.Repeat("word word word word ", units) }
-
-	providers := []struct {
-		name, host, model, key string
-		promptUnits            int
-	}{
-		{"claude", claudellmapi.Hostname, "claude-haiku-4-5", claudeKey, 50_000},
-		{"gemini", geminillmapi.Hostname, "gemini-2.5-flash", geminiKey, 300_000},
-		{"chatgpt", chatgptllmapi.Hostname, "gpt-5.4-mini", chatgptKey, 50_000},
-	}
-
-	for _, p := range providers {
-		t.Run(p.name, func(t *testing.T) {
-			if p.key == "" {
-				t.Skipf("no API key pasted for %s", p.name)
-			}
-			items := []llmapi.Item{
-				llmapi.NewMessage("system", prompt(p.promptUnits)).AsItem(),
-				llmapi.NewMessage("user", "Summarize the above in one word.").AsItem(),
-			}
-			_, usage, _, err := client.Chat(ctx, p.host, p.model, items, nil, nil)
-			if err == nil {
-				t.Logf("[%s] unexpected success; usage=%+v", p.name, usage)
-				return
-			}
-			te := errors.Convert(err)
-			t.Logf("\n===== %s =====\nstatusCode: %d\nmessage:    %s\nproperties: %#v",
-				p.name, te.StatusCode, te.Error(), te.Properties)
-		})
-	}
-}
-
-// TestLLM_ErrorProbeGeminiBurst sends several large Gemini requests back-to-back to trip a genuine (transient)
-// RESOURCE_EXHAUSTED: the burst overflows the per-minute window even though no single request exceeds the quota, so
-// the geminillm parser must keep it retryable (a retryAfter is attached) rather than treat it as the single-oversized
-// poison case. Each request is sized so its conservative estimate (~2 chars/token) still fits the quota; only the
-// accumulated burst overflows. Enable with LLM_PROBE=1 and a pasted Gemini key. Run with -v.
-func TestLLM_ErrorProbeGeminiBurst(t *testing.T) {
-	if os.Getenv("LLM_PROBE") == "" {
-		t.Skip("Live error-shape probe; paste a Gemini API key and set LLM_PROBE=1 to run")
-	}
-	ctx := t.Context()
-
-	const geminiKey = "" // AQ...
-	if geminiKey == "" {
-		t.Skip("no Gemini API key pasted")
-	}
-
-	svc := NewService()
-	gemini := geminillm.NewService()
-	gemini.SetAPIKey(geminiKey)
-	egressSvc := httpegress.NewService()
-
-	tester := connector.New("tester.client")
-	client := llmapi.NewClient(tester)
-
-	app := application.New()
-	app.Add(svc, gemini, egressSvc, tester)
-	app.RunInTest(t)
-
-	// At ~4 tokens per 20-char unit, 90k units is ~360k tokens (~1.8M chars). The conservative ~2 chars/token estimate
-	// is ~900k < the 1M/min quota, so each request alone is classified transient (not poison); three back-to-back in
-	// the same minute total ~1.08M > 1M, so the overflowing one trips a retryable RESOURCE_EXHAUSTED.
-	burstPrompt := strings.Repeat("word word word word ", 90_000)
-
-	for i := 1; i <= 3; i++ {
-		items := []llmapi.Item{
-			llmapi.NewMessage("system", burstPrompt).AsItem(),
-			llmapi.NewMessage("user", "Summarize the above in one word.").AsItem(),
-		}
-		_, usage, _, err := client.Chat(ctx, geminillmapi.Hostname, "gemini-2.5-flash", items, nil, nil)
-		if err == nil {
-			t.Logf("\n===== request %d: SUCCESS =====\nusage=%+v", i, usage)
-			continue
-		}
-		te := errors.Convert(err)
-		t.Logf("\n===== request %d: ERROR =====\nstatusCode: %d\nmessage:    %s\nproperties: %#v",
-			i, te.StatusCode, te.Error(), te.Properties)
-	}
 }
 
 func TestLLM_OnResolveProvider(t *testing.T) { // MARKER: OnResolveProvider

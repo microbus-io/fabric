@@ -99,7 +99,7 @@ func TestLiteLLM_Turn(t *testing.T) { // MARKER: Turn
 		out, stopReason, usage, err := client.Turn(ctx, "gpt-4o", items, nil, nil)
 		if assert.NoError(err) {
 			assert.Expect(llmapi.LastAssistantMessage(out), "Hello from LiteLLM!")
-			assert.Expect(len(llmapi.PendingToolCalls(out)), 0)
+			assert.Expect(len(toolCalls(out)), 0)
 			assert.Expect(stopReason, llmapi.StopReasonEndTurn)
 			assert.Expect(usage.OutputTokens, 5)
 			assert.Expect(usage.Turns, 1)
@@ -126,7 +126,7 @@ func TestLiteLLM_Turn(t *testing.T) { // MARKER: Turn
 		out, stopReason, usage, err := client.Turn(ctx, "gpt-4o", items, nil, nil)
 		if assert.NoError(err) {
 			assert.Expect(llmapi.LastAssistantMessage(out), "Hello \uFFFD")
-			assert.Expect(len(llmapi.PendingToolCalls(out)), 0)
+			assert.Expect(len(toolCalls(out)), 0)
 			assert.Expect(stopReason, llmapi.StopReasonEndTurn)
 			assert.Expect(usage.OutputTokens, 5)
 			assert.Expect(usage.Turns, 1)
@@ -151,7 +151,7 @@ func TestLiteLLM_Turn(t *testing.T) { // MARKER: Turn
 		items := []llmapi.Item{llmapi.NewMessage("user", "What is 10 - 3?").AsItem()}
 		out, stopReason, _, err := client.Turn(ctx, "gpt-4o", items, nil, nil)
 		if assert.NoError(err) {
-			calls := llmapi.PendingToolCalls(out)
+			calls := toolCalls(out)
 			assert.Expect(len(calls), 1)
 			assert.Expect(calls[0].Name, "Arithmetic")
 			assert.Expect(stopReason, llmapi.StopReasonToolUse)
@@ -435,4 +435,14 @@ func TestLiteLLM_RetryAfter(t *testing.T) {
 			assert.Equal(properties["retryAfter"], properties["retryAfter!"])
 		}
 	}
+}
+
+// toolCalls returns the tool calls among the items of a turn.
+func toolCalls(items []llmapi.Item) (calls []llmapi.ToolCall) {
+	for _, item := range items {
+		if item.ToolCall != nil {
+			calls = append(calls, *item.ToolCall)
+		}
+	}
+	return calls
 }

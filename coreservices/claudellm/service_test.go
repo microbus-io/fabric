@@ -99,7 +99,7 @@ func TestClaudeLLM_Turn(t *testing.T) { // MARKER: Turn
 		out, stopReason, usage, err := client.Turn(ctx, "claude-haiku-4-5", items, nil, nil)
 		if assert.NoError(err) {
 			assert.Expect(llmapi.LastAssistantMessage(out), "Hello from Claude!")
-			assert.Expect(len(llmapi.PendingToolCalls(out)), 0)
+			assert.Expect(len(toolCalls(out)), 0)
 			assert.Expect(stopReason, llmapi.StopReasonEndTurn)
 			assert.Expect(usage.InputTokens, 10)
 			assert.Expect(usage.OutputTokens, 5)
@@ -127,7 +127,7 @@ func TestClaudeLLM_Turn(t *testing.T) { // MARKER: Turn
 		out, stopReason, usage, err := client.Turn(ctx, "claude-haiku-4-5", items, nil, nil)
 		if assert.NoError(err) {
 			assert.Expect(llmapi.LastAssistantMessage(out), "Hello \uFFFD")
-			assert.Expect(len(llmapi.PendingToolCalls(out)), 0)
+			assert.Expect(len(toolCalls(out)), 0)
 			assert.Expect(stopReason, llmapi.StopReasonEndTurn)
 			assert.Expect(usage.InputTokens, 10)
 			assert.Expect(usage.OutputTokens, 5)
@@ -153,7 +153,7 @@ func TestClaudeLLM_Turn(t *testing.T) { // MARKER: Turn
 		items := []llmapi.Item{llmapi.NewMessage("user", "What is 3 + 5?").AsItem()}
 		out, stopReason, _, err := client.Turn(ctx, "claude-haiku-4-5", items, nil, nil)
 		if assert.NoError(err) {
-			calls := llmapi.PendingToolCalls(out)
+			calls := toolCalls(out)
 			assert.Expect(len(calls), 1)
 			assert.Expect(calls[0].Name, "Arithmetic")
 			assert.Expect(stopReason, llmapi.StopReasonToolUse)
@@ -194,7 +194,7 @@ func TestClaudeLLM_RealTurn(t *testing.T) {
 		out, stopReason, usage, err := client.Turn(ctx, realModel, items, nil, nil)
 		if assert.NoError(err) {
 			assert.True(strings.Contains(strings.ToLower(llmapi.LastAssistantMessage(out)), "paris"))
-			assert.Expect(len(llmapi.PendingToolCalls(out)), 0)
+			assert.Expect(len(toolCalls(out)), 0)
 			assert.Expect(stopReason, llmapi.StopReasonEndTurn)
 			assert.True(usage.InputTokens > 0)
 			assert.True(usage.OutputTokens > 0)
@@ -214,7 +214,7 @@ func TestClaudeLLM_RealTurn(t *testing.T) {
 		out, stopReason, _, err := client.Turn(ctx, realModel, items, tools, nil)
 		if assert.NoError(err) {
 			assert.Expect(stopReason, llmapi.StopReasonToolUse)
-			calls := llmapi.PendingToolCalls(out)
+			calls := toolCalls(out)
 			if assert.True(len(calls) > 0) {
 				assert.Expect(calls[0].Name, "Arithmetic")
 
@@ -508,4 +508,14 @@ func TestClaudeLLM_RetryAfter(t *testing.T) {
 			assert.Equal(properties["retryAfter"], properties["retryAfter!"])
 		}
 	}
+}
+
+// toolCalls returns the tool calls among the items of a turn.
+func toolCalls(items []llmapi.Item) (calls []llmapi.ToolCall) {
+	for _, item := range items {
+		if item.ToolCall != nil {
+			calls = append(calls, *item.ToolCall)
+		}
+	}
+	return calls
 }

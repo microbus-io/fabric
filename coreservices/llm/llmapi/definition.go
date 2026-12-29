@@ -33,7 +33,7 @@ const Hostname = "llm.core"
 const Name = "LLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 35
+const Version = 36
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The LLM microservice bridges LLM tool-calling protocols with Microbus endpoint invocations.`
@@ -52,10 +52,11 @@ const (
 )
 
 /*
-RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it. It
-counts the backoff between attempts, which starts at about a second and doubles up to an hour, so the default of 96
-hours covers a quota that resets daily and the backlog after it. Each attempt also waits for the Retry-After of the
-provider, which the horizon does not count. A step past it fails with the provider's error.
+RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it, or
+that is not on the bus, such as while it restarts or because its name is mistyped. It counts the backoff between
+attempts, which starts at about a second and doubles up to an hour, so the default of 96 hours covers a quota that
+resets daily and the backlog after it. Each attempt also waits for the Retry-After of the provider, which the horizon
+does not count. A step past it fails with the provider's error.
 */
 var RateLimitHorizon = define.Config{ // MARKER: RateLimitHorizon
 	Name:       "RateLimitHorizon",
@@ -126,7 +127,7 @@ type ChatOut struct { // MARKER: Chat
 	ResolvedProvider string `json:"resolvedProvider,omitzero" jsonschema_description:"resolvedProvider is the provider hostname that served the conversation, resolved when the caller passed an empty or any provider"`
 }
 
-// Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
+// Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm, litellm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
 var Turn = define.Function{ // MARKER: Turn
 	Name: "Turn",
 	Host: Hostname, Method: "POST", Route: ":444/turn",
@@ -238,7 +239,7 @@ type ExecuteToolOut struct { // MARKER: ExecuteTool
 	ToolResults []ToolResult `json:"toolResults,omitzero"`
 }
 
-// ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST.
+// ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST. A tool can run more than once for one call of the LLM, since the foreman runs a task again if it was cut off, such as by a shutdown. So expose an operation that must not be repeated as a workflow, whose tasks can key it by their step key.
 var ChatLoop = define.Workflow{ // MARKER: ChatLoop
 	Name: "ChatLoop",
 	Host: Hostname, Method: "GET", Route: ":428/chat-loop",
@@ -254,7 +255,8 @@ type ChatLoopIn struct { // MARKER: ChatLoop
 	Options  *ChatOptions `json:"options,omitzero"`
 }
 
-// ChatLoopOut are the output arguments of ChatLoop.
+// ChatLoopOut are the output arguments of ChatLoop. Those of a flow that continues another are of the whole conversation, the
+// Usage included.
 type ChatLoopOut struct { // MARKER: ChatLoop
 	ItemsOut []Item `json:"items,omitzero"`
 	Usage    Usage  `json:"usage,omitzero"`

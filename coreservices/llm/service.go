@@ -122,7 +122,7 @@ func (svc *Service) resolveProvider(ctx context.Context, provider string, model 
 	if resolvedModel == "" {
 		resolvedModel = llmapi.ModelDefault
 	}
-	if provider != "" && provider != "any" {
+	if provider != "" && provider != llmapi.ProviderAny {
 		return provider, resolvedModel, nil
 	}
 	var candidates []string
@@ -137,18 +137,40 @@ func (svc *Service) resolveProvider(ctx context.Context, provider string, model 
 		}
 	}
 	if len(candidates) == 0 {
+		if ctx.Err() != nil {
+			return "", "", errors.Trace(ctx.Err()) // Not for lack of a provider
+		}
 		return "", "", errors.New("no LLM provider configured for model", http.StatusServiceUnavailable, "model", resolvedModel)
 	}
 	return candidates[rand.IntN(len(candidates))], resolvedModel, nil
 }
 
-// turn calls the provider's Turn endpoint over the bus.
-func (svc *Service) turn(ctx context.Context, providerHost string, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (turnItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
-	turnItems, stopReason, usage, err = llmapi.NewClient(svc).ForHost(providerHost).Turn(ctx, model, items, tools, options)
+// turn calls the provider's Turn endpoint over the bus. A turn that did not complete, such as one that was truncated, is an
+// error, so that it does not pass for an answer.
+func (svc *Service) turn(ctx context.Context, provider string, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (turnItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
+	svc.logPrompt(ctx, items)
+	turnItems, stopReason, usage, err = llmapi.NewClient(svc).ForHost(provider).Turn(ctx, model, items, tools, options)
+	if err != nil {
+		return nil, "", llmapi.Usage{}, errors.Trace(err)
+	}
+	svc.logCompletion(ctx, provider, turnItems, usage)
+	err = stopReasonError(stopReason, provider, model)
 	if err != nil {
 		return nil, "", llmapi.Usage{}, errors.Trace(err)
 	}
 	return turnItems, stopReason, usage, nil
+}
+
+// turnOptions returns the options of a chat that apply to each of its turns, or nil if none is set.
+func turnOptions(options *llmapi.ChatOptions) *llmapi.TurnOptions {
+	if options == nil || options.MaxTokens <= 0 && options.Temperature == 0 && options.Effort == "" {
+		return nil
+	}
+	return &llmapi.TurnOptions{
+		MaxTokens:   options.MaxTokens,
+		Temperature: options.Temperature,
+		Effort:      options.Effort,
+	}
 }
 
 // stopReasonError returns nil when the turn's stop reason is a normal completion
@@ -182,8 +204,7 @@ func stopReasonError(stopReason, provider, model string) error {
 }
 
 // requestedToolCalls returns the tool calls that the LLM made in a turn and awaits the results of, in order. A turn
-// that did not stop to use tools, such as one that was refused, awaits none. Unlike llmapi.PendingToolCalls, it takes
-// the items of one turn only, and finds the calls that text follows too.
+// that did not stop to use tools, such as one that was refused, awaits none.
 func requestedToolCalls(turnItems []llmapi.Item, stopReason string) (toolCalls []llmapi.ToolCall) {
 	if stopReason != llmapi.StopReasonToolUse {
 		return nil
@@ -224,7 +245,7 @@ func finalTurnError(turnItems []llmapi.Item, stopReason, provider, model string)
 }
 
 /*
-Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
+Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm, litellm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
 */
 func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) { // MARKER: Turn
 	return nil, "", llmapi.Usage{}, errors.New("stub, not implemented on llm.core", http.StatusNotImplemented)
@@ -236,19 +257,18 @@ Chat sends a conversation to an LLM with optional tools, looping through tool ca
 func (svc *Service) Chat(ctx context.Context, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (itemsOut []llmapi.Item, usage llmapi.Usage, resolvedProvider string, err error) { // MARKER: Chat
 	// Resolve the provider once, up front, so the whole conversation runs against one provider. An empty or "any"
 	// provider is resolved via OnResolveProvider from the model; an empty model becomes "default".
-	provider, model, err = svc.resolveProvider(ctx, provider, model)
+	resolvedProvider, model, err = svc.resolveProvider(ctx, provider, model)
 	if err != nil {
 		return nil, llmapi.Usage{}, "", errors.Trace(err)
 	}
-	resolvedProvider = provider
 
 	tools, err := svc.fetchTools(ctx, toolURLs)
 	if err != nil {
-		return nil, llmapi.Usage{}, resolvedProvider, errors.Trace(err)
+		return nil, llmapi.Usage{}, "", errors.Trace(err)
 	}
 	for _, tool := range tools {
 		if tool.Type == openapi.FeatureWorkflow {
-			return nil, llmapi.Usage{}, resolvedProvider, errors.New("workflow tool requires ChatLoop",
+			return nil, llmapi.Usage{}, "", errors.New("workflow tool requires ChatLoop",
 				"url", tool.URL,
 				http.StatusBadRequest,
 			)
@@ -256,89 +276,46 @@ func (svc *Service) Chat(ctx context.Context, provider string, model string, ite
 	}
 
 	maxRounds := svc.MaxToolRounds()
-	var turnOpts *llmapi.TurnOptions
-	if options != nil {
-		if options.MaxToolRounds > 0 {
-			maxRounds = options.MaxToolRounds
+	if options != nil && options.MaxToolRounds > 0 {
+		maxRounds = options.MaxToolRounds
+	}
+	turnOpts := turnOptions(options)
+
+	itemsOut = slices.Clone(items)
+	for round := 0; ; round++ {
+		// Past the limit of tool rounds, a final turn without tools gets a text answer
+		finalTurn := round == maxRounds
+		if finalTurn {
+			tools = nil
 		}
-		if options.MaxTokens > 0 || options.Temperature != 0 || options.Effort != "" {
-			turnOpts = &llmapi.TurnOptions{
-				MaxTokens:   options.MaxTokens,
-				Temperature: options.Temperature,
-				Effort:      options.Effort,
+		turnItems, stopReason, turnUsage, err := svc.turn(ctx, resolvedProvider, model, itemsOut, tools, turnOpts)
+		if err != nil {
+			return nil, llmapi.Usage{}, "", errors.Trace(err)
+		}
+		if finalTurn {
+			err = finalTurnError(turnItems, stopReason, resolvedProvider, model)
+			if err != nil {
+				return nil, llmapi.Usage{}, "", errors.Trace(err)
 			}
 		}
-	}
-
-	// Conversation with the LLM
-	currentItems := make([]llmapi.Item, len(items))
-	copy(currentItems, items)
-
-	// itemsOut is the full conversation returned to the caller: the input items followed by every
-	// item the LLM produces. This matches ChatOut's documented contract and the resume pattern (a
-	// caller re-invoking with the returned items resumes the whole conversation, not just the tail).
-	itemsOut = append(itemsOut, items...)
-
-	for range maxRounds {
-		// Call the LLM
-		svc.logPrompt(ctx, currentItems)
-		turnItems, stopReason, turnUsage, err := svc.turn(ctx, provider, model, currentItems, tools, turnOpts)
-		if err != nil {
-			return itemsOut, usage, resolvedProvider, errors.Trace(err)
-		}
-		svc.logCompletion(ctx, provider, turnItems, turnUsage)
 		usage.Add(turnUsage)
+		itemsOut = append(itemsOut, turnItems...)
 
-		// Surface non-completion stop reasons so a truncated or paused turn never flows
-		// downstream as if it were end_turn.
-		err = stopReasonError(stopReason, provider, model)
-		if err != nil {
-			return itemsOut, usage, resolvedProvider, errors.Trace(err)
-		}
-
-		// end_turn / stop_sequence / refusal: the model is done. Emit the assistant turn
-		// and exit. tool_use without any tool calls is a provider bug; treat as done too.
+		// The LLM is done if it awaits no tools. A tool_use without any tool calls is a bug of the provider, and is
+		// taken for done too.
 		toolCalls := requestedToolCalls(turnItems, stopReason)
 		if len(toolCalls) == 0 {
-			itemsOut = append(itemsOut, turnItems...)
 			itemsOut = append(itemsOut, skippedToolCalls(turnItems, stopReason)...)
 			return itemsOut, usage, resolvedProvider, nil
 		}
-
-		// Record the assistant turn (reasoning, text, and tool_call items) verbatim.
-		itemsOut = append(itemsOut, turnItems...)
-		currentItems = append(currentItems, turnItems...)
-
-		// Execute each tool call and append its result as a tool_result item.
 		for _, tc := range toolCalls {
 			result, err := svc.executeTool(ctx, tc, tools)
 			if err != nil {
-				return itemsOut, usage, resolvedProvider, errors.Trace(err)
+				return nil, llmapi.Usage{}, "", errors.Trace(err)
 			}
 			itemsOut = append(itemsOut, result.AsItem())
-			currentItems = append(currentItems, result.AsItem())
 		}
 	}
-
-	// Exhausted tool rounds - make one final call without tools to get a text response
-	svc.logPrompt(ctx, currentItems)
-	turnItems, stopReason, turnUsage, err := svc.turn(ctx, provider, model, currentItems, nil, turnOpts)
-	if err != nil {
-		return itemsOut, usage, resolvedProvider, errors.Trace(err)
-	}
-	svc.logCompletion(ctx, provider, turnItems, turnUsage)
-	usage.Add(turnUsage)
-	err = stopReasonError(stopReason, provider, model)
-	if err != nil {
-		return itemsOut, usage, resolvedProvider, errors.Trace(err)
-	}
-	err = finalTurnError(turnItems, stopReason, provider, model)
-	if err != nil {
-		return itemsOut, usage, resolvedProvider, errors.Trace(err)
-	}
-	itemsOut = append(itemsOut, turnItems...)
-	itemsOut = append(itemsOut, skippedToolCalls(turnItems, stopReason)...)
-	return itemsOut, usage, resolvedProvider, nil
 }
 
 /*
@@ -370,12 +347,9 @@ func (svc *Service) InitChat(ctx context.Context, flow *workflow.Flow, provider 
 		maxToolRounds = options.MaxToolRounds
 	}
 	flow.Set("maxToolRounds", maxToolRounds)
-	if options != nil && (options.MaxTokens > 0 || options.Temperature != 0 || options.Effort != "") {
-		flow.Set("turnOptions", &llmapi.TurnOptions{
-			MaxTokens:   options.MaxTokens,
-			Temperature: options.Temperature,
-			Effort:      options.Effort,
-		})
+	turnOpts := turnOptions(options)
+	if turnOpts != nil {
+		flow.Set("turnOptions", turnOpts)
 	}
 	flow.Set("toolRounds", 0)
 	return nil
@@ -411,15 +385,17 @@ func (svc *Service) CallLLM(ctx context.Context, flow *workflow.Flow, provider s
 		tools = nil
 	}
 
-	// Call the LLM
-	svc.logPrompt(ctx, convo)
+	// Call the LLM. An error fails the step, so that the OnError route of the workflow, if any, handles it.
 	turnItems, stopReason, turnUsage, err := svc.turn(ctx, provider, model, convo, tools, turnOpts)
 	if err != nil {
 		// A rate-limited error carries a retryAfter, whose presence is the signal to retry, whatever the status code.
 		// The step backs off from a second, doubling to an hour, each delay shortened at random by up to a fifth so that the
 		// steps that a throttle held do not all arrive together, and also waits for retryAfter, which neither the jitter
 		// shortens nor the horizon counts.
-		if wait, retryable := llmapi.RetryAfter(err); retryable {
+		//
+		// A provider that is off the bus, such as while it restarts, is waited for in the same way. Nothing ran.
+		wait, retryable := llmapi.RetryAfter(err)
+		if retryable || errors.FaultCode(err) == "undelivered" {
 			yield, err := flow.Retry(time.Second, 2.0, time.Hour, 0.2, svc.RateLimitHorizon())
 			if err != nil {
 				return nil, nil, llmapi.Usage{}, errors.Trace(err)
@@ -430,15 +406,6 @@ func (svc *Service) CallLLM(ctx context.Context, flow *workflow.Flow, provider s
 				return items, nil, llmapi.Usage{}, nil
 			}
 		}
-		return nil, nil, llmapi.Usage{}, errors.Trace(err)
-	}
-	svc.logCompletion(ctx, provider, turnItems, turnUsage)
-
-	// Truncation, pause_turn, or unknown stop reasons fail the step so the workflow's
-	// OnError route (if any) handles it instead of feeding a partial response into the
-	// next graph node.
-	err = stopReasonError(stopReason, provider, model)
-	if err != nil {
 		return nil, nil, llmapi.Usage{}, errors.Trace(err)
 	}
 	if finalCall {
@@ -482,14 +449,8 @@ func (svc *Service) ProcessResponse(ctx context.Context, flow *workflow.Flow, pe
 	done := len(pendingToolCalls) == 0 || toolRounds >= maxToolRounds
 	if done {
 		toolsRequested = false
-		// Strip in-loop scratch so the flow's final state contains only the
-		// declared ChatLoopOut surface (`items`, `usage`). This matters when
-		// ChatLoop runs as a subgraph or feeds Continue: state crosses the
-		// boundary unfiltered, and these fields would otherwise pollute the
-		// parent's state. toolRounds and toolsRequested are in ProcessResponseOut
-		// and re-written by the auto-marshaler regardless, so they survive. The
-		// long-term fix is a scratch-naming convention the framework strips at
-		// subgraph boundaries.
+		// Delete what is of this run alone: Continue starts from the final state, where a finalCall, or the tools
+		// and options that InitChat does not set again, would affect the turns of the next run.
 		flow.Del(
 			"toolSchemas",
 			"turnOptions",
@@ -537,7 +498,7 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 
 	// Workflow tools are executed as dynamic subgraphs. flow.Subgraph parks the step on the first
 	// call (yield) and returns the child's final state on re-entry.
-	if def.Type == "workflow" {
+	if def.Type == openapi.FeatureWorkflow {
 		arguments, err := toolArguments(currentTool)
 		if err != nil {
 			svc.IncrementToolCalls(ctx, 1, def.URL, def.Type, "error")
@@ -563,7 +524,6 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 		if yield {
 			return nil, nil // parked, child workflow running; counted on re-entry
 		}
-		// A tool resolved by an earlier release has no OutputSchema
 		out, err = declaredFields(out, def.OutputSchema)
 		if err != nil {
 			return nil, errors.Trace(err)
@@ -593,7 +553,7 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 }
 
 /*
-ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST.
+ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST. A tool can run more than once for one call of the LLM, since the foreman runs a task again if it was cut off, such as by a shutdown. So expose an operation that must not be repeated as a workflow, whose tasks can key it by their step key.
 */
 func (svc *Service) ChatLoop(ctx context.Context) (graph *workflow.Graph, err error) { // MARKER: ChatLoop
 	graph = workflow.NewGraph("ChatLoop")

@@ -103,7 +103,7 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		out, stopReason, usage, err := client.Turn(ctx, "gemini-3.5-flash", items, nil, nil)
 		if assert.NoError(err) {
 			assert.Expect(llmapi.LastAssistantMessage(out), "Hello from Gemini!")
-			assert.Expect(len(llmapi.PendingToolCalls(out)), 0)
+			assert.Expect(len(toolCalls(out)), 0)
 			assert.Expect(stopReason, llmapi.StopReasonEndTurn)
 			assert.Expect(usage.OutputTokens, 5)
 			assert.Expect(usage.Turns, 1)
@@ -134,7 +134,7 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		out, stopReason, usage, err := client.Turn(ctx, "gemini-3.5-flash", items, nil, nil)
 		if assert.NoError(err) {
 			assert.Expect(llmapi.LastAssistantMessage(out), "Hello \uFFFD")
-			assert.Expect(len(llmapi.PendingToolCalls(out)), 0)
+			assert.Expect(len(toolCalls(out)), 0)
 			assert.Expect(stopReason, llmapi.StopReasonEndTurn)
 			assert.Expect(usage.OutputTokens, 5)
 			assert.Expect(usage.Turns, 1)
@@ -159,7 +159,7 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		items := []llmapi.Item{llmapi.NewMessage("user", "What is 7 * 6?").AsItem()}
 		out, stopReason, _, err := client.Turn(ctx, "gemini-3.5-flash", items, nil, nil)
 		if assert.NoError(err) {
-			calls := llmapi.PendingToolCalls(out)
+			calls := toolCalls(out)
 			assert.Expect(len(calls), 1)
 			assert.Expect(calls[0].Name, "Arithmetic")
 			assert.Expect(stopReason, llmapi.StopReasonToolUse)
@@ -246,7 +246,7 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		// split out into a reasoning item positioned immediately before the tool call.
 		assert.Expect(llmapi.LastAssistantMessage(out), "")
 		assert.Expect(stopReason, llmapi.StopReasonToolUse)
-		calls := llmapi.PendingToolCalls(out)
+		calls := toolCalls(out)
 		if assert.Expect(len(calls), 1) {
 			assert.Expect(calls[0].Name, "Lookup")
 		}
@@ -342,7 +342,7 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		items := []llmapi.Item{llmapi.NewMessage("user", "Go").AsItem()}
 		out, _, _, err := client.Turn(ctx, "gemini-2.5-flash", items, nil, nil)
 		assert.NoError(err)
-		calls := llmapi.PendingToolCalls(out)
+		calls := toolCalls(out)
 		if assert.Len(calls, 2) {
 			assert.Equal(`{"id":`+id+`}`, string(calls[0].Arguments))
 			assert.Equal(`{}`, string(calls[1].Arguments)) // Gemini left them out
@@ -557,7 +557,7 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 			// Empty response surfaces as end_turn with empty content; caller decides what to do.
 			// The warn log is the diagnostic; we just verify the function completes cleanly.
 			assert.Expect(llmapi.LastAssistantMessage(out), "")
-			assert.Expect(len(llmapi.PendingToolCalls(out)), 0)
+			assert.Expect(len(toolCalls(out)), 0)
 			assert.Expect(stopReason, llmapi.StopReasonEndTurn)
 		}
 	})
@@ -596,7 +596,7 @@ func TestGeminiLLM_RealTurn(t *testing.T) {
 		out, stopReason, usage, err := client.Turn(ctx, realModel, items, nil, nil)
 		if assert.NoError(err) {
 			assert.True(strings.Contains(strings.ToLower(llmapi.LastAssistantMessage(out)), "paris"))
-			assert.Expect(len(llmapi.PendingToolCalls(out)), 0)
+			assert.Expect(len(toolCalls(out)), 0)
 			assert.Expect(stopReason, llmapi.StopReasonEndTurn)
 			assert.True(usage.InputTokens > 0)
 			assert.True(usage.OutputTokens > 0)
@@ -616,7 +616,7 @@ func TestGeminiLLM_RealTurn(t *testing.T) {
 		out, stopReason, _, err := client.Turn(ctx, realModel, items, tools, nil)
 		if assert.NoError(err) {
 			assert.Expect(stopReason, llmapi.StopReasonToolUse)
-			calls := llmapi.PendingToolCalls(out)
+			calls := toolCalls(out)
 			if assert.True(len(calls) > 0) {
 				assert.Expect(calls[0].Name, "Arithmetic")
 
@@ -884,4 +884,14 @@ func TestGeminiLLM_RetryAfter(t *testing.T) {
 			assert.Equal(properties["retryAfter"], properties["retryAfter!"])
 		}
 	}
+}
+
+// toolCalls returns the tool calls among the items of a turn.
+func toolCalls(items []llmapi.Item) (calls []llmapi.ToolCall) {
+	for _, item := range items {
+		if item.ToolCall != nil {
+			calls = append(calls, *item.ToolCall)
+		}
+	}
+	return calls
 }

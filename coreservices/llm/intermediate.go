@@ -111,7 +111,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Turn
 		llmapi.Turn.Name, svc.doTurn,
 		sub.At(llmapi.Turn.Method, llmapi.Turn.Route),
-		sub.Description(`Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.`),
+		sub.Description(`Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm, litellm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.`),
 		sub.Function(llmapi.TurnIn{}, llmapi.TurnOut{}),
 	)
 	svc.Subscribe( // MARKER: InitChat
@@ -146,17 +146,18 @@ toolResults state key, which the next CallLLM folds into the conversation.`),
 	svc.Subscribe( // MARKER: ChatLoop
 		llmapi.ChatLoop.Name, svc.doChatLoop,
 		sub.At(llmapi.ChatLoop.Method, llmapi.ChatLoop.Route),
-		sub.Description(`ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST.`),
+		sub.Description(`ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST. A tool can run more than once for one call of the LLM, since the foreman runs a task again if it was cut off, such as by a shutdown. So expose an operation that must not be repeated as a workflow, whose tasks can key it by their step key.`),
 		sub.Workflow(llmapi.ChatLoopIn{}, llmapi.ChatLoopOut{}),
 	)
 	svc.DescribeCounter(llmapi.LLMTokens.OTelName, `LLMTokens counts tokens consumed per LLM turn`)                                                                                                     // MARKER: LLMTokens
 	svc.DescribeCounter(llmapi.ToolCalls.OTelName, `ToolCalls counts tool invocations from the chat loop, labeled by the tool's URL, its feature type (function/workflow), and the outcome (ok/error)`) // MARKER: ToolCalls
 	svc.DefineConfig(                                                                                                                                                                                   // MARKER: RateLimitHorizon
 		llmapi.RateLimitHorizon.Name,
-		cfg.Description(`RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it. It
-counts the backoff between attempts, which starts at about a second and doubles up to an hour, so the default of 96
-hours covers a quota that resets daily and the backlog after it. Each attempt also waits for the Retry-After of the
-provider, which the horizon does not count. A step past it fails with the provider's error.`),
+		cfg.Description(`RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it, or
+that is not on the bus, such as while it restarts or because its name is mistyped. It counts the backoff between
+attempts, which starts at about a second and doubles up to an hour, so the default of 96 hours covers a quota that
+resets daily and the backlog after it. Each attempt also waits for the Retry-After of the provider, which the horizon
+does not count. A step past it fails with the provider's error.`),
 		cfg.DefaultValue(llmapi.RateLimitHorizon.Default),
 		cfg.Validation(llmapi.RateLimitHorizon.Validation),
 	)
@@ -423,10 +424,11 @@ func (svc *Intermediate) IncrementToolCalls(ctx context.Context, value int, tool
 }
 
 /*
-RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it. It
-counts the backoff between attempts, which starts at about a second and doubles up to an hour, so the default of 96
-hours covers a quota that resets daily and the backlog after it. Each attempt also waits for the Retry-After of the
-provider, which the horizon does not count. A step past it fails with the provider's error.
+RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it, or
+that is not on the bus, such as while it restarts or because its name is mistyped. It counts the backoff between
+attempts, which starts at about a second and doubles up to an hour, so the default of 96 hours covers a quota that
+resets daily and the backlog after it. Each attempt also waits for the Retry-After of the provider, which the horizon
+does not count. A step past it fails with the provider's error.
 */
 func (svc *Intermediate) RateLimitHorizon() (value time.Duration) { // MARKER: RateLimitHorizon
 	_val := svc.Config(llmapi.RateLimitHorizon.Name)

@@ -25,6 +25,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/testarossa"
 
 	"github.com/microbus-io/fabric/application"
@@ -119,12 +120,15 @@ func TestCanonicalizeToolURL_Errors(t *testing.T) {
 		{name: "empty string", raw: ""},
 		{name: "query arguments", raw: "https://calculator.example/arithmetic?op=%2B"},
 		{name: "empty query", raw: "https://calculator.example/arithmetic?"},
+		{name: "invalid escape", raw: "https://calculator.example/%zz"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			assert := testarossa.For(t)
 			_, _, err := canonicalizeToolURL(tc.raw)
-			assert.Error(err)
+			if assert.Error(err) {
+				assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+			}
 		})
 	}
 }
@@ -155,7 +159,6 @@ func TestDeclaredFields(t *testing.T) {
 		{`{"type":"object","properties":{"A":{}}}`, nil},
 		{`{"type":"object","properties":{}}`, nil},
 		{`{"type":"object"}`, nil},
-		{``, []string{"a", "b"}},
 	} {
 		fields := map[string]jsontext.Value{"a": jsontext.Value("856049323422744577"), "b": jsontext.Value("{}")}
 		declared, err := declaredFields(fields, jsontext.Value(tc.schema))
@@ -163,6 +166,10 @@ func TestDeclaredFields(t *testing.T) {
 			assert.Equal(tc.expected, slices.Sorted(maps.Keys(declared)), tc.schema)
 		}
 	}
+
+	// All the fields must not pass for lack of a schema
+	_, err := declaredFields(map[string]jsontext.Value{"a": jsontext.Value("1")}, nil)
+	assert.Error(err)
 }
 
 // TestLLM_WorkflowToolSchemas checks that the schemas of a workflow tool have the fields of its In and Out structs, and no

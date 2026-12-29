@@ -84,7 +84,7 @@ func TestChatbox_Turn(t *testing.T) { // MARKER: Turn
 		tools := []llmapi.Tool{{Name: "Arithmetic", Description: "Calculator", InputSchema: jsontext.Value(`{}`)}}
 		out, _, _, err := client.Turn(ctx, "chatbox-default", items, tools, nil)
 		if assert.NoError(err) {
-			calls := llmapi.PendingToolCalls(out)
+			calls := toolCalls(out)
 			assert.Expect(len(calls), 1)
 			assert.Expect(calls[0].Name, "Arithmetic")
 		}
@@ -229,4 +229,14 @@ func TestChatbox_EndToEnd(t *testing.T) {
 			}
 		}
 	})
+}
+
+// toolCalls returns the tool calls among the items of a turn.
+func toolCalls(items []llmapi.Item) (calls []llmapi.ToolCall) {
+	for _, item := range items {
+		if item.ToolCall != nil {
+			calls = append(calls, *item.ToolCall)
+		}
+	}
+	return calls
 }

@@ -411,7 +411,7 @@ func (_c MulticastClient) Chat(ctx context.Context, provider string, model strin
 }
 
 /*
-Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
+Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm, litellm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
 */
 func (_c Client) Turn(ctx context.Context, model string, items []Item, tools []Tool, options *TurnOptions) (itemsOut []Item, stopReason string, usage Usage, err error) { // MARKER: Turn
 	_in := TurnIn{Model: model, Items: items, Tools: tools, Options: options}
@@ -430,7 +430,7 @@ func (_res *TurnResponse) Get() (itemsOut []Item, stopReason string, usage Usage
 }
 
 /*
-Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
+Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm, litellm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
 */
 func (_c MulticastClient) Turn(ctx context.Context, model string, items []Item, tools []Tool, options *TurnOptions) iter.Seq[*TurnResponse] { // MARKER: Turn
 	_in := TurnIn{Model: model, Items: items, Tools: tools, Options: options}
@@ -488,7 +488,7 @@ func (_c Executor) ExecuteTool(ctx context.Context, currentTool ToolCall) (toolR
 }
 
 /*
-ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST.
+ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST. A tool can run more than once for one call of the LLM, since the foreman runs a task again if it was cut off, such as by a shutdown. So expose an operation that must not be repeated as a workflow, whose tasks can key it by their step key.
 */
 func (_c Executor) ChatLoop(ctx context.Context, provider string, model string, items []Item, toolURLs []string, options *ChatOptions) (itemsOut []Item, usage Usage, status string, err error) { // MARKER: ChatLoop
 	var _out ChatLoopOut
@@ -497,7 +497,7 @@ func (_c Executor) ChatLoop(ctx context.Context, provider string, model string, 
 }
 
 /*
-ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST.
+ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST. A tool can run more than once for one call of the LLM, since the foreman runs a task again if it was cut off, such as by a shutdown. So expose an operation that must not be repeated as a workflow, whose tasks can key it by their step key.
 */
 func (_sg Subgraph) ChatLoop(ctx context.Context, provider string, model string, items []Item, toolURLs []string, options *ChatOptions) (itemsOut []Item, usage Usage, yield bool, err error) { // MARKER: ChatLoop
 	var _out ChatLoopOut

@@ -8,15 +8,14 @@ This microservice implements agentic workflows. See `.claude/rules/workflows.txt
 
 ### Conversation Item Model
 
-`Chat`, `Turn`, and the workflow tasks carry the conversation as an ordered, append-only `[]llmapi.Item`
-log (not the old flat `[]llmapi.Message`). An `Item` is a discriminated union - `message`, `tool_call`,
-`tool_result`, or `reasoning` - mirroring OpenAI's Responses "items" model, which is the neutral shape
-every provider translates to and from its native wire format. This replaced the flat message model whose
-`ToolCalls` JSON-string blob and per-message reasoning fields could not represent interleaved
-reasoning/tool_call ordering or opaque provider reasoning payloads. A tool call and its result are
-separate items correlated by `CallID`; reasoning is a distinct item that a provider round-trips for
-continuity (see each provider's CLAUDE.md). `Turn` returns the assistant turn as `[]Item` (reasoning,
-message, and tool_call items in order); `Chat`/`ChatLoop` return the full accumulated `[]Item` conversation.
+`Chat`, `Turn`, and the workflow tasks carry the conversation as an ordered, append-only `[]llmapi.Item` log. An `Item`
+is a discriminated union - `message`, `tool_call`, `tool_result`, or `reasoning` - mirroring OpenAI's Responses "items"
+model, which is the neutral shape every provider translates to and from its native wire format. Do not fold the tool
+calls and the reasoning into fields of a message: that cannot represent the order of interleaved reasoning and tool
+calls, which a provider needs back. A tool call and its result are separate items correlated by `CallID`; reasoning is a
+distinct item that a provider round-trips for continuity (see each provider's CLAUDE.md). `Turn` returns the assistant
+turn as `[]Item` (reasoning, message, and tool_call items in order); `Chat`/`ChatLoop` return the full accumulated
+`[]Item` conversation.
 
 ### Provider and Model Resolution
 
@@ -36,8 +35,8 @@ message, and tool_call items in order); `Chat`/`ChatLoop` return the full accumu
 holds a key and its own catalog recognizes the alias/name. llm.core reads each `ok` responder's **verified** hostname
 from the response frame (`frame.Of(resp.HTTPResponse).FromHost()`, spoof-proof per the connector) and picks one at
 random. The event subject *is* the enumeration, so there is no provider registry or hostname list; a provider opts in
-purely by wiring the inbound event. Resolution runs **once per call** (no cache in Phase 1) - a cheap on-bus
-multicast, which sidesteps the drift-hazard of caching `model -> providers`. In the `ChatLoop` workflow the same
+purely by wiring the inbound event. Resolution runs **once per call** and is not cached, since a cache of
+`model -> providers` would go stale when a provider gets a key or a new catalog. In the `ChatLoop` workflow the same
 resolution happens in `InitChat`, which persists the resolved provider/model into flow state so the whole loop
 dispatches to one provider and the step is retryable.
 
@@ -55,8 +54,8 @@ pass it back as `provider` on the next call to guarantee the same provider acros
 Within a single `Chat`/`ChatLoop` call the provider is always fixed (resolved once, up front).
 
 There is no typed model-constant catalog: a per-provider const list for a quarterly-rotating external catalog churns
-forever if kept current and rots if frozen. The alias tables live inside each provider as small runtime maps (not
-exported consts) and are superseded by the Phase 2 live `/v1/models` lookup.
+forever if kept current and rots if frozen. Each provider builds its table of aliases at run time from the models that
+its API lists.
 
 ### `Turn` on `llm.core` is a stub
 
@@ -96,10 +95,10 @@ the OpenAPI document. The notes of the MCP portal explain why the call leaves th
 
 Each provider's `Turn` populates `llmapi.Usage` with input/output/cache-read/cache-write tokens, the resolved model identifier, and `Turns: 1`. `Chat` aggregates per-turn usage via `Usage.Add` and returns the aggregate alongside the messages. The `LLMTokens` counter metric (Prometheus name `microbus_llm_tokens_total`, labeled by `provider`, `model`, `direction`) is emitted from `logCompletion` for each turn so cost-by-model dashboards work out of the box.
 
-**Why not the OTel GenAI semantic convention?** The OTel GenAI spec defines a standard metric `gen_ai.client.token.usage` (histogram) with attributes `gen_ai.token.type`, `gen_ai.system`, `gen_ai.request.model`, etc., which off-the-shelf APM dashboards (Datadog, Grafana, Honeycomb) recognize. We deliberately did not adopt it for v1.28.0 because:
+**Why not the OTel GenAI semantic convention?** The OTel GenAI spec defines a standard metric `gen_ai.client.token.usage` (histogram) with attributes `gen_ai.token.type`, `gen_ai.system`, `gen_ai.request.model`, etc., which off-the-shelf APM dashboards (Datadog, Grafana, Honeycomb) recognize. Do not adopt it in place of the counter, because:
 
 - It requires a histogram (higher cardinality and storage cost than a counter) for what is fundamentally a cumulative measurement.
-- The `gen_ai.system` attribute requires a hostname-to-vendor mapping (`claude.llm.core` → `"anthropic"`, etc.) that doesn't exist natively in Microbus and would couple `llm.core` to the set of known providers.
+- The `gen_ai.system` attribute requires a hostname-to-vendor mapping (`claude.llm.core` -> `"anthropic"`, etc.) that doesn't exist natively in Microbus and would couple `llm.core` to the set of known providers.
 - The spec doesn't yet standardize cache read/write tokens, which are first-class in `Usage`.
 
 If/when external GenAI dashboard compatibility is needed, the OTel metric can be emitted in parallel as a second metric - both can coexist. The `Usage` struct already carries everything needed; only the attribute key mapping and a histogram emission would be added in `logCompletion`.
@@ -132,21 +131,30 @@ error by the same rule as the MCP portal, `utils.ToolError`: whole for a 4xx, wh
 the standard text of the status otherwise. A response that a tool writes itself with a status of 400 or more is passed
 on as it is, since it is the tool's answer and not an internal error.
 
+### A conversation that is cut off is not a failed tool
+
+When `llm.core` shuts down while a tool runs, the `ctx` of `ExecuteTool` is cancelled, and the call of the tool fails with
+it. `executeTool` returns that as an error, with which the connector marks the task as `severed` and the foreman runs it
+again. Do not make it a result: every deploy would tell the LLM of tools that failed, and the conversation would go on from
+there. `resolveProvider` returns the cancellation for the same reason, rather than that no provider is configured, which
+fails the flow. The cost is that a tool can run twice, as after a crash, which the godoc of `ChatLoop` says. A tool that
+runs out of time is a failure of the tool, which the LLM is told of: the connector ends the `ctx` of a task before the
+foreman stops waiting for it, so the result still arrives.
+
 ### ChatLoop Workflow
 
-The chat loop is `InitChat → FirstLLM → ProcessResponse → forEach pendingToolCalls → ExecuteTool → NextLLM → ProcessResponse`. Each round, ProcessResponse decides:
+The chat loop is `InitChat -> FirstLLM -> ProcessResponse -> forEach pendingToolCalls -> ExecuteTool -> NextLLM -> ProcessResponse`. Each round, ProcessResponse decides:
 
 - If no tool calls are pending (the prior turn's `stopReason` was a completion: `end_turn`,
   `stop_sequence`, or `refusal`), it calls `flow.Goto(workflow.End)` to exit the loop. The forEach
   transition is skipped. A truncation / pause_turn / unknown `stopReason` never reaches
-  `ProcessResponse` — `CallLLM` fails the step before that, so the workflow's `OnError` route (if any)
+  `ProcessResponse`: `CallLLM` fails the step before that, so the workflow's `OnError` route (if any)
   handles it.
 - A tool call counts only in a turn that stopped with `tool_use`. A provider that refuses a turn after a tool call withdrew
   the call, maybe with incomplete arguments, so it is not run. It gets a result that says so (`skippedToolCalls`), since
   providers refuse a conversation that holds a call without a result. Do not remove the call instead: a reasoning item
   that came with it is refused without it. `requestedToolCalls` applies this for `Chat` too. It takes
-  the calls of the one turn, wherever its text is, since a model may write text after a call. `llmapi.PendingToolCalls`,
-  which reads a whole conversation, ends at that text.
+  the calls of the one turn, wherever its text is, since a model may write text after a call.
 - Otherwise the forEach fans out one ExecuteTool per pending tool call. On the last permitted round
   (`toolRounds+1 >= maxToolRounds`) ProcessResponse also sets the ambient `finalCall` flag, so the next
   `CallLLM` offers no tools and the model must return a text answer instead of the loop ending on
@@ -178,7 +186,7 @@ and those of its `Out` struct to the result. The state of a flow takes any field
 steers it, could set from the start a field that one task sets for another, such as `approved`, and whatever the child
 leaves in its state would go to the provider, which is outside the application. The structs are the interface that
 `NewSubgraph` enforces too, and a function's do the same for a function tool. The names come from the `InputSchema` and the
-`OutputSchema` of the tool. One without an `OutputSchema` was resolved by a release that had none, and its result is whole.
+`OutputSchema` of the tool.
 
 A tool can return an `Attachment`, such as an image. `ToolResult.Output` is text, in which a model would read the base64 as
 characters rather than see the image, so `toolResult` moves each one to `ToolResult.Attachments`, named after the result that
@@ -211,25 +219,21 @@ API fails the conversation. Do not hide it from the caller with a note.
 `StopReasonPauseTurn`, `StopReasonUnknown`). Each provider maps its native value (Anthropic's
 `stop_reason`, OpenAI's `finish_reason`, Gemini's `finishReason`) into this set; anything that
 doesn't map cleanly becomes `StopReasonUnknown`. The `Chat` loop and `CallLLM` workflow task
-branch on it through `stopReasonError`:
+branch on it through `stopReasonError`, which `turn` calls:
 
-- `tool_use` → continue the loop and execute the tool calls.
-- `end_turn` / `stop_sequence` / `refusal` → emit the final assistant message and return.
-- `max_tokens` → return `errors.New("LLM response truncated at max_tokens", 507)`. Truncation is
+- `tool_use`: continue the loop and execute the tool calls.
+- `end_turn` / `stop_sequence` / `refusal`: emit the final assistant message and return.
+- `max_tokens`: return `errors.New("LLM response truncated at max_tokens", 507)`. Truncation is
   treated as a budget violation: if the caller set `MaxTokens` (or accepted the provider default)
   and the response hit the cap, the orchestrator's job is to surface that, not to ship a partial
   response downstream. There is no `TruncationPolicy` knob; partial content is dropped because
   attaching it to the error would inflate every truncation failure with a potentially large
   payload, and the caller can re-architect (workflow loop with explicit continuation) if they
   need long-form generation.
-- `pause_turn` → `502`. Anthropic's long-running-tools extension isn't wired through today; if it
+- `pause_turn`: `502`. Anthropic's long-running-tools extension isn't wired through today; if it
   becomes load-bearing, replace the error with a `Sleep`+retry path.
-- `""` / unknown → `502`, on the same principle as truncation: fail loud rather than silently
+- `""` / unknown: `502`, on the same principle as truncation: fail loud rather than silently
   treat an unrecognized state as completion.
-
-The branching lives in `stopReasonError(stopReason, provider, model)` in `service.go` and is called
-from both the live `Chat` loop and `CallLLM`. The post-loop "exhausted tool rounds, one final
-call without tools" path also runs through the same gate.
 
 ### Rate-limit handling (the `retryAfter` contract)
 
@@ -237,8 +241,8 @@ A rate-limited provider error is identified by the **presence of a `retryAfter` 
 error (a duration string), never by the `429` status code. This is deliberate: a `429` can also report a
 request the provider will never accept (e.g. one whose token count permanently exceeds the model's limit),
 so each provider classifies its own error (it alone sees the status, body, headers, and token count) and
-attaches `retryAfter` only on a genuine, transient throttle. Presence ⇒ retryable and the value is the
-wait; absence ⇒ permanent. This fails closed - an error nobody could classify simply has no `retryAfter`
+attaches `retryAfter` only on a genuine, transient throttle. Presence means retryable, and the value is the
+wait; absence means permanent. This fails closed - an error nobody could classify simply has no `retryAfter`
 and is not retried.
 
 The providers set the same wait as `retryAfter!` too, the form that the HTTP ingress shows to an external client, so that
@@ -253,6 +257,11 @@ hours by default, and counts only the backoff, so a `retryAfter` that varies fro
 Dwarf recomputes the total of earlier delays from the current call's arguments, and a `retryAfter` passed as the delay
 would be multiplied by the number of attempts, and cut short by the jitter. The cost is that a wait can run up to an
 hour past the provider's reset, and that a provider throttling for days on end stretches the wall time past the horizon.
+
+**It retries a provider that is off the bus too,** whose error is marked `undelivered`, on the same backoff and horizon.
+The turns before it were paid for, and nothing ran, so the call is safe to repeat. The foreman cannot do it, since the connector
+clears the fault code from the error that a task returns. The cost is that a mistyped provider keeps a flow waiting for the
+whole horizon rather than fail it at once.
 
 Do not bound the retry by the task's time budget: the budget says how long a call may run, not how long a provider may
 throttle, and a quota that resets daily, or the backlog after it, takes far longer than a 2-minute budget. Only a

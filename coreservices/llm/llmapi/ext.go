@@ -33,26 +33,6 @@ func LastAssistantMessage(items []Item) string {
 	return ""
 }
 
-// PendingToolCalls returns the tool_call items that appear after the last message item, i.e. the calls
-// the most recent assistant turn is still waiting on. Reasoning items are ignored. A call that the assistant followed
-// with text in the same turn is not returned, since the message ends the search.
-func PendingToolCalls(items []Item) []ToolCall {
-	var calls []ToolCall
-	for i := len(items) - 1; i >= 0; i-- {
-		if items[i].Message != nil {
-			break // reached the assistant turn's text
-		}
-		if items[i].ToolCall != nil {
-			calls = append(calls, *items[i].ToolCall)
-		}
-	}
-	// Collected back-to-front; restore original order.
-	for l, r := 0, len(calls)-1; l < r; l, r = l+1, r-1 {
-		calls[l], calls[r] = calls[r], calls[l]
-	}
-	return calls
-}
-
 // RetryAfter reports whether err is a rate-limit error that can be retried after a delay, and if so the
 // delay the provider asked to wait. It is for a workflow that drives its own retry around Chat: retryable
 // true means the same call is worth repeating once wait has elapsed; false means the error is permanent

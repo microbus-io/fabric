@@ -19,16 +19,17 @@ general:
   hostname: llm.core
   description: The LLM microservice bridges LLM tool-calling protocols with Microbus endpoint invocations.
   package: github.com/microbus-io/fabric/coreservices/llm
-  modifiedAt: "2026-12-19T05:21:43Z"
+  modifiedAt: "2026-12-29T15:19:54Z"
 
 configs:
   RateLimitHorizon:
     signature: RateLimitHorizon() (value time.Duration)
     description: |-
-      RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it. It
-      counts the backoff between attempts, which starts at about a second and doubles up to an hour, so the default of 96
-      hours covers a quota that resets daily and the backlog after it. Each attempt also waits for the Retry-After of the
-      provider, which the horizon does not count. A step past it fails with the provider's error.
+      RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it, or
+      that is not on the bus, such as while it restarts or because its name is mistyped. It counts the backoff between
+      attempts, which starts at about a second and doubles up to an hour, so the default of 96 hours covers a quota that
+      resets daily and the backlog after it. Each attempt also waits for the Retry-After of the provider, which the horizon
+      does not count. A step past it fails with the provider's error.
     validation: dur [1s,]
     default: 96h
   MaxToolRounds:
@@ -64,7 +65,7 @@ functions:
     route: :444/chat
   Turn:
     signature: Turn(model string, items []Item, tools []Tool, options *TurnOptions) (itemsOut []Item, stopReason string, usage Usage)
-    description: Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
+    description: Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm, litellm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
     method: POST
     route: :444/turn
 
@@ -97,5 +98,5 @@ tasks:
 workflows:
   ChatLoop:
     signature: ChatLoop(provider string, model string, items []Item, toolURLs []string, options *ChatOptions) (itemsOut []Item, usage Usage)
-    description: ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST.
+    description: ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST. A tool can run more than once for one call of the LLM, since the foreman runs a task again if it was cut off, such as by a shutdown. So expose an operation that must not be repeated as a workflow, whose tasks can key it by their step key.
     route: :428/chat-loop

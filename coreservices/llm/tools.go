@@ -168,10 +168,10 @@ func canonicalizeToolURL(raw string) (hostPort, docKey string, err error) {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "", "", errors.Trace(err)
+		return "", "", errors.Trace(err, http.StatusBadRequest)
 	}
 	if u.Hostname() == "" {
-		return "", "", errors.New("missing hostname in tool URL")
+		return "", "", errors.New("missing hostname in tool URL", http.StatusBadRequest)
 	}
 	if u.RawQuery != "" || u.ForceQuery {
 		return "", "", errors.New("query arguments not allowed in tool URL", http.StatusBadRequest)
@@ -220,13 +220,6 @@ func operationToTool(toolURL, method string, op *openapi.Operation, doc *openapi
 	default:
 		return llmapi.Tool{}, errors.New("unsupported feature type", "type", op.XFeatureType, http.StatusBadRequest)
 	}
-	name := op.XName
-	if name == "" {
-		name = firstWord(op.Summary)
-	}
-	if name == "" {
-		name = firstWord(op.Description)
-	}
 	if !toolschema.TakesObject(doc, op) {
 		return llmapi.Tool{}, errors.New("tool input is not an object", http.StatusBadRequest)
 	}
@@ -243,7 +236,7 @@ func operationToTool(toolURL, method string, op *openapi.Operation, doc *openapi
 		}
 	}
 	return llmapi.Tool{
-		Name:           name,
+		Name:           op.XName,
 		Description:    op.Description,
 		InputSchema:    schema,
 		QueryArguments: toolschema.QueryArguments(doc, op),
@@ -252,29 +245,6 @@ func operationToTool(toolURL, method string, op *openapi.Operation, doc *openapi
 		Method:         strings.ToUpper(method),
 		Type:           op.XFeatureType,
 	}, nil
-}
-
-// firstWord extracts the leading identifier-like token (letters, digits, underscore) from s,
-// skipping any leading non-identifier characters. Returns "" if no such token exists.
-func firstWord(s string) string {
-	start := -1
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		isIdent := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
-		if start < 0 {
-			if isIdent {
-				start = i
-			}
-			continue
-		}
-		if !isIdent {
-			return s[start:i]
-		}
-	}
-	if start < 0 {
-		return ""
-	}
-	return s[start:]
 }
 
 // toolErrorResult returns the result that tells the LLM that a tool failed. The provider of the LLM is outside the
@@ -298,11 +268,8 @@ func toolArguments(tc llmapi.ToolCall) (arguments jsontext.Value, err error) {
 	return tc.Arguments, nil
 }
 
-// declaredFields returns the fields that the schema of an object declares. Without a schema, it returns them all.
+// declaredFields returns the fields that the schema of an object declares.
 func declaredFields(fields map[string]jsontext.Value, schema jsontext.Value) (map[string]jsontext.Value, error) {
-	if len(schema) == 0 {
-		return fields, nil
-	}
 	var object struct {
 		Properties map[string]jsontext.Value `json:"properties"`
 	}
@@ -399,16 +366,10 @@ func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools [
 		return result, errors.Trace(err)
 	}
 
-	// Use the method from the tool definition, default to POST
-	method := def.Method
-	if method == "" || method == "ANY" {
-		method = "POST"
-	}
-
 	// Invoke the endpoint over the bus
 	resp, err := svc.Request(
 		ctx,
-		pub.Method(method),
+		pub.Method(def.Method),
 		pub.URL(toolURL),
 		pub.GrantURL("ANY https://*:0/{path...}"),
 		pub.Query(query),
@@ -416,8 +377,12 @@ func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools [
 		pub.ContentType("application/json"),
 	)
 	if err != nil {
-		// Return the error as a tool result rather than failing the whole chat
 		outcome = "error"
+		if errors.Is(ctx.Err(), context.Canceled) {
+			// The conversation was cut off, such as by a shutdown, which says nothing of the tool
+			return result, errors.Trace(ctx.Err())
+		}
+		// Return the error as a tool result rather than failing the whole chat
 		return failed(err), nil
 	}
 	defer resp.Body.Close()
