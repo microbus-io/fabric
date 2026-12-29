@@ -18,16 +18,20 @@ package transport
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nkeys"
 )
 
 type poolTestAuth func()
@@ -47,6 +51,7 @@ func startPoolTestNATS(t *testing.T, auth natsserver.Authentication) *natsserver
 		NoLog:                      true,
 		NoSigs:                     true,
 		AuthTimeout:                10,
+		AlwaysEnableNonce:          true, // For a client to sign with the key of its nats.creds
 		CustomClientAuthentication: auth,
 	}
 	srv, err := natsserver.NewServer(opts)
@@ -411,5 +416,79 @@ func TestTransport_ErrorsShareAMessage(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("the violation was not logged")
 		}
+	}
+}
+
+// keyAuth accepts the clients that sign with one user key, and tells of those that it refuses.
+type keyAuth struct {
+	accepted atomic.Pointer[nkeys.KeyPair]
+	refused  chan struct{}
+}
+
+func (a *keyAuth) Check(c natsserver.ClientAuthentication) bool {
+	sig, err := base64.RawURLEncoding.DecodeString(c.GetOpts().Sig)
+	if err == nil && (*a.accepted.Load()).Verify(c.GetNonce(), sig) == nil {
+		return true
+	}
+	a.refused <- struct{}{}
+	return false
+}
+
+// TestTransport_ReconnectsAfterRefusedCredentials checks that a connection whose credentials are refused time and again keeps
+// trying, and connects with those of a nats.creds that is replaced.
+func TestTransport_ReconnectsAfterRefusedCredentials(t *testing.T) {
+	newKey := func() nkeys.KeyPair {
+		key, err := nkeys.CreateUser()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	writeCreds := func(key nkeys.KeyPair) {
+		seed, err := key.Seed()
+		if err != nil {
+			t.Fatal(err)
+		}
+		creds := "-----BEGIN NATS USER JWT-----\njwt\n------END NATS USER JWT------\n\n" +
+			"-----BEGIN USER NKEY SEED-----\n" + string(seed) + "\n------END USER NKEY SEED------\n"
+		err = os.WriteFile("nats.creds", []byte(creds), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	oldKey, freshKey := newKey(), newKey()
+	auth := &keyAuth{refused: make(chan struct{}, 100)}
+	auth.accepted.Store(&oldKey)
+	startPoolTestNATS(t, auth)
+	writeCreds(oldKey)
+	conn := openPoolTestTransport(t)
+	natsConn := conn.natsConn.Load()
+
+	// The credentials are no longer good. nats.go gives up by default when they are refused twice
+	auth.accepted.Store(&freshKey)
+	for i := range 4 {
+		err := natsConn.ForceReconnect() // Skips the wait between attempts
+		if err != nil {
+			t.Fatalf("connection closed after %d refusals: %v", i, err)
+		}
+		select {
+		case <-auth.refused:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no attempt to connect after %d refusals", i)
+		}
+	}
+
+	writeCreds(freshKey)
+	deadline := time.Now().Add(10 * time.Second)
+	for !natsConn.IsConnected() {
+		if time.Now().After(deadline) {
+			t.Fatalf("not connected with the new credentials, but %v", natsConn.Status())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	err := natsConn.FlushTimeout(5 * time.Second)
+	if err != nil {
+		t.Fatal(err)
 	}
 }

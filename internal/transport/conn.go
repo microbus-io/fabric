@@ -203,7 +203,7 @@ func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
 	}
 
 	// Other options
-	opts = append(opts, nats.MaxReconnects(-1)) // Never give up reconnecting
+	opts = append(opts, nats.MaxReconnects(-1), nats.IgnoreAuthErrorAbort()) // Never give up reconnecting
 	if logger != nil {
 		opts = append(opts, nats.ErrorHandler(func(c *nats.Conn, s *nats.Subscription, err error) {
 			sub := ""

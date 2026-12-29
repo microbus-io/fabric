@@ -170,11 +170,17 @@ subscription when it reconnects, so a drain that a reconnect interrupts leaves n
 
 The transport sets `nats.MaxReconnects(-1)`, so a connection survives a broker outage of any length and resumes
 when the broker returns. nats.go's default would give up after 60 attempts, 2 seconds apart, leaving every
-connector on that connection dead until restarted, because a transport keeps its connection until `Close`. nats.go
-can still close a connection for good: it stops reconnecting when the server returns the same authentication error
-twice, whatever the reconnect policy. From then on `nats.Subscription.Drain` returns `ErrConnectionClosed`,
-or `ErrBadSubscription` for a subscription nats.go already closed. Either way the broker no
-longer holds the interest, so `unsubscribe` treats both as success. It always finishes the local detach - drop the
+connector on that connection dead until restarted, because a transport keeps its connection until `Close`.
+`nats.IgnoreAuthErrorAbort` goes with it: without it, nats.go closes a connection for good once a server returns the
+same authentication error twice, whatever the reconnect policy. nats.go reads `nats.creds` anew at each attempt, so a
+connection whose credentials expired resumes once the file is replaced
+(`TestTransport_ReconnectsAfterRefusedCredentials`). Until then, each refusal is logged as an error, about every 2 seconds
+for each server, which is what tells an operator that the microservice is off the bus. The first connection does not
+retry, so a microservice whose credentials are refused at startup still fails to start.
+
+On a connection that is closed all the same, `nats.Subscription.Drain` returns `ErrConnectionClosed`, or
+`ErrBadSubscription` for a subscription nats.go already closed. Either way the broker no longer holds the interest, so
+`unsubscribe` treats both as success. It always finishes the local detach - drop the
 NATS handle, remove the short-circuit route, unlink from the `Conn`'s list, mark done - and returns any other error
 only afterwards. `Close` joins those errors; the transport never drains a connection, so none is expected.
 
