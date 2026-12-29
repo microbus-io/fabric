@@ -317,7 +317,7 @@ func Render(s *Service) *Document {
 		}
 
 		// Authorization
-		if ep.RequiredClaims != "" {
+		if ep.RequiresAuth {
 			const securitySchemaName = "http_bearer_jwt"
 			if doc.Components.SecuritySchemes[securitySchemaName] == nil {
 				doc.Components.SecuritySchemes[securitySchemaName] = &SecurityScheme{
@@ -338,7 +338,7 @@ func Render(s *Service) *Document {
 				},
 			}
 			op.Responses["403"] = &Response{
-				Description: "Forbidden; token required with: " + ep.RequiredClaims,
+				Description: "Forbidden",
 				Content: map[string]*MediaType{
 					"application/json": {
 						Schema: &jsonschema.Schema{

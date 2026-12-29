@@ -142,15 +142,16 @@ func (c *Connector) handleOpenAPI(w http.ResponseWriter, r *http.Request) error 
 			host = c.hostname
 		}
 		oapiSvc.Endpoints = append(oapiSvc.Endpoints, &openapi.Endpoint{
-			Type:        s.Type,
-			Name:        s.Name,
-			Hostname:    host,
-			Method:      s.Method,
-			Route:       ":" + s.Port + route,
-			Summary:     summarizeSubscription(s),
-			Description: s.Description,
-			InputArgs:   s.Inputs,
-			OutputArgs:  s.Outputs,
+			Type:         s.Type,
+			Name:         s.Name,
+			Hostname:     host,
+			Method:       s.Method,
+			Route:        ":" + s.Port + route,
+			Summary:      summarizeSubscription(s),
+			Description:  s.Description,
+			InputArgs:    s.Inputs,
+			OutputArgs:   s.Outputs,
+			RequiresAuth: s.RequiredClaims != nil,
 		})
 	}
 	var buf bytes.Buffer

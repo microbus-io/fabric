@@ -25,16 +25,16 @@ import (
 
 // Endpoint describes a single endpoint of a microservice, such as an RPC function.
 type Endpoint struct {
-	Hostname       string
-	Type           string
-	Name           string
-	Method         string
-	Route          string
-	Summary        string
-	Description    string
-	InputArgs      any
-	OutputArgs     any
-	RequiredClaims string
+	Hostname     string
+	Type         string
+	Name         string
+	Method       string
+	Route        string
+	Summary      string
+	Description  string
+	InputArgs    any
+	OutputArgs   any
+	RequiresAuth bool // Only an actor with certain claims may call the endpoint
 }
 
 // URL is the full URL to the endpoint, derived from the endpoint's [Hostname] and [Route].

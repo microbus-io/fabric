@@ -67,6 +67,14 @@ every struct field from the field's tag, or to nothing, so the post-reflection p
 projection) adds the unit again: as the description of a field without one, and after the field's own description
 otherwise.
 
+### The document tells that an endpoint requires a token, and not which claims
+
+An endpoint with `RequiresAuth` gets a security requirement of the scheme `http_bearer_jwt`, and a `401` and a `403` among its
+responses. The renderer is not given the expression of its required claims. It names all claims that let an actor in, so one of
+them would learn of the others, such as of a role that is not meant to be known, from `roles->'user' || roles->'auditor'`. OpenAPI
+could hold only part of it anyway: a security requirement takes a list of roles, and no comparison or negation. An author who
+wants callers to know the rule writes it in the description of the endpoint.
+
 ### Query parameters are not marked `Required`
 
 Query parameters generated from typed function inputs are not flagged `required` even when the underlying Go field is non-pointer/non-omitempty. This is intentional: the framework wants endpoints to accept partial input and apply Go zero-value defaults, with runtime validation in the handler catching wrong values. Marking them required in the OpenAPI doc would cause spec-strict clients to reject valid omissions before the request ever leaves the wire. Path parameters, by contrast, are always `Required: true` because the path itself can't render without them.

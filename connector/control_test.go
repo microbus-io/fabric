@@ -25,6 +25,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/openapi"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
@@ -182,6 +183,58 @@ func TestConnector_OpenAPI(t *testing.T) {
 		_, ok := paths["/openapi.connector:443/admin-only"]
 		assert.False(ok)
 	})
+}
+
+// TestConnector_OpenAPI_RequiresAuth checks that the document tells which endpoints require a token, and does not tell those who may
+// call one of the other claims that would let them in.
+func TestConnector_OpenAPI_RequiresAuth(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("requires.auth.openapi.connector")
+	handler := func(w http.ResponseWriter, r *http.Request) error { return nil }
+	err := con.Subscribe("Open", handler, sub.Web())
+	assert.NoError(err)
+	err = con.Subscribe("Guarded", handler, sub.Web(), sub.RequiredClaims("roles->'user' || clearance=='undisclosed'"))
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	res, err := con.Request(ctx, pub.GET("https://requires.auth.openapi.connector:888/openapi.json"),
+		pub.Actor(jwt.MapClaims{"roles": []string{"user"}}))
+	if !assert.NoError(err) {
+		return
+	}
+	body, err := io.ReadAll(res.Body)
+	assert.NoError(err)
+	assert.NotContains(string(body), "undisclosed")
+	assert.NotContains(string(body), "clearance")
+
+	var doc openapi.Document
+	err = json.Unmarshal(body, &doc)
+	assert.NoError(err)
+	operation := func(path string) *openapi.Operation {
+		for _, op := range doc.Paths["/requires.auth.openapi.connector:443"+path] {
+			return op
+		}
+		return nil
+	}
+	guarded, open := operation("/guarded"), operation("/open")
+	if !assert.NotNil(guarded) || !assert.NotNil(open) {
+		return
+	}
+	if assert.Len(guarded.Security, 1) {
+		assert.Equal(openapi.SecurityRequirement{"http_bearer_jwt": {}}, *guarded.Security[0])
+	}
+	assert.Equal("http", doc.Components.SecuritySchemes["http_bearer_jwt"].Type)
+	assert.Equal("bearer", doc.Components.SecuritySchemes["http_bearer_jwt"].Scheme)
+	if assert.NotNil(guarded.Responses["401"]) && assert.NotNil(guarded.Responses["403"]) {
+		assert.Equal("Forbidden", guarded.Responses["403"].Description)
+	}
+	assert.Len(open.Security, 0)
+	assert.Nil(open.Responses["403"])
 }
 
 func TestConnector_OpenAPI_ExcludesManualUntilActivated(t *testing.T) {
