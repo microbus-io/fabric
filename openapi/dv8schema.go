@@ -100,8 +100,21 @@ func (w *dv8walker) walk(t reflect.Type, s *jsonschema.Schema) {
 	case reflect.Slice, reflect.Array:
 		w.walk(t.Elem(), s.Items)
 	case reflect.Map:
-		w.walk(t.Elem(), s.AdditionalProperties)
+		w.walk(t.Elem(), mapValueSchema(s))
 	}
+}
+
+// mapValueSchema returns the schema of the values of a map, or nil if there is none that may be changed. The reflector
+// describes the values of a map with integer keys under a pattern of the keys, and sets its additionalProperties to a
+// boolean schema that all schemas share.
+func mapValueSchema(s *jsonschema.Schema) *jsonschema.Schema {
+	for _, values := range s.PatternProperties {
+		return values // The only one
+	}
+	if s.AdditionalProperties == jsonschema.TrueSchema || s.AdditionalProperties == jsonschema.FalseSchema {
+		return nil
+	}
+	return s.AdditionalProperties
 }
 
 // applyDV8Directives applies parsed dv8 directives to the schema of a single field, descending through
@@ -126,7 +139,7 @@ func applyDV8Directives(target *jsonschema.Schema, t reflect.Type, dirs []dv8.Di
 				s = s.Items
 				ft = ft.Elem()
 			case prefix == "each" && ft.Kind() == reflect.Map:
-				s = s.AdditionalProperties
+				s = mapValueSchema(s)
 				ft = ft.Elem()
 			case prefix == "key" && ft.Kind() == reflect.Map:
 				if s.PropertyNames == nil {

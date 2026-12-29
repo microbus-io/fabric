@@ -780,3 +780,37 @@ func TestRender_DurationUnit(t *testing.T) {
 		}
 	}
 }
+
+// TestRender_DV8IntegerKeyedMap checks that the dv8 directives of the values of a map with integer keys are projected onto
+// their schema, and not onto one that all schemas share.
+func TestRender_DV8IntegerKeyedMap(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	type Label struct {
+		Text string `json:"text,omitzero" dv8:"len<=5"`
+	}
+	type In struct {
+		Names  map[int]string `json:"names,omitzero" dv8:"each len<=3"`
+		Labels map[int]Label  `json:"labels,omitzero"`
+		Label  Label          `json:"label,omitzero"` // Walked after the map, which marks its type as done
+	}
+	schema := jsonschemaReflect(In{})
+	in := schema.Definitions["In"]
+	if !assert.NotNil(in) {
+		return
+	}
+	names, _ := in.Properties.Get("names")
+	values := names.PatternProperties["^[0-9]+$"]
+	if assert.NotNil(values) && assert.NotNil(values.MaxLength) {
+		assert.Equal(uint64(3), *values.MaxLength)
+	}
+	text, _ := schema.Definitions["Label"].Properties.Get("text")
+	if assert.NotNil(text.MaxLength) {
+		assert.Equal(uint64(5), *text.MaxLength)
+	}
+	assert.Nil(jsonschema.FalseSchema.MaxLength)
+	encoded, err := json.Marshal(names)
+	assert.NoError(err)
+	assert.Contains(string(encoded), `"additionalProperties":false`)
+}
