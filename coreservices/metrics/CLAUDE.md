@@ -75,22 +75,21 @@ purpose. A scrape job that names a microservice with the `service` argument ther
 scaled to zero, which its alerts should allow for. A scrape of the whole mesh is not affected, since this microservice
 is itself one of the replicas that answer.
 
-### The secret key prefers the Authorization header over the URL
+### The secret key is accepted only in the Authorization header
 
-`Collect` accepts the secret key in an "Authorization: Bearer" header, falling back to the legacy `secretKey`
-query argument (and its `secretkey` / `secret_key` spellings). The header is preferred because URLs land verbatim
-in access logs, proxy logs, and monitoring UIs, while headers conventionally do not. Prometheus expresses this
-natively (`authorization: {type: Bearer, credentials_file: ...}` in the scrape config), as do Grafana Alloy and
-compatible scrapers. The query arguments are retained so existing scrape configs keep working; dropping them would
-be a silent breakage an operator could not detect until metrics went dark.
+Do not accept the key in a query argument as well. URLs land verbatim in access logs, proxy logs and monitoring UIs,
+while headers conventionally do not. Prometheus sets the header natively (`authorization: {type: Bearer,
+credentials_file: ...}` in the scrape config), as do Grafana Alloy and compatible scrapers.
 
 ### Key comparison is constant-time over digests
 
 A plain string comparison short-circuits at the first differing byte, which turns response timing into a per-byte
 oracle on the key. `Collect` instead compares SHA-256 digests of the provided and configured keys with
 `subtle.ConstantTimeCompare`. Hashing first also equalizes the two inputs' lengths, so neither the key's content
-nor its length influences timing. An incorrect key returns 404 rather than 401, masking the endpoint's existence
-from probing.
+nor its length influences timing.
+
+A missing or incorrect key returns a 401. Do not answer with a 404 to hide the endpoint: a prober can tell it from a path
+that does not exist, and an operator would look for a wrong path rather than a wrong key.
 
 The key is required except in LOCAL and TESTING deployments, where the friction of provisioning a secret outweighs
 the risk on a developer's machine.

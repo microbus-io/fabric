@@ -71,7 +71,7 @@ Collect returns the latest aggregated metrics in the Prometheus text exposition 
 across replicas. A replica that fails to respond in time, or whose metrics cannot be read, is left out of the
 aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running,
 it fails with a 503.
-The secret key must be provided in an "Authorization: Bearer" header (preferred), or in a "secretKey" query argument.
+The secret key must be provided in an "Authorization: Bearer" header.
 */
 func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Collect
 	configuredKey := svc.SecretKey()
@@ -79,23 +79,16 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 		return errors.New("secret key required")
 	}
 	if configuredKey != "" {
-		// Prefer the Authorization header; the query arguments are a legacy fallback that tends to leak into logs
-		scheme, secretKey, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-		secretKey = strings.TrimSpace(secretKey)
-		if !ok || !strings.EqualFold(scheme, "Bearer") {
-			secretKey = r.URL.Query().Get("secretKey")
-			if secretKey == "" {
-				secretKey = r.URL.Query().Get("secretkey")
-			}
-			if secretKey == "" {
-				secretKey = r.URL.Query().Get("secret_key")
-			}
+		scheme, secretKey, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		if !strings.EqualFold(scheme, "Bearer") {
+			secretKey = ""
 		}
+		secretKey = strings.TrimSpace(secretKey)
 		// Compare digests in constant time to avoid leaking the key or its length
 		provided := sha256.Sum256([]byte(secretKey))
 		expected := sha256.Sum256([]byte(configuredKey))
 		if subtle.ConstantTimeCompare(provided[:], expected[:]) != 1 {
-			return errors.New("incorrect secret key", http.StatusNotFound)
+			return errors.New("incorrect secret key", http.StatusUnauthorized)
 		}
 	}
 
@@ -103,10 +96,7 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 	if host == "" {
 		host = "all"
 	}
-	// Hostname is intentionally not validated here: this endpoint is gated by a
-	// shared secret and forwards the value to Publish, where a malformed hostname
-	// surfaces as a NATS subject error. Notably, "all" (the broadcast hostname) is
-	// a legitimate value here but is rejected by the strict identity validator.
+	// The client refuses a malformed hostname. Do not validate it as the hostname of a microservice, which "all" is not.
 
 	// Timeout
 	ctx, cancel := context.WithTimeout(r.Context(), collectWindow(r))
@@ -127,46 +117,48 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 	usable := false
 	for i := range ch {
 		res, err := i.Get()
+		// The response of a replica that failed identifies it too
+		targetService := frame.Of(res).FromHost()
+		targetID := frame.Of(res).FromID()
 		if err != nil {
 			svc.LogWarn(ctx, "Fetching metrics",
 				"error", err,
+				"targetService", targetService,
+				"targetID", targetID,
 			)
 			continue
 		}
-		targetService := frame.Of(res).FromHost()
 		if res.StatusCode != http.StatusOK {
 			// Error 501 Status Not Implemented indicates that Prometheus metric collection is disabled.
 			// Set the MICROBUS_PROMETHEUS_EXPORTER environment variable to enable.
 			svc.LogWarn(ctx, "Fetching metrics",
 				"statusCode", res.StatusCode,
 				"targetService", targetService,
+				"targetID", targetID,
 			)
 			continue
 		}
 
-		var reader io.Reader
-		var rCloser io.Closer
-		reader = res.Body
-		rCloser = res.Body
+		var reader io.Reader = res.Body
 		if res.Header.Get("Content-Encoding") == "gzip" {
 			unzipper, err := gzip.NewReader(res.Body)
 			if err != nil {
-				svc.LogWarn(ctx, "Unzippping metrics",
+				svc.LogWarn(ctx, "Unzipping metrics",
 					"error", err,
 					"targetService", targetService,
+					"targetID", targetID,
 				)
 				continue
 			}
 			reader = unzipper
-			rCloser = unzipper
 		}
 
 		replicaFamilies, err := decodeFamilies(reader, expfmt.ResponseFormat(res.Header))
-		rCloser.Close()
 		if err != nil {
 			svc.LogWarn(ctx, "Decoding metrics",
 				"error", err,
 				"targetService", targetService,
+				"targetID", targetID,
 			)
 			continue
 		}
@@ -175,6 +167,7 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 			svc.LogWarn(ctx, "Conflicting metric type",
 				"metric", name,
 				"targetService", targetService,
+				"targetID", targetID,
 			)
 		}
 	}

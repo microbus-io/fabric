@@ -31,14 +31,13 @@ const Hostname = "metrics.core"
 const Name = "Metrics"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 218
+const Version = 219
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Metrics service is a core microservice that aggregates metrics from other microservices and makes them available for collection.`
 
 /*
-SecretKey must be provided with the request to collect the metrics, preferably in an "Authorization: Bearer" header,
-or in a "secretKey" query argument.
+SecretKey must be provided with the request to collect the metrics, in an "Authorization: Bearer" header.
 This key is required except in local development and tests.
 */
 var SecretKey = define.Config{ // MARKER: SecretKey
@@ -52,7 +51,7 @@ Collect returns the latest aggregated metrics in the Prometheus text exposition 
 across replicas. A replica that fails to respond in time, or whose metrics cannot be read, is left out of the
 aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running,
 it fails with a 503.
-The secret key must be provided in an "Authorization: Bearer" header (preferred), or in a "secretKey" query argument.
+The secret key must be provided in an "Authorization: Bearer" header.
 */
 var Collect = define.Web{ // MARKER: Collect
 	Name: "Collect",

@@ -22,6 +22,9 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -430,27 +433,29 @@ func TestMetrics_SecretKey(t *testing.T) {
 
 		_, err := client.Collect(ctx, "")
 		assert.Contains(err, "incorrect secret key")
+		assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 	})
 
-	t.Run("incorrect_key_provided", func(t *testing.T) {
+	t.Run("key_in_query_is_ignored", func(t *testing.T) {
 		assert := testarossa.For(t)
 
 		svc.SetSecretKey(utils.RandomIdentifier(16))
 
-		_, err := client.Collect(ctx, "?secretkey="+utils.RandomIdentifier(16))
+		_, err := client.Collect(ctx, "?secretKey="+svc.SecretKey())
 		assert.Contains(err, "incorrect secret key")
+		assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 	})
 
-	t.Run("correct_key_provided", func(t *testing.T) {
+	t.Run("key_of_another_scheme_is_ignored", func(t *testing.T) {
 		assert := testarossa.For(t)
 
 		svc.SetSecretKey(utils.RandomIdentifier(16))
 
-		_, err := client.Collect(ctx, "?secretkey="+svc.SecretKey())
-		assert.NoError(err)
-
-		_, err = client.Collect(ctx, "?secretKey="+svc.SecretKey())
-		assert.NoError(err)
+		basicClient := metricsapi.NewClient(tester).WithOptions(
+			pub.Header("Authorization", "Basic "+svc.SecretKey()),
+		)
+		_, err := basicClient.Collect(ctx, "")
+		assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 	})
 
 	t.Run("correct_key_in_bearer_header", func(t *testing.T) {
@@ -482,10 +487,7 @@ func TestMetrics_SecretKey(t *testing.T) {
 		)
 		_, err := bearerClient.Collect(ctx, "")
 		assert.Contains(err, "incorrect secret key")
-
-		// The header takes precedence over the query argument
-		_, err = bearerClient.Collect(ctx, "?secretkey="+svc.SecretKey())
-		assert.Contains(err, "incorrect secret key")
+		assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 	})
 
 	t.Run("no_key_required", func(t *testing.T) {
@@ -502,9 +504,30 @@ func TestMetrics_SecretKey(t *testing.T) {
 
 		svc.SetSecretKey("")
 
-		_, err := client.Collect(ctx, "?secretkey="+utils.RandomIdentifier(16))
+		bearerClient := metricsapi.NewClient(tester).WithOptions(
+			pub.Header("Authorization", "Bearer "+utils.RandomIdentifier(16)),
+		)
+		_, err := bearerClient.Collect(ctx, "")
 		assert.NoError(err)
 	})
+}
+
+func TestMetrics_SecretKeyRequired(t *testing.T) {
+	t.Parallel()
+
+	for _, deployment := range []string{connector.PROD, connector.LAB} {
+		t.Run(deployment, func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			// The testing app sets the deployment to TESTING, so call the handler directly
+			svc := NewService()
+			svc.SetDeployment(deployment)
+			w := httptest.NewRecorder()
+			err := svc.Collect(w, httptest.NewRequest("GET", "https://metrics.core/collect", nil))
+			assert.Contains(err, "secret key required")
+			assert.Equal(0, w.Body.Len())
+		})
+	}
 }
 
 func TestMetrics_CollectWindow(t *testing.T) {
@@ -550,6 +573,19 @@ func TestMetrics_SlowReplica(t *testing.T) {
 	ctx := t.Context()
 	assert := testarossa.For(t)
 
+	// A microservice logs to the stderr of when it starts
+	logPath := filepath.Join(t.TempDir(), "stderr")
+	logFile, err := os.Create(logPath)
+	if !assert.NoError(err) {
+		return
+	}
+	stderr := os.Stderr
+	os.Stderr = logFile
+	t.Cleanup(func() {
+		os.Stderr = stderr
+		logFile.Close()
+	})
+
 	// Initialize the microservice under test
 	svc := NewService()
 
@@ -591,6 +627,18 @@ func TestMetrics_SlowReplica(t *testing.T) {
 		assert.Contains(body, healthy.ID())
 		assert.NotContains(body, slow.ID())
 	}
+
+	// The log names the replica that was left out
+	logged, err := os.ReadFile(logPath)
+	assert.NoError(err)
+	fetchLine := ""
+	for line := range strings.Lines(string(logged)) {
+		if strings.Contains(line, "Fetching metrics") {
+			fetchLine = line
+		}
+	}
+	assert.Contains(fetchLine, slow.Hostname())
+	assert.Contains(fetchLine, slow.ID())
 }
 
 func TestMetrics_NoUsableReplica(t *testing.T) {

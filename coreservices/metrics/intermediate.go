@@ -86,13 +86,12 @@ func NewIntermediate(impl ToDo) *Intermediate {
 across replicas. A replica that fails to respond in time, or whose metrics cannot be read, is left out of the
 aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running,
 it fails with a 503.
-The secret key must be provided in an "Authorization: Bearer" header (preferred), or in a "secretKey" query argument.`),
+The secret key must be provided in an "Authorization: Bearer" header.`),
 		sub.Web(),
 	)
 	svc.DefineConfig( // MARKER: SecretKey
 		metricsapi.SecretKey.Name,
-		cfg.Description(`SecretKey must be provided with the request to collect the metrics, preferably in an "Authorization: Bearer" header,
-or in a "secretKey" query argument.
+		cfg.Description(`SecretKey must be provided with the request to collect the metrics, in an "Authorization: Bearer" header.
 This key is required except in local development and tests.`),
 		cfg.Secret(),
 	)
@@ -127,8 +126,7 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-SecretKey must be provided with the request to collect the metrics, preferably in an "Authorization: Bearer" header,
-or in a "secretKey" query argument.
+SecretKey must be provided with the request to collect the metrics, in an "Authorization: Bearer" header.
 This key is required except in local development and tests.
 */
 func (svc *Intermediate) SecretKey() (value string) { // MARKER: SecretKey
