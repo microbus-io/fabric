@@ -1,6 +1,6 @@
 ---
 name: review-microservice
-description: Reviews one or more Microbus microservices for bugs, completeness, framework compliance, code quality, simplification, security, tests, documentation, API design and data access, and records the findings in TODO.md, or in TODO.local.md if they are private. Use when the user asks to review or audit a microservice, or a list of them such as all core microservices. To fix the findings use fix-microservice.
+description: Reviews one or more Microbus microservices for bugs, completeness, framework compliance, code quality, simplification, security, tests, documentation, API design and data access, and records the findings in TODO.md, or in TODO.local.md if they are private. Use when the user asks to review or audit a microservice, or a list of them such as all core microservices. Use also when the user asks to simplify a microservice, or what in it is not worth keeping. To fix the findings use fix-microservice.
 license: Apache-2.0
 metadata:
   author: microbus.io
@@ -22,6 +22,9 @@ to `review-architecture`. If you happen to see that another one has the same pro
 
 To review a change rather than a whole microservice, use `review-changes`, which runs this skill on each microservice
 the change touches.
+
+If the user asks only to simplify the microservice, or what in it is not worth keeping, do Steps 1, 8, 14 and 15 alone, and
+say in the report that the rest was not reviewed.
 
 For several microservices, such as "all core microservices", list the directories that have a `manifest.yaml` and complete
 the workflow for one, up to recording its findings, before starting the next. If the list is long, suggest to the user to
@@ -146,8 +149,23 @@ Look for code that could be removed, and not for code that could be written diff
 - handling of cases that cannot occur, and state that could be derived from other state
 - a mechanism that costs more than the problem it solves
 
-A simplification is a finding only if it removes code or a concept and keeps the behavior for any caller, and not only for
+Such a simplification is a finding only if it removes code or a concept and keeps the behavior for any caller, and not only for
 the framework: a nil check of an exported function can spare another caller a panic. Say what it removes.
+
+Then look one level up, for what works as intended but may not be worth its machinery. Ask of each feature, config, option and
+mechanism:
+
+- What does it cost? Count its code, tests, state, goroutines and special cases, and the prose that it takes to explain it.
+- Who uses it? Say where you searched before you write that nobody does.
+- What would be lost without it, who would notice, and what would they do instead?
+- Is there a much simpler version that keeps most of its value?
+
+Such a finding changes behavior, so its status is always `Needs a decision`, with the cost, the loss and a
+recommendation. Raise it only if it answers the reason that `CLAUDE.md` gives for the mechanism: being complicated is
+not enough. For a security control, name the attack that would become possible, and who else guards against it. If
+`CLAUDE.md` gives no reason, say so in the finding: if the user decides to keep the mechanism, their reason belongs
+there. A few that are well argued are worth more than many, and none is a legitimate result. In the report, list what
+you considered and kept, with the reason.
 
 #### Step 9: Security
 
