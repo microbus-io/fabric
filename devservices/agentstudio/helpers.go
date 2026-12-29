@@ -4,11 +4,14 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"net/http"
-	"sort"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/microbus-io/bespa/form"
 	"github.com/microbus-io/bespa/widget"
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
@@ -169,11 +172,28 @@ func stateField(r *http.Request, stateKey, name, value string, style func(s stri
 		AddRight(expandable(r, stateKey, value, style)...)
 }
 
-// stateMap decodes a flow state into a plain map. The studio renders state generically, key by key,
-// so it works off the decoded map rather than the typed State accessors.
-func stateMap(s workflow.State) map[string]any {
-	m := map[string]any{}
-	_ = s.Parse(&m)
+// stateMap returns the fields of a flow's state, each as the JSON it is stored as, so that a large number shows with all
+// its digits. A deleted field is left out.
+func stateMap(s workflow.State) map[string]jsontext.Value {
+	m := make(map[string]jsontext.Value, s.Len())
+	for name := range s.Names() {
+		if !s.IsDeleted(name) {
+			m[name] = s.GetJSON(name)
+		}
+	}
+	return m
+}
+
+// outputMap returns the fields of the state after a step made its changes.
+func outputMap(state workflow.State, changes workflow.State) map[string]jsontext.Value {
+	m := stateMap(state)
+	for name := range changes.Names() {
+		if changes.IsDeleted(name) {
+			delete(m, name)
+		} else {
+			m[name] = changes.GetJSON(name)
+		}
+	}
 	return m
 }
 
@@ -189,54 +209,88 @@ func flowDuration(f foremanapi.FlowSummary) time.Duration {
 	return d
 }
 
-// renderStateForm builds a Form with one field per key in m (sorted).
-func renderStateForm(r *http.Request, prefix string, m map[string]any, dimKeys map[string]bool) any {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	form := wf.Form()
-	for _, k := range keys {
+// renderStateForm builds a Form with one field per key in m (sorted). The keys for which dim returns true are dimmed.
+func renderStateForm(r *http.Request, prefix string, m map[string]jsontext.Value, dim func(k string) bool) *form.FormWidget {
+	stateForm := wf.Form()
+	for _, k := range slices.Sorted(maps.Keys(m)) {
 		style := func(s string) any { return wf.Text(s) }
-		if dimKeys[k] {
+		if dim != nil && dim(k) {
 			style = func(s string) any { return wf.TextStyle(s).WithColorDeemphasized() }
 		}
-		form.Add(stateField(r, stateKeyFor(prefix, k), k, jsonValueString(m[k], true), style))
+		stateForm.Add(stateField(r, stateKeyFor(prefix, k), k, jsonValueString(m[k]), style))
 	}
-	return form
+	return stateForm
 }
 
-// mergedSortedKeys returns the union of the keys of two maps, sorted.
-func mergedSortedKeys(a, b map[string]any) []string {
-	seen := make(map[string]struct{}, len(a)+len(b))
-	for k := range a {
-		seen[k] = struct{}{}
+// jsonValueString renders a JSON value as a display string: the text of a string, and compact JSON otherwise.
+func jsonValueString(v jsontext.Value) string {
+	if v.Kind() == '"' {
+		var s string
+		err := json.Unmarshal(v, &s)
+		if err == nil {
+			return s
+		}
 	}
-	for k := range b {
-		seen[k] = struct{}{}
-	}
-	out := make([]string, 0, len(seen))
-	for k := range seen {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
+	v = v.Clone()
+	_ = v.Compact()
+	return string(v)
 }
 
-// jsonValueString renders an arbitrary JSON-decoded value as a display string.
-func jsonValueString(v any, present bool) string {
-	if !present {
-		return ""
+// embedPage returns a widget that embeds the page that the handler draws at the URL, or what went wrong if it fails.
+func embedPage(r *http.Request, url string, handler func(w http.ResponseWriter, r *http.Request) error) widget.Widget {
+	return wf.EmbedHandler(func(w http.ResponseWriter, r *http.Request) {
+		err := handler(w, r)
+		if err != nil {
+			_ = wf.Page().Add(
+				wf.AppBar("Error"),
+				wf.TextStyle(err.Error()).WithColorError(),
+			).Draw(w, r)
+		}
+	}, r, "GET", url, nil)
+}
+
+// stateForm describes a page with a form that takes a state in JSON or YAML and acts on a flow with it.
+type stateForm struct {
+	title  string
+	label  string
+	button string
+	opener string                          // The state variable of the parent page that opens the form
+	commit func(state any) (string, error) // Returns the key of the flow to go to
+}
+
+// drawStateForm draws the page of the form, or acts on what was submitted and redirects to the page of the flow.
+func drawStateForm(w http.ResponseWriter, r *http.Request, f stateForm) (err error) {
+	stateInput := wf.InputText("state", "").
+		WithRows(15).
+		WithWidth("100%").
+		WithTrimSpaces(false)
+	inputForm := wf.Form().Add(
+		wf.Field().AddLeft(f.label).AddRight(stateInput),
+		wf.ButtonText("").WithHref("^?"+f.opener+"=").Add("Cancel"),
+		wf.ButtonFilled("submit").Add(f.button),
+	)
+
+	var errMsg string
+	if inputForm.ReadyToCommit(r) {
+		var flowKey string
+		state, err := parseStateRaw(stateInput.Value(r))
+		if err == nil {
+			flowKey, err = f.commit(state)
+		}
+		if err == nil {
+			wf.Redirect(w, r, "~/"+Hostname+"/flows/"+url.PathEscape(flowKey))
+			return nil
+		}
+		errMsg = err.Error()
 	}
-	if s, ok := v.(string); ok {
-		return s
-	}
-	b, err := json.Marshal(v, json.Deterministic(true))
-	if err != nil {
-		return fmt.Sprintf("%v", v)
-	}
-	return string(b)
+
+	page := wf.Page().Add(
+		wf.AppBar(f.title),
+		// Always in the page, so that the browser has an element to replace when the form is submitted
+		wf.TextStyle(errMsg).WithColorError().HideIf(errMsg == "").RedrawIf(true),
+		inputForm,
+	)
+	return errors.Trace(page.Draw(w, r))
 }
 
 type flatStep struct {
@@ -256,6 +310,20 @@ func flattenSteps(steps []foremanapi.FlowStep, depth int) []flatStep {
 		out = append(out, flatStep{step: s, depth: depth})
 	}
 	return out
+}
+
+// findStep returns the step with the key, looking in subgraphs too, or nil if there is none.
+func findStep(steps []foremanapi.FlowStep, stepKey string) *foremanapi.FlowStep {
+	for i := range steps {
+		if steps[i].StepKey == stepKey {
+			return &steps[i]
+		}
+		found := findStep(steps[i].SubHistory, stepKey)
+		if found != nil {
+			return found
+		}
+	}
+	return nil
 }
 
 // countSteps recursively counts steps including SubHistory.

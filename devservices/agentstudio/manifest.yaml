@@ -5,11 +5,11 @@ general:
   hostname: agentstudio.dev
   description: AgentStudio is a developer console for inspecting flows running under the Foreman.
   package: github.com/microbus-io/fabric/devservices/agentstudio
-  modifiedAt: "2026-12-27T02:27:32Z"
+  modifiedAt: "2026-12-29T16:53:22Z"
 
 webs:
   ListFlows:
-    description: "ListFlows renders an HTML page with two tabs of flows: the open flows, and the closed flows archived within a window."
+    description: "ListFlows renders an HTML page with two tabs of flows: the open flows, and the flows closed within a window."
     method: ANY
     route: /flows
   FlowDetail:

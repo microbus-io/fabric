@@ -5,16 +5,9 @@ It renders pages with the [bespa](https://github.com/microbus-io/bespa) backend-
 
 ## Flow diagram color tokens
 
-The flow execution-history diagram on the FlowDetail page is rendered by `foremanapi.FlowRenderer`.
-AgentStudio passes BESPA Material Design 3 palette references as CSS `var()` color values directly to
-the renderer:
-
-```go
-WithPrimaryColors("rgb(var(--md-sys-color-primary-container))",   "rgb(var(--md-sys-color-on-primary-container))")
-WithSecondaryColors("rgb(var(--md-sys-color-secondary-container))", "rgb(var(--md-sys-color-on-secondary-container))")
-WithErrorColors("rgb(var(--md-sys-color-error-container))",       "rgb(var(--md-sys-color-on-error-container))")
-WithAttentionColors("rgb(var(--md-sys-color-tertiary-container))", "rgb(var(--md-sys-color-on-tertiary-container))")
-```
+The diagrams of a flow's history and of a workflow's graph are rendered by the `workflow` package's `NewFlowRenderer`
+and `NewGraphRenderer`. AgentStudio gives them the palette constants of bespa's `mermaid` package, such as
+`mermaid.PrimaryContainer`, which are CSS `var()` references to the Material Design 3 colors of the page.
 
 The bespa mermaid widget's var-expansion pass (`bespa/mermaid/varexpand.go`) detects the `var()`
 references inside the renderer's classDef and style directives, rewrites the values to
@@ -27,7 +20,7 @@ grammar that rejects CSS function syntax. Without the bridge, every `var()` refe
 parsing with a `PS` (paren-start) token error. The widget hides that grammar quirk so callers can use
 CSS variables anywhere they would in a normal stylesheet.
 
-The status nodes use the MD3 `*-container` tonal variants — softer brand tones paired with the
+The status nodes use the MD3 `*-container` tonal variants, the softer brand tones paired with the
 `on-*-container` text color, which is the MD3 convention for badges and chips. `completed`/`running`
 specifically use `primary-container` rather than the `ok`/`on-ok` success extension, because completed
 is the dominant state in a happy-path flow and should read as the brand voice rather than as a
@@ -36,42 +29,39 @@ is the dominant state in a happy-path flow and should read as the brand voice ra
 ## Live updates
 
 The FlowDetail page tracks an in-flight flow through a bespa `Progress` widget that long-polls
-`PollFlow`. The bar is purely a transport for the polling loop — its visual role is the spinner
+`PollFlow`. The bar is purely a transport for the polling loop: its visual role is the spinner
 while work is in flight, gone the moment the flow stops.
 
-**Long-poll fingerprint.** `PollFlow` blocks up to `pollFlowMaxWait` (15s, comfortably under the
-HTTP ingress' 20s `TimeBudget`) and only returns early when a per-flow fingerprint changes against
-the caller's `since=…` query value. The fingerprint is `computePollToken(status, history)` —
-`status + flatStepCount + maxStepUpdatedAtMillis`, walked recursively through `SubHistory`. It
-changes on the three things that actually move the diagram: flow status, a new step, or any
-step transition (which advances the step's `UpdatedAt`). Activity that leaves every step's
-`UpdatedAt` unchanged does not alter the rendered graph, so it does not wake the poll. Idle ticks
-sleep `pollFlowTick` (250ms) between snapshots and bail immediately on
-`r.Context().Done()` when the browser tab closes.
+**Long-poll fingerprint.** `PollFlow` blocks up to `pollFlowMaxWait` (15s, under the HTTP ingress's 20s
+`TimeBudget`) and returns early when the foreman's `Fingerprint` of the flow differs from the `since` of the query. The
+fingerprint changes with what the diagram shows, so activity that leaves the graph as it is does not wake the poll.
+
+**An outage of the foreman does not end the polling.** `flowstopped` is never cleared, so stopping on any error would
+freeze the page of a flow that is still running. `PollFlow` stops only on a `404` that is the foreman's own answer, and not
+on one with a fault code, which means that no foreman took the request.
 
 **Baseline ordering invariant.** `FlowDetail` captures the `since` baseline (a `Fingerprint`
-call) *before* the `Snapshot`/`History` reads that render the graph — not after. The render and the
+call) *before* the `Snapshot`/`History` reads that render the graph, not after. The render and the
 baseline are two separate reads of a live flow, so if the flow completes between them and the
 baseline is taken last, the first `PollFlow` finds its fingerprint already equal to `since`, never
 appends `flowrefresh`, and the graph is left frozen on the last-rendered (often a `pending` step)
 state until a manual refresh. Taking the baseline first guarantees `since` is never newer than the
 rendered graph: a stale render always differs from the next poll, so `flowrefresh` fires and the
 diagram converges. The cost is a possible harmless redundant redraw when the flow finishes inside
-the tiny `Fingerprint`→`History` window (the graph is already current; it just repaints once). This
-is why forking from a near-terminal step used to stick — the short remaining run finished before the
-late baseline was read — while forking the entry step did not.
+the tiny window between `Fingerprint` and `History` (the graph is already current; it just repaints once). This
+matters most when forking from a near-terminal step, whose short remaining run can finish before a late
+baseline is read.
 
 **Two state vars, two redraw scopes.** The action URL returned to the client carries two
 independent pieces:
 
-- `flowrefresh=<token>` — appended whenever the fingerprint differs. The mermaid widget and each
+- `flowrefresh=<token>` - appended whenever the fingerprint differs. The content of each tab and each
   appbar button bind `RedrawIfChanged(r, "flowrefresh")` so they swap on every real change. This
   is the high-cadence channel; it can fire many times during a running flow.
-- `flowstopped=1` — appended only on the terminal-state transition (and never cleared). The
+- `flowstopped=1` - appended only on the terminal-state transition (and never cleared). The
   progress widget binds `HideIfEq(r, "flowstopped", "1").RedrawIfChanged(r, "flowstopped")` so the
-  bar is left untouched across the noisy stream of `flowrefresh` updates and only redraws once —
-  to the empty placeholder — when the flow stops. This is what eliminated the bar's per-poll
-  flash.
+  bar is left untouched across the noisy stream of `flowrefresh` updates and only redraws once,
+  to the empty placeholder, when the flow stops. Bound to `flowrefresh`, it would flash on each poll.
 
 **Initial render seeding.** A flow opened in a terminal state has `flowstopped=1` written into the
 page's state at render time, so `HideIfEq` immediately resolves the progress widget to a
@@ -85,14 +75,19 @@ partial redraw, so the fresh server-side render builds the new flow's page from 
 `flowstopped` unset and the bar live again, with no explicit un-hide path needed. The original flow's
 page is never mutated.
 
-**Bespa swap mechanics, briefly.** `page_applyRedrawnElements` swaps elements by `data-id`. A
-hidden widget still emits `<span class="Empty" data-id="X">` (see `widget/tag.go` `Tag.When(false)`),
-so a widget that flips from visible to hidden swaps the original DOM with an empty placeholder of
-the same id — that's how the progress bar visibly disappears. A widget without `RedrawIfChanged`
-on a particular state key is not emitted on a redraw triggered by that key, and the existing DOM
-stays in place. The mermaid widget therefore only repaints on `flowrefresh` changes; appbar
-buttons only swap on `flowrefresh` changes; the progress bar only swaps on `flowstopped`
-changes.
+**Bespa swap mechanics, briefly.** On a partial redraw, the browser swaps elements by `data-id`, and drops an element
+whose `data-id` is not in the page yet. So a widget that appears only after an action, such as an error message, must be in
+the page from the start: add it always, and hide it with `HideIf`, which draws an empty placeholder. Leaving it out until
+there is something to show means that it never shows. A widget that is not redrawn for a state key keeps its DOM.
+
+## State values
+
+**State is shown as the JSON that it is stored as**, and not decoded into an `any`, which would round a large integer, such
+as an ID, that the tasks read exactly from a typed field. `Changes` holds a null for a field that the step deleted, so
+the output of a step is its state with those fields removed.
+
+**The page of a step reads the flow's `History` beside the `Step`**, since `Step` leaves the subgraph fields and
+`StartedAt` empty. It takes the flow from the `flow` query argument.
 
 ## Flows list
 

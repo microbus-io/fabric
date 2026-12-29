@@ -61,7 +61,7 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 }
 
 /*
-ListFlows renders an HTML page with two tabs of flows: the open flows, and the closed flows archived within a window.
+ListFlows renders an HTML page with two tabs of flows: the open flows, and the flows closed within a window.
 */
 func (_c Client) ListFlows(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: ListFlows
 	if method == "" {
@@ -82,7 +82,7 @@ func (_c Client) ListFlows(ctx context.Context, method string, relativeURL strin
 }
 
 /*
-ListFlows renders an HTML page with two tabs of flows: the open flows, and the closed flows archived within a window.
+ListFlows renders an HTML page with two tabs of flows: the open flows, and the flows closed within a window.
 */
 func (_c MulticastClient) ListFlows(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: ListFlows
 	if method == "" {

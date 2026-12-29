@@ -177,6 +177,22 @@ func (svc *Service) ListWorkflows(w http.ResponseWriter, r *http.Request) (err e
 	return page.Draw(w, r)
 }
 
+// fetchGraph loads the graph of a workflow from the microservice that hosts it. It is nil if the response has none.
+func (svc *Service) fetchGraph(ctx context.Context, workflowURL string) (graph *workflow.Graph, err error) {
+	res, err := svc.Request(ctx, pub.Method("GET"), pub.URL(workflowURL), pub.GrantURL("GET https://*:0/{path...}"))
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	var wrapper struct {
+		Graph *workflow.Graph `json:"graph"`
+	}
+	err = json.UnmarshalRead(res.Body, &wrapper)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	return wrapper.Graph, nil
+}
+
 /*
 WorkflowDetail renders an HTML page with the structure and definition of a single workflow graph.
 */
@@ -187,18 +203,10 @@ func (svc *Service) WorkflowDetail(w http.ResponseWriter, r *http.Request) (err 
 	}
 	workflowURL := "https://" + raw
 
-	res, err := svc.Request(r.Context(), pub.Method("GET"), pub.URL(workflowURL), pub.GrantURL("GET https://*:0/{path...}"))
+	graph, err := svc.fetchGraph(r.Context(), workflowURL)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	var wrapper struct {
-		Graph *workflow.Graph `json:"graph"`
-	}
-	err = json.UnmarshalRead(res.Body, &wrapper)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	graph := wrapper.Graph
 
 	overview := wf.Form().Add(
 		wf.Field().AddLeft("URL").AddRight(wf.Text(workflowURL)),
@@ -245,9 +253,7 @@ func (svc *Service) WorkflowDetail(w http.ResponseWriter, r *http.Request) (err 
 		embedURL = "/task-detail?" + q.Encode()
 	}
 	taskPanel := wf.SidePanel("task").WithWidth("420px").Add(
-		wf.EmbedHandler(func(w http.ResponseWriter, r *http.Request) {
-			_ = svc.TaskDetail(w, r)
-		}, r, "GET", embedURL, nil),
+		embedPage(r, embedURL, svc.TaskDetail),
 	)
 
 	runEmbedURL := ""
@@ -259,15 +265,11 @@ func (svc *Service) WorkflowDetail(w http.ResponseWriter, r *http.Request) (err 
 		runEmbedURL = "/run-workflow?" + q.Encode()
 	}
 	runModal := wf.Modal("run").WithMinHeight("").Add(
-		wf.EmbedHandler(func(w http.ResponseWriter, r *http.Request) {
-			_ = svc.RunWorkflow(w, r)
-		}, r, "GET", runEmbedURL, nil),
+		embedPage(r, runEmbedURL, svc.RunWorkflow),
 	)
 
 	appBar := wf.AppBar(workflowURL).AddBottom(tabLabels)
-	// flowsHref := svc.ExternalizeURL(r.Context(), "/flows?workflow="+url.QueryEscape(workflowURL))
 	appBar.AddRight(
-		// wf.ButtonText("flows").WithHref(flowsHref).Add(wf.Icon("automation"), "Flows"),
 		wf.ButtonText("run").WithHref("?run=1").Add(wf.Icon("play_arrow"), "Run"),
 	)
 
@@ -291,18 +293,10 @@ func (svc *Service) TaskDetail(w http.ResponseWriter, r *http.Request) (err erro
 		return errors.New("workflow and task are required", http.StatusBadRequest)
 	}
 
-	res, err := svc.Request(r.Context(), pub.Method("GET"), pub.URL(workflowURL), pub.GrantURL("GET https://*:0/{path...}"))
+	graph, err := svc.fetchGraph(r.Context(), workflowURL)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	var wrapper struct {
-		Graph *workflow.Graph `json:"graph"`
-	}
-	err = json.UnmarshalRead(res.Body, &wrapper)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	graph := wrapper.Graph
 
 	form := wf.Form()
 	var taskURL string
@@ -411,7 +405,7 @@ func (svc *Service) Dashboard(w http.ResponseWriter, r *http.Request) (err error
 }
 
 /*
-ListFlows renders an HTML page with two tabs of flows: the open flows, and the closed flows archived within a window.
+ListFlows renders an HTML page with two tabs of flows: the open flows, and the flows closed within a window.
 */
 func (svc *Service) ListFlows(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ListFlows
 	tab := wf.StateOf(r).Get("flows")
@@ -605,8 +599,8 @@ func (svc *Service) addFlowRows(
 			statusCell.Add(" at ", wf.QuickSearchUnderliner(f.StoppedTaskName))
 		}
 		tbl.Add(wf.Row().Add(
-			wf.DateTime(at(f)),
-			wf.DateOrTime(at(f)),
+			wf.DateTime(at(f).Local()),
+			wf.DateOrTime(at(f).Local()),
 			wf.Collection(
 				wf.Link(href).Add(wf.QuickSearchUnderliner(f.FlowKey)),
 				wf.HTMLUnsafe("<br>"),
@@ -628,17 +622,20 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 		return errors.New("flowKey is required", http.StatusBadRequest)
 	}
 
+	var failedAction string
 	if wf.StateOf(r).Get("cancel") != "" {
-		cancelErr := foremanapi.NewClient(svc).Cancel(r.Context(), flowKey, "cancelled from agentstudio")
-		if cancelErr != nil {
-			svc.LogWarn(r.Context(), "Cancel failed", "flowKey", flowKey, "error", cancelErr)
+		err := foremanapi.NewClient(svc).Cancel(r.Context(), flowKey, "cancelled from agentstudio")
+		if err != nil {
+			svc.LogWarn(r.Context(), "Cancel failed", "flowKey", flowKey, "error", err)
+			failedAction = "Cancel failed: " + err.Error()
 		}
 		wf.StateOf(r).Del("cancel")
 	}
 	if wf.StateOf(r).Get("terminate") != "" {
-		terminateErr := foremanapi.NewClient(svc).Terminate(r.Context(), flowKey, "terminated from agentstudio")
-		if terminateErr != nil {
-			svc.LogWarn(r.Context(), "Terminate failed", "flowKey", flowKey, "error", terminateErr)
+		err := foremanapi.NewClient(svc).Terminate(r.Context(), flowKey, "terminated from agentstudio")
+		if err != nil {
+			svc.LogWarn(r.Context(), "Terminate failed", "flowKey", flowKey, "error", err)
+			failedAction = "Terminate failed: " + err.Error()
 		}
 		wf.StateOf(r).Del("terminate")
 	}
@@ -702,9 +699,10 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 	}
 	overview.Add(
 		wf.Field().AddLeft("Steps").AddRight(wf.Text(fmt.Sprintf("%d", stepCount))),
-		wf.Field().AddLeft("Created").AddRight(wf.DateTime(createdAt)),
+		wf.Field().AddLeft("Created").AddRight(wf.DateTime(createdAt.Local())),
 		wf.Field().AddLeft("Duration").AddRight(wf.Duration(updatedAt.Sub(startedAt))),
 	)
+	overview.RedrawIfChanged(r, "flowrefresh")
 
 	mmd := workflow.NewFlowRenderer(steps).
 		WithPrimaryColors(mermaid.PrimaryContainer, mermaid.OnPrimaryContainer).
@@ -715,7 +713,7 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 		Render()
 	mmdWidget := wf.Mermaid(mmd).WithZoomPan(true).WithHeight("calc(100vh - 120px)").RedrawIfChanged(r, "flowrefresh")
 	// Seed flowstopped so a flow opened in a terminal state renders the bar
-	// already hidden — Tag.When(false) emits a stable empty placeholder, no
+	// already hidden: Tag.When(false) emits a stable empty placeholder, no
 	// polling kicks off, no first-poll flicker.
 	if !isLiveStatus(statusOf(outcome)) {
 		wf.StateOf(r).Set("flowstopped", "1")
@@ -739,7 +737,7 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 	if len(steps) > 0 {
 		firstStep, err := foremanapi.NewClient(svc).Step(r.Context(), steps[0].StepKey)
 		if err == nil && firstStep != nil {
-			inputForm = renderStateForm(r, "expFlowIn", stateMap(firstStep.State), nil)
+			inputForm = renderStateForm(r, "expFlowIn", stateMap(firstStep.State), nil).RedrawIfChanged(r, "flowrefresh")
 		}
 		lastKey := steps[len(steps)-1].StepKey
 		lastStep := firstStep
@@ -750,11 +748,8 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 			}
 		}
 		if lastStep != nil {
-			merged := stateMap(lastStep.State)
-			for k, v := range stateMap(lastStep.Changes) {
-				merged[k] = v
-			}
-			outputForm = renderStateForm(r, "expFlowOut", merged, nil)
+			output := outputMap(lastStep.State, lastStep.Changes)
+			outputForm = renderStateForm(r, "expFlowOut", output, nil).RedrawIfChanged(r, "flowrefresh")
 		}
 	}
 
@@ -766,7 +761,8 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 			wf.Col("nwx", 10, "left").Add("Status"),
 			wf.Col("nwx", 28, "left").Add("Task"),
 			wf.Col("x", 24, "left").Add("Error"),
-		)
+		).
+		RedrawIfChanged(r, "flowrefresh")
 	flat := flattenSteps(steps, 0)
 	var origin time.Time
 	if len(steps) > 0 {
@@ -775,7 +771,7 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 	logTbl.WithTotalRows(r, len(flat))
 	from, to := logTbl.DisplayRange(r)
 	for _, fs := range flat[from:to] {
-		taskCell := wf.Link("?step=" + fs.step.StepKey).Add(strings.Repeat("    ", fs.depth) + fs.step.TaskName)
+		taskCell := wf.Link("?step=" + fs.step.StepKey).Add(strings.Repeat("\u00a0\u00a0\u00a0\u00a0", fs.depth) + fs.step.TaskName)
 		logTbl.Add(wf.Row().Add(
 			formatDelta(fs.step.UpdatedAt, origin),
 			statusChip(fs.step.Status),
@@ -799,7 +795,10 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 		wf.TabBody("dag").Add(mmdWidget, progressBar),
 		wf.TabBody("log").Add(
 			logTbl,
-			wf.Toolbar().AddLeft(wf.Paginator().ForTable("log")).AddRight(wf.PageSizer().ForTable("log")),
+			wf.Toolbar().
+				AddLeft(wf.Paginator().ForTable("log")).
+				AddRight(wf.PageSizer().ForTable("log")).
+				RedrawIfChanged(r, "flowrefresh"),
 		),
 	)
 	if inputForm != nil {
@@ -821,10 +820,10 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 		embedURL = "/steps/" + url.PathEscape(stepKey) + "?" + q.Encode()
 	}
 	stepModal := wf.SidePanel("step").WithWidth("420px").Add(
-		wf.EmbedHandler(func(w http.ResponseWriter, r *http.Request) {
+		embedPage(r, embedURL, func(w http.ResponseWriter, r *http.Request) error {
 			r.SetPathValue("stepKey", stepKey)
-			_ = svc.StepDetail(w, r)
-		}, r, "GET", embedURL, nil),
+			return svc.StepDetail(w, r)
+		}),
 	)
 
 	continueEmbedURL := ""
@@ -836,9 +835,7 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 		continueEmbedURL = "/continue-flow?" + q.Encode()
 	}
 	continueModal := wf.Modal("continue").WithMinHeight("").Add(
-		wf.EmbedHandler(func(w http.ResponseWriter, r *http.Request) {
-			_ = svc.ContinueFlow(w, r)
-		}, r, "GET", continueEmbedURL, nil),
+		embedPage(r, continueEmbedURL, svc.ContinueFlow),
 	)
 
 	resumeEmbedURL := ""
@@ -850,9 +847,7 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 		resumeEmbedURL = "/resume-flow?" + q.Encode()
 	}
 	resumeModal := wf.Modal("resume").WithMinHeight("").Add(
-		wf.EmbedHandler(func(w http.ResponseWriter, r *http.Request) {
-			_ = svc.ResumeFlow(w, r)
-		}, r, "GET", resumeEmbedURL, nil),
+		embedPage(r, resumeEmbedURL, svc.ResumeFlow),
 	)
 
 	// The flow-level fork re-runs the whole flow as a new self-contained flow by
@@ -868,9 +863,7 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 		forkEmbedURL = "/fork-from-step?" + q.Encode()
 	}
 	forkModal := wf.Modal("fork").WithMinHeight("").Add(
-		wf.EmbedHandler(func(w http.ResponseWriter, r *http.Request) {
-			_ = svc.ForkFromStep(w, r)
-		}, r, "GET", forkEmbedURL, nil),
+		embedPage(r, forkEmbedURL, svc.ForkFromStep),
 	)
 
 	// Render every status-dependent button unconditionally and gate visibility
@@ -918,6 +911,7 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 	page := wf.Page().Add(
 		appBar,
 		svc.navBar(r),
+		wf.Snackbar().Add(failedAction).HideIf(failedAction == "").RedrawIf(failedAction != ""),
 		tabBodies,
 		stepModal,
 		continueModal,
@@ -939,6 +933,19 @@ func (svc *Service) StepDetail(w http.ResponseWriter, r *http.Request) (err erro
 	if err != nil {
 		return errors.Trace(err)
 	}
+	// Only History tells when the step started and which subgraph it called
+	parentFlowKey := strings.TrimSpace(r.URL.Query().Get("flow"))
+	if parentFlowKey != "" {
+		steps, err := foremanapi.NewClient(svc).History(r.Context(), parentFlowKey)
+		if err == nil {
+			recorded := findStep(steps, stepKey)
+			if recorded != nil {
+				step.StartedAt = recorded.StartedAt
+				step.SubgraphKey = recorded.SubgraphKey
+				step.SubgraphName = recorded.SubgraphName
+			}
+		}
+	}
 
 	// Overview tab: high-level metadata. Errors render inline under Status; the
 	// Interrupt payload still gets its own tab because it is a structured map.
@@ -951,7 +958,7 @@ func (svc *Service) StepDetail(w http.ResponseWriter, r *http.Request) (err erro
 	}
 	overview.Add(
 		wf.Field().AddLeft("Depth").AddRight(wf.Text(fmt.Sprintf("%d", step.StepDepth))),
-		wf.Field().AddLeft("Created").AddRight(wf.DateTime(step.CreatedAt)),
+		wf.Field().AddLeft("Created").AddRight(wf.DateTime(step.CreatedAt.Local())),
 	)
 	if step.Attempt > 0 {
 		overview.Add(wf.Field().AddLeft("Attempt").AddRight(wf.Text(fmt.Sprintf("%d", step.Attempt))))
@@ -963,41 +970,17 @@ func (svc *Service) StepDetail(w http.ResponseWriter, r *http.Request) (err erro
 	}
 
 	// Input tab: state snapshot as the task saw it on entry. One row per key.
-	stepState := stateMap(step.State)
-	stepChanges := stateMap(step.Changes)
-	inputForm := wf.Form()
-	inputKeys := make([]string, 0, len(stepState))
-	for k := range stepState {
-		inputKeys = append(inputKeys, k)
-	}
-	sort.Strings(inputKeys)
-	for _, k := range inputKeys {
-		inputForm.Add(stateField(r, stateKeyFor("expIn", k), k, jsonValueString(stepState[k], true), func(s string) any {
-			return wf.Text(s)
-		}))
-	}
+	inputForm := renderStateForm(r, "expIn", stateMap(step.State), nil)
 
-	// Output tab: merged final state (state + changes). Keys carried over from
-	// the input render dimmed; keys actually set/mutated by this step render in
-	// regular color. Only shown when the step has produced at least one change
-	// or reached a status where its output is meaningful.
-	showOutput := len(stepChanges) > 0 || workflow.IsTerminalStatus(step.Status) || step.Status == workflow.StatusInterrupted
+	// Output tab: the state after the step, less the keys it deleted. Keys carried over from the input render
+	// dimmed. Only shown when the step has produced at least one change or reached a status where its output is
+	// meaningful.
+	showOutput := step.Changes.Len() > 0 || workflow.IsTerminalStatus(step.Status) || step.Status == workflow.StatusInterrupted
 	var outputForm any
 	if showOutput {
-		form := wf.Form()
-		outKeys := mergedSortedKeys(stepState, stepChanges)
-		for _, k := range outKeys {
-			val, inChanges := stepChanges[k]
-			if !inChanges {
-				val = stepState[k]
-			}
-			styled := func(s string) any { return wf.Text(s) }
-			if !inChanges {
-				styled = func(s string) any { return wf.TextStyle(s).WithColorDeemphasized() }
-			}
-			form.Add(stateField(r, stateKeyFor("expOut", k), k, jsonValueString(val, true), styled))
-		}
-		outputForm = form
+		outputForm = renderStateForm(r, "expOut", outputMap(step.State, step.Changes), func(k string) bool {
+			return !step.Changes.Has(k)
+		})
 	}
 
 	defaultTab := "input"
@@ -1005,24 +988,9 @@ func (svc *Service) StepDetail(w http.ResponseWriter, r *http.Request) (err erro
 		defaultTab = "output"
 	}
 
-	// Two TabSwitchers sharing the "stepTab" state: one in the AppBar with only
-	// labels, one in the page body with only the matching bodies. WithSelected
-	// is set on the body switcher (where the bodies live) since that's the one
-	// that owns the default-selected key.
 	var interruptForm any
 	if stepInterrupt := stateMap(step.InterruptPayload); len(stepInterrupt) > 0 {
-		f := wf.Form()
-		intrKeys := make([]string, 0, len(stepInterrupt))
-		for k := range stepInterrupt {
-			intrKeys = append(intrKeys, k)
-		}
-		sort.Strings(intrKeys)
-		for _, k := range intrKeys {
-			f.Add(stateField(r, stateKeyFor("expIntr", k), k, jsonValueString(stepInterrupt[k], true), func(s string) any {
-				return wf.Text(s)
-			}))
-		}
-		interruptForm = f
+		interruptForm = renderStateForm(r, "expIntr", stepInterrupt, nil)
 	}
 
 	// A step that called a subgraph names the child flow; its outcome is what the subgraph returned
@@ -1073,7 +1041,6 @@ func (svc *Service) StepDetail(w http.ResponseWriter, r *http.Request) (err erro
 	}
 
 	// Fork takes any step of a tree, but only once the tree's root is closed: a step's own status does not tell
-	parentFlowKey := strings.TrimSpace(r.URL.Query().Get("flow"))
 	forkable := false
 	if parentFlowKey != "" && isForkableStatus(step.Status) {
 		summary, err := foremanapi.NewClient(svc).Summary(r.Context(), parentFlowKey)
@@ -1098,9 +1065,7 @@ func (svc *Service) StepDetail(w http.ResponseWriter, r *http.Request) (err erro
 		forkEmbedURL = "/fork-from-step?" + q.Encode()
 	}
 	forkModal := wf.Modal("fork").WithMinHeight("").Add(
-		wf.EmbedHandler(func(w http.ResponseWriter, r *http.Request) {
-			_ = svc.ForkFromStep(w, r)
-		}, r, "GET", forkEmbedURL, nil),
+		embedPage(r, forkEmbedURL, svc.ForkFromStep),
 	)
 
 	page := wf.Page().Add(
@@ -1123,102 +1088,38 @@ func (svc *Service) Assets(w http.ResponseWriter, r *http.Request) (err error) {
 RunWorkflow renders a form to create and start a workflow with an initial state.
 */
 func (svc *Service) RunWorkflow(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: RunWorkflow
-	state := wf.StateOf(r)
-	workflowURL := strings.TrimSpace(state.Get("workflow"))
+	workflowURL := strings.TrimSpace(wf.StateOf(r).Get("workflow"))
 	if workflowURL == "" {
 		return errors.New("workflow is required", http.StatusBadRequest)
 	}
-
-	stateField := wf.InputText("state", "").
-		WithRows(15).
-		WithWidth("100%").
-		WithTrimSpaces(false)
-
-	runButton := wf.ButtonFilled("submit").Add("Run")
-	cancelButton := wf.ButtonText("").WithHref("^?run=").Add("Cancel")
-
-	form := wf.Form().Add(
-		wf.Field().AddLeft("Initial state").AddRight(stateField),
-		cancelButton,
-		runButton,
-	)
-
-	var errMsg string
-	if form.ReadyToCommit(r) {
-		initialState, parseErr := parseStateRaw(stateField.Value(r))
-		if parseErr != nil {
-			errMsg = parseErr.Error()
-		} else {
-			flowKey, createErr := foremanapi.NewClient(svc).Create(r.Context(), workflowURL, initialState, nil)
-			if createErr == nil {
-				wf.Redirect(w, r, "~/"+Hostname+"/flows/"+url.PathEscape(flowKey))
-				return nil
-			}
-			errMsg = createErr.Error()
-		}
-	}
-
-	var errBanner any
-	if errMsg != "" {
-		errBanner = wf.Snackbar().Add(errMsg).RedrawIf(true)
-	}
-	page := wf.Page().Add(
-		wf.AppBar("Run workflow"),
-		errBanner,
-		form,
-	)
-	return page.Draw(w, r)
+	return drawStateForm(w, r, stateForm{
+		title:  "Run workflow",
+		label:  "Initial state",
+		button: "Run",
+		opener: "run",
+		commit: func(state any) (string, error) {
+			return foremanapi.NewClient(svc).Create(r.Context(), workflowURL, state, nil)
+		},
+	})
 }
 
 /*
 ContinueFlow renders a form to continue a completed flow with additional state.
 */
 func (svc *Service) ContinueFlow(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ContinueFlow
-	state := wf.StateOf(r)
-	flowKey := strings.TrimSpace(state.Get("flow"))
+	flowKey := strings.TrimSpace(wf.StateOf(r).Get("flow"))
 	if flowKey == "" {
 		return errors.New("flow is required", http.StatusBadRequest)
 	}
-
-	stateField := wf.InputText("state", "").
-		WithRows(15).
-		WithWidth("100%").
-		WithTrimSpaces(false)
-
-	continueButton := wf.ButtonFilled("submit").Add("Continue")
-	cancelButton := wf.ButtonText("").WithHref("^?continue=").Add("Cancel")
-
-	form := wf.Form().Add(
-		wf.Field().AddLeft("Additional state").AddRight(stateField),
-		cancelButton,
-		continueButton,
-	)
-
-	var errMsg string
-	if form.ReadyToCommit(r) {
-		additionalState, parseErr := parseStateRaw(stateField.Value(r))
-		if parseErr != nil {
-			errMsg = parseErr.Error()
-		} else {
-			newFlowKey, contErr := foremanapi.NewClient(svc).Continue(r.Context(), flowKey, additionalState, nil)
-			if contErr == nil {
-				wf.Redirect(w, r, "~/"+Hostname+"/flows/"+url.PathEscape(newFlowKey))
-				return nil
-			}
-			errMsg = contErr.Error()
-		}
-	}
-
-	var errBanner any
-	if errMsg != "" {
-		errBanner = wf.TextStyle(errMsg).WithColorError()
-	}
-	page := wf.Page().Add(
-		wf.AppBar("Continue flow"),
-		errBanner,
-		form,
-	)
-	return page.Draw(w, r)
+	return drawStateForm(w, r, stateForm{
+		title:  "Continue flow",
+		label:  "Additional state",
+		button: "Continue",
+		opener: "continue",
+		commit: func(state any) (string, error) {
+			return foremanapi.NewClient(svc).Continue(r.Context(), flowKey, state, nil)
+		},
+	})
 }
 
 /*
@@ -1233,21 +1134,19 @@ func (svc *Service) PollFlow(w http.ResponseWriter, r *http.Request) (err error)
 
 	deadline := time.Now().Add(pollFlowMaxWait)
 	var (
-		token  string
-		status string
-		stop   bool
+		token string
+		stop  bool
 	)
 	for {
-		fp, st, fpErr := foremanapi.NewClient(svc).Fingerprint(r.Context(), flowKey)
-		if fpErr != nil {
-			token = ""
-			status = ""
-			stop = true
-			break
+		fp, status, err := foremanapi.NewClient(svc).Fingerprint(r.Context(), flowKey)
+		if err == nil {
+			token = fp
+			stop = !isLiveStatus(status)
+		} else {
+			// Go on polling through an outage of the foreman, and stop if it does not know the flow
+			token = since
+			stop = errors.StatusCode(err) == http.StatusNotFound && errors.FaultCode(err) == ""
 		}
-		token = fp
-		status = st
-		stop = !isLiveStatus(status)
 		if token != since || stop || time.Now().After(deadline) {
 			break
 		}
@@ -1298,100 +1197,36 @@ const (
 ForkFromStep renders a form to fork a terminal flow from a specific recorded step into a new flow with optional state overrides.
 */
 func (svc *Service) ForkFromStep(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ForkFromStep
-	state := wf.StateOf(r)
-	stepKey := strings.TrimSpace(state.Get("step"))
+	stepKey := strings.TrimSpace(wf.StateOf(r).Get("step"))
 	if stepKey == "" {
 		return errors.New("step is required", http.StatusBadRequest)
 	}
-
-	stateField := wf.InputText("state", "").
-		WithRows(15).
-		WithWidth("100%").
-		WithTrimSpaces(false)
-
-	forkButton := wf.ButtonFilled("submit").Add("Fork")
-	cancelButton := wf.ButtonText("").WithHref("^?fork=").Add("Cancel")
-
-	form := wf.Form().Add(
-		wf.Field().AddLeft("State overrides").AddRight(stateField),
-		cancelButton,
-		forkButton,
-	)
-
-	var errMsg string
-	if form.ReadyToCommit(r) {
-		overrides, parseErr := parseStateRaw(stateField.Value(r))
-		if parseErr != nil {
-			errMsg = parseErr.Error()
-		} else {
-			newFlowKey, forkErr := foremanapi.NewClient(svc).Fork(r.Context(), stepKey, overrides, nil)
-			if forkErr == nil {
-				wf.Redirect(w, r, "~/"+Hostname+"/flows/"+url.PathEscape(newFlowKey))
-				return nil
-			}
-			errMsg = forkErr.Error()
-		}
-	}
-
-	var errBanner any
-	if errMsg != "" {
-		errBanner = wf.TextStyle(errMsg).WithColorError()
-	}
-	page := wf.Page().Add(
-		wf.AppBar("Fork from step"),
-		errBanner,
-		form,
-	)
-	return page.Draw(w, r)
+	return drawStateForm(w, r, stateForm{
+		title:  "Fork from step",
+		label:  "State overrides",
+		button: "Fork",
+		opener: "fork",
+		commit: func(state any) (string, error) {
+			return foremanapi.NewClient(svc).Fork(r.Context(), stepKey, state, nil)
+		},
+	})
 }
 
 /*
 ResumeFlow renders a form to resume an interrupted flow with a resume payload.
 */
 func (svc *Service) ResumeFlow(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ResumeFlow
-	state := wf.StateOf(r)
-	flowKey := strings.TrimSpace(state.Get("flow"))
+	flowKey := strings.TrimSpace(wf.StateOf(r).Get("flow"))
 	if flowKey == "" {
 		return errors.New("flow is required", http.StatusBadRequest)
 	}
-
-	stateField := wf.InputText("state", "").
-		WithRows(15).
-		WithWidth("100%").
-		WithTrimSpaces(false)
-
-	resumeButton := wf.ButtonFilled("submit").Add("Resume")
-	cancelButton := wf.ButtonText("").WithHref("^?resume=").Add("Cancel")
-
-	form := wf.Form().Add(
-		wf.Field().AddLeft("Resume payload").AddRight(stateField),
-		cancelButton,
-		resumeButton,
-	)
-
-	var errMsg string
-	if form.ReadyToCommit(r) {
-		payload, parseErr := parseStateRaw(stateField.Value(r))
-		if parseErr != nil {
-			errMsg = parseErr.Error()
-		} else {
-			resumeErr := foremanapi.NewClient(svc).Resume(r.Context(), flowKey, payload)
-			if resumeErr == nil {
-				wf.Redirect(w, r, "~/"+Hostname+"/flows/"+url.PathEscape(flowKey))
-				return nil
-			}
-			errMsg = resumeErr.Error()
-		}
-	}
-
-	var errBanner any
-	if errMsg != "" {
-		errBanner = wf.TextStyle(errMsg).WithColorError()
-	}
-	page := wf.Page().Add(
-		wf.AppBar("Resume flow"),
-		errBanner,
-		form,
-	)
-	return page.Draw(w, r)
+	return drawStateForm(w, r, stateForm{
+		title:  "Resume flow",
+		label:  "Resume payload",
+		button: "Resume",
+		opener: "resume",
+		commit: func(state any) (string, error) {
+			return flowKey, foremanapi.NewClient(svc).Resume(r.Context(), flowKey, state)
+		},
+	})
 }

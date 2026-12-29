@@ -15,12 +15,12 @@ const Hostname = "agentstudio.dev"
 const Name = "AgentStudio"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 20
+const Version = 21
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `AgentStudio is a developer console for inspecting flows running under the Foreman.`
 
-// ListFlows renders an HTML page with two tabs of flows: the open flows, and the closed flows archived within a window.
+// ListFlows renders an HTML page with two tabs of flows: the open flows, and the flows closed within a window.
 var ListFlows = define.Web{ // MARKER: ListFlows
 	Name: "ListFlows",
 	Host: Hostname, Method: "ANY", Route: "/flows",

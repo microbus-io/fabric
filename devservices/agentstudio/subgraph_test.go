@@ -143,6 +143,18 @@ func TestAgentStudio_SubgraphChildActions(t *testing.T) {
 		return string(body)
 	}
 
+	t.Run("step_that_called_a_subgraph", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		page := stepPage(t, rootSteps[0].StepKey, rootKey)
+		assert.Contains(page, `href="/agentstudio.dev/flows/`+childKey+`"`)
+		assert.Contains(page, ">Child<")
+		assert.Contains(page, "Duration")
+
+		// The step of a subgraph is found in the flow of the root too
+		assert.Contains(stepPage(t, childStepKey, rootKey), "Duration")
+	})
+
 	t.Run("child_of_an_open_root", func(t *testing.T) {
 		assert := testarossa.For(t)
 

@@ -77,7 +77,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: ListFlows
 		agentstudioapi.ListFlows.Name, svc.ListFlows,
 		sub.At(agentstudioapi.ListFlows.Method, agentstudioapi.ListFlows.Route),
-		sub.Description(`ListFlows renders an HTML page with two tabs of flows: the open flows, and the closed flows archived within a window.`),
+		sub.Description(`ListFlows renders an HTML page with two tabs of flows: the open flows, and the flows closed within a window.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: FlowDetail

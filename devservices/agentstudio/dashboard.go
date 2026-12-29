@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"html/template"
 	"sort"
 	"strings"
 	"time"
@@ -60,18 +61,10 @@ func windowKey(window time.Duration) string {
 	return "8h"
 }
 
-// flattenAllSteps walks a flow's History (including subgraph SubHistory) and
-// appends every leaf step. Subgraph wrapper steps are skipped; their children
-// carry the meaningful timing.
-func flattenAllSteps(steps []foremanapi.FlowStep, out []foremanapi.FlowStep) []foremanapi.FlowStep {
-	for _, s := range steps {
-		if s.Subgraph && len(s.SubHistory) > 0 {
-			out = flattenAllSteps(s.SubHistory, out)
-			continue
-		}
-		out = append(out, s)
-	}
-	return out
+// drawChart returns a chart of the ECharts config, a JavaScript object whose data is already escaped. The config is passed
+// as data, since bespa would read braces in it, such as those of an error message, as a template.
+func drawChart(config string) *chart.ChartWidget {
+	return wf.Chart("{{.}}", template.HTML(config)).WithHeight(dashboardChartHeight)
 }
 
 // bucketize returns the index of t in a window of N buckets ending at end.
@@ -154,7 +147,7 @@ func buildStatusTimelineChart(flows []foremanapi.FlowSummary, window time.Durati
 	seriesBlock := strings.Join(seriesJS, ",")
 
 	cfg := fmt.Sprintf(`{
-		title: {text: 'Flows started — by status', left: 10, top: 6, textStyle: {fontSize: 13, fontWeight: 'normal'}},
+		title: {text: 'Flows started - by status', left: 10, top: 6, textStyle: {fontSize: 13, fontWeight: 'normal'}},
 		tooltip: {trigger: 'axis', axisPointer: {type: 'shadow'}},
 		legend: {bottom: 0, type: 'scroll'},
 		grid: {top: 40, bottom: 40, left: 50, right: 16, containLabel: true},
@@ -163,7 +156,7 @@ func buildStatusTimelineChart(flows []foremanapi.FlowSummary, window time.Durati
 		series: [%s]
 	}`, xsJSON, seriesBlock)
 
-	return wf.Chart(cfg, nil).WithHeight(dashboardChartHeight)
+	return drawChart(cfg)
 }
 
 // buildErrorTimelineChart renders failed/terminated/cancelled flow events as a scatter,
@@ -227,7 +220,7 @@ func buildErrorTimelineChart(flows []foremanapi.FlowSummary, window time.Duratio
 			msg = "(no message)"
 		}
 		p := pt{
-			Name:  fmt.Sprintf("%s — %s — %s", clock, e.y, msg),
+			Name:  fmt.Sprintf("%s - %s - %s", clock, e.y, msg),
 			Value: [2]any{e.x, e.y},
 		}
 		switch e.status {
@@ -248,7 +241,7 @@ func buildErrorTimelineChart(flows []foremanapi.FlowSummary, window time.Duratio
 	endMs := end.UnixMilli()
 
 	cfg := fmt.Sprintf(`{
-		title: {text: 'Error events — failed / terminated / cancelled', left: 10, top: 6, textStyle: {fontSize: 13, fontWeight: 'normal'}},
+		title: {text: 'Error events - failed / terminated / cancelled', left: 10, top: 6, textStyle: {fontSize: 13, fontWeight: 'normal'}},
 		tooltip: {trigger: 'item', formatter: '{b}'},
 		legend: {bottom: 0},
 		grid: {top: 40, bottom: 40, left: 50, right: 16, containLabel: true},
@@ -263,7 +256,7 @@ func buildErrorTimelineChart(flows []foremanapi.FlowSummary, window time.Duratio
 		statusPalette[workflow.StatusTerminated], terminatedJSON,
 		statusPalette[workflow.StatusCancelled], cancelledJSON)
 
-	return wf.Chart(cfg, nil).WithHeight(dashboardChartHeight)
+	return drawChart(cfg)
 }
 
 // buildTaskHeatmapChart renders step counts by (task, time bucket).
@@ -272,12 +265,12 @@ func buildTaskHeatmapChart(histories [][]foremanapi.FlowStep, window time.Durati
 	xs := bucketLabels(end, window, dashboardBuckets)
 
 	taskCounts := map[string]int{}
-	var flat []foremanapi.FlowStep
+	var flat []flatStep
 	for _, h := range histories {
-		flat = flattenAllSteps(h, flat)
+		flat = append(flat, flattenSteps(h, 0)...)
 	}
 	for _, s := range flat {
-		taskCounts[s.TaskName]++
+		taskCounts[s.step.TaskName]++
 	}
 	tasks := topKeysByCount(taskCounts, dashboardTopTasks)
 	taskIdx := make(map[string]int, len(tasks))
@@ -288,11 +281,11 @@ func buildTaskHeatmapChart(histories [][]foremanapi.FlowStep, window time.Durati
 	cell := make(map[[2]int]int)
 	maxV := 0
 	for _, s := range flat {
-		ti, ok := taskIdx[s.TaskName]
+		ti, ok := taskIdx[s.step.TaskName]
 		if !ok {
 			continue
 		}
-		bi := bucketize(s.CreatedAt, end, window, dashboardBuckets)
+		bi := bucketize(s.step.CreatedAt, end, window, dashboardBuckets)
 		if bi < 0 {
 			continue
 		}
@@ -317,7 +310,7 @@ func buildTaskHeatmapChart(histories [][]foremanapi.FlowStep, window time.Durati
 	}
 
 	cfg := fmt.Sprintf(`{
-		title: {text: 'Task activity — steps per bucket', left: 10, top: 6, textStyle: {fontSize: 13, fontWeight: 'normal'}},
+		title: {text: 'Task activity - steps per bucket', left: 10, top: 6, textStyle: {fontSize: 13, fontWeight: 'normal'}},
 		tooltip: {position: 'top'},
 		grid: {top: 40, bottom: 60, left: 50, right: 16, containLabel: true},
 		xAxis: {type: 'category', data: %s, axisLabel: {hideOverlap: true}},
@@ -330,29 +323,27 @@ func buildTaskHeatmapChart(histories [][]foremanapi.FlowStep, window time.Durati
 	if rows := len(tasks); rows > 12 {
 		height = fmt.Sprintf("%dpx", 40+24*rows+80)
 	}
-	return wf.Chart(cfg, nil).WithHeight(height)
+	return drawChart(cfg).WithHeight(height)
 }
 
 // buildTaskBoxplotChart renders per-task step-duration distributions in ms.
 func buildTaskBoxplotChart(histories [][]foremanapi.FlowStep) *chart.ChartWidget {
-	var flat []foremanapi.FlowStep
+	var flat []flatStep
 	for _, h := range histories {
-		flat = flattenAllSteps(h, flat)
+		flat = append(flat, flattenSteps(h, 0)...)
 	}
 
 	durations := map[string][]float64{}
 	for _, s := range flat {
-		if s.Status != workflow.StatusCompleted {
+		if s.step.Status != workflow.StatusCompleted {
 			continue
 		}
-		if s.CreatedAt.IsZero() || s.UpdatedAt.IsZero() {
+		if s.step.StartedAt.IsZero() || s.step.UpdatedAt.IsZero() {
 			continue
 		}
-		d := s.UpdatedAt.Sub(s.CreatedAt)
-		if d <= 0 {
-			continue
-		}
-		durations[s.TaskName] = append(durations[s.TaskName], float64(d.Milliseconds()))
+		// The log scale of the axis starts at 1 and has no zero
+		ms := max(1, s.step.UpdatedAt.Sub(s.step.StartedAt).Milliseconds())
+		durations[s.step.TaskName] = append(durations[s.step.TaskName], float64(ms))
 	}
 
 	// Sort tasks by median descending so slow tasks land on the left.
@@ -386,7 +377,7 @@ func buildTaskBoxplotChart(histories [][]foremanapi.FlowStep) *chart.ChartWidget
 	dataJSON, _ := json.Marshal(data, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
 
 	cfg := fmt.Sprintf(`{
-		title: {text: 'Task duration — completed steps (ms)', left: 10, top: 6, textStyle: {fontSize: 13, fontWeight: 'normal'}},
+		title: {text: 'Task duration - completed steps (ms)', left: 10, top: 6, textStyle: {fontSize: 13, fontWeight: 'normal'}},
 		tooltip: {trigger: 'item'},
 		grid: {top: 40, bottom: 80, left: 60, right: 16, containLabel: true},
 		xAxis: {type: 'category', data: %s, axisLabel: {rotate: 35, fontSize: 11, interval: 0}},
@@ -394,7 +385,7 @@ func buildTaskBoxplotChart(histories [][]foremanapi.FlowStep) *chart.ChartWidget
 		series: [{type: 'boxplot', itemStyle: {color: '%s', borderColor: '%s'}, data: %s}]
 	}`, namesJSON, statusPalette[workflow.StatusCompleted], statusPalette[workflow.StatusCompleted], dataJSON)
 
-	return wf.Chart(cfg, nil).WithHeight(dashboardChartHeight)
+	return drawChart(cfg)
 }
 
 // fiveNumber returns [min, Q1, median, Q3, max] for a sorted slice.
