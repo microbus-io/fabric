@@ -1003,12 +1003,9 @@ func (c *Connector) handleRequest(
 			convertedErr.StatusCode = http.StatusRequestEntityTooLarge
 		}
 		statusCode := cmp.Or(convertedErr.StatusCode, http.StatusInternalServerError)
-		failed := statusCode >= 500
-		logFunc := c.LogWarn
-		if failed {
+		logFunc := c.LogInfo
+		if statusCode >= 500 {
 			logFunc = c.LogError
-		} else if statusCode == http.StatusNotFound {
-			logFunc = c.LogInfo
 		}
 		logFunc(ctx, "Handling request",
 			"error", convertedErr,
@@ -1019,7 +1016,7 @@ func (c *Connector) handleRequest(
 
 		// OpenTelemetry: record the error
 		span.SetError(convertedErr)
-		if failed {
+		if statusCode >= 500 && statusCode != http.StatusServiceUnavailable {
 			c.ForceTrace(ctx)
 		}
 

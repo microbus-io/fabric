@@ -625,7 +625,7 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// OpenTelemetry: record the status code
 		span.SetOK(statusCode)
 	}
-	if refusal == nil && (err != nil || statusCode >= 500) {
+	if refusal == nil && (err != nil || statusCode >= 500 && statusCode != http.StatusServiceUnavailable) {
 		svc.ForceTrace(ctx)
 	}
 

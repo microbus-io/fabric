@@ -538,6 +538,11 @@ Outside `LOCAL` and `TESTING`, an external client sees the message of a `4xx`, w
 return errors.New("another person has this email", http.StatusConflict, "cause", err.Error())
 ```
 
+The status of the error that an endpoint returns also decides how its microservice reports it. A `5xx` is logged as an
+error and any other status as info, and a `5xx` other than `503` also has the trace exported in `PROD`. So return a `503`
+for a failure that is known and temporary, such as a provider that is down, and a `500` or a `502` for one that someone
+should look into.
+
 A fault code names the cause of an error independent of its status code, so that a caller can act on the cause without
 parsing the message. Read it with `errors.FaultCode(err)`. It survives wrapping and the bus, and is not shown to
 external clients outside `LOCAL` and `TESTING`. The framework marks two of the errors it raises:

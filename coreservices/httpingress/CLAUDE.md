@@ -329,7 +329,7 @@ rejects a certificate that does not name the attacker's domain, and so does a pr
 What remains is a plain-HTTP ingress the attacker cannot reach directly, LOCAL on a developer's machine above all,
 with the victim's browser as the bridge. The `Hosts` middleware closes it by checking the host of every request
 against `AllowedHosts` and refusing others with `421`. It is a middleware of its own rather than part of CORS because
-CORS sees only requests that carry `Origin`. It sits after `Logger`, so a refused request is logged as a warning and a
+CORS sees only requests that carry `Origin`. It sits after `Logger`, so a refused request is logged and a
 name missing from the list shows in the logs, where deployed modes redact the response. It sits before `Enter`, so
 nothing after it, including middleware a project inserts there, sees an unknown name.
 
@@ -449,9 +449,10 @@ microservice passed on. `net/http` panics on most of those, after the point wher
 client would get a closed connection and the metrics would miss the request (`TestHTTPIngress_InvalidStatusCode`).
 `ErrorPrinter` does the same for the status of an error.
 
-The trace is forced on a panic and on any 5xx from the middleware chain or the WebSocket edge, which covers the server
-errors the ingress answers itself, such as a failed token exchange or the edge's refusals of an upgrade. It is not
-forced on a 4xx: the ingress's requests come from outside, and a client could otherwise set off a broadcast to every
+The trace is forced on a panic and on any 5xx other than `503` from the middleware chain or the WebSocket edge, which
+covers the server errors the ingress answers itself, such as a failed token exchange. A `503` forces none, as in the
+connector (`connector/CLAUDE.md`, "Trace sampling"), or the ingress would force the trace of every `503` that a
+microservice returns (`TestHTTPIngress_ForcedTraces`). It is not forced on a 4xx: the ingress's requests come from outside, and a client could otherwise set off a broadcast to every
 microservice at will, for instance with ack timeouts to hostnames that do not exist. A microservice that fails
 downstream forces its own trace, which brings in the ingress's spans. The `error` attribute of the request metrics stays
 `OK` for an error that `ErrorPrinter` answered, as the connector's does for a status a handler wrote, so a downstream
@@ -1249,8 +1250,8 @@ the relay must never pass on one that a client sends: a client that could raise 
 its step again.
 
 Do not give the first two a 5xx status, `severed` included, which is a `503` elsewhere. The connector logs a 5xx as an
-error and forces a trace, a broadcast to every microservice, so a client could set off both at will by disconnecting, and
-every deploy and every connection that reaches its maximum lifetime would. Nor `undelivered` to the first: the relay is
+error, a `503` included, in each microservice that returns it, so a client could fill the error log at will by
+disconnecting, and every deploy and every connection that reaches its maximum lifetime would add to it. Nor `undelivered` to the first: the relay is
 a handler, and the connector clears that code from the error a handler returns.
 
 When the ingress replica that holds the connection is gone, no relay is there to answer, and the caller gets
@@ -1274,7 +1275,7 @@ or a 5xx, and the size is bounded, to that of the errors which Dwarf reads over 
 alone, and is a `500` when the body has none, as on the bus, where the caller's connector reads an error's status from
 its body and not from the status line. Falling back to the status line would make two places to look for it.
 
-A client's 5xx is logged as an error and forces a trace, as that of a microservice does. It tells of a failure, and PROD
+A client's 5xx is logged as an error and, unless it is a `503`, forces a trace, as that of a microservice does. It tells of a failure, and PROD
 exports the spans of a failed step only if its trace is forced. A client cannot set it off on its own, since it can only
 answer a call that it was sent.
 

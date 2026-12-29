@@ -1155,7 +1155,8 @@ entries roll out without an explicit TTL sweep. Buffer capacity is fixed at 8192
 `ForceTrace` broadcasts to `https://all:888/trace?id=...` so every microservice with spans on that trace exports its
 share - without this fan-out only the connector that hit the error would flush.
 
-An error a handler returns forces its trace only with a 5xx status, a time budget that ran out included. Most 4xx are
+An error a handler returns forces its trace only with a 5xx status other than `503`, a time budget that ran out
+included (`TestConnector_ErrorGrading`). Most 4xx are
 outcomes, not failures: a `404` from a lookup, a `401` or `403`, a `400` from validating what a user sent. A client can
 set them off at will on any public endpoint, and each forced trace costs a broadcast to every microservice. An
 `undelivered` `404` that a handler returns forces the trace too, since the handler's reply is a `502` (see "Fault
@@ -1163,10 +1164,18 @@ codes mark the errors that callers decide on"): the endpoint exists, so a depend
 report. Do not exempt a handler that builds a downstream URL from what the client sent. One that returns that `404`
 without handling it has a bug too, even though a client can then set it off at will.
 
-The log grades a handler's error by the same rule, so that the log and the trace agree on what failed: a 5xx is logged
-as an error, a `404` as info and any other 4xx as a warning, as the HTTP ingress's `Logger` middleware grades them. A
-client that sets off 4xx at will would otherwise fill the error log of the microservice it reaches, and
-`microbus_log_messages` with the `ERROR` severity, which is what alerts watch.
+A `503` tells of a condition that is known and temporary, such as a dependency that is down or a shutdown. In an outage
+every request can end with one, which is the worst time to add a broadcast for each. A microservice that expects an
+error returns it as a `503`, and a caller that takes it for a failure returns another 5xx, which forces the trace. The
+cost is that the trace of work that was `severed`, such as by a replica that crashed, is not exported in `PROD` unless
+something else forces it. Do not exempt the `502` of a missing dependency, which is a bug to report, nor the `504`, whose
+trace shows where the time went.
+
+The log grades a handler's error by its status too: a 5xx is logged as an error, and any other status as info, as the
+HTTP ingress's `Logger` middleware grades them. A client can set off 4xx at will, so a warning for each would tell an
+operator nothing: their rate is in the request metrics, by status code. A `503` is logged as an error though it forces
+no trace, or an outage could pass without one in the log, and in `microbus_log_messages` with the `ERROR` severity,
+which is what alerts watch.
 
 ### OTLP exporter resilience
 
@@ -1456,7 +1465,7 @@ ends while it waits for the key: that is the request's error, not the token's, a
 shutdown that cancels the request answers `undelivered`, and a budget that runs out a `504`
 (`TestConnector_ActorKeyWaitUndeliveredByShutdown`).
 
-The 401 is the caller's answer, and the request's log and trace follow its status: a warning, no forced trace. A failed
+The 401 is the caller's answer, and the request's log and trace follow its status: info, no forced trace. A failed
 fetch is the operator's concern, so `fetchActorKeys` logs it as an error and forces the trace of the request that
 started it. Reporting it there rather than per request also bounds it: the store pauses for a second after a failed
 fetch, while every request that waits on it fails with it.

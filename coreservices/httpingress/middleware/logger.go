@@ -51,11 +51,8 @@ func Logger(logger service.Logger) Middleware {
 				}
 				logFunc := logger.LogError
 				maxLen := 2048
-				if statusCode == http.StatusNotFound {
+				if statusCode < 500 {
 					logFunc = logger.LogInfo
-					maxLen = 512
-				} else if statusCode < 500 {
-					logFunc = logger.LogWarn
 					maxLen = 512
 				}
 				logFunc(r.Context(), "Serving",

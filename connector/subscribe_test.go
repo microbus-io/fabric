@@ -26,6 +26,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"os"
@@ -4560,5 +4561,54 @@ func TestConnector_SpanOfFailedAnswer(t *testing.T) {
 			}
 		}
 		assert.Equal(test.statusCode, statusCode)
+	}
+}
+
+// TestConnector_ErrorGrading checks at which level the error of a handler is logged, and whether it forces its trace.
+func TestConnector_ErrorGrading(t *testing.T) {
+	t.Parallel()
+	var server *Connector
+	var traceID string
+	server, client := answersPair(t, "error.grading.connector", func(w http.ResponseWriter, r *http.Request) error {
+		traceID = server.Span(r.Context()).TraceID()
+		statusCode, _ := strconv.Atoi(r.URL.Query().Get("status"))
+		return errors.New("failed", statusCode)
+	})
+	// As in PROD, only the traces that are selected are exported
+	server.traceProcessor = newSelectiveProcessor(tracetest.NewInMemoryExporter(), 128)
+	tracer := sdktrace.NewTracerProvider().Tracer("")
+	server.tracer.Store(&tracer)
+	var logged bytes.Buffer
+	server.logger.Store(slog.New(slog.NewTextHandler(&logged, nil)))
+
+	for _, test := range []struct {
+		statusCode int
+		level      string
+		forced     bool
+	}{
+		{http.StatusBadRequest, "INFO", false},
+		{http.StatusUnauthorized, "INFO", false},
+		{http.StatusForbidden, "INFO", false},
+		{http.StatusNotFound, "INFO", false},
+		{http.StatusInternalServerError, "ERROR", true},
+		{http.StatusBadGateway, "ERROR", true},
+		{http.StatusServiceUnavailable, "ERROR", false},
+		{http.StatusGatewayTimeout, "ERROR", true},
+	} {
+		assert := testarossa.For(t)
+		_, err := client.Request(t.Context(), pub.GET("https://error.grading.connector/answers"),
+			pub.QueryArg("status", test.statusCode))
+		assert.Equal(test.statusCode, errors.StatusCode(err))
+
+		// The error is logged and its trace selected before the reply is sent
+		assert.Contains(logged.String(), "level="+test.level+" msg=\"Handling request\"", test.statusCode)
+		assert.Contains(logged.String(), "code="+strconv.Itoa(test.statusCode))
+		logged.Reset()
+		processor := server.traceProcessor
+		processor.mux.Lock()
+		forced := processor.selected1[traceID]
+		processor.mux.Unlock()
+		assert.NotEqual("", traceID)
+		assert.Equal(test.forced, forced, test.statusCode)
 	}
 }

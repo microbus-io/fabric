@@ -62,6 +62,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/accesstoken"
 	"github.com/microbus-io/fabric/coreservices/bearertoken"
 	"github.com/microbus-io/fabric/coreservices/bearertoken/bearertokenapi"
+	"github.com/microbus-io/fabric/coreservices/configurator"
 	"github.com/microbus-io/fabric/coreservices/control/controlapi"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/coreservices/httpingress/middleware"
@@ -5192,4 +5193,76 @@ func TestHTTPIngress_OnObserveOpenSockets(t *testing.T) { // MARKER: OpenSockets
 		assert.Equal("1", closed(t, "replaced"))
 		assert.Equal("1", closed(t, "killed"))
 	})
+}
+
+// TestHTTPIngress_ForcedTraces checks which responses of the ingress force their trace, in PROD, where only the traces
+// that are forced are exported.
+func TestHTTPIngress_ForcedTraces(t *testing.T) {
+	// No parallel - sets environment variables, and the configurator reads the working directory
+	t.Chdir(t.TempDir())
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	var mux sync.Mutex
+	spans := ""
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.HasSuffix(r.URL.Path, "/traces") {
+			mux.Lock()
+			spans += string(body)
+			mux.Unlock()
+		}
+	}))
+	defer collector.Close()
+	for name, value := range map[string]string{
+		"MICROBUS_DEPLOYMENT":         connector.PROD,
+		"MICROBUS_PLANE":              utils.RandomIdentifier(12),
+		"OTEL_EXPORTER_OTLP_ENDPOINT": collector.URL,
+		"OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+	} {
+		env.Push(name, value)
+		defer env.Pop(name)
+	}
+
+	port := "22089"
+	err := os.WriteFile("config.yaml", []byte(Hostname+":\n  Ports: "+port+"\n  AllowedHosts: localhost\n"), 0o600)
+	assert.NoError(err)
+	svc := NewService()
+	svc.Middleware().Append("Fail", func(next connector.HTTPHandler) connector.HTTPHandler {
+		return func(w http.ResponseWriter, r *http.Request) (err error) {
+			statusCode, _ := strconv.Atoi(r.URL.Query().Get("status"))
+			return errors.New("failed", statusCode)
+		}
+	})
+	app := application.New() // RunInTest would run it in TESTING, where every trace is exported
+	app.Add(configurator.NewService())
+	app.Add(svc)
+	err = app.Startup(ctx)
+	if err != nil && strings.Contains(err.Error(), "insecure transport") {
+		t.Skip("PROD does not start over NATS without TLS")
+	}
+	if !assert.NoError(err) {
+		return
+	}
+	forced := map[int]bool{
+		http.StatusBadRequest:          false,
+		http.StatusInternalServerError: true,
+		http.StatusServiceUnavailable:  false,
+		http.StatusGatewayTimeout:      true,
+	}
+	for statusCode := range forced {
+		res, err := http.Get(fmt.Sprintf("http://localhost:%s/any/fail-%d?status=%d", port, statusCode, statusCode))
+		if assert.NoError(err) {
+			res.Body.Close()
+			assert.Equal(statusCode, res.StatusCode)
+		}
+	}
+	err = app.Shutdown(ctx) // Exports the spans
+	assert.NoError(err)
+
+	mux.Lock()
+	defer mux.Unlock()
+	for statusCode, isForced := range forced {
+		assert.Equal(isForced, strings.Contains(spans, fmt.Sprintf("/any/fail-%d", statusCode)), statusCode)
+	}
 }

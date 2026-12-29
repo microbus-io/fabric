@@ -83,8 +83,9 @@ func TestLogger_Level(t *testing.T) {
 
 	for statusCode, level := range map[int]string{
 		http.StatusNotFound:            "Info",
-		http.StatusBadRequest:          "Warn",
+		http.StatusBadRequest:          "Info",
 		http.StatusInternalServerError: "Error",
+		http.StatusServiceUnavailable:  "Error",
 	} {
 		logger := &pathLogger{}
 		r, _ := http.NewRequest("GET", "http://app.example/svc/path", nil)
