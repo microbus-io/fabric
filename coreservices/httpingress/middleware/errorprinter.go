@@ -156,4 +156,4 @@ func printedProperties(properties map[string]any, redact bool) map[string]any {
 }
 
 // reservedErrorFields are the names of the fields of an error, which a property cannot take.
-var reservedErrorFields = []string{"error", "statusCode", "faultCode", "severity", "stack", "trace"}
+var reservedErrorFields = []string{"error", "statusCode", "faultCode", "stack", "trace"}
