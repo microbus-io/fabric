@@ -22,6 +22,7 @@ import (
 
 	"github.com/microbus-io/errors"
 
+	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/exampleservices/eventsource/eventsourceapi"
 )
 
@@ -43,6 +44,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	return nil
 }
 
@@ -55,7 +59,8 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 Register attempts to register a new user.
 */
 func (svc *Service) Register(ctx context.Context, email string) (allowed bool, err error) { // MARKER: Register
-	// Trigger a synchronous event to check if any event sink blocks the registration
+	// Trigger a synchronous event to check if any event sink blocks the registration.
+	// If there are no event sinks, there are no responses to iterate over, and the registration is allowed.
 	for r := range eventsourceapi.NewMulticastTrigger(svc).OnAllowRegister(ctx, email) {
 		allowed, err := r.Get()
 		if err != nil {

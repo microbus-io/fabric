@@ -31,7 +31,7 @@ const Hostname = "eventsource.example"
 const Name = "EventSource"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 271
+const Version = 272
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The event source microservice fires events that are caught by the event sink microservice.`
@@ -45,12 +45,12 @@ var OnAllowRegister = define.OutboundEvent{ // MARKER: OnAllowRegister
 
 // OnAllowRegisterIn are the input arguments of OnAllowRegister.
 type OnAllowRegisterIn struct { // MARKER: OnAllowRegister
-	Email string `json:"email,omitzero"`
+	Email string `json:"email,omitzero" jsonschema_description:"Email is the address of the user to register"`
 }
 
 // OnAllowRegisterOut are the output arguments of OnAllowRegister.
 type OnAllowRegisterOut struct { // MARKER: OnAllowRegister
-	Allow bool `json:"allow,omitzero"`
+	Allow bool `json:"allow,omitzero" jsonschema_description:"Allow is false to block the registration"`
 }
 
 // OnRegistered is triggered after successful registration.
@@ -62,7 +62,7 @@ var OnRegistered = define.OutboundEvent{ // MARKER: OnRegistered
 
 // OnRegisteredIn are the input arguments of OnRegistered.
 type OnRegisteredIn struct { // MARKER: OnRegistered
-	Email string `json:"email,omitzero"`
+	Email string `json:"email,omitzero" jsonschema_description:"Email is the address of the registered user"`
 }
 
 // OnRegisteredOut are the output arguments of OnRegistered.
@@ -78,10 +78,10 @@ var Register = define.Function{ // MARKER: Register
 
 // RegisterIn are the input arguments of Register.
 type RegisterIn struct { // MARKER: Register
-	Email string `json:"email,omitzero"`
+	Email string `json:"email,omitzero" jsonschema_description:"Email is the address of the user to register"`
 }
 
 // RegisterOut are the output arguments of Register.
 type RegisterOut struct { // MARKER: Register
-	Allowed bool `json:"allowed,omitzero"`
+	Allowed bool `json:"allowed,omitzero" jsonschema_description:"Allowed is false if an event sink blocked the registration"`
 }

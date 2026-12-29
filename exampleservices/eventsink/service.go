@@ -18,10 +18,14 @@ package eventsink
 
 import (
 	"context"
+	"net/http"
 	"net/mail"
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
 )
 
 var (
@@ -41,6 +45,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	return nil
 }
 
@@ -50,15 +57,14 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-OnAllowRegister blocks registrations from gmail and hotmail domains.
+OnAllowRegister blocks registrations from gmail and hotmail domains, and of emails that are already registered.
 */
 func (svc *Service) OnAllowRegister(ctx context.Context, email string) (allow bool, err error) { // MARKER: OnAllowRegister
 	svc.LogInfo(ctx, "OnAllowRegister", "email", email)
-	address, err := mail.ParseAddress(strings.ToLower(email))
+	email, err = normalizeEmail(email)
 	if err != nil {
 		return false, nil
 	}
-	email = address.Address
 	if strings.HasSuffix(email, "@gmail.com") || strings.HasSuffix(email, ".gmail.com") ||
 		strings.HasSuffix(email, "@hotmail.com") || strings.HasSuffix(email, ".hotmail.com") {
 		return false, nil
@@ -78,9 +84,13 @@ OnRegistered keeps track of registrations.
 */
 func (svc *Service) OnRegistered(ctx context.Context, email string) (err error) { // MARKER: OnRegistered
 	svc.LogInfo(ctx, "OnRegistered", "email", email)
+	email, err = normalizeEmail(email)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	plane := svc.Plane()
 	mux.Lock()
-	registrations[plane] = append(registrations[plane], strings.ToLower(email))
+	registrations[plane] = append(registrations[plane], email)
 	mux.Unlock()
 	return nil
 }
@@ -95,4 +105,13 @@ func (svc *Service) Registered(ctx context.Context) (emails []string, err error)
 	emails = append(emails, registrations[plane]...)
 	mux.Unlock()
 	return emails, nil
+}
+
+// normalizeEmail returns the bare address in lowercase, so that two spellings of an email compare as equal.
+func normalizeEmail(email string) (normalized string, err error) {
+	address, err := mail.ParseAddress(strings.ToLower(email))
+	if err != nil {
+		return "", errors.New("invalid email", http.StatusBadRequest)
+	}
+	return address.Address, nil
 }

@@ -19,7 +19,7 @@ general:
   hostname: eventsink.example
   description: The event sink microservice handles events that are fired by the event source microservice.
   package: github.com/microbus-io/fabric/exampleservices/eventsink
-  modifiedAt: "2026-06-30T01:49:24Z"
+  modifiedAt: "2026-12-29T17:24:28Z"
 
 functions:
   Registered:
@@ -31,7 +31,7 @@ functions:
 inboundEvents:
   OnAllowRegister:
     signature: OnAllowRegister(email string) (allow bool)
-    description: OnAllowRegister blocks registrations from gmail and hotmail domains.
+    description: OnAllowRegister blocks registrations from gmail and hotmail domains, and of emails that are already registered.
     package: github.com/microbus-io/fabric/exampleservices/eventsource/eventsourceapi
   OnRegistered:
     signature: OnRegistered(email string)

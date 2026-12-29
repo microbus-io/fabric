@@ -31,7 +31,7 @@ const Hostname = "hello.example"
 const Name = "Hello"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 327
+const Version = 328
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Hello microservice demonstrates the various capabilities of a microservice.`

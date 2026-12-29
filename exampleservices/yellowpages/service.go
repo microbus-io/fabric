@@ -62,6 +62,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up. It opens the database and applies its migrations.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	dataSourceName := svc.SQLDataSourceName()
 	if dataSourceName == "" && svc.Deployment() == connector.LOCAL {
 		dataSourceName = "file:local.sqlite"

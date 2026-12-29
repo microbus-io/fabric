@@ -398,7 +398,7 @@ deliveries in flight, long after the registration method has returned. Anything 
 registration is therefore shared by every delivery, so it captures only what is read-only (the handler, the route, the
 options) and declares its `in`, `out` and `err` inside, returning `marshalFunction`'s result directly. The
 registration's named `err` return must not be assigned from inside the callback: when it was, concurrent deliveries
-raced on it and could return each other's errors. `TestEventsource_OnAllowRegister` fires concurrent deliveries with
+raced on it and could return each other's errors. `TestEventSource_OnAllowRegister` fires concurrent deliveries with
 distinct errors and checks each response's own, which catches a regression under `-race`.
 
 ## Each multicast response gets outputs of its own

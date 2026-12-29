@@ -613,59 +613,56 @@ func TestYellowPages_DemoErrors(t *testing.T) { // MARKER: Demo
 	t.Parallel()
 	ctx := t.Context()
 
-	for _, deployment := range []string{connector.LOCAL, connector.LAB} {
+	t.Run(connector.LOCAL, func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// The app is not run with RunInTest, which sets the deployment to TESTING
+		dataSourceName := "file:" + filepath.Join(t.TempDir(), "test.sqlite")
+		configuratorMock := configurator.NewMock()
+		configuratorMock.MockValues(func(ctx context.Context, names []string) (values map[string]string, err error) {
+			return map[string]string{yellowpagesapi.SQLDataSourceName.Name: dataSourceName}, nil
+		})
+		svc := NewService()
+		tester := connector.New("tester.client")
+		app := application.New()
+		app.Add(configuratorMock)
+		app.Add(svc, tester)
+		plane := rand.Text()
+		for _, s := range []service.Service{configuratorMock, svc, tester} {
+			s.SetPlane(plane)
+			s.SetDeployment(connector.LOCAL)
+		}
+		if !assert.NoError(app.Startup(ctx)) {
+			return
+		}
+		defer app.Shutdown(ctx)
+		client := yellowpagesapi.NewClient(tester)
+
+		// A 4xx always tells what is wrong with the request
+		page := submitDemo(t, client, "POST", "/persons", `{"firstName":"Ron","email":"ron@hogwarts.edu"}`)
+		assert.Contains(page, ">400<")
+		assert.Contains(page, "LastName")
+		assert.Contains(page, ".go:")
+
+		_, err := svc.db.ExecContext(ctx, "DROP TABLE persons")
+		assert.NoError(err)
+		page = submitDemo(t, client, "GET", "/persons", "")
+		assert.Contains(page, ">500<")
+		assert.Contains(page, "no such table")
+		assert.Contains(page, ".go:")
+	})
+
+	for _, deployment := range []string{connector.LAB, connector.PROD} {
 		t.Run(deployment, func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			// The app is not run with RunInTest, which sets the deployment to TESTING
-			dataSourceName := "file:" + filepath.Join(t.TempDir(), "test.sqlite")
-			configuratorMock := configurator.NewMock()
-			configuratorMock.MockValues(func(ctx context.Context, names []string) (values map[string]string, err error) {
-				return map[string]string{yellowpagesapi.SQLDataSourceName.Name: dataSourceName}, nil
-			})
+			// Not started, since an example refuses to start in LAB and PROD
 			svc := NewService()
-			tester := connector.New("tester.client")
-			app := application.New()
-			app.Add(configuratorMock)
-			app.Add(svc, tester)
-			plane := rand.Text()
-			for _, s := range []service.Service{configuratorMock, svc, tester} {
-				s.SetPlane(plane)
-				s.SetDeployment(deployment)
-			}
-			configuratorMock.SetDeployment(connector.TESTING) // A mock does not start in LAB
-			if !assert.NoError(app.Startup(ctx)) {
-				return
-			}
-			defer app.Shutdown(ctx)
-			client := yellowpagesapi.NewClient(tester)
-			details := deployment == connector.LOCAL
-
-			// A 4xx always tells what is wrong with the request
-			page := submitDemo(t, client, "POST", "/persons", `{"firstName":"Ron","email":"ron@hogwarts.edu"}`)
-			assert.Contains(page, ">400<")
-			assert.Contains(page, "LastName")
-			assert.Equal(details, strings.Contains(page, ".go:"))
-
-			_, err := svc.db.ExecContext(ctx, "DROP TABLE persons")
-			assert.NoError(err)
-			page = submitDemo(t, client, "GET", "/persons", "")
-			assert.Contains(page, ">500<")
-			assert.Equal(details, strings.Contains(page, "no such table"))
-			assert.Equal(details, strings.Contains(page, ".go:"))
-			assert.Equal(!details, strings.Contains(page, "Internal Server Error"))
+			svc.SetDeployment(deployment)
+			assert.Equal("last name is required", svc.errorDetails(errors.New("last name is required", http.StatusBadRequest)))
+			assert.Equal("Internal Server Error", svc.errorDetails(errors.New("no such table")))
 		})
 	}
-
-	t.Run(connector.PROD, func(t *testing.T) {
-		assert := testarossa.For(t)
-
-		// Not started, since a microservice refuses to start in PROD over NATS without TLS
-		svc := NewService()
-		svc.SetDeployment(connector.PROD)
-		assert.Equal("last name is required", svc.errorDetails(errors.New("last name is required", http.StatusBadRequest)))
-		assert.Equal("Internal Server Error", svc.errorDetails(errors.New("no such table")))
-	})
 }
 
 // errorStatus returns the HTTP status code of err, or 0 for no error.

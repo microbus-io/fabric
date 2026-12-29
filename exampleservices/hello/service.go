@@ -25,8 +25,9 @@ import (
 	"strings"
 
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/control/controlapi"
 	"github.com/microbus-io/fabric/frame"
-	"github.com/microbus-io/fabric/pub"
 
 	"github.com/microbus-io/fabric/exampleservices/calculator/calculatorapi"
 	"github.com/microbus-io/fabric/exampleservices/hello/helloapi"
@@ -50,6 +51,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	return nil
 }
 
@@ -97,21 +101,19 @@ Ping all microservices and list them.
 */
 func (svc *Service) Ping(w http.ResponseWriter, r *http.Request) error { // MARKER: Ping
 	var buf bytes.Buffer
-	ch := svc.Publish(
-		r.Context(),
-		pub.GET("https://all:888/ping"),
-		pub.Multicast(),
-	)
-	for i := range ch {
-		res, err := i.Get()
-		if err == nil {
-			fromHost := frame.Of(res).FromHost()
-			fromID := frame.Of(res).FromID()
-			buf.WriteString(fromID)
-			buf.WriteString(".")
-			buf.WriteString(fromHost)
-			buf.WriteString("\r\n")
+	// Every microservice serves the control API, also at the hostname "all"
+	for res := range controlapi.NewMulticastClient(svc).ForHost("all").Ping(r.Context()) {
+		_, err := res.Get()
+		if err != nil {
+			continue // List only the microservices that respond
 		}
+		// The frame of the response identifies the microservice that sent it
+		fromHost := frame.Of(res.HTTPResponse).FromHost()
+		fromID := frame.Of(res.HTTPResponse).FromID()
+		buf.WriteString(fromID)
+		buf.WriteString(".")
+		buf.WriteString(fromHost)
+		buf.WriteString("\r\n")
 	}
 
 	w.Header().Set("Content-Type", "text/plain")
@@ -134,13 +136,13 @@ func (svc *Service) Calculator(w http.ResponseWriter, r *http.Request) error { /
 
 	// X
 	x := r.FormValue("x")
-	buf.WriteString(`<tr><td>X</td><td><input name=x type=input value="`)
+	buf.WriteString(`<tr><td>X</td><td><input name=x type=text value="`)
 	buf.WriteString(html.EscapeString(x))
-	buf.WriteString(`"></td><tr>`)
+	buf.WriteString(`"></td></tr>`)
 
 	// Op
 	op := r.FormValue("op")
-	buf.WriteString(`<tr><td>Op</td><td><select name=op>"`)
+	buf.WriteString(`<tr><td>Op</td><td><select name=op>`)
 	for _, o := range []string{"+", "-", "*", "/"} {
 		buf.WriteString(`<option value="`)
 		buf.WriteString(o)
@@ -152,24 +154,24 @@ func (svc *Service) Calculator(w http.ResponseWriter, r *http.Request) error { /
 		buf.WriteString(o)
 		buf.WriteString(`</option>`)
 	}
-	buf.WriteString(`</select></td><tr>`)
+	buf.WriteString(`</select></td></tr>`)
 
 	// Y
 	y := r.FormValue("y")
-	buf.WriteString(`<tr><td>Y</td><td><input name=y type=input value="`)
+	buf.WriteString(`<tr><td>Y</td><td><input name=y type=text value="`)
 	buf.WriteString(html.EscapeString(y))
-	buf.WriteString(`"></td><tr>`)
+	buf.WriteString(`"></td></tr>`)
 
 	// Result
 	buf.WriteString(`<tr><td>=</td><td id=result>`)
 	if x != "" && y != "" && op != "" {
 		xx, err := strconv.Atoi(x)
 		if err != nil {
-			return errors.Trace(err)
+			return errors.New("x must be an integer", http.StatusBadRequest)
 		}
 		yy, err := strconv.Atoi(y)
 		if err != nil {
-			return errors.Trace(err)
+			return errors.New("y must be an integer", http.StatusBadRequest)
 		}
 		// Call the calculator service using its client
 		_, _, _, result, err := calculatorapi.NewClient(svc).Arithmetic(r.Context(), xx, op, yy)
@@ -179,7 +181,7 @@ func (svc *Service) Calculator(w http.ResponseWriter, r *http.Request) error { /
 			buf.WriteString(strconv.Itoa(result))
 		}
 	}
-	buf.WriteString(`</td><tr>`)
+	buf.WriteString(`</td></tr>`)
 
 	buf.WriteString(`</table>`)
 	buf.WriteString(`<input type=submit value="Calculate">`)
@@ -209,8 +211,10 @@ func (svc *Service) BusPNG(w http.ResponseWriter, r *http.Request) (err error) {
 Localization prints hello in the language best matching the request's Accept-Language header.
 */
 func (svc *Service) Localization(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Localization
-	ctx := r.Context()
-	hello, _ := svc.LoadResString(ctx, "Hello")
+	hello, err := svc.LoadResString(r.Context(), "Hello")
+	if err != nil {
+		return errors.Trace(err)
+	}
 	w.Write([]byte(hello))
 	return nil
 }
@@ -219,8 +223,6 @@ func (svc *Service) Localization(w http.ResponseWriter, r *http.Request) (err er
 Root is the top-most root page.
 */
 func (svc *Service) Root(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Root
-	var buf bytes.Buffer
-	buf.WriteString(`<html><body><h1>Microbus</h1></body></html>`)
-	w.Write(buf.Bytes())
+	w.Write([]byte(`<html><body><h1>Microbus</h1></body></html>`))
 	return nil
 }

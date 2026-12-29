@@ -27,6 +27,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/frame"
@@ -346,8 +347,9 @@ func TestHello_Ping(t *testing.T) { // MARKER: Ping
 			body, err := io.ReadAll(res.Body)
 			if assert.NoError(err) {
 				assert.Equal("text/plain", res.Header.Get("Content-Type"))
-				// Should contain the service ID and hostname
+				// Should contain the ID and hostname of every microservice
 				assert.Contains(body, svc.ID()+"."+svc.Hostname())
+				assert.Contains(body, tester.ID()+"."+tester.Hostname())
 			}
 		}
 	})
@@ -415,6 +417,21 @@ func TestHello_Calculator(t *testing.T) { // MARKER: Calculator
 				assert.Equal("text/html", res.Header.Get("Content-Type"))
 				assert.HTMLMatch(body, `TD#result`, "100")
 			}
+		}
+	})
+
+	t.Run("not_an_integer", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		_, err := client.Calculator(ctx, "GET", "?x=abc&op=-&y=80", nil)
+		if assert.Error(err) {
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+			assert.Contains(err, "x must be an integer")
+		}
+		_, err = client.Calculator(ctx, "GET", "?x=5&op=-&y=1.5", nil)
+		if assert.Error(err) {
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+			assert.Contains(err, "y must be an integer")
 		}
 	})
 }
