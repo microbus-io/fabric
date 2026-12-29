@@ -19,6 +19,7 @@ package configurator
 import (
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -65,11 +66,18 @@ func awaitConfig(con *connector.Connector, name string, value string) bool {
 	return con.Config(name) == value
 }
 
-// MARKER: Values
-
-// MARKER: Refresh
-
-// MARKER: SyncRepo
+// loadYAML replaces the repo with the values of a config.yaml. Before the startup, it stands in for the config files.
+func (svc *Service) loadYAML(configYAML string) error {
+	store, err := cfg.LoadConfigStore([]byte(configYAML))
+	if err != nil {
+		return errors.Trace(err)
+	}
+	svc.lock.Lock()
+	svc.repo = store
+	svc.repoTimestamp = time.Now()
+	svc.lock.Unlock()
+	return nil
+}
 
 // TestConfigurator_NoConfigsOfItsOwn guards the invariant that the configurator declares no config
 // property of its own. A microservice with a config fetches it from configurator.core during startup,
@@ -219,7 +227,7 @@ func TestConfigurator_ManyMicroservices(t *testing.T) {
 	assert.NoError(err)
 	defer app.Shutdown(ctx)
 
-	for i := 1; i < len(services); i++ {
+	for i := range services {
 		assert.Equal("bar", services[i].(*connector.Connector).Config("foo"))
 		assert.Equal("", services[i].(*connector.Connector).Config("moo"))
 	}
@@ -309,7 +317,7 @@ callback.configurator:
 }
 
 func TestConfigurator_StartupReadsFiles(t *testing.T) {
-	// No parallel
+	// No parallel - Changing the working directory
 	ctx := t.Context()
 	assert := testarossa.For(t)
 
@@ -378,11 +386,12 @@ restart.reloads.files.configurator:
 	err = svc.Shutdown(ctx)
 	assert.NoError(err)
 
-	// A file that does not parse fails the startup, naming the file
-	write("not: [valid")
+	// A file that does not parse fails the startup, naming the file but not quoting it
+	write("Password: hunter22")
 	_, err = start()
 	if assert.Error(err) {
 		assert.Contains(err.Error(), fileName)
+		assert.NotContains(fmt.Sprintf("%+v", err), "hunter22")
 	}
 }
 
@@ -578,15 +587,31 @@ www.example.com:
 func TestConfigurator_Values(t *testing.T) { // MARKER: Values
 	t.Parallel()
 	ctx := t.Context()
-	_ = ctx
 
 	// Initialize the microservice under test
 	svc := NewService()
+	err := svc.loadYAML(`
+all:
+  Shared: all
+  Overridden: all
+client:
+  Domain: client
+  Overridden: client
+tester.client:
+  Own: tester
+  Overridden: tester
+other.client:
+  Own: other
+  Private: other
+sub.tester.client:
+  Private: sub
+`)
+	testarossa.NoError(t, err)
 
-	// Initialize the tester client
+	// Initialize the tester clients
 	tester := connector.New("tester.client")
 	client := configuratorapi.NewClient(tester)
-	_ = client
+	other := connector.New("other.client")
 
 	// Run the testing app
 	app := application.New()
@@ -594,6 +619,7 @@ func TestConfigurator_Values(t *testing.T) { // MARKER: Values
 		// HINT: Add microservices or mocks required for this test
 		svc,
 		tester,
+		other,
 	)
 	app.RunInTest(t)
 
@@ -610,6 +636,37 @@ func TestConfigurator_Values(t *testing.T) { // MARKER: Values
 			)
 		})
 	*/
+
+	t.Run("each_caller_gets_only_its_own_values", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		names := []string{"Shared", "Domain", "Own", "Overridden", "Private", "Missing"}
+		values, err := client.Values(ctx, names)
+		assert.Expect(
+			values, map[string]string{"Shared": "all", "Domain": "client", "Own": "tester", "Overridden": "tester"},
+			err, nil,
+		)
+		values, err = configuratorapi.NewClient(other).Values(ctx, names)
+		assert.Expect(
+			values, map[string]string{"Shared": "all", "Domain": "client", "Own": "other", "Overridden": "client", "Private": "other"},
+			err, nil,
+		)
+	})
+
+	t.Run("only_the_names_asked_for", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		values, err := client.Values(ctx, []string{"Own"})
+		assert.Expect(
+			values, map[string]string{"Own": "tester"},
+			err, nil,
+		)
+		values, err = client.Values(ctx, nil)
+		assert.Expect(
+			len(values), 0,
+			err, nil,
+		)
+	})
 }
 
 func TestConfigurator_Refresh(t *testing.T) { // MARKER: Refresh
@@ -794,6 +851,7 @@ func TestConfigurator_PeriodicRefreshRetriesFailures(t *testing.T) {
 	var fails atomic.Bool
 	fails.Store(true)
 	var failingCalls, workingCalls atomic.Int32
+	var timeLeft atomic.Int64
 	failing := connector.New("failing.periodic.configurator")
 	failing.DefineConfig("Foo", cfg.OnChanged(func(ctx context.Context) error {
 		failingCalls.Add(1)
@@ -805,6 +863,8 @@ func TestConfigurator_PeriodicRefreshRetriesFailures(t *testing.T) {
 	working := connector.New("working.periodic.configurator")
 	working.DefineConfig("Foo", cfg.OnChanged(func(ctx context.Context) error {
 		workingCalls.Add(1)
+		deadline, _ := ctx.Deadline()
+		timeLeft.Store(int64(time.Until(deadline)))
 		return nil
 	}))
 	for _, con := range []*connector.Connector{failing, working} {
@@ -827,6 +887,9 @@ func TestConfigurator_PeriodicRefreshRetriesFailures(t *testing.T) {
 		failingCalls.Load(), int32(1),
 		workingCalls.Load(), int32(1),
 	)
+	// A callback that hangs cannot hold up the next tick
+	assert.True(time.Duration(timeLeft.Load()) > 0)
+	assert.True(time.Duration(timeLeft.Load()) <= periodicRefreshTimeout)
 
 	// The next ticks call only the callback that failed, until it succeeds
 	err = configSvc.PeriodicRefresh(ctx)
@@ -887,6 +950,45 @@ func TestConfigurator_RefreshSyncsPeers(t *testing.T) {
 			get(peers[1]), "new",
 		)
 	}
+}
+
+func TestConfigurator_StartupAdoptsNewerRepo(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	plane := utils.RandomIdentifier(12)
+	create := func(value string, timestamp time.Time) *Service {
+		svc := NewService()
+		svc.SetDeployment(connector.LAB)
+		svc.SetPlane(plane)
+		svc.repo = cfg.NewConfigStore(map[string]map[string]string{"www.example.com": {"Foo": value}})
+		svc.repoTimestamp = timestamp
+		return svc
+	}
+	now := time.Now()
+	newer := create("new", now)
+	err := newer.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer newer.Shutdown(ctx)
+
+	// A replica with an older repo hears back from its peer before its OnStartup returns
+	older := create("old", now.Add(-time.Minute))
+	adopted := ""
+	older.SetOnStartup(func(ctx context.Context) error {
+		err := older.OnStartup(ctx)
+		older.lock.RLock()
+		adopted, _ = older.repo.Value("www.example.com", "Foo")
+		older.lock.RUnlock()
+		return err
+	})
+	err = older.Startup(ctx)
+	if assert.NoError(err) {
+		defer older.Shutdown(ctx)
+	}
+	assert.Equal("new", adopted)
 }
 
 func TestConfigurator_SilentPeer(t *testing.T) {

@@ -1376,9 +1376,9 @@ so the commits and callbacks of two refreshes do not interleave and a callback n
 waiting for it gives up when its request's context ends, with an error saying that a refresh is still running, which
 tells the configurator which replica is stuck. The startup refresh takes the lock too. The revision is committed under
 one hold of `configLock`, so a getter never sees part of it. Running the callbacks on a goroutine of their own, so that
-a stuck callback could not hold back later commits, was considered and dropped: the configurator does not wait on a
-microservice's refresh, and a stuck callback holds back only the refreshes of its own microservice, each of which
-reports it.
+a stuck callback could not hold back later commits, was considered and dropped: a stuck callback holds back only the refreshes of its own microservice, each of
+which reports it. The configurator waits for the answers to a periodic refresh, and cuts it short after a minute, so that one
+stuck callback does not hold up the next refresh of all the others.
 
 A refresh is live while the runtime context is not done. Once it is not, the refresh commits nothing, and
 the callbacks it has not called yet are skipped and reported. A refresh is a request on an automatic control

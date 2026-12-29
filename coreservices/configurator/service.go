@@ -49,12 +49,15 @@ type Service struct {
 
 	repo          *cfg.ConfigStore
 	repoTimestamp time.Time
-	repoPreloaded bool // loadYAML set the repo, which the config files do not replace
 	lock          sync.RWMutex
 }
 
 // syncTimeout bounds how long a sync waits for the peers to answer.
 const syncTimeout = 5 * time.Second
+
+// periodicRefreshTimeout bounds how long a periodic refresh waits for the microservices to answer, which each does once it
+// has run its config callbacks. It is shorter than the interval of the ticker.
+const periodicRefreshTimeout = time.Minute
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
@@ -69,12 +72,9 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 		return errors.Trace(err)
 	}
 	svc.lock.Lock()
-	if !svc.repoPreloaded {
+	if svc.repo == nil && store != nil { // A test may have set the repo already
 		svc.repo = store
-		svc.repoTimestamp = time.Time{}
-		if store != nil {
-			svc.repoTimestamp = time.Now()
-		}
+		svc.repoTimestamp = time.Now()
 	}
 	svc.lock.Unlock()
 
@@ -190,6 +190,8 @@ PeriodicRefresh tells all microservices to contact the configurator and refresh 
 refresh or failed one. An error is returned if any of the microservices fails to refresh its configs.
 */
 func (svc *Service) PeriodicRefresh(ctx context.Context) (err error) {
+	ctx, cancel := context.WithTimeout(ctx, periodicRefreshTimeout)
+	defer cancel()
 	err = svc.Refresh(ctx)
 	return errors.Trace(err)
 }
@@ -224,21 +226,4 @@ func (svc *Service) publishSync(ctx context.Context) {
 			)
 		}
 	}
-}
-
-// loadYAML loads a config.yaml into the repo. For testing purposes only.
-func (svc *Service) loadYAML(configYAML string) error {
-	if svc.Deployment() == connector.PROD {
-		return errors.New("disallowed in %s deployment", connector.PROD)
-	}
-	store, err := cfg.LoadConfigStore([]byte(configYAML))
-	if err != nil {
-		return errors.Trace(err)
-	}
-	svc.lock.Lock()
-	svc.repo = store
-	svc.repoTimestamp = time.Now()
-	svc.repoPreloaded = true
-	svc.lock.Unlock()
-	return nil
 }

@@ -3,12 +3,13 @@
 ## Design Rationale
 
 The configurator is the source of runtime configuration for every microservice in the application. It loads
-`config.yaml` from its working directory and serves each microservice only that microservice's own values over the
-bus. (`config.local.yaml` is a git-ignored overlay used only in local development to keep secrets out of source
-control; a production deployment carries the secrets in a single `config.yaml` delivered through the secrets
-pipeline.) Operational deployment guidance (run several isolated instances, because it sits on every microservice's
-boot path and its `config.yaml` aggregates secrets across microservices) lives in the production deployment guide;
-this file captures the rationale a framework agent needs when touching the configurator or the config-fetch path.
+`config.yaml` from its working directory and the directories above it, and serves each microservice only that
+microservice's own values over the bus. (`config.local.yaml` is a git-ignored overlay used only in local development
+to keep secrets out of source control; a production deployment carries the secrets in a single `config.yaml` delivered
+through the secrets pipeline.) Operational deployment guidance (run several isolated instances, because it sits on
+every microservice's boot path and its `config.yaml` aggregates secrets across microservices) lives in the production
+deployment guide; this file captures the rationale a framework agent needs when touching the configurator or the
+config-fetch path.
 
 ### The config fetch is a hard boot dependency by design - do not add a fallback
 
@@ -33,9 +34,9 @@ which only happens when the service declares a config of its own.
 
 ### Configuration distribution is disabled in TESTING
 
-`refreshConfig` skips the call to `configurator.core` when `deployment == TESTING`, using YAML defaults plus values
-set via `SetConfig`. Tests override config with `SetConfig` / `ResetConfig` directly; outside TESTING those setters
-error. This is why a test app does not need the configurator present.
+`refreshConfig` skips the call to `configurator.core` when `deployment == TESTING`, using the default of each config
+and the values set via `SetConfig`, and no config file. Tests override config with `SetConfig` / `ResetConfig`
+directly; outside TESTING those setters error. This is why a test app does not need the configurator present.
 
 ### Distribution is push-triggered-pull, with no file watch
 
@@ -65,6 +66,10 @@ microservice that missed a refresh, reconciles replicas that were kept apart, an
 a failed callback again at every refresh, and fetches anew the values it rejected. A microservice whose values did not
 change finds nothing to apply.
 
+It waits at most a minute for the answers (`periodicRefreshTimeout`), since each microservice answers only once it has run its
+callbacks, and the ticks that pass while one of them hangs are dropped, which delays the refresh of all the others. A
+callback that takes longer is cancelled, and called again at the next refresh. The minute is a guess, and not a measurement.
+
 Do not track the failures to retry only those that failed and refresh the rest less often. It takes a queue that
 overlapping refreshes update out of order, rules for a microservice that does not answer and for a failure that names no
 microservice, and a slow retry that must not hold up the others. What it saves is small: with 1,000 replicas of
@@ -76,8 +81,10 @@ microservices and 3 of the configurator, a refresh every 5 minutes is 10 fetches
 Every microservice that hears the startup broadcast fetches its values from `:888/values` at once, so `Values` must
 answer by then. A microservice's subscriptions go on the bus when `OnStartup` returns, unless `OnStartup` goes live
 itself, so `OnStartup` calls `ActivateAutomaticSubscriptions` once the files are loaded, before it syncs its peers and
-broadcasts. Without it, a configurator that restarts as the only replica would ask every running microservice to fetch
-from a `Values` that is not there yet, and each fetch would fail with a `503`.
+broadcasts. Without the call, a configurator that restarts as the only replica could ask every running microservice to
+fetch from a `Values` that is not there yet, and each fetch would fail with a `503`. A replica that starts with an older
+repository would also miss its peer's answer to the sync, and go on starting up with its older values.
+`TestConfigurator_StartupAdoptsNewerRepo` checks that the answer arrives before `OnStartup` returns.
 
 `ActivateAutomaticSubscriptions` waits for the NATS server to confirm the subscriptions, and logs a confirmation that
 fails rather than returning it: the connection is down then, which the peer sync right after logs. As with every
@@ -121,11 +128,11 @@ modified once built, so a change of values, from the files or from a peer, insta
 two timestamps are equal, the higher text wins, and replicas of two builds must pick the same winner. `json.Deterministic`
 promises the same bytes only within one build, and two versions of Go may escape a character differently.
 
-`OnStartup` replaces the repository with the store of its config files, even an empty one, and fails when a file cannot
-be read or does not parse. With no config file, it resets the repository to a nil store with a zero timestamp, as at a
-first startup. An emptied file takes a fresh timestamp, so its peers adopt it, while no file at all loses to any peer
-that loaded one. A repository that a test set with `loadYAML`, which is refused in PROD, is marked preloaded and kept,
-since the tests run below directories that have config files of their own.
+`OnStartup` sets the repository to the store of its config files, even an empty one, and fails when a file cannot be
+read or does not parse. With no config file, the repository stays a nil store with a zero timestamp. An emptied file
+takes a fresh timestamp, so its peers adopt it, while no file at all loses to any peer that loaded one. `OnStartup`
+keeps a repository that is already set, which only a test does (`loadYAML` in the test file), since the tests run below
+directories that have config files of their own.
 
 ### Replicas reconcile by timestamp
 
