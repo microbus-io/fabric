@@ -72,6 +72,12 @@ describes. Read it before working on the `upgrade-microbus` skill or the release
   and closed can be given to another process of the test run before the test listens on it, and on macOS the test's
   wildcard listen then still succeeds while another process holds the port on `127.0.0.1`, which takes its traffic.
 
+## Values in a context need approval
+
+Do not pass a value in a `context.Context`, with `context.WithValue` or a helper around it, without the user's approval. It is an
+anti-pattern: the value goes from one place to another without showing in any signature. Explain what has to get where, propose
+another way, and ask. The frame and the tracing span are in the context already.
+
 ## Open findings
 
 **All open findings of this repository stay local**, since its source code is public. Record each one in the

@@ -157,6 +157,34 @@ func (svc *Service) MyEndpoint(ctx context.Context) error {
 
 When a microservice needs typed access to many claims, define a struct of your own and `ParseActor` into it. A convenient shape organizes properties into four groups - standard claims (`iss`, `sub`, `exp`, `idp`), identifiers (tenant ID, user ID), security claims (roles, groups, scopes), and user preferences (name, locale, time zone) - with JSON tag names following the [IANA JWT Claims Registry](https://www.iana.org/assignments/jwt/jwt.xhtml#claims) where a registered claim name exists. This struct is solution-specific and belongs in the solution's own code, not in the framework scaffold.
 
+### Matching Claims With Arguments
+
+`requiredClaims` cannot refer to the arguments of an endpoint. To let users act only on what is theirs, such as in their own tenant, compare the claims with the arguments in the handler:
+
+```go
+func (svc *Service) CloseAccount(ctx context.Context, tenantID string, accountID string) (err error) {
+	var actor struct {
+		TenantID string   `json:"tid"`
+		Roles    []string `json:"roles"`
+	}
+	_, err = frame.Of(ctx).ParseActor(&actor)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	isAdmin := slices.Contains(actor.Roles, "admin")
+	isOwnTenant := actor.TenantID != "" && actor.TenantID == tenantID
+	if !isAdmin && !isOwnTenant {
+		return errors.New("account of another tenant", http.StatusForbidden)
+	}
+	// ...
+}
+```
+
+- Check that the claim is not empty. Otherwise, an actor without a tenant matches an argument that was left out.
+- Do not build an expression for `IfActor` from an argument or any other value of the request. A caller who sends `x' || 'a'=='a` would make `"tid=='" + tenantID + "'"` always true.
+- If the argument is an ID, such as that of an order, load the order and compare its tenant.
+- Leave out an argument that must always equal a claim, and read the claim instead.
+
 ## Actor Impersonation
 
 To call a downstream microservice with modified claims, mint a new access token with the adjusted claims and attach it via `pub.Token`.
