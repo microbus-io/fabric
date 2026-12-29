@@ -27,6 +27,7 @@ import (
 
 	"github.com/microbus-io/fabric/cmd/internal/schema"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 )
 
@@ -96,6 +97,8 @@ func buildACLRules(in aclInput) (rules []aclRule, warnings []string, err error) 
 		aclRule{"SUB", "{{plane}}.safe.*.*." + selfFlat + ".>"},
 		aclRule{"SUB", "{{plane}}.reply._.*." + selfFlat + ".*"},
 		aclRule{"SUB", "{{plane}}.safe.888.*.all.>"},
+		aclRule{"PUB", "{{plane}}.private.127." + selfFlat + "." + selfFlat + ".>"},
+		aclRule{"SUB", "{{plane}}.private.127.*." + selfFlat + ".>"},
 	)
 	if hasOwnTrustRoot(in) {
 		rules = append(rules, aclRule{"SUB", "{{plane}}.danger.666.*." + selfFlat + ".>"})
@@ -111,6 +114,9 @@ func buildACLRules(in aclInput) (rules []aclRule, warnings []string, err error) 
 			if w != "" {
 				warnings = append(warnings, w)
 				continue
+			}
+			if subj == "" {
+				continue // Covered by the standard rules
 			}
 			rules = append(rules, aclRule{"PUB", subj})
 		}
@@ -148,7 +154,9 @@ func buildACLRules(in aclInput) (rules []aclRule, warnings []string, err error) 
 }
 
 // buildDownstreamSubject constructs the PUB subject for one downstream
-// endpoint. Resolution goes through httpx.JoinHostAndPath + httpx.ParseURL,
+// endpoint. It is empty for a call on the private port to the microservice's own
+// replicas, which the standard rules grant, and one to another microservice gets
+// a warning. Resolution goes through httpx.JoinHostAndPath + httpx.ParseURL,
 // matching connector subscription semantics.
 func buildDownstreamSubject(self string, ds aclDownstream, ep aclEndpoint) (subject, warning string) {
 	effectiveHost := ds.Hostname
@@ -164,6 +172,14 @@ func buildDownstreamSubject(self string, ds aclDownstream, ep aclEndpoint) (subj
 	dest, port, path, ok := resolveACLRoute(effectiveHost, ep.Route)
 	if !ok {
 		return "", fmt.Sprintf("downstream %s route %q failed to resolve", ds.Hostname, ep.Route)
+	}
+	if port == utils.PrivatePort {
+		selfFlat := schema.FlattenHostname(self)
+		// A host that is known only at run time is that of a replica if the client is the microservice's own
+		if dest == selfFlat || dest == "*" && schema.FlattenHostname(ds.Hostname) == selfFlat {
+			return "", ""
+		}
+		return "", fmt.Sprintf("downstream %s route %q: port %s is private to the replicas of a microservice", ds.Hostname, ep.Route, port)
 	}
 	return formatPubSubject(self, dest, port, ep.Method, path), ""
 }
@@ -238,7 +254,7 @@ func resolveACLRoute(effectiveHost, route string) (dest, port, encodedPath strin
 // id_or_locality is `*` for outbound PUB - publishers don't pin
 // instance-id or locality on permissions.
 func formatPubSubject(self, destFlat, port, method, encodedPath string) string {
-	return "{{plane}}." + trustOf(port) + "." + portOrStar(port) + "." +
+	return "{{plane}}." + utils.TrustOfPort(port) + "." + portOrStar(port) + "." +
 		schema.FlattenHostname(self) + "." + destFlat + ".*." +
 		methodOrStar(method) + "." + encodedPath
 }
@@ -246,17 +262,8 @@ func formatPubSubject(self, destFlat, port, method, encodedPath string) string {
 // formatSubSubject renders a SUB rule's subject pattern. Source slot is
 // always `*`.
 func formatSubSubject(destFlat, port, method, encodedPath string) string {
-	return "{{plane}}." + trustOf(port) + "." + portOrStar(port) + ".*." +
+	return "{{plane}}." + utils.TrustOfPort(port) + "." + portOrStar(port) + ".*." +
 		destFlat + ".*." + methodOrStar(method) + "." + encodedPath
-}
-
-// trustOf maps a port to its trust segment. :666 is the trust-root
-// boundary; every other port is on the safe trust.
-func trustOf(port string) string {
-	if port == "666" {
-		return "danger"
-	}
-	return "safe"
 }
 
 // portOrStar returns "*" for the wildcard port (manifest "*"), otherwise

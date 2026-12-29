@@ -139,7 +139,7 @@ type Cache struct {
 var nameRule = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`)
 
 // NewCache starts a new cache for the microservice under a name, a letter followed by letters or digits. The cache
-// lives at :888/dcache/<name>, and its subscriptions are named Dcache<Name>All and Dcache<Name>One. A microservice
+// lives at :127/dcache/<name>, a port that only the replicas of the microservice may call, and its subscriptions are named Dcache<Name>All and Dcache<Name>One. A microservice
 // creates its cache with NewDistribCache rather than NewCache. By default, the cache size limit is set to 32MB and
 // the TTL to 1 hour.
 func NewCache(ctx context.Context, svc Service, name string) (*Cache, error) {
@@ -149,7 +149,7 @@ func NewCache(ctx context.Context, svc Service, name string) (*Cache, error) {
 	_, underTest := utils.Testing()
 	c := &Cache{
 		name:         name,
-		basePath:     httpx.JoinHostAndPath(svc.Hostname(), ":888/dcache/"+name),
+		basePath:     httpx.JoinHostAndPath(svc.Hostname(), ":127/dcache/"+name),
 		svc:          svc,
 		localCache:   lru.New[string, []byte](32<<20, time.Hour),
 		pingInterval: time.Minute,

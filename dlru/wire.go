@@ -194,10 +194,6 @@ func (c *Cache) broadcast(ctx context.Context, method string, q url.Values) erro
 // lead here: the broadcast one reached by every replica, and the addressed one reached through the "id-" prefix.
 // An unknown action is logged as a warning and answered with 501, as is a message of a later protocol version.
 func (c *Cache) handle(w http.ResponseWriter, r *http.Request) error {
-	// Ignore messages from other hosts
-	if frame.Of(r).FromHost() != c.svc.Hostname() {
-		return errors.New("foreign host '%s'", frame.Of(r).FromHost(), http.StatusForbidden)
-	}
 	if c.seams.IsFault(faultMute) {
 		return errors.New("muted")
 	}

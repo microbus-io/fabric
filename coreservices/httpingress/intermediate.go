@@ -141,7 +141,7 @@ that one only, by the claim sub.`),
 		sub.Description(`ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the hostname that the client
 acts as, and the sub of the actor to whom it was allocated, if any. The replica to which a client connects calls it.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.`),
+It is private to the replicas of the ingress.`),
 		sub.Manual(),
 		sub.Function(httpingressapi.ClaimSocketIn{}, httpingressapi.ClaimSocketOut{}),
 	)
@@ -153,7 +153,7 @@ client is opening in its place. It returns once that one has them. From then on,
 the actor of the successor. The call fails with a 403 if it is not that of the connection. The replica to which a client connects calls
 it. The connection goes on as before, until its client gives it up.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.`),
+It is private to the replicas of the ingress.`),
 		sub.Manual(),
 		sub.Function(httpingressapi.HandOverSocketLabelsIn{}, httpingressapi.HandOverSocketLabelsOut{}),
 	)
@@ -163,7 +163,7 @@ It is for the replicas of the ingress alone, and fails with a 403 for any other 
 		sub.Description(`InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
 They take the place of those that it has. The replica that holds the other one calls it.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.`),
+It is private to the replicas of the ingress.`),
 		sub.Manual(),
 		sub.Function(httpingressapi.InheritSocketLabelsIn{}, httpingressapi.InheritSocketLabelsOut{}),
 	)
@@ -174,7 +174,7 @@ It is for the replicas of the ingress alone, and fails with a 403 for any other 
 labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
 that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.`),
+It is private to the replicas of the ingress.`),
 		sub.Manual(),
 		sub.Function(httpingressapi.RelabelSocketsIn{}, httpingressapi.RelabelSocketsOut{}),
 	)
@@ -387,9 +387,9 @@ microservice to refuse to start, rather than silently ignore an operator's inten
 ingress is willing to forward to, in addition to the implicitly-allowed :443. Entries are
 comma-separated and may be a single port or an inclusive range "N-M", e.g. "1234, 10000-11000".
 All entries must satisfy 1024 <= port <= 65535; the microservice refuses to start otherwise.
-Ports :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
-deployment the firewall does not consult this config, though its value is still validated, and every port except :666
-and :888 is reachable.`),
+Ports :127, :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
+deployment the firewall does not consult this config, though its value is still validated, and every port except those
+is reachable.`),
 		cfg.OnChanged(svc.OnChangedAllowedInternalPorts),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			v := httpingressapi.AllowedInternalPortsStr(_value)
@@ -797,9 +797,9 @@ AllowedInternalPorts is the operator-tunable allowlist of internal destination p
 ingress is willing to forward to, in addition to the implicitly-allowed :443. Entries are
 comma-separated and may be a single port or an inclusive range "N-M", e.g. "1234, 10000-11000".
 All entries must satisfy 1024 <= port <= 65535; the microservice refuses to start otherwise.
-Ports :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
-deployment the firewall does not consult this config, though its value is still validated, and every port except :666
-and :888 is reachable.
+Ports :127, :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
+deployment the firewall does not consult this config, though its value is still validated, and every port except those
+is reachable.
 */
 func (svc *Intermediate) AllowedInternalPorts() (value httpingressapi.AllowedInternalPortsStr) { // MARKER: AllowedInternalPorts
 	return httpingressapi.AllowedInternalPortsStr(svc.Config(httpingressapi.AllowedInternalPorts.Name))

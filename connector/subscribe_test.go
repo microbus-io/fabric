@@ -4612,3 +4612,82 @@ func TestConnector_ErrorGrading(t *testing.T) {
 		assert.Equal(test.forced, forced, test.statusCode)
 	}
 }
+
+// TestConnector_PrivatePort checks that only the replicas of a microservice may call its endpoints on the private port.
+func TestConnector_PrivatePort(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	const hostname = "private.port.connector"
+	var handled atomic.Int32
+	start := func(hostname string, serves bool) *Connector {
+		con := New(hostname)
+		if serves {
+			count := func(w http.ResponseWriter, r *http.Request) error {
+				handled.Add(1)
+				return nil
+			}
+			err := con.Subscribe("One", count, sub.At("GET", ":127/one"), sub.Web())
+			assert.NoError(err)
+			err = con.Subscribe("All", count, sub.At("GET", ":127/all"), sub.Web(), sub.NoQueue())
+			assert.NoError(err)
+			err = con.Subscribe("AnyPort", count, sub.At("GET", ":0/any-port"), sub.Web())
+			assert.NoError(err)
+		}
+		err := con.Startup(ctx)
+		assert.NoError(err)
+		t.Cleanup(func() { con.Shutdown(context.Background()) })
+		return con
+	}
+	alpha, beta := start(hostname, true), start(hostname, true)
+	stranger := start("stranger."+hostname, false)
+
+	// The replicas, themselves included
+	for _, u := range []string{"https://" + hostname + ":127/one", "https://" + beta.ID() + "." + hostname + ":127/one"} {
+		handled.Store(0)
+		_, err := alpha.Request(ctx, pub.GET(u))
+		assert.NoError(err, u)
+		assert.Equal(int32(1), handled.Load(), u)
+	}
+	handled.Store(0)
+	for r := range alpha.Publish(ctx, pub.GET("https://"+hostname+":127/all")) {
+		_, err := r.Get()
+		assert.NoError(err)
+	}
+	assert.Equal(int32(2), handled.Load())
+
+	// Another microservice, also if it claims to be a replica
+	handled.Store(0)
+	for _, u := range []string{"https://" + hostname + ":127/one", "https://" + beta.ID() + "." + hostname + ":127/one"} {
+		_, err := stranger.Request(ctx, pub.GET(u), pub.Header(frame.HeaderFromHost, hostname))
+		if assert.Error(err, u) {
+			assert.Equal(http.StatusInternalServerError, errors.StatusCode(err), u)
+			assert.Contains(err.Error(), "port 127 of '"+hostname+"' is private to its replicas")
+			assert.Contains(err.Error(), stranger.Hostname())
+		}
+	}
+	refused := 0
+	for r := range stranger.Publish(ctx, pub.GET("https://"+hostname+":127/all")) {
+		_, err := r.Get()
+		assert.Equal(http.StatusInternalServerError, errors.StatusCode(err))
+		refused++
+	}
+	assert.Equal(2, refused)
+	assert.Zero(handled.Load())
+
+	// A route on any port does not include it
+	_, err := stranger.Request(ctx, pub.GET("https://"+hostname+":444/any-port"))
+	assert.NoError(err)
+	_, err = alpha.Request(ctx, pub.GET("https://"+hostname+":127/any-port"))
+	assert.Equal(http.StatusNotFound, errors.StatusCode(err))
+
+	// Nor is it in the OpenAPI document
+	res, err := stranger.Request(ctx, pub.GET("https://"+hostname+":888/openapi.json"))
+	if assert.NoError(err) {
+		body, err := io.ReadAll(res.Body)
+		assert.NoError(err)
+		assert.Contains(string(body), "any-port")
+		assert.NotContains(string(body), ":127")
+	}
+}

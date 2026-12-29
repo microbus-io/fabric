@@ -100,7 +100,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "60 * sum(rate(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", port!=\"888\", service=\"$service\"}[$__range]))",
+          "expr": "60 * sum(rate(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", port!~\"127|888\", service=\"$service\"}[$__range]))",
           "instant": false,
           "legendFormat": "__auto",
           "range": true,
@@ -167,7 +167,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(microbus_server_request_duration_seconds_bucket{deployment=~\"$deployment\", service=\"$service\", port!=\"888\"}[$__range])))",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(microbus_server_request_duration_seconds_bucket{deployment=~\"$deployment\", service=\"$service\", port!~\"127|888\"}[$__range])))",
           "instant": false,
           "legendFormat": "__auto",
           "range": true,
@@ -256,7 +256,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum(rate(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", service=\"$service\",port!=\"888\",error=\"ERROR\",code=~\"^5..$\"}[$__range]))\n/\nsum(rate(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", service=\"$service\",port!=\"888\"}[$__range]))",
+          "expr": "sum(rate(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", service=\"$service\",port!~\"127|888\",error=\"ERROR\",code=~\"^5..$\"}[$__range]))\n/\nsum(rate(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", service=\"$service\",port!~\"127|888\"}[$__range]))",
           "legendFormat": "{{error}} {{code}}",
           "range": true,
           "refId": "A"
@@ -335,7 +335,7 @@
         {
           "editorMode": "code",
           "exemplar": false,
-          "expr": "60 * (sum by (le) (rate(microbus_server_request_duration_seconds_bucket{deployment=~\"$deployment\", service=\"$service\", port!=\"888\"}[$interval])))",
+          "expr": "60 * (sum by (le) (rate(microbus_server_request_duration_seconds_bucket{deployment=~\"$deployment\", service=\"$service\", port!~\"127|888\"}[$interval])))",
           "format": "heatmap",
           "instant": false,
           "legendFormat": "__auto",
@@ -600,7 +600,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "round(sum by(error, code) (increase(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", service=\"$service\",port!=\"888\",error=\"ERROR\",code=~\"^5..$\"}[$__range])))",
+          "expr": "round(sum by(error, code) (increase(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", service=\"$service\",port!~\"127|888\",error=\"ERROR\",code=~\"^5..$\"}[$__range])))",
           "legendFormat": "{{error}} {{code}}",
           "range": true,
           "refId": "5XX"
@@ -611,7 +611,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "round(sum by(error, code) (increase(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", service=\"$service\",port!=\"888\",error!=\"ERROR\",code=~\"^2..$\"}[$__range])))",
+          "expr": "round(sum by(error, code) (increase(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", service=\"$service\",port!~\"127|888\",error!=\"ERROR\",code=~\"^2..$\"}[$__range])))",
           "hide": false,
           "legendFormat": "{{error}} {{code}}",
           "range": true,
@@ -623,7 +623,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "round(sum by(error, code) (increase(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", service=\"$service\",port!=\"888\",error=\"ERROR\",code!~\"^5..$\"}[$__range])))",
+          "expr": "round(sum by(error, code) (increase(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", service=\"$service\",port!~\"127|888\",error=\"ERROR\",code!~\"^5..$\"}[$__range])))",
           "hide": false,
           "legendFormat": "{{error}} {{code}}",
           "range": true,
@@ -635,7 +635,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "round(sum by(error, code) (increase(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", service=\"$service\",port!=\"888\",error!=\"ERROR\",code!~\"^2..$\"}[$__range])))",
+          "expr": "round(sum by(error, code) (increase(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", service=\"$service\",port!~\"127|888\",error!=\"ERROR\",code!~\"^2..$\"}[$__range])))",
           "hide": false,
           "legendFormat": "{{error}} {{code}}",
           "range": true,
@@ -804,7 +804,7 @@
         {
           "editorMode": "code",
           "exemplar": false,
-          "expr": "round(sum by (le) (increase(microbus_server_request_duration_seconds_bucket{deployment=~\"$deployment\", service=\"$service\",port!=\"888\"}[$__range])))",
+          "expr": "round(sum by (le) (increase(microbus_server_request_duration_seconds_bucket{deployment=~\"$deployment\", service=\"$service\",port!~\"127|888\"}[$__range])))",
           "format": "heatmap",
           "instant": true,
           "legendFormat": "__auto",
@@ -917,7 +917,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "60 * sum by(method, service, name) (rate(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", port!=\"888\", service=\"$service\"}[$interval]))",
+          "expr": "60 * sum by(method, service, name) (rate(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", port!~\"127|888\", service=\"$service\"}[$interval]))",
           "legendFormat": "{{method}} {{name}}",
           "range": true,
           "refId": "A"
@@ -1014,7 +1014,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by(method, service, name) (rate(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", port!=\"888\", error=\"ERROR\", code=~\"^5..$\", service=\"$service\"}[$interval]))\n/\nsum by(method, service, name) (rate(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", port!=\"888\", service=\"$service\"}[$interval]))",
+          "expr": "sum by(method, service, name) (rate(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", port!~\"127|888\", error=\"ERROR\", code=~\"^5..$\", service=\"$service\"}[$interval]))\n/\nsum by(method, service, name) (rate(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", port!~\"127|888\", service=\"$service\"}[$interval]))",
           "legendFormat": "{{method}} {{name}}",
           "range": true,
           "refId": "A"
@@ -1112,7 +1112,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by(le, method, service, name) (rate(microbus_server_request_duration_seconds_bucket{deployment=~\"$deployment\", port!=\"888\", service=\"$service\"}[$interval])))",
+          "expr": "histogram_quantile(0.95, sum by(le, method, service, name) (rate(microbus_server_request_duration_seconds_bucket{deployment=~\"$deployment\", port!~\"127|888\", service=\"$service\"}[$interval])))",
           "legendFormat": "{{method}} {{name}}",
           "range": true,
           "refId": "A"
@@ -1208,7 +1208,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "60 * sum by(code, method, service, name) (rate(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", port!=\"888\", error=\"ERROR\", service=\"$service\"}[$interval])) != 0",
+          "expr": "60 * sum by(code, method, service, name) (rate(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", port!~\"127|888\", error=\"ERROR\", service=\"$service\"}[$interval])) != 0",
           "legendFormat": "[{{code}}] {{method}} {{name}}",
           "range": true,
           "refId": "A"
@@ -1306,7 +1306,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by(le, method, service, name) (rate(microbus_server_response_body_bytes_bucket{deployment=~\"$deployment\", port!=\"888\", service=\"$service\"}[$interval])))",
+          "expr": "histogram_quantile(0.95, sum by(le, method, service, name) (rate(microbus_server_response_body_bytes_bucket{deployment=~\"$deployment\", port!~\"127|888\", service=\"$service\"}[$interval])))",
           "legendFormat": "{{method}} {{name}}",
           "range": true,
           "refId": "A"
@@ -1884,7 +1884,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.5, sum by(le, host) (rate(microbus_client_ack_roundtrip_latency_seconds_bucket{deployment=~\"$deployment\", port!=\"888\", service=\"$service\"}[$interval])))",
+          "expr": "histogram_quantile(0.5, sum by(le, host) (rate(microbus_client_ack_roundtrip_latency_seconds_bucket{deployment=~\"$deployment\", port!~\"127|888\", service=\"$service\"}[$interval])))",
           "legendFormat": "{{host}}",
           "range": true,
           "refId": "A"
@@ -1993,7 +1993,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "60 * sum by(code) (rate(microbus_client_timeout_requests_total{deployment=~\"$deployment\", port!=\"888\", service=\"$service\"}[$interval])) != 0",
+          "expr": "60 * sum by(code) (rate(microbus_client_timeout_requests_total{deployment=~\"$deployment\", port!~\"127|888\", service=\"$service\"}[$interval])) != 0",
           "legendFormat": "{{code}}",
           "range": true,
           "refId": "A"

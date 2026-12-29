@@ -19,6 +19,8 @@ package connector
 import (
 	"net/url"
 	"strings"
+
+	"github.com/microbus-io/fabric/internal/utils"
 )
 
 const (
@@ -239,11 +241,7 @@ func subjectOf(wildcards bool, plane, port, srcHostname, hostname, idOrLocality,
 	sb.Grow(len(plane) + len(port) + len(srcHostname) + len(hostname) + len(idOrLocality) + len(method) + len(path) + 24)
 	sb.WriteString(plane)
 	sb.WriteRune('.')
-	if port == "666" {
-		sb.WriteString("danger")
-	} else {
-		sb.WriteString("safe")
-	}
+	sb.WriteString(utils.TrustOfPort(port))
 	sb.WriteRune('.')
 	if wildcards && port == "0" {
 		sb.WriteRune('*') // Any port

@@ -196,13 +196,14 @@ func TestDLRU_ForeignHostRefused(t *testing.T) {
 		err := a.Store(ctx, key, []byte("v"))
 		assert.NoError(err)
 		for _, action := range []string{"load", "store", "delete", "invalidate", "clear", "len", "ping", "reset", "announce", "goodbye"} {
-			u := "https://" + owner + ".foreign-host.dlru:888/dcache/testcache/one?ver=1&att=1&to=1&do=" + action + "&key=" + key
+			u := "https://" + owner + ".foreign-host.dlru:127/dcache/testcache/one?ver=1&att=1&to=1&do=" + action + "&key=" + key
 			_, err := stranger.Request(ctx, pub.POST(u), pub.Header(frame.HeaderFromHost, "foreign-host.dlru"))
 			if assert.Error(err, action) {
-				assert.Equal(http.StatusForbidden, errors.StatusCode(err), action)
+				assert.Equal(http.StatusInternalServerError, errors.StatusCode(err), action)
+				assert.Contains(err.Error(), "private to its replicas")
 			}
 		}
-		for r := range stranger.Publish(ctx, pub.Method("DELETE"), pub.URL("https://foreign-host.dlru:888/dcache/testcache/all?ver=1&do=clear")) {
+		for r := range stranger.Publish(ctx, pub.Method("DELETE"), pub.URL("https://foreign-host.dlru:127/dcache/testcache/all?ver=1&do=clear")) {
 			_, err := r.Get()
 			assert.Error(err)
 		}

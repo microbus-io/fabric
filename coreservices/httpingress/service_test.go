@@ -406,14 +406,14 @@ func TestHttpingress_Incoming(t *testing.T) {
 		}
 	})
 
-	t.Run("trust_root_and_control_ports_blocked", func(t *testing.T) {
+	t.Run("private_trust_root_and_control_ports_blocked", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		// Ports :666 (trust-root) and :888 (control plane) are unconditionally
+		// Ports :127 (private), :666 (trust-root) and :888 (control plane) are unconditionally
 		// blocked at the ingress.
 		// Even if a service registered an endpoint on these ports, the ingress
 		// must return 404 before routing.
-		for _, blocked := range []int{666, 888} {
+		for _, blocked := range []int{127, 666, 888} {
 			url := fmt.Sprintf("http://localhost:22000/ports:%d/ok", blocked)
 			res, err := httpClient.Get(url)
 			if assert.NoError(err) {
@@ -1195,6 +1195,7 @@ func TestHTTPIngress_OnChangedAllowedInternalPorts(t *testing.T) { // MARKER: Al
 		assert.True(svc.isInternalPortAllowed(10002))
 		assert.False(svc.isInternalPortAllowed(1235))
 		assert.False(svc.isInternalPortAllowed(10003))
+		assert.False(svc.isInternalPortAllowed(127))
 		assert.False(svc.isInternalPortAllowed(666))
 		assert.False(svc.isInternalPortAllowed(888))
 	})
@@ -1232,6 +1233,7 @@ func TestHTTPIngress_Deployment(t *testing.T) {
 		assert.NoError(err)
 		assert.True(svc.isInternalPortAllowed(443), deployment)
 		assert.Equal(deployment == connector.LOCAL, svc.isInternalPortAllowed(444), deployment)
+		assert.False(svc.isInternalPortAllowed(127), deployment)
 		assert.False(svc.isInternalPortAllowed(666), deployment)
 		assert.False(svc.isInternalPortAllowed(888), deployment)
 		assert.Equal(deployment == connector.LAB || deployment == connector.PROD, svc.redactErrors(), deployment)

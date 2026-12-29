@@ -707,13 +707,13 @@ func TestDLRU_InvalidRequests(t *testing.T) {
 	assert.Equal("missing key", err.Error())
 
 	// An unknown action is answered with 501 rather than an error, on both subscriptions
-	u := fmt.Sprintf("https://%s.invalid.requests.cache.dlru:888/dcache/testcache/one?do=unknown", con.ID())
+	u := fmt.Sprintf("https://%s.invalid.requests.cache.dlru:127/dcache/testcache/one?do=unknown", con.ID())
 	res, err := con.Request(ctx, pub.Method("PUT"), pub.URL(u))
 	if assert.NoError(err) {
 		assert.Equal(http.StatusNotImplemented, res.StatusCode)
 	}
 	responses := 0
-	u = "https://invalid.requests.cache.dlru:888/dcache/testcache/all?do=unknown"
+	u = "https://invalid.requests.cache.dlru:127/dcache/testcache/all?do=unknown"
 	for r := range con.Publish(ctx, pub.Method("DELETE"), pub.URL(u)) {
 		res, err := r.Get()
 		if assert.NoError(err) {
@@ -726,7 +726,7 @@ func TestDLRU_InvalidRequests(t *testing.T) {
 	// A message of a later protocol version is answered with 501 and not acted on
 	err = cache.Store(ctx, "later", []byte("kept"))
 	assert.NoError(err)
-	u = fmt.Sprintf("https://%s.invalid.requests.cache.dlru:888/dcache/testcache/one?do=delete&key=later&ver=999", con.ID())
+	u = fmt.Sprintf("https://%s.invalid.requests.cache.dlru:127/dcache/testcache/one?do=delete&key=later&ver=999", con.ID())
 	res, err = con.Request(ctx, pub.Method("DELETE"), pub.URL(u))
 	if assert.NoError(err) {
 		assert.Equal(http.StatusNotImplemented, res.StatusCode)
@@ -1620,7 +1620,7 @@ func TestDLRU_CloseWaitsOnDiscoveryWithinContext(t *testing.T) {
 			}
 			return nil
 		},
-		sub.At("ANY", "https://closediscovery.cache.dlru:888/dcache/test/all"),
+		sub.At("ANY", "https://closediscovery.cache.dlru:127/dcache/test/all"),
 		sub.Web(),
 		sub.NoQueue(),
 	)
@@ -1688,7 +1688,7 @@ func TestDLRU_NoDiscoveryAfterClose(t *testing.T) {
 				}
 				return nil
 			},
-			sub.At("ANY", "https://"+hostname+":888/dcache/test/all"),
+			sub.At("ANY", "https://"+hostname+":127/dcache/test/all"),
 			sub.Web(),
 			sub.NoQueue(),
 		)
@@ -1742,7 +1742,7 @@ func TestDLRU_SumCarriesVersion(t *testing.T) {
 			w.Write([]byte("0"))
 			return nil
 		},
-		sub.At("GET", "https://sumversion.cache.dlru:888/dcache/testcache/all"),
+		sub.At("GET", "https://sumversion.cache.dlru:127/dcache/testcache/all"),
 		sub.Web(),
 		sub.NoQueue(),
 	)

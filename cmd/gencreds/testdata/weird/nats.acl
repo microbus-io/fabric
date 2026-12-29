@@ -2,12 +2,14 @@
 # Test golden for cmd/gencreds. Pinned by code review; regenerate via
 # `go test ./cmd/gencreds/ -update -run TestScan_FixtureGoldens`.
 
+PUB {{plane}}.private.127.weird_fixture.weird_fixture.>
 PUB {{plane}}.reply._.weird_fixture.>
 PUB {{plane}}.safe.*.weird_fixture.weird_fixture.>
 PUB {{plane}}.safe.435.weird_fixture.kitchen_fixture.*.PUT.rooms.*.message
 PUB {{plane}}.safe.888.weird_fixture.>
 
 SUB {{plane}}.danger.666.*.weird_fixture.>
+SUB {{plane}}.private.127.*.weird_fixture.>
 SUB {{plane}}.reply._.*.weird_fixture.*
 SUB {{plane}}.safe.*.*.alt_host.*.GET.alt-path
 SUB {{plane}}.safe.*.*.weird_fixture.>

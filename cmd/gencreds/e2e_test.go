@@ -26,15 +26,19 @@ package main
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/env"
+	"github.com/microbus-io/fabric/pub"
+	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 
 	"github.com/microbus-io/fabric/coreservices/configurator"
@@ -274,6 +278,26 @@ func TestE2E_OperatorModeKitchenWeird(t *testing.T) {
 		if assert.Error(err, "an endpoint that is not granted") {
 			assert.Contains(err.Error(), "is not granted")
 		}
+	})
+
+	// The standard rules grant a microservice its own private port, which no call in its code shows, and the broker does not
+	// carry a request to that of another.
+	t.Run("private port", func(t *testing.T) {
+		assert := testarossa.For(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		handled := 0
+		err := kitchenSvc.Subscribe("PrivatePort", func(w http.ResponseWriter, r *http.Request) error {
+			handled++
+			return nil
+		}, sub.At("GET", ":127/private-port"), sub.Web())
+		assert.NoError(err)
+		_, err = kitchenSvc.Request(ctx, pub.GET("https://kitchen.fixture:127/private-port"))
+		assert.NoError(err)
+		assert.Equal(1, handled)
+		_, err = weirdSvc.Request(ctx, pub.GET("https://kitchen.fixture:127/private-port"))
+		assert.Equal("undelivered", errors.FaultCode(err)) // Not the 500 of kitchen's connector, which does not get it
+		assert.Equal(1, handled)
 	})
 
 	// Assertion (c): broker enforces per-service ACLs. Build a NATS client

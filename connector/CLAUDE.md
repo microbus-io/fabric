@@ -791,7 +791,7 @@ pins a specific replica, and an explicit locality is the caller's choice. An `id
 ### Subject encoding
 
 NATS subjects are derived from `(plane, trust, port, src, dest, idOrLocality, method, path)`. The trust segment is
-`safe` for non-`:666` ports, `danger` for `:666`, or `reply` for response subjects. A dedicated `id_or_locality` slot
+`danger` for the port `:666`, `private` for `:127`, `safe` for all others, or `reply` for response subjects. A dedicated `id_or_locality` slot
 sits between the dest and the method, carrying an instance prefix (`id-XXXX`), a locality slot (`loc-flat-suffix`), or
 `_` when neither is present. Subject layout:
 
@@ -850,9 +850,27 @@ Reply subjects use `reply._` for the trust+port slots: `<plane>.reply._.<src_fla
 alone identifies the channel; the port slot uses the `_` placeholder for symmetry with request subjects of constant
 depth. The receiver's response subscription wildcards the source: `<plane>.reply._.*.<own_dest_flat>.<id>`.
 
-The trust segment exists to make "any port except `:666`" expressible as a single ACL pattern
-(`<plane>.safe.*.<from>.>`) without colliding with trust-root subscriptions on `<plane>.danger.666.*.<dest>.>`. NATS
-deny-precedence semantics would otherwise make the carve-out impossible.
+The trust segment exists to make "any port except `:127` and `:666`" expressible as a single ACL pattern
+(`<plane>.safe.*.<from>.>`) without colliding with trust-root subscriptions on `<plane>.danger.666.*.<dest>.>`, or private
+ones on `<plane>.private.127.*.<dest>.>`. NATS deny-precedence semantics would otherwise make the carve-out impossible.
+`utils.TrustOfPort` is the one place that tells the ports apart.
+
+### The private port is for the replicas of a microservice
+
+Only the replicas of a microservice may call its endpoints on `:127`, such as those by which they share a cache or hand
+work to each other. Two layers see to it:
+
+- **The connector that gets the request refuses it,** with a `500` that names both microservices, unless its verified source
+  ("Verified source on receive") is the connector's own hostname. This works in every deployment and over both transports,
+  and is what a developer sees, since no ACLs are deployed in `LOCAL` and `TESTING`. It is a `500` because it is a bug in the
+  code that called. Do not refuse it at the sender instead, where a sender that is not a connector would get by.
+- **The broker does not carry it** where ACLs are deployed: `gencreds` grants each microservice the port of its own hostname and
+  of no other, and warns of a call to another. The segment of its own keeps it out of the grants on any port, which
+  microservices that call whatever they are given have, such as the HTTP ingress and the foreman.
+
+A microservice that calls a URL that it was given is a peer to itself, so the HTTP ingress never forwards a request to
+`:127` (`coreservices/httpingress/CLAUDE.md`). One that takes URLs from others, as the foreman does, must not have an endpoint
+on `:127` that they are not to reach. The endpoints are left out of the OpenAPI document.
 
 Subscriptions always wildcard the source segment (`*`). A microservice does not discriminate at the subscription layer
 over which peers may call it - that's the publisher's NATS `PUB` ACL's responsibility. Per-source `SUB` would also
@@ -1133,7 +1151,7 @@ Every microservice may publish to every `:888` endpoint of every host. `cmd/genc
 `PUB <plane>.safe.888.<self>.>`, since the connector calls the control plane from code that `gencreds` does not read, and
 a list of the endpoints would have to change with each one that the framework adds, and take space in a JWT of at most
 4000 bytes. So a `:888` endpoint that holds anything sensitive decides by the verified source,
-`frame.Of(r).FromHost()`, as the configurator's `:888/values` and a distributed cache do, and the others return nothing
+`frame.Of(r).FromHost()`, as the configurator's `:888/values` does, and the others return nothing
 that any microservice may not see, such as the public keys of `:888/jwks`. The HTTP ingress refuses `:888` from outside.
 
 The OpenAPI handler is *actor-aware*: operations whose `RequiredClaims` the caller cannot satisfy are omitted from the

@@ -432,7 +432,7 @@ func TestAccessToken_LocalKeys(t *testing.T) { // MARKER: LocalKeys
 
 	// Initialize the testers
 	tester := connector.New("tester.client")
-	client := accesstokenapi.NewClient(tester)
+	client := accesstokenapi.NewClient(svc) // Only a replica may call the private port
 	_ = client
 
 	// Run the testing app

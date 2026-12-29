@@ -654,7 +654,7 @@ func TestConfigurator_SyncRepo(t *testing.T) { // MARKER: SyncRepo
 	// Initialize the microservice under test
 	svc := NewService()
 
-	// Initialize the tester client, named as a configurator peer since SyncRepo ignores any other caller
+	// Initialize the tester client, named as a configurator peer since the port of SyncRepo is private
 	tester := connector.New("configurator.core")
 	client := configuratorapi.NewClient(tester)
 	_ = client
@@ -906,7 +906,7 @@ func TestConfigurator_SilentPeer(t *testing.T) {
 			<-release
 			return nil
 		},
-		sub.At("POST", ":888/sync-repo"),
+		sub.At("POST", ":127/sync-repo"),
 		sub.NoQueue(),
 		sub.Web(),
 	)

@@ -36,7 +36,7 @@ import (
 func resetAttempt(t *testing.T, from, to *connector.Connector, c *dlru.Cache) uint64 {
 	t.Helper()
 	attempt := c.Attempt()
-	u := "https://" + to.ID() + "." + to.Hostname() + ":888/dcache/testcache/one?do=reset&ver=2&to=" + strconv.FormatUint(attempt, 10)
+	u := "https://" + to.ID() + "." + to.Hostname() + ":127/dcache/testcache/one?do=reset&ver=2&to=" + strconv.FormatUint(attempt, 10)
 	res, err := from.Request(t.Context(), pub.POST(u))
 	if err != nil || res.StatusCode != http.StatusOK {
 		t.Fatalf("reset not confirmed: %v", err)

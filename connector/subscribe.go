@@ -943,6 +943,14 @@ func (c *Connector) handleRequest(
 	httpReq = httpReq.WithContext(ctx)
 	httpReq.Header = frame.Of(ctx).Header()
 
+	// Only the replicas of the microservice may call its private endpoints. The sender is that of the verified subject
+	if handlerErr == nil && s.Port == utils.PrivatePort && fromHost != c.hostname {
+		handlerErr = errors.New("port %s of '%s' is private to its replicas, and '%s' may not call it",
+			s.Port, c.hostname, fromHost,
+			http.StatusInternalServerError,
+		)
+	}
+
 	// Check actor constraints. Whenever an actor token is present it is verified,
 	// even if the endpoint declares no requiredClaims, so a handler that reads claims
 	// via IfActor/ParseActor can trust them. A missing token fails only when the

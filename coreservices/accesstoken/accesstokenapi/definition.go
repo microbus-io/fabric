@@ -33,7 +33,7 @@ const Hostname = "access.token.core"
 const Name = "AccessToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 11
+const Version = 12
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `AccessToken generates short-lived JWTs signed with ephemeral Ed25519 keys for internal actor propagation.`
@@ -113,7 +113,7 @@ others, each with the time that it expires. It returns only its own if the calle
 */
 var LocalKeys = define.Function{ // MARKER: LocalKeys
 	Name: "LocalKeys",
-	Host: Hostname, Method: "ANY", Route: ":888/local-keys",
+	Host: Hostname, Method: "ANY", Route: ":127/local-keys",
 	LoadBalancing: define.None,
 	In:            LocalKeysIn{}, Out: LocalKeysOut{},
 }

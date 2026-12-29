@@ -128,7 +128,7 @@ func newProtocolTestCache(t *testing.T, svc dlru.Service) *dlru.Cache {
 func sendTestAnnounce(ctx context.Context, from, to *connector.Connector, attempt uint64) error {
 	u := url.URL{
 		Scheme: "https",
-		Host:   to.ID() + "." + to.Hostname() + ":888",
+		Host:   to.ID() + "." + to.Hostname() + ":127",
 		Path:   "/dcache/testcache/one",
 		RawQuery: url.Values{
 			"do":  {"announce"},
@@ -1558,7 +1558,7 @@ func TestDLRU_LateClearingAnnounceOfDroppedAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	u := "https://" + alpha.ID() + "." + alpha.Hostname() + ":888/dcache/testcache/one?do=announce&st=pending&clear=true&ver=2"
+	u := "https://" + alpha.ID() + "." + alpha.Hostname() + ":127/dcache/testcache/one?do=announce&st=pending&clear=true&ver=2"
 	_, err := beta.Request(ctx, pub.POST(u+"&att="+strconv.FormatUint(b.Attempt(), 10)))
 	if err != nil {
 		t.Fatal(err)

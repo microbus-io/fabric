@@ -60,10 +60,10 @@ Start a route with `//` or `https://` to set an absolute path mapped to the root
 
 ### Ports
 
-The route port selects where a subscription matches. Conventional assignments include `:443` for standard
-endpoints, `:444` for mesh-internal endpoints, `:417` for events, `:428` for tasks, `:435` for events that remote
-clients serve over a WebSocket (see `.claude/rules/websockets.txt`), `:888` for management, and `:666` for trust roots. A
-subscription on `:0` matches any port in the ordinary mesh subject namespace.
+The route port selects where a subscription matches. Conventional assignments include `:443` for standard endpoints,
+`:444` for mesh-internal endpoints, `:417` for events, `:428` for tasks, `:435` for events that remote clients serve
+over a WebSocket (see `.claude/rules/websockets.txt`), `:888` for management, `:127` for the replicas of a microservice
+alone, and `:666` for trust roots. A subscription on `:0` matches any port other than `:127` and `:666`.
 
 The table shows which destination ports the firewall permits for a matching route on a configured HTTP ingress.
 
@@ -71,7 +71,7 @@ The table shows which destination ports the firewall permits for a matching rout
 | --- | --- | --- |
 | `:443` | Allowed | Allowed |
 | `:0` wildcard | Matches allowed destination ports, including `:443` | Matches allowed destination ports, including `:443` |
-| `:666` or `:888` | Blocked | Blocked |
+| `:127`, `:666` or `:888` | Blocked | Blocked |
 | Other ports below 1024, including `:444`, `:417`, `:428`, and `:435` | Allowed | Blocked |
 | `:1024` to `:65535` | Allowed | Allowed when listed in `AllowedInternalPorts` |
 
@@ -80,6 +80,13 @@ The table covers the ingress firewall. For broker traffic, check the caller's NA
 together. In particular, a claimless `:0` or `:443` endpoint is public wherever the ingress exposes its route, and
 `:444` can be reachable when running in `LOCAL`. Use `requiredClaims` for sensitive functions and web handlers,
 including endpoints that use a stored credential on a caller's behalf.
+
+Use `:127`, the private port, for an endpoint that only the replicas of the same microservice call, such as one that
+synchronizes their state. The connector refuses a call from any other microservice with a `500`, so the handler does not
+check `FromHost`, and needs no `requiredClaims`. Call it with the microservice's own client: `NewMulticastClient(svc)`
+for all replicas, the caller included, or `NewClient(svc).ForHost(id+"."+svc.Hostname())` for one, by its `ID()`. In a
+test, call it with the client of the microservice under test, or of a second replica, since the tester is refused. Do
+not place one in a microservice that calls URLs that it is given, which could be made to call it.
 
 Reserve `:666` for trust roots: endpoints whose compromise undermines the framework's security guarantees, such as
 minting tokens with arbitrary claims or running shell commands on the host. Do not place an endpoint on `:666`

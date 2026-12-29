@@ -863,9 +863,9 @@ AllowedInternalPorts is the operator-tunable allowlist of internal destination p
 ingress is willing to forward to, in addition to the implicitly-allowed :443. Entries are
 comma-separated and may be a single port or an inclusive range "N-M", e.g. "1234, 10000-11000".
 All entries must satisfy 1024 <= port <= 65535; the microservice refuses to start otherwise.
-Ports :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
-deployment the firewall does not consult this config, though its value is still validated, and every port except :666
-and :888 is reachable.
+Ports :127, :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
+deployment the firewall does not consult this config, though its value is still validated, and every port except those
+is reachable.
 */
 func (svc *Service) OnChangedAllowedInternalPorts(ctx context.Context) (err error) { // MARKER: AllowedInternalPorts
 	set, err := svc.AllowedInternalPorts().Ports()
@@ -881,7 +881,7 @@ func (svc *Service) isInternalPortAllowed(port int) bool {
 	if port <= 0 || port > 65535 {
 		return false
 	}
-	if port == 666 || port == 888 {
+	if port == 127 || port == 666 || port == 888 {
 		return false
 	}
 	if svc.Deployment() == connector.LOCAL {
@@ -1308,13 +1308,9 @@ func (svc *Service) AllocateSocket(ctx context.Context, hostname string) (alloca
 ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the hostname that the client
 acts as, and the sub of the actor to whom it was allocated, if any. The replica to which a client connects calls it.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 func (svc *Service) ClaimSocket(ctx context.Context, allocation string) (hostname string, sub string, err error) { // MARKER: ClaimSocket
-	err = svc.checkFromReplica(ctx)
-	if err != nil {
-		return "", "", errors.Trace(err)
-	}
 	allocated, ok := svc.sockets.claim(allocation)
 	if !ok {
 		return "", "", errAllocationNotFound()
@@ -1328,13 +1324,9 @@ client is opening in its place. It returns once that one has them. From then on,
 the actor of the successor. The call fails with a 403 if it is not that of the connection. The replica to which a client connects calls
 it. The connection goes on as before, until its client gives it up.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 func (svc *Service) HandOverSocketLabels(ctx context.Context, address string, successor string, sub string) (err error) { // MARKER: HandOverSocketLabels
-	err = svc.checkFromReplica(ctx)
-	if err != nil {
-		return errors.Trace(err)
-	}
 	id, err := svc.ownSocketID(address)
 	if err != nil {
 		return errors.Trace(err)
@@ -1366,13 +1358,9 @@ func (svc *Service) HandOverSocketLabels(ctx context.Context, address string, su
 InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
 They take the place of those that it has. The replica that holds the other one calls it.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 func (svc *Service) InheritSocketLabels(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) { // MARKER: InheritSocketLabels
-	err = svc.checkFromReplica(ctx)
-	if err != nil {
-		return errors.Trace(err)
-	}
 	id, err := svc.ownSocketID(address)
 	if err != nil {
 		return errors.Trace(err)
@@ -1385,13 +1373,9 @@ RelabelSockets changes labels of the WebSocket connections whose labels match th
 labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
 that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 func (svc *Service) RelabelSockets(ctx context.Context, selector httpingressapi.SocketSelector, change string, labels httpingressapi.SocketLabels) (err error) { // MARKER: RelabelSockets
-	err = svc.checkFromReplica(ctx)
-	if err != nil {
-		return errors.Trace(err)
-	}
 	svc.sockets.relabel(socketLabelsOf(selector), socketLabelsOf(labels), change, frame.Of(ctx).FromID(), true)
 	return nil
 }

@@ -236,11 +236,13 @@ the port in plain HTTP. It checks only the syntax, since a validation runs on an
 The ingress is a generic forwarder whose source-derived NATS ACL collapses to a wildcard `safe.*` grant by construction,
 so the ACL layer cannot constrain which internal ports it reaches. That makes the ingress's own port filter the
 load-bearing structural control for the framework's claim-less ACL-only admin endpoints. The implementation is the
-`AllowedInternalPorts` config plus a hard floor for `:666` and `:888`:
+`AllowedInternalPorts` config plus a hard floor for `:127`, `:666` and `:888`:
 
-- Hard floor: `:666` (trust-root) and `:888` (management) are blocked in every deployment mode, regardless of config.
+- Hard floor: `:127` (private), `:666` (trust-root) and `:888` (management) are blocked in every deployment mode, regardless of config.
   They cannot be allowlisted; operators cannot opt them in. The framework places its claim-less admin endpoints there
-  precisely so this single structural control protects them.
+  precisely so this single structural control protects them. The ingress has private endpoints of its own, for its replicas,
+  such as `ClaimSocket`. The connector would take a request that it forwards to them for one of a replica, so the floor is
+  all that keeps a client out, in `LOCAL` too.
 - Implicit allow: `:443` is always reachable. It is the actor-facing surface and the framework's default endpoint port.
 - Operator allowlist: `AllowedInternalPorts` is a comma-separated list of ports or ranges (`N` or `N-M`) added to the
   allow set. Every entry must satisfy `1024 <= port <= 65535`; anything outside that window causes the microservice to

@@ -110,6 +110,9 @@ func (c *Connector) handleOpenAPI(w http.ResponseWriter, r *http.Request) error 
 		if s.Host == "all" || strings.HasSuffix(s.Host, ".all") {
 			continue
 		}
+		if s.Port == utils.PrivatePort {
+			continue // Of no use to a caller other than the replicas
+		}
 		// sub.Type values intentionally match the openapi.Feature* string values 1:1
 		// (function/web/workflow/task), so the type field passes through unchanged.
 		// Tasks are included so internal inspector tools (e.g. agentstudio) can

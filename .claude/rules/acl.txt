@@ -69,10 +69,10 @@ scheme may be left out. Its wildcards are those of a route:
 | Any value of a segment | `GET https://orders.example/orders/{id}` |
 | All paths under another | `GET https://orders.example/orders/{path...}` |
 | All endpoints on a port | `ANY https://orders.example:444/{path...}` |
-| All endpoints on any port, other than `:666` | `ANY https://orders.example:0/{path...}` |
+| All endpoints on any port, other than `:127` and `:666` | `ANY https://orders.example:0/{path...}` |
 | Any microservice, for code that calls what it is given | `GET https://*:0/{path...}` |
 
-Declare as little as the code needs. Port `:666` is never included unless it is written. Prefer `pub.Grant`, which the
+Declare as little as the code needs. Ports `:127` and `:666` are never included unless they are written. Prefer `pub.Grant`, which the
 compiler checks: a declaration of an endpoint that is renamed or removed then fails to build.
 
 ## Respond to a Warning
@@ -87,6 +87,8 @@ compiler checks: a declaration of an endpoint that is renamed or removed then fa
   is permitted, other than those on port `:666`.
 - **A call to the trust root port through a parameter:** make it in a function that takes the microservice by its type. Confirm
   with the user that the microservice should have it, since it can then mint tokens with any claims, or the like.
+- **A call to port `:127` of another microservice:** the port is private to the replicas of that microservice, which refuses the call.
+  Call another of its endpoints, or have it serve the endpoint on `:444`.
 - **A subscription or a hook that cannot be read:** make it with the microservice by its type, and with a literal route.
 - **A file that the build leaves out:** run `gencreds` with the `GOOS`, `GOARCH` and build tags of the deployment.
 - **A microservice made with `connector.New`** gets no credentials. Make it a microservice with a package of its own.

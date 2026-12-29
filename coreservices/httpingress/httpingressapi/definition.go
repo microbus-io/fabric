@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 465
+const Version = 466
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -162,9 +162,9 @@ AllowedInternalPorts is the operator-tunable allowlist of internal destination p
 ingress is willing to forward to, in addition to the implicitly-allowed :443. Entries are
 comma-separated and may be a single port or an inclusive range "N-M", e.g. "1234, 10000-11000".
 All entries must satisfy 1024 <= port <= 65535; the microservice refuses to start otherwise.
-Ports :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
-deployment the firewall does not consult this config, though its value is still validated, and every port except :666
-and :888 is reachable.
+Ports :127, :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
+deployment the firewall does not consult this config, though its value is still validated, and every port except those
+is reachable.
 */
 var AllowedInternalPorts = define.Config{ // MARKER: AllowedInternalPorts
 	Name:     "AllowedInternalPorts",
@@ -315,11 +315,11 @@ type AllocateSocketOut struct { // MARKER: AllocateSocket
 ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the hostname that the client
 acts as, and the sub of the actor to whom it was allocated, if any. The replica to which a client connects calls it.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 var ClaimSocket = define.Function{ // MARKER: ClaimSocket
 	Name: "ClaimSocket",
-	Host: Hostname, Method: "POST", Route: ":444/claim-socket", Manual: true,
+	Host: Hostname, Method: "POST", Route: ":127/claim-socket", Manual: true,
 	In: ClaimSocketIn{}, Out: ClaimSocketOut{},
 }
 
@@ -338,11 +338,11 @@ client is opening in its place. It returns once that one has them. From then on,
 the actor of the successor. The call fails with a 403 if it is not that of the connection. The replica to which a client connects calls
 it. The connection goes on as before, until its client gives it up.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 var HandOverSocketLabels = define.Function{ // MARKER: HandOverSocketLabels
 	Name: "HandOverSocketLabels",
-	Host: Hostname, Method: "POST", Route: ":444/hand-over-socket-labels", Manual: true,
+	Host: Hostname, Method: "POST", Route: ":127/hand-over-socket-labels", Manual: true,
 	In: HandOverSocketLabelsIn{}, Out: HandOverSocketLabelsOut{},
 }
 
@@ -359,11 +359,11 @@ type HandOverSocketLabelsOut struct { // MARKER: HandOverSocketLabels
 InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
 They take the place of those that it has. The replica that holds the other one calls it.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 var InheritSocketLabels = define.Function{ // MARKER: InheritSocketLabels
 	Name: "InheritSocketLabels",
-	Host: Hostname, Method: "POST", Route: ":444/inherit-socket-labels", Manual: true,
+	Host: Hostname, Method: "POST", Route: ":127/inherit-socket-labels", Manual: true,
 	In: InheritSocketLabelsIn{}, Out: InheritSocketLabelsOut{},
 }
 
@@ -380,11 +380,11 @@ RelabelSockets changes labels of the WebSocket connections whose labels match th
 labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
 that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 var RelabelSockets = define.Function{ // MARKER: RelabelSockets
 	Name: "RelabelSockets",
-	Host: Hostname, Method: "POST", Route: ":444/relabel-sockets", Manual: true,
+	Host: Hostname, Method: "POST", Route: ":127/relabel-sockets", Manual: true,
 	In: RelabelSocketsIn{}, Out: RelabelSocketsOut{},
 }
 

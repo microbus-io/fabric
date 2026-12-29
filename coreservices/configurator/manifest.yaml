@@ -19,7 +19,7 @@ general:
   hostname: configurator.core
   description: The Configurator is a core microservice that centralizes the dissemination of configuration values to other microservices.
   package: github.com/microbus-io/fabric/coreservices/configurator
-  modifiedAt: "2026-12-13T22:00:46Z"
+  modifiedAt: "2026-12-29T01:14:42Z"
 
 functions:
   Values:
@@ -38,7 +38,7 @@ functions:
     signature: SyncRepo(timestamp time.Time, values map[string]map[string]string)
     description: SyncRepo is used to synchronize values among replica peers of the configurator.
     method: ANY
-    route: :888/sync-repo
+    route: :127/sync-repo
     loadBalancing: none
 
 tickers:

@@ -169,3 +169,48 @@ func TestEncodePath_MatchesConnector(t *testing.T) {
 		assert.Equal(strings.TrimPrefix(subject, prefix), encodePath(path), "path %q", path)
 	}
 }
+
+// TestBuildACLRules_PrivatePort checks that a microservice is granted the private port of its own replicas alone.
+func TestBuildACLRules_PrivatePort(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	rules, warnings, err := buildACLRules(aclInput{
+		Self: "own.example",
+		Downstream: []aclDownstream{
+			{
+				Hostname: "own.example",
+				Endpoints: []aclEndpoint{
+					{Route: ":127/sync", Method: "POST"},
+					{Route: ":127/sync", Method: "POST", HostnameOverride: "*"}, // A replica named at run time
+				},
+			},
+			{
+				Hostname: "other.example",
+				Endpoints: []aclEndpoint{
+					{Route: ":127/sync", Method: "POST"},
+					{Route: ":127/sync", Method: "POST", HostnameOverride: "*"},
+				},
+			},
+			{
+				Hostname:  "*",
+				Endpoints: []aclEndpoint{{Route: ":0/{path...}", Method: "ANY"}}, // Any port does not include it
+			},
+		},
+	})
+	assert.NoError(err)
+	if assert.Len(warnings, 2) {
+		assert.Contains(warnings[0], "other.example")
+		assert.Contains(warnings[0], "private")
+	}
+	var private []string
+	for _, r := range rules {
+		if strings.Contains(r.Subject, "127") || strings.Contains(r.Subject, "private") {
+			private = append(private, r.Verb+" "+r.Subject)
+		}
+	}
+	assert.Equal([]string{
+		"PUB {{plane}}.private.127.own_example.own_example.>",
+		"SUB {{plane}}.private.127.*.own_example.>",
+	}, private)
+}

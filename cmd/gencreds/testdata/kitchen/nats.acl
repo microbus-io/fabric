@@ -3,6 +3,7 @@
 # `go test ./cmd/gencreds/ -update -run TestScan_FixtureGoldens`.
 
 PUB {{plane}}.danger.666.kitchen_fixture.weird_fixture.*.POST.dangerous
+PUB {{plane}}.private.127.kitchen_fixture.kitchen_fixture.>
 PUB {{plane}}.reply._.kitchen_fixture.>
 PUB {{plane}}.safe.*.kitchen_fixture.*.*.POST.>
 PUB {{plane}}.safe.*.kitchen_fixture.*.*.PUT.>
@@ -13,6 +14,7 @@ PUB {{plane}}.safe.443.kitchen_fixture.weird_fixture.*.GET.path-arg.*
 PUB {{plane}}.safe.443.kitchen_fixture.weird_fixture.*.GET.plain
 PUB {{plane}}.safe.888.kitchen_fixture.>
 
+SUB {{plane}}.private.127.*.kitchen_fixture.>
 SUB {{plane}}.reply._.*.kitchen_fixture.*
 SUB {{plane}}.safe.*.*.alt_kitchen.*.GET.alt-fn
 SUB {{plane}}.safe.*.*.kitchen_fixture.>

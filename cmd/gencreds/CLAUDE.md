@@ -104,17 +104,22 @@ warnings. It exits nonzero if there are any, which suits CI too
 
 `buildACLRules` emits the NATS subject patterns of an `aclInput`:
 
-- Six framework-implicit standard rules per service (control plane,
-  reply path, own hostname, broadcast), and a `:666` `SUB` rule if the
+- Eight framework-implicit standard rules per service (control plane,
+  reply path, own hostname, private port, broadcast), and a `:666` `SUB` rule if the
   microservice exposes a `:666` endpoint of its own. A microservice may
   publish to any port of its own hostname other than `:666`
-  (`<plane>.safe.*.<self>.<self>.>`), which covers its own events and
+  (`<plane>.safe.*.<self>.<self>.>` and
+  `<plane>.private.127.<self>.<self>.>`), which covers its own events and
   calls of its own endpoints: it gains nothing that it could not do in
   its own code. The control-plane rule lets it publish to every `:888`
   endpoint of every host, on purpose: do not narrow it to a list of
   endpoints. `connector/CLAUDE.md` (`:888` control surface) says what
   that asks of a control endpoint.
-- Per-route PUB rules from each downstream call.
+- Per-route PUB rules from each downstream call. One on the private port
+  `:127` to another microservice gets no rule and a warning, since that
+  microservice refuses it. A `ForHost` that is not a literal is taken for a
+  replica if the client is the microservice's own, and is covered by the
+  standard rules.
 - Per-route SUB rules from inbound event hooks.
 - Alt-host SUB rules for own routes registered on a different
   hostname (e.g. `//openapi.json:0`, `//root`), and on every host

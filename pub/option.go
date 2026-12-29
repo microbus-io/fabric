@@ -81,7 +81,7 @@ func RelativeURL(relative string) Option {
 /*
 Confine refuses the request unless it goes to the endpoint at the route on the host, with the endpoint's method.
 The request must keep the endpoint's host and port, and a path that the route matches once its path arguments are
-filled. A route on port 0 admits any port but 666, and the method ANY or an empty method admits any method. The host
+filled. A route on port 0 admits any port but 127 and 666, and the method ANY or an empty method admits any method. The host
 must be a hostname alone, without a port, user, path, query or fragment.
 
 Confine checks the request as the options before it left it, so it must follow every option that sets the method or
@@ -114,7 +114,7 @@ func Confine(method string, host string, route string) Option {
 		}
 		port := httpx.EffectivePort(u)
 		endpointPort := httpx.EffectivePort(endpoint)
-		portOK := port == endpointPort || (endpointPort == "0" && port != "666")
+		portOK := port == endpointPort || (endpointPort == "0" && utils.IsOrdinaryPort(port))
 		// Compare the host and the method as the connector writes them, since strings.EqualFold equates more
 		sentHost, endpointHost := strings.ToLower(u.Hostname()), strings.ToLower(endpoint.Hostname())
 		if sentHost != endpointHost || !portOK || !grant.MatchPath(endpoint.Path, u.Path) {
@@ -136,7 +136,7 @@ is given by its method and its URL, as the MethodURL of an endpoint gives them:
 
 	pub.GrantURL("GET https://orders.example/orders/{id}", "ANY https://*:0/{path...}")
 
-The scheme may be left out. The method ANY admits any method, the host * any host, and port 0 any port but 666. A path
+The scheme may be left out. The method ANY admits any method, the host * any host, and port 0 any port but 127 and 666. A path
 argument such as {id} admits any segment, and a greedy one such as {path...} at its end one or more. The host of the
 request is compared as the connector routes it, without the segments of an instance ID or a locality in front.
 

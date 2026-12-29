@@ -1240,14 +1240,14 @@ func TestHTTPIngress_WebSocketForReplicasOnly(t *testing.T) {
 	lobby := httpingressapi.SocketLabels{"room": {"lobby"}}
 
 	_, _, err = f.api.ClaimSocket(f.ctx, allocation)
-	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
+	assert.Equal(http.StatusInternalServerError, errors.StatusCode(err))
 	err = f.api.HandOverSocketLabels(f.ctx, address, address, "")
-	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
-	assert.Contains(err.Error(), "only a replica")
+	assert.Equal(http.StatusInternalServerError, errors.StatusCode(err))
+	assert.Contains(err.Error(), "private to its replicas")
 	err = f.api.InheritSocketLabels(f.ctx, address, lobby)
-	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
+	assert.Equal(http.StatusInternalServerError, errors.StatusCode(err))
 	err = f.api.RelabelSockets(f.ctx, httpingressapi.SocketSelector{"audience": {"fixture"}}, "set", lobby)
-	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
+	assert.Equal(http.StatusInternalServerError, errors.StatusCode(err))
 	assert.Nil(f.labelsOf(id)["room"])
 
 	// The allocation is still good

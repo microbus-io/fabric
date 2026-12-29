@@ -121,7 +121,7 @@ Review the authentication and authorization posture of the system as a whole. Pe
   surprising `:666` endpoint or caller, since each one expands the trust-root tier, and flag any `requiredClaims`
   on a `:666` trust-root route. Verify that NATS `PUB` access is restricted to explicitly trusted callers. Check
   process placement because in-process short-circuit calls bypass the broker ACL. Keep untrusted microservices
-  out of processes hosting trust roots. Verify that ingress blocks `:666` and `:888` and that
+  out of processes hosting trust roots. Verify that ingress blocks `:127`, `:666` and `:888` and that
   `AllowedInternalPorts` contains only intended destinations.
 - **System-wide authorization coverage** - use the Ports table in `.claude/rules/microbus.md` to identify
   externally reachable routes, including `:0` routes and the additional ports reachable in `LOCAL`. Flag

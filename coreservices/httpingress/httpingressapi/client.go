@@ -204,7 +204,7 @@ func (_c MulticastClient) AllocateSocket(ctx context.Context, hostname string) i
 ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the hostname that the client
 acts as, and the sub of the actor to whom it was allocated, if any. The replica to which a client connects calls it.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 func (_c Client) ClaimSocket(ctx context.Context, allocation string) (hostname string, sub string, err error) { // MARKER: ClaimSocket
 	_in := ClaimSocketIn{Allocation: allocation}
@@ -226,7 +226,7 @@ func (_res *ClaimSocketResponse) Get() (hostname string, sub string, err error) 
 ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the hostname that the client
 acts as, and the sub of the actor to whom it was allocated, if any. The replica to which a client connects calls it.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 func (_c MulticastClient) ClaimSocket(ctx context.Context, allocation string) iter.Seq[*ClaimSocketResponse] { // MARKER: ClaimSocket
 	_in := ClaimSocketIn{Allocation: allocation}
@@ -249,7 +249,7 @@ client is opening in its place. It returns once that one has them. From then on,
 the actor of the successor. The call fails with a 403 if it is not that of the connection. The replica to which a client connects calls
 it. The connection goes on as before, until its client gives it up.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 func (_c Client) HandOverSocketLabels(ctx context.Context, address string, successor string, sub string) (err error) { // MARKER: HandOverSocketLabels
 	_in := HandOverSocketLabelsIn{Address: address, Successor: successor, Sub: sub}
@@ -272,7 +272,7 @@ client is opening in its place. It returns once that one has them. From then on,
 the actor of the successor. The call fails with a 403 if it is not that of the connection. The replica to which a client connects calls
 it. The connection goes on as before, until its client gives it up.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 func (_c MulticastClient) HandOverSocketLabels(ctx context.Context, address string, successor string, sub string) iter.Seq[*HandOverSocketLabelsResponse] { // MARKER: HandOverSocketLabels
 	_in := HandOverSocketLabelsIn{Address: address, Successor: successor, Sub: sub}
@@ -293,7 +293,7 @@ func (_c MulticastClient) HandOverSocketLabels(ctx context.Context, address stri
 InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
 They take the place of those that it has. The replica that holds the other one calls it.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 func (_c Client) InheritSocketLabels(ctx context.Context, address string, labels SocketLabels) (err error) { // MARKER: InheritSocketLabels
 	_in := InheritSocketLabelsIn{Address: address, Labels: labels}
@@ -314,7 +314,7 @@ func (_res *InheritSocketLabelsResponse) Get() (err error) { // MARKER: InheritS
 InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
 They take the place of those that it has. The replica that holds the other one calls it.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 func (_c MulticastClient) InheritSocketLabels(ctx context.Context, address string, labels SocketLabels) iter.Seq[*InheritSocketLabelsResponse] { // MARKER: InheritSocketLabels
 	_in := InheritSocketLabelsIn{Address: address, Labels: labels}
@@ -336,7 +336,7 @@ RelabelSockets changes labels of the WebSocket connections whose labels match th
 labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
 that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 func (_c Client) RelabelSockets(ctx context.Context, selector SocketSelector, change string, labels SocketLabels) (err error) { // MARKER: RelabelSockets
 	_in := RelabelSocketsIn{Selector: selector, Change: change, Labels: labels}
@@ -358,7 +358,7 @@ RelabelSockets changes labels of the WebSocket connections whose labels match th
 labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
 that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
 
-It is for the replicas of the ingress alone, and fails with a 403 for any other caller.
+It is private to the replicas of the ingress.
 */
 func (_c MulticastClient) RelabelSockets(ctx context.Context, selector SocketSelector, change string, labels SocketLabels) iter.Seq[*RelabelSocketsResponse] { // MARKER: RelabelSockets
 	_in := RelabelSocketsIn{Selector: selector, Change: change, Labels: labels}

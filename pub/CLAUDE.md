@@ -73,7 +73,7 @@ Each part of the URL has one source that `gencreds` reads:
   literal it refuses. Hosts are compared lowercased, and methods uppercased, as the connector writes them into the
   subject: `strings.EqualFold` would also equate names that lowercase apart, such as the long s (U+017F) and `s`,
   whose subjects differ.
-- **Port** comes from the route. A route on `:0` admits any port but `:666`, which is what `gencreds` grants it
+- **Port** comes from the route. A route on `:0` admits any port but `:127` and `:666`, which is what `gencreds` grants it
   (`safe.*`): its caller chooses the port, as the MCP portal does for the OpenAPI portal's aggregate document.
 - **Method** comes from the route. `ANY`, or an empty method, admits any method. A method changed by an option would
   otherwise reach the other half of a REST pair on the same path.
@@ -104,7 +104,7 @@ nothing else would refuse it, rather than in production.
   generated client with `WithOptions` can then only narrow its call, which `Confine` holds to the endpoint, and a function that
   adds a grant to the options it is given cannot widen what its caller declared.
 - **Its matching follows the subject** that the broker authorizes, as `Confine`'s does: the host as the connector routes it,
-  without the segments of an instance ID, a locality or an extension in front, port `0` for any but `:666`, and the path by
+  without the segments of an instance ID, a locality or an extension in front, port `0` for any but `:127` and `:666`, and the path by
   `grant.MatchPath`. A grant that admitted what its ACL rule does not would pass in one process and be denied across processes.
   Its path arguments are those of a route, a whole segment each and a greedy one only at the end, since the subject has no
   other form for them. `TestGrant_AgreesWithRule` in `cmd/gencreds` checks the match against the rules that it writes.

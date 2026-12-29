@@ -32,7 +32,7 @@ const Hostname = "configurator.core"
 const Name = "Configurator"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 262
+const Version = 263
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Configurator is a core microservice that centralizes the dissemination of configuration values to other microservices.`
@@ -73,7 +73,7 @@ type RefreshOut struct { // MARKER: Refresh
 // SyncRepo is used to synchronize values among replica peers of the configurator.
 var SyncRepo = define.Function{ // MARKER: SyncRepo
 	Name: "SyncRepo",
-	Host: Hostname, Method: "ANY", Route: ":888/sync-repo",
+	Host: Hostname, Method: "ANY", Route: ":127/sync-repo",
 	LoadBalancing: define.None,
 	In:            SyncRepoIn{}, Out: SyncRepoOut{},
 }

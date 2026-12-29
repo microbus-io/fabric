@@ -25,6 +25,7 @@ import (
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/internal/utils"
 )
 
 // Endpoint is an endpoint that a request may go to.
@@ -32,7 +33,7 @@ type Endpoint struct {
 	Text   string // as it was given
 	Method string // in upper case, or ANY
 	Host   string // in lower case, or *
-	Port   string // 0 for any but 666
+	Port   string // 0 for any but 127 and 666
 	Path   string // the path of a route, which may have path arguments
 }
 
@@ -91,7 +92,7 @@ func (e Endpoint) Admits(method string, u *url.URL) bool {
 		return false
 	}
 	port := httpx.EffectivePort(u)
-	if port != e.Port && (e.Port != "0" || port == "666") {
+	if port != e.Port && (e.Port != "0" || !utils.IsOrdinaryPort(port)) {
 		return false
 	}
 	if e.Host != "*" {

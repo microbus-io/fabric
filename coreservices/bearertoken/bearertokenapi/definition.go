@@ -33,7 +33,7 @@ const Hostname = "bearer.token.core"
 const Name = "BearerToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 13
+const Version = 14
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `BearerToken signs long-lived JWTs with Ed25519 keys for external actor authentication.`
@@ -136,7 +136,7 @@ LocalKeys returns the public keys of this replica alone, in JWKS format, and the
 */
 var LocalKeys = define.Function{ // MARKER: LocalKeys
 	Name: "LocalKeys",
-	Host: Hostname, Method: "ANY", Route: ":888/local-keys",
+	Host: Hostname, Method: "ANY", Route: ":127/local-keys",
 	LoadBalancing: define.None,
 	In:            LocalKeysIn{}, Out: LocalKeysOut{},
 }

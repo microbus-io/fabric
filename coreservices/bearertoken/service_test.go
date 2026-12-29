@@ -1164,7 +1164,7 @@ func TestBearerToken_LocalKeys(t *testing.T) { // MARKER: LocalKeys
 
 	// Initialize the tester client
 	tester := connector.New("tester.client")
-	client := bearertokenapi.NewClient(tester)
+	client := bearertokenapi.NewClient(svc) // Only a replica may call the private port
 	_ = client
 
 	// Run the testing app

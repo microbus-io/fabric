@@ -230,7 +230,7 @@ func TestMetrics_Collect(t *testing.T) {
 			"id", con1.ID(),
 			"method", "POST",
 			"name", "DcacheTestAll",
-			"port", "888",
+			"port", "127",
 			"service", con1.Hostname(),
 			"type", "web",
 		))
