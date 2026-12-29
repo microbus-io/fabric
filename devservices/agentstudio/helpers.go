@@ -222,6 +222,11 @@ func renderStateForm(r *http.Request, prefix string, m map[string]jsontext.Value
 	return stateForm
 }
 
+// stateUnavailable stands in for the form of a state that could not be read.
+func stateUnavailable() *form.FormWidget {
+	return wf.Form().Add(wf.TextStyle("The state is not available").WithColorDeemphasized())
+}
+
 // jsonValueString renders a JSON value as a display string: the text of a string, and compact JSON otherwise.
 func jsonValueString(v jsontext.Value) string {
 	if v.Kind() == '"' {

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -172,7 +173,11 @@ func TestAgentStudio_FlowDetail(t *testing.T) { // MARKER: FlowDetail
 			{StepKey: "s2", TaskName: "Last", Status: workflow.StatusCompleted},
 		}, nil
 	})
+	var stepsFail atomic.Bool
 	foremanMock.MockStep(func(ctx context.Context, stepKey string) (step *foremanapi.FlowStep, err error) {
+		if stepsFail.Load() {
+			return nil, errors.New("shutting down", http.StatusServiceUnavailable)
+		}
 		switch stepKey {
 		case "s1":
 			return &foremanapi.FlowStep{
@@ -217,6 +222,30 @@ func TestAgentStudio_FlowDetail(t *testing.T) { // MARKER: FlowDetail
 		assert.Contains(redraw, "Flow key")
 		assert.Contains(redraw, "?step=s2")
 		assert.Contains(redraw, "value-added")
+	})
+
+	t.Run("live_update_recovers_failed_state", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		stepsFail.Store(true)
+		page := drawPage(t, client.FlowDetail, "?flowKey=f1")
+		stepsFail.Store(false)
+		assert.Contains(page, "The state is not available")
+		assert.NotContains(page, "value-added")
+		redraw := replaced(page, drawPage(t, client.FlowDetail, "?flowKey=f1&flowrefresh=token2&_changed=flowrefresh"))
+		assert.Contains(redraw, "1234567890123456789")
+		assert.Contains(redraw, "value-added")
+	})
+
+	t.Run("failed_live_update_keeps_state", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		page := drawPage(t, client.FlowDetail, "?flowKey=f1")
+		stepsFail.Store(true)
+		redraw := replaced(page, drawPage(t, client.FlowDetail, "?flowKey=f1&flowrefresh=token2&_changed=flowrefresh"))
+		stepsFail.Store(false)
+		assert.Contains(redraw, "Flow key")
+		assert.NotContains(redraw, "The state is not available")
 	})
 
 	t.Run("failed_action_is_reported", func(t *testing.T) {

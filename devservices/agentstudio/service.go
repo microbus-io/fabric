@@ -732,8 +732,10 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 
 	// Input/Output tabs need the first and last step's state, which History
 	// intentionally omits. Fetch via foreman.Step (one or two extra round
-	// trips). Skip silently for an empty flow.
-	var inputForm, outputForm any
+	// trips). The tabs are drawn also without a state, since a live update can
+	// replace only what the page already has. A live update that cannot read the
+	// state leaves the one on the page.
+	inputForm, outputForm := stateUnavailable(), stateUnavailable()
 	if len(steps) > 0 {
 		firstStep, err := foremanapi.NewClient(svc).Step(r.Context(), steps[0].StepKey)
 		if err == nil && firstStep != nil {
@@ -789,6 +791,8 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 		wf.TabLabel("overview").Add("Overview"),
 		wf.TabLabel("dag").Add("DAG"),
 		wf.TabLabel("log").Add("Log"),
+		wf.TabLabel("input").Add("Input"),
+		wf.TabLabel("output").Add("Output"),
 	)
 	tabBodies := wf.TabSwitcher().WithName("flowTab").AddLeft(
 		wf.TabBody("overview").Add(overview),
@@ -800,15 +804,9 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 				AddRight(wf.PageSizer().ForTable("log")).
 				RedrawIfChanged(r, "flowrefresh"),
 		),
+		wf.TabBody("input").Add(inputForm),
+		wf.TabBody("output").Add(outputForm),
 	)
-	if inputForm != nil {
-		tabLabels.AddLeft(wf.TabLabel("input").Add("Input"))
-		tabBodies.AddLeft(wf.TabBody("input").Add(inputForm))
-	}
-	if outputForm != nil {
-		tabLabels.AddLeft(wf.TabLabel("output").Add("Output"))
-		tabBodies.AddLeft(wf.TabBody("output").Add(outputForm))
-	}
 
 	stepKey := wf.StateOf(r).Get("step")
 	embedURL := ""
