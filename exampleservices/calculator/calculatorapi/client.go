@@ -193,7 +193,7 @@ func (_c MulticastClient) Arithmetic(ctx context.Context, x int, op string, y in
 }
 
 /*
-Square prints the square of the integer x.
+Square returns the square of the integer x.
 */
 func (_c Client) Square(ctx context.Context, x int) (xEcho int, result int, err error) { // MARKER: Square
 	_in := SquareIn{X: x}
@@ -212,7 +212,7 @@ func (_res *SquareResponse) Get() (xEcho int, result int, err error) { // MARKER
 }
 
 /*
-Square prints the square of the integer x.
+Square returns the square of the integer x.
 */
 func (_c MulticastClient) Square(ctx context.Context, x int) iter.Seq[*SquareResponse] { // MARKER: Square
 	_in := SquareIn{X: x}

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
 
 	"github.com/microbus-io/fabric/exampleservices/embedder/embedderapi"
 	"github.com/microbus-io/fabric/httpx"
@@ -62,6 +63,9 @@ type Service struct {
 // in the background so the multi-second pip install + model download is visible to the user
 // rather than buried in the startup banner.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	sources, err := readPythonSources()
 	if err != nil {
 		return errors.Trace(err)
@@ -98,8 +102,8 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 
 // onVenvLiveness reacts to async venv lifecycle transitions. StateReady activates the
 // python-tagged subscriptions and flips initStatus to "ready"; StateDied deactivates them
-// and flips initStatus to "error" so the demo page surfaces the failure. Start failures
-// (no StateReady, so no StateDied) are handled by the goroutine in DemoInit.
+// and starts the venv again. Start failures (no StateReady, so no StateDied) are handled by
+// startVenvInBackground.
 func (svc *Service) onVenvLiveness(state pyvenv.State, err error) {
 	ctx := svc.Lifetime()
 	switch state {
@@ -111,16 +115,30 @@ func (svc *Service) onVenvLiveness(state pyvenv.State, err error) {
 		svc.setInitStatus("ready", "")
 	case pyvenv.StateDied:
 		svc.LogWarn(ctx, "Python venv died", "error", err)
-		msg := "python subprocess exited"
-		if err != nil {
-			msg = err.Error()
-		}
 		err = svc.deactivatePythonSubs(ctx)
 		if err != nil {
 			svc.LogError(ctx, "Deactivating python subs", "error", err)
 		}
-		svc.setInitStatus("error", msg)
+		svc.setInitStatus("pending", "")
+		err = svc.startVenvInBackground(ctx)
+		if err != nil {
+			svc.LogWarn(ctx, "Python venv not restarted", "error", err)
+		}
 	}
+}
+
+// startVenvInBackground launches the start of the venv, which can take minutes. The caller sets initStatus to
+// "pending" first. If the start succeeds, onVenvLiveness flips it to "ready".
+func (svc *Service) startVenvInBackground(ctx context.Context) error {
+	err := svc.Go(ctx, func(ctx context.Context) error {
+		err := svc.StartPyVenv(ctx)
+		if err != nil {
+			svc.LogError(ctx, "Starting python venv failed", "error", err)
+			svc.setInitStatus("error", err.Error())
+		}
+		return nil
+	})
+	return errors.Trace(err)
 }
 
 func (svc *Service) setInitStatus(status, msg string) {
@@ -191,16 +209,10 @@ func (svc *Service) DemoInit(w http.ResponseWriter, r *http.Request) (err error)
 	svc.initError = ""
 	svc.initMu.Unlock()
 
-	svc.Go(r.Context(), func(ctx context.Context) error {
-		err := svc.StartPyVenv(ctx)
-		if err != nil {
-			svc.LogError(ctx, "Python venv Start failed", "error", err)
-			svc.setInitStatus("error", err.Error())
-			return err
-		}
-		// Success: the LivenessCallback flips status to "ready" and activates subs.
-		return nil
-	})
+	err = svc.startVenvInBackground(r.Context())
+	if err != nil {
+		return errors.Trace(err)
+	}
 	return writeJSON(w, map[string]any{"status": "pending"})
 }
 
@@ -239,10 +251,9 @@ func (svc *Service) DemoStatus(w http.ResponseWriter, r *http.Request) (err erro
 			return nil
 		}
 
-		select {
-		case <-r.Context().Done():
-			return nil
-		case <-time.After(tickInterval):
+		err := svc.Sleep(r.Context(), tickInterval)
+		if err != nil {
+			return errors.Trace(err)
 		}
 	}
 }

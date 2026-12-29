@@ -19,7 +19,7 @@ general:
   hostname: calculator.example
   description: The Calculator microservice performs simple mathematical operations.
   package: github.com/microbus-io/fabric/exampleservices/calculator
-  modifiedAt: "2026-06-30T01:49:24Z"
+  modifiedAt: "2026-12-29T16:52:16Z"
 
 metrics:
   UsedOperators:
@@ -42,7 +42,7 @@ functions:
     route: :443/arithmetic
   Square:
     signature: Square(x int) (xEcho int, result int)
-    description: Square prints the square of the integer x.
+    description: Square returns the square of the integer x.
     method: GET
     route: :443/square
   Distance:

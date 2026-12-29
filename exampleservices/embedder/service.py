@@ -30,8 +30,7 @@ _log = logging.getLogger("embedder")
 _log.info("loading sentence-transformers model all-MiniLM-L6-v2 ...")
 _t0 = time.monotonic()
 # Load the model once when Define exec's this file. The model is ~80MB on disk and a few hundred
-# MB in RAM; cached in ~/.cache/torch/sentence_transformers on first download. Subsequent calls
-# run inference in milliseconds on CPU.
+# MB in RAM; the first download is cached on disk.
 _model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
 _log.info(
     "model loaded in %.2fs (embedding dim = %d)",
@@ -43,7 +42,8 @@ _log.info(
 def embed(args):  # MARKER: Embed
     """Embed returns the sentence-embedding vector for the input text."""
     text = args.get("text", "")
-    _log.info("embed: text=%r (%d chars)", text[:60], len(text))
+    # Log the size of the text rather than the text itself, which may be private
+    _log.info("embed: %d chars", len(text))
     t0 = time.monotonic()
     vector = _model.encode(text, normalize_embeddings=True)
     elapsed = time.monotonic() - t0
@@ -55,7 +55,7 @@ def similarity(args):  # MARKER: Similarity
     """Similarity returns the cosine similarity between the embeddings of strings a and b."""
     a = args.get("a", "")
     b = args.get("b", "")
-    _log.info("similarity: a=%r b=%r", a[:40], b[:40])
+    _log.info("similarity: %d and %d chars", len(a), len(b))
     t0 = time.monotonic()
     va = _model.encode(a, normalize_embeddings=True)
     vb = _model.encode(b, normalize_embeddings=True)

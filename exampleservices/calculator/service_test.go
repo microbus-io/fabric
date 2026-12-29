@@ -44,14 +44,6 @@ var (
 	_ calculatorapi.Client
 )
 
-// MARKER: Arithmetic
-
-// MARKER: Square
-
-// MARKER: Distance
-
-// MARKER: SumOperations
-
 func TestCalculator_Arithmetic(t *testing.T) { // MARKER: Arithmetic
 	t.Parallel()
 	ctx := t.Context()
@@ -355,17 +347,18 @@ func TestCalculator_OnObserveSumOperations(t *testing.T) { // MARKER: SumOperati
 	_, _, _, _, err = client.Arithmetic(ctx, 15, "/", 3) // sumDivide = 10
 	assert.NoError(err)
 
-	// Test after operations - should successfully observe the accumulated sums
+	// A refused operation does not count
+	_, _, _, _, err = client.Arithmetic(ctx, 15, "%", 3)
+	assert.Error(err)
+
 	err = svc.OnObserveSumOperations(ctx)
 	assert.NoError(err)
-
-	// Perform more operations
-	_, _, _, _, err = client.Arithmetic(ctx, 100, "+", 200) // sumAdd = 345
-	assert.NoError(err)
-
-	// Test again to ensure repeated calls work correctly
-	err = svc.OnObserveSumOperations(ctx)
-	assert.NoError(err)
+	assert.Expect(
+		svc.sumAdd.Load(), int64(45),
+		svc.sumSubtract.Load(), int64(4),
+		svc.sumMultiply.Load(), int64(22),
+		svc.sumDivide.Load(), int64(10),
+	)
 }
 
 // TestCalculator_ConcurrentOperations tests thread safety of arithmetic operations
@@ -415,7 +408,10 @@ func TestCalculator_ConcurrentOperations(t *testing.T) {
 	}
 	wg.Wait()
 
-	// Verify the observer still works after concurrent operations
-	err := svc.OnObserveSumOperations(ctx)
-	assert.NoError(err)
+	assert.Expect(
+		svc.sumAdd.Load(), int64(48),
+		svc.sumSubtract.Load(), int64(56),
+		svc.sumMultiply.Load(), int64(42),
+		svc.sumDivide.Load(), int64(5),
+	)
 }

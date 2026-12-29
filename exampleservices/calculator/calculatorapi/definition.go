@@ -31,7 +31,7 @@ const Hostname = "calculator.example"
 const Name = "Calculator"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 354
+const Version = 355
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Calculator microservice performs simple mathematical operations.`
@@ -72,7 +72,7 @@ type ArithmeticOut struct { // MARKER: Arithmetic
 	Result int    `json:"result,omitzero" jsonschema_description:"Result is the result of the operation"`
 }
 
-// Square prints the square of the integer x.
+// Square returns the square of the integer x.
 var Square = define.Function{ // MARKER: Square
 	Name: "Square",
 	Host: Hostname, Method: "GET", Route: ":443/square",

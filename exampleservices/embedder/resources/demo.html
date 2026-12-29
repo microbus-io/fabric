@@ -35,12 +35,12 @@
 </head>
 <body>
     <h1>Embedder Demo</h1>
-    <p class="note">This microservice uses <code>venv.py.core</code> to load a sentence-transformers model in Python and serves Go endpoints that call it. The venv must be initialized before the embedding and similarity actions are available.</p>
+    <p class="note">This microservice loads a sentence-transformers model in a Python virtual environment of its own and serves Go endpoints that call it. The venv must be initialized before the embedding and similarity actions are available.</p>
 
     <!-- Setup card: shown while the venv is not yet initialized. -->
     <div class="card" id="setupCard">
         <h2 style="margin-top:0">Initialize Python VM</h2>
-        <p class="note">Clicking the button below provisions a Python virtual environment in <code>venv.py.core</code>, installs <code>sentence-transformers</code>, and loads the <code>all-MiniLM-L6-v2</code> model. First run downloads ~80MB and takes 20-60 seconds; subsequent runs reuse the cached venv and complete in a few seconds.</p>
+        <p class="note">Clicking the button below provisions a Python virtual environment, installs <code>sentence-transformers</code>, and loads the <code>all-MiniLM-L6-v2</code> model. This downloads the packages and the model, and can take a few minutes. The virtual environment is removed when the microservice shuts down.</p>
         <div style="margin-top:12px">
             <button id="initBtn" onclick="initVenv()">Initialize Python VM</button>
         </div>
@@ -82,7 +82,7 @@
          stdout/stderr from the Python worker during subsequent Embed/Similarity calls. -->
     <div class="card" id="logsCard">
         <h2 style="margin-top:0">Python Terminal</h2>
-        <p class="note">Tailed stdout + stderr from the Python venv. Empty until the venv is initialized; updates every second while the page is open.</p>
+        <p class="note">Tailed stdout + stderr from the Python venv. Empty until the venv is initialized; updates while the page is open.</p>
         <pre class="logs" id="setupLogs"></pre>
     </div>
 
@@ -159,7 +159,12 @@
         }
 
         function applyStatus(body) {
-            if (!body) return;
+            if (!body) {
+                // The request failed. Fetch the status afresh in a while, whether it changed or not.
+                lastETag = '';
+                schedulePoll(2000);
+                return;
+            }
             // 204 No Content from the long-poll: nothing changed before the server's
             // deadline elapsed. Keep the existing UI; just refire the poll.
             if (body.unchanged) {
@@ -194,7 +199,7 @@
             }
             // Keep polling regardless of status so the terminal continues to update during
             // Embed/Similarity calls and any post-init stdout/stderr keeps streaming. The
-            // server long-polls, so refire immediately — a state change returns ~instantly and
+            // server long-polls, so refire immediately - a state change returns ~instantly and
             // 204 No Content fires only when the server's request deadline is about to expire.
             schedulePoll(0);
         }
@@ -209,20 +214,23 @@
         }
 
         async function initVenv() {
-            document.getElementById('initBtn').disabled = true;
+            // The poll that is already waiting for a change of status updates the page
             try {
                 const res = await fetch(URL_INIT, { method: 'POST' });
                 if (!res.ok) {
                     setStatus('Init failed: ' + res.status, 'error');
-                    document.getElementById('initBtn').disabled = false;
-                    return;
                 }
-                const body = await res.json();
-                applyStatus(body);
             } catch (e) {
                 setStatus('Init failed: ' + e.message, 'error');
-                document.getElementById('initBtn').disabled = false;
             }
+        }
+
+        // showError shows the message as text, so that any HTML in it is not rendered.
+        function showError(out, message) {
+            const span = document.createElement('span');
+            span.className = 'err';
+            span.textContent = message;
+            out.replaceChildren(span);
         }
 
         function fillSim(a, b) {
@@ -236,7 +244,7 @@
             const out = document.getElementById('simOut');
             const btn = document.getElementById('simBtn');
             if (!a || !b) {
-                out.innerHTML = '<span class="err">Enter both strings.</span>';
+                showError(out, 'Enter both strings.');
                 return;
             }
             btn.disabled = true;
@@ -245,14 +253,14 @@
                 const url = URL_SIMILARITY + '?a=' + encodeURIComponent(a) + '&b=' + encodeURIComponent(b);
                 const res = await fetch(url);
                 if (!res.ok) {
-                    out.innerHTML = '<span class="err">' + res.status + ' ' + res.statusText + '</span>';
+                    showError(out, res.status + ' ' + res.statusText);
                     return;
                 }
                 const body = await res.json();
                 const score = body.score || 0;
                 out.innerHTML = '<span class="score">' + score.toFixed(4) + '</span>';
             } catch (e) {
-                out.innerHTML = '<span class="err">' + e.message + '</span>';
+                showError(out, e.message);
             } finally {
                 btn.disabled = false;
             }
@@ -263,7 +271,7 @@
             const out = document.getElementById('embOut');
             const btn = document.getElementById('embBtn');
             if (!text) {
-                out.innerHTML = '<span class="err">Enter text.</span>';
+                showError(out, 'Enter text.');
                 return;
             }
             btn.disabled = true;
@@ -272,7 +280,7 @@
                 const url = URL_EMBED + '?text=' + encodeURIComponent(text);
                 const res = await fetch(url);
                 if (!res.ok) {
-                    out.innerHTML = '<span class="err">' + res.status + ' ' + res.statusText + '</span>';
+                    showError(out, res.status + ' ' + res.statusText);
                     return;
                 }
                 const body = await res.json();
@@ -280,7 +288,7 @@
                 const preview = vec.slice(0, 8).map(v => v.toFixed(4)).join(', ');
                 out.innerHTML = 'dim = ' + vec.length + '<br><span class="preview">[' + preview + (vec.length > 8 ? ', ...' : '') + ']</span>';
             } catch (e) {
-                out.innerHTML = '<span class="err">' + e.message + '</span>';
+                showError(out, e.message);
             } finally {
                 btn.disabled = false;
             }

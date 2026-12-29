@@ -24,6 +24,7 @@ import (
 
 	"github.com/microbus-io/errors"
 
+	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/exampleservices/calculator/calculatorapi"
 )
 
@@ -50,6 +51,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	return nil
 }
 
@@ -87,7 +91,7 @@ func (svc *Service) Arithmetic(ctx context.Context, x int, op string, y int) (xE
 }
 
 /*
-Square prints the square of the integer x.
+Square returns the square of the integer x.
 */
 func (svc *Service) Square(ctx context.Context, x int) (xEcho int, result int, err error) { // MARKER: Square
 	svc.IncrementUsedOperators(ctx, 1, "^2")

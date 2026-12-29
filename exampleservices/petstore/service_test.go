@@ -47,39 +47,50 @@ var (
 func TestPetstore_AddPet(t *testing.T) { // MARKER: AddPet
 	t.Parallel()
 	ctx := t.Context()
-	_ = ctx
+	assert := testarossa.For(t)
 
-	// Initialize the microservice under test
+	// The remote API assigns an ID to the pet
+	egressMock := httpegress.NewMock()
+	egressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, err := http.ReadRequest(bufio.NewReader(r.Body))
+		if err != nil {
+			return errors.Trace(err)
+		}
+		if req.Method != "POST" || req.URL.String() != "https://petstore.test/v3/pet" {
+			w.WriteHeader(http.StatusNotFound)
+			return nil
+		}
+		var pet petstoreapi.Pet
+		err = json.UnmarshalRead(req.Body, &pet)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		pet.ID = 5
+		w.Header().Set("Content-Type", "application/json")
+		return errors.Trace(json.MarshalWrite(w, pet))
+	})
+
 	svc := NewService()
-
-	// Initialize the tester client
 	tester := connector.New("tester.client")
 	client := petstoreapi.NewClient(tester)
-	_ = client
-
-	// Run the testing app
 	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-		tester,
-	)
+	app.Add(svc, egressMock, tester)
 	app.RunInTest(t)
+	svc.SetRemoteBaseURL("https://petstore.test/v3/")
 
-	/*
-		HINT: Fill in test cases using the following pattern
-
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
-
-			httpResponseBody, httpStatusCode, err := client.AddPet(ctx, httpRequestBody)
-			assert.Expect(
-				httpResponseBody, expectedHttpResponseBody,
-				httpStatusCode, expectedHttpStatusCode,
-				err, nil,
-			)
-		})
-	*/
+	pet, status, err := client.AddPet(ctx, &petstoreapi.Pet{
+		Name:      "Lavender",
+		PhotoURLs: []string{"https://example.com/lavender.png"},
+	})
+	assert.Expect(
+		pet, &petstoreapi.Pet{
+			ID:        5,
+			Name:      "Lavender",
+			PhotoURLs: []string{"https://example.com/lavender.png"},
+		},
+		status, http.StatusOK,
+		err, nil,
+	)
 }
 
 func TestPetstore_AddPetPayloadContract(t *testing.T) {
@@ -131,78 +142,62 @@ func TestPetstore_AddPetPayloadContract(t *testing.T) {
 func TestPetstore_GetPetById(t *testing.T) { // MARKER: GetPetById
 	t.Parallel()
 	ctx := t.Context()
-	_ = ctx
 
-	// Initialize the microservice under test
+	// The status that the remote API responds with depends on the ID of the pet
+	egressMock := httpegress.NewMock()
+	egressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, err := http.ReadRequest(bufio.NewReader(r.Body))
+		if err != nil {
+			return errors.Trace(err)
+		}
+		switch req.URL.Path {
+		case "/v3/pet/200":
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"id":200,"name":"Lavender"}`))
+		case "/v3/pet/204":
+			w.WriteHeader(http.StatusNoContent)
+		case "/v3/pet/400":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"code":400,"type":"error","message":"Invalid ID supplied"}`))
+		default:
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte("Pet not found"))
+		}
+		return nil
+	})
+
 	svc := NewService()
-
-	// Initialize the tester client
 	tester := connector.New("tester.client")
 	client := petstoreapi.NewClient(tester)
-	_ = client
-
-	// Run the testing app
 	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-		tester,
-	)
+	app.Add(svc, egressMock, tester)
 	app.RunInTest(t)
+	svc.SetRemoteBaseURL("https://petstore.test/v3")
 
-	/*
-		HINT: Fill in test cases using the following pattern
-
-		t.Run("test_case_name", func(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		pet    *petstoreapi.Pet
+	}{
+		{http.StatusOK, &petstoreapi.Pet{ID: 200, Name: "Lavender"}},
+		{http.StatusNoContent, nil},
+		{http.StatusBadRequest, nil},
+		{http.StatusNotFound, nil},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
 			assert := testarossa.For(t)
-
-			httpResponseBody, httpStatusCode, err := client.GetPetById(ctx, petId)
+			pet, status, err := client.GetPetById(ctx, int64(tc.status))
 			assert.Expect(
-				httpResponseBody, expectedHttpResponseBody,
-				httpStatusCode, expectedHttpStatusCode,
+				pet, tc.pet,
+				status, tc.status,
 				err, nil,
 			)
 		})
-	*/
+	}
 }
 
 func TestPetstore_UploadFile(t *testing.T) { // MARKER: UploadFile
-	t.Parallel()
-	ctx := t.Context()
-	_ = ctx
-
-	// Initialize the microservice under test
-	svc := NewService()
-
-	// Initialize the tester client
-	tester := connector.New("tester.client")
-	client := petstoreapi.NewClient(tester)
-	_ = client
-
-	// Run the testing app
-	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-		tester,
-	)
-	app.RunInTest(t)
-
-	/*
-		HINT: Fill in test cases using the following pattern
-
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
-
-			res, err := client.UploadFile(ctx, "", nil)
-			if assert.NoError(err) {
-				assert.Expect(res.StatusCode, http.StatusOK)
-			}
-		})
-	*/
-}
-
-func TestPetstore_UploadFileHeaders(t *testing.T) { // MARKER: UploadFile
 	t.Parallel()
 	ctx := t.Context()
 	assert := testarossa.For(t)

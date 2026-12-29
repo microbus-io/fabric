@@ -37,7 +37,7 @@ var pythonRequirements []byte
 // haven't changed), spawn the worker, load the embedded sources. Returns when the worker
 // is Ready or on error. Tests opt in to running real Python by calling this directly.
 func (svc *Service) StartPyVenv(ctx context.Context) error {
-	return svc.venv.Start(ctx)
+	return errors.Trace(svc.venv.Start(ctx))
 }
 
 // activatePythonSubs brings every "python"-tagged subscription onto the bus. Called from the

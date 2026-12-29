@@ -12,6 +12,7 @@ import (
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
 
 	"github.com/microbus-io/fabric/coreservices/httpegress/httpegressapi"
 	"github.com/microbus-io/fabric/exampleservices/petstore/petstoreapi"
@@ -46,6 +47,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	return nil
 }
 
@@ -94,8 +98,8 @@ func (svc *Service) authenticate(req *http.Request) {
 }
 
 // makeFunctionRequest forwards a typed call to the remote API: it sends method+url with an optional
-// JSON-encoded in body, decodes a JSON response into out when out is non-nil, and returns the remote
-// status code unchanged.
+// JSON-encoded in body, decodes the JSON of a 2xx response into out when out is non-nil, and returns the
+// remote status code unchanged. The body of any other response is not of the type of out, and is dropped.
 func (svc *Service) makeFunctionRequest(ctx context.Context, method, rawURL string, in, out any) (status int, err error) {
 	var body io.Reader
 	if in != nil {
@@ -118,8 +122,15 @@ func (svc *Service) makeFunctionRequest(ctx context.Context, method, rawURL stri
 		return 0, errors.Trace(err)
 	}
 	defer resp.Body.Close()
-	if out != nil {
-		err = json.UnmarshalRead(resp.Body, out)
+	if out == nil || resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return resp.StatusCode, nil
+	}
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return resp.StatusCode, errors.Trace(err)
+	}
+	if len(respBody) > 0 {
+		err = json.Unmarshal(respBody, out)
 		if err != nil {
 			return resp.StatusCode, errors.Trace(err)
 		}

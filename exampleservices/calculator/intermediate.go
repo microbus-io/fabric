@@ -102,7 +102,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Square
 		calculatorapi.Square.Name, svc.doSquare,
 		sub.At(calculatorapi.Square.Method, calculatorapi.Square.Route),
-		sub.Description(`Square prints the square of the integer x.`),
+		sub.Description(`Square returns the square of the integer x.`),
 		sub.Function(calculatorapi.SquareIn{}, calculatorapi.SquareOut{}),
 	)
 	svc.Subscribe( // MARKER: Distance
