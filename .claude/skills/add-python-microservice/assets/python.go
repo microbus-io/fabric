@@ -23,7 +23,11 @@ var pythonRequirements []byte
 // is Ready or on error. Production startup launches this in the background from OnStartup;
 // tests opt in by calling it directly when they want to exercise the real Python path.
 func (svc *Service) StartPyVenv(ctx context.Context) error {
-	return svc.venv.Start(ctx)
+	err := svc.venv.Start(ctx)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return nil
 }
 
 // onVenvLiveness reacts to async venv lifecycle transitions. StateReady activates the

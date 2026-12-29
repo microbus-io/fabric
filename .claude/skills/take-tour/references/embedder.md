@@ -6,7 +6,7 @@ The microservice is already running as part of the example app. The Python venv 
 
 Present the demo link:
 
-- http://localhost:8080/embedder.example/demo - interactive UI; click "Initialize Python VM" to start the venv (20-60 seconds on first run, instant on subsequent runs since the venv is cached on disk at a temp directory pyvenv creates). Once the status flips to "ready", the page exposes Embed and Similarity action cards.
+- http://localhost:8080/embedder.example/demo - interactive UI; click "Initialize Python VM" to start the venv (20-60 seconds on first run; the venv is in a temp directory that is deleted at shutdown, so it is built again after each restart of the app). Once the status flips to "ready", the page exposes Embed and Similarity action cards.
 
 Once the venv is ready, these direct REST calls also work:
 
@@ -19,7 +19,7 @@ Explain the lifecycle to the user:
 - `Embed` and `Similarity` are subscribed with `sub.Manual()` and `sub.Tag("python")` so they stay off-bus until pyvenv's `LivenessCallback` fires `StateReady`. The microservice's `onVenvLiveness` handler activates the python-tagged subs at that point. Before that, calls to `/embed` or `/similarity` get a 404 `undelivered`.
 - `Demo`, `DemoInit`, and `DemoStatus` are *not* manual and are reachable immediately. The page long-polls `DemoStatus` to surface tailed `pip install` and Python stdout/stderr while the venv warms up.
 - If the Python subprocess dies unexpectedly after going Ready, the `LivenessCallback` fires `StateDied`; the microservice deactivates Python subs and schedules a fresh `Start` in the background. Recovery is fast since the on-disk venv is reused.
-- `OnShutdown` calls `svc.venv.Close(ctx)` to kill the subprocess and clean up the on-disk venv.
+- `OnShutdown` first takes the python-tagged subs off the bus and lets their calls in flight complete, then calls `svc.venv.Close(ctx)` to kill the subprocess and clean up the on-disk venv.
 
 **Explore more** (offer, optional): walk through `service.go`, `python.go`, and `service.py` (at the microservice's root, alongside the Go files) to show how the Go side delegates to Python via `svc.venv.CallAndAwait` and how the manual-subscription pattern is wired.
 

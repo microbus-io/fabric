@@ -2,9 +2,9 @@
 
 The `chatbox.example` microservice demonstrates the LLM integration capabilities of Microbus. It implements a *simulated* LLM provider that pattern-matches math questions and uses the Calculator microservice as a tool - all without requiring a real LLM API key. The demo showcases the full tool-calling flow: the LLM service resolves tool schemas from OpenAPI, the simulated provider requests a tool call, the LLM service executes it against the Calculator, and the result is fed back to produce the final answer.
 
-The demo page's provider dropdown has two options: **Simulated** (the no-key chatbox) and **Real**. The Real option passes `provider="any"` with the `fast` tier alias, and `llm.core` auto-selects whichever real provider (Claude, ChatGPT, or Gemini) has its `APIKey` configured - so a **single key of any brand** makes it work, with no code change. This is the provider-portability path: the example asks for a capability tier, not a specific vendor model.
+The demo page's provider dropdown has two options: **Simulated** (the no-key chatbox) and **Real**. The Real option passes `provider="any"` with the `fast` tier alias, and `llm.core` auto-selects whichever real provider (Claude, ChatGPT, Gemini, or a LiteLLM proxy) has its `APIKey` configured - so a **single key of any brand** makes it work, with no code change. This is the provider-portability path: the example asks for a capability tier, not a specific vendor model.
 
-**Offer to set up a real provider (optional).** Ask the user whether they want to try a real LLM, and if so, to paste one API key from any of the three providers. Detect which provider it belongs to from the key prefix and write it to that provider's block in the git-ignored `config.local.yaml`:
+**Offer to set up a real provider (optional).** Ask the user whether they want to try a real LLM, and if so, to paste one API key of Claude, ChatGPT, or Gemini. Detect which provider it belongs to from the key prefix and write it to that provider's block in the git-ignored `config.local.yaml`:
 
 - `sk-ant-...` -> `claude.llm.core`
 - `AIza...` (or `AI...`) -> `gemini.llm.core`
@@ -16,7 +16,9 @@ claude.llm.core:
   APIKey: sk-ant-...
 ```
 
-If the prefix is ambiguous, ask the user which provider the key is for. Only one provider needs a key for the "Any configured provider" options to work.
+A user who runs a LiteLLM proxy can use it instead: write its key to the `APIKey` of `lite.llm.core`, and its URLs to `ResponsesURL` and `ModelsURL` if it is not at `http://localhost:4000`. The Real option finds it only if the proxy has a model named `fast`. A LiteLLM key also starts with `sk-`, so ask if the user did not say which it is.
+
+If the prefix is ambiguous, ask the user which provider the key is for. Only one provider needs a key for the Real option to work.
 
 Skipping this step is fine - the simulated option remains fully functional without any API keys. Mention that real-provider calls are billable.
 
