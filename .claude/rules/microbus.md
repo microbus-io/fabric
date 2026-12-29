@@ -134,6 +134,8 @@ operations are intentionally public.
 
 A claim on its own is true unless it is absent, `nil`, `false`, zero, or an empty string, list or object. Quote a value only if it is a string: `roles->admin` looks for the value of the claim `admin`.
 
+Two claims that are both missing do not compare: `dept==owner` is false, and so is `dept!=owner`. A negation such as `!(dept==owner)` is therefore true for an actor who has neither. Compare with `nil` to check for a missing claim. The `when` of a workflow follows the same rule.
+
 Issuer verification is enforced at the framework layer: the connector pins JWKS lookup to the framework's token services, and the `iss` claim of every verified token is guaranteed to match a pinned hostname. Adding an `iss=~"access.token.core"` predicate to `requiredClaims` is therefore redundant and should be omitted. The original identity provider is available in the `idp` claim.
 
 ### SQL-Backed Microservices
