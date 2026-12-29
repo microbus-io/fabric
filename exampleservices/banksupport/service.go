@@ -44,6 +44,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	svc.populateDemoData()
 	return nil
 }
@@ -259,6 +262,9 @@ Set blockCard to true and a high risk only when the account is deeply overdrawn 
 		return "", false, 0, errors.Trace(err)
 	}
 	answer := llmapi.LastAssistantMessage(result)
+	if answer == "" {
+		return "", false, 0, errors.New("no answer from the LLM")
+	}
 	out := parseVerdict(answer)
 	return out.Advice, out.BlockCard, out.Risk, nil
 }
@@ -282,7 +288,6 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 		BalanceDollars string
 		Query          string
 		FlowKey        string
-		Error          string
 	}{
 		Holder:         acct.holder,
 		BalanceDollars: fmt.Sprintf("%.2f", float64(acct.balanceCents)/100),
@@ -290,11 +295,15 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 	}
 
 	if r.Method == "POST" && strings.TrimSpace(data.Query) != "" {
-		flowKey, cerr := foremanapi.NewClient(svc).Create(ctx, banksupportapi.Support.URL(), banksupportapi.SupportIn{Query: data.Query}, nil)
-		if cerr != nil {
-			data.Error = fmt.Sprintf("%+v", cerr)
-		} else {
-			data.FlowKey = flowKey
+		in := banksupportapi.SupportIn{
+			Query: data.Query,
+		}
+		opts := &workflow.FlowOptions{
+			FairnessKey: acct.username, // Tells DemoStatus whose flow it is, and shares the workers fairly between customers
+		}
+		data.FlowKey, err = foremanapi.NewClient(svc).Create(ctx, banksupportapi.Support.URL(), in, opts)
+		if err != nil {
+			return errors.Trace(err) // The HTTP ingress decides how much of it to show
 		}
 	}
 
@@ -306,6 +315,14 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 	return nil
 }
 
+// failureMessage returns the error of a flow that failed, which is for the developer alone, or an empty string.
+func (svc *Service) failureMessage(outcome *workflow.FlowOutcome) string {
+	if svc.Deployment() == connector.LOCAL || svc.Deployment() == connector.TESTING {
+		return outcome.Error
+	}
+	return ""
+}
+
 /*
 DemoStatus long-polls a launched Support workflow via the foreman's Poll and returns the structured verdict
 when the flow has stopped, or a running status so the demo page can re-poll immediately with no client delay.
@@ -314,6 +331,19 @@ func (svc *Service) DemoStatus(ctx context.Context, flowKey string) (status stri
 	if strings.TrimSpace(flowKey) == "" {
 		return "", "", false, 0, "", errors.New("flowKey is required", http.StatusBadRequest)
 	}
+	// The foreman does not check whose flow it is
+	acct, err := svc.accountFor(ctx)
+	if err != nil {
+		return "", "", false, 0, "", errors.Trace(err)
+	}
+	summary, err := foremanapi.NewClient(svc).Summary(ctx, flowKey)
+	if err != nil {
+		return "", "", false, 0, "", errors.Trace(err)
+	}
+	if summary.WorkflowURL != banksupportapi.Support.URL() || summary.FairnessKey != acct.username {
+		return "", "", false, 0, "", errors.New("flow not found", http.StatusNotFound)
+	}
+
 	var out banksupportapi.SupportOut
 	outcome, err := foremanapi.NewClient(svc).PollAndParse(ctx, flowKey, &out)
 	if err != nil {
@@ -325,5 +355,5 @@ func (svc *Service) DemoStatus(ctx context.Context, flowKey string) (status stri
 	if outcome.Status == workflow.StatusCompleted {
 		return outcome.Status, out.Advice, out.BlockCard, out.Risk, "", nil
 	}
-	return outcome.Status, "", false, 0, outcome.Error, nil
+	return outcome.Status, "", false, 0, svc.failureMessage(outcome), nil
 }

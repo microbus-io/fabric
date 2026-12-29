@@ -32,7 +32,7 @@ const Hostname = "chatbox.example"
 const Name = "Chatbox"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 7
+const Version = 8
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Chatbox is a demo LLM provider that pattern-matches user messages to demonstrate the tool-calling flow.`

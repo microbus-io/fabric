@@ -64,6 +64,9 @@ the page is the trigger, submitted by a person, and the flow never parks, so it 
 flow that can outlast its request returns the flow key and polls instead, as that of `banksupport.example` does. The page
 has no `requiredClaims`, so that the tour can open it in a browser.
 
+The history that the page shows has no data, so the page loads what each step changed with the foreman's `Step`, one call for
+each step, in parallel.
+
 A failure to run the workflow is returned as an error rather than shown in the page, so that the HTTP ingress decides how
 much of it a client may see.
 

@@ -59,6 +59,14 @@ hammering. The headroom that returns the running outcome *before* the ingress cu
 foreman's `Poll` handler, not here. `DemoStatus` itself only maps the outcome: on a stopped, completed flow it
 returns the parsed structured verdict, otherwise a `running`, `failed`, or `cancelled` status.
 
+The foreman takes a flow key from any caller, so `DemoStatus` first checks that the flow is a `Support` flow of the
+signed-in customer, and answers with a `404` otherwise. `Demo` starts each flow with the username as its `FairnessKey`,
+which the foreman keeps with the flow and returns in its `Summary`, so every replica can check it without a store of its
+own. It also keeps a customer who asks many questions from holding up the others.
+
+The error of a flow is text that the HTTP ingress cannot redact, so `DemoStatus` returns it only in `LOCAL` and `TESTING`.
+A failure to start or poll the flow is returned as an error of the endpoint, and the ingress decides how much to show.
+
 The launch-then-poll split is needed because the agent's tool-calling loop routinely outlasts a single request's
 budget. A workflow whose tasks finish within one request could instead `Await` synchronously in the web handler
 (as the `creditflow` demo does), but an LLM flow cannot.
@@ -88,9 +96,9 @@ obligations (salary, rent, utilities) are constant, while discretionary streams 
 jittered +/-20% so the ledger reads like a real statement rather than a metronome.
 
 The jitter is seeded deterministically from a hash of the username (`seededRand`), and that determinism is
-load-bearing, not merely reproducibility: every replica of `banksupport` builds an identical store, so a
-customer's unicast requests - which round-robin across replicas - always see the same balance and history. True
-randomness would let replicas disagree, and the same customer would get different answers on successive calls.
+load-bearing, not merely reproducibility: replicas of `banksupport` that start on the same day build an identical store, so
+a customer's unicast requests - which round-robin across replicas - see the same balance and history. The history ends on
+the day of the startup, so replicas that start on different days differ, which is acceptable for a demo. True randomness would let replicas disagree, and the same customer would get different answers on successive calls.
 Determinism also keeps bob reliably overdrawn - his fixed monthly surplus is dwarfed by discretionary spend, and
 +/-20% jitter cannot flip that - which is what exercises the agent's risk/block path.
 

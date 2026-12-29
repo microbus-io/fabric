@@ -57,6 +57,17 @@
     <div class="card error">Error: {{ .Error }}</div>
     {{ else }}
 
+    {{ if .Running }}
+    <h3>In progress</h3>
+    <div class="card">
+        <form method="POST">
+            <input type="hidden" name="flowKey" value="{{ .FlowKey }}">
+            The workflow is still working on it, such as waiting for the LLM to choose a seat.
+            <div><input type="submit" class="search" value="Check again"></div>
+        </form>
+    </div>
+    {{ end }}
+
     {{ if .Proposed }}
     <h3>Proposed flight</h3>
     <div class="card">
@@ -91,7 +102,7 @@
             <tr><td>Seat</td><td>{{ .Seat }}</td></tr>
         </table>
     </div>
-    {{ else if and (not .Proposed) .Status }}
+    {{ else if not (or .Proposed .Running) }}
     <h3>Result</h3>
     <div class="card">
         <table class="result-table">

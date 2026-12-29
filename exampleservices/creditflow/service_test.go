@@ -1019,6 +1019,8 @@ func TestCreditFlow_Demo(t *testing.T) { // MARKER: Demo
 				assert.HTMLMatch(body, "TD B", "^completed$")
 				assert.Contains(body, "<tr><td>Approved</td><td>true</td></tr>")
 				assert.Contains(body, "&nbsp;VerifySSN</nobr>") // A step of the subgraph is indented
+				assert.HTMLMatch(body, "TD SMALL", `^\{"approved":true\}$`)
+				assert.HTMLMatch(body, "TD SMALL", `"ssnVerified":true`) // A change made by a step of the subgraph
 				assert.HTMLMatch(body, "PRE.mermaid", "SubmitCreditApplication")
 			}
 		}

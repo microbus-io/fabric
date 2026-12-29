@@ -27,6 +27,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/microbus-io/dwarf/workflow"
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/frame"
@@ -113,10 +114,30 @@ func TestChatbox_Turn(t *testing.T) { // MARKER: Turn
 	t.Run("tool_result", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		items := []llmapi.Item{llmapi.NewToolResult("chatbox_1", `{"result":42}`).AsItem()}
+		items := []llmapi.Item{llmapi.NewToolResult("chatbox_1", `{"xEcho":6,"opEcho":"*","yEcho":7,"result":42}`).AsItem()}
 		out, _, _, err := client.Turn(ctx, "chatbox-default", items, nil, nil)
 		if assert.NoError(err) {
 			assert.Contains(llmapi.LastAssistantMessage(out), "42")
+		}
+	})
+
+	t.Run("other_tool_result", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		items := []llmapi.Item{llmapi.NewToolResult("chatbox_1", `{"error":"tool not found"}`).AsItem()}
+		out, _, _, err := client.Turn(ctx, "chatbox-default", items, nil, nil)
+		if assert.NoError(err) {
+			assert.Contains(llmapi.LastAssistantMessage(out), "tool not found")
+		}
+	})
+
+	t.Run("number_too_large", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		items := []llmapi.Item{llmapi.NewMessage("user", "What is 99999999999999999999 plus 1?").AsItem()}
+		out, _, _, err := client.Turn(ctx, "chatbox-default", items, nil, nil)
+		if assert.NoError(err) {
+			assert.Contains(llmapi.LastAssistantMessage(out), "too large")
 		}
 	})
 
@@ -193,10 +214,19 @@ func TestChatbox_Demo(t *testing.T) { // MARKER: Demo
 	t.Run("post_missing_message", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		res, err := client.Demo(ctx, "POST", "", nil)
-		if assert.NoError(err) {
-			assert.Expect(res.StatusCode, http.StatusBadRequest)
-		}
+		_, err := client.Demo(ctx, "POST", "", nil)
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+	})
+
+	t.Run("post_unknown_provider", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// The failure is an error of the endpoint, not a page
+		_, err := client.Demo(ctx, "POST", "", url.Values{
+			"message":  {"What is 6 times 7?"},
+			"provider": {"no.such.provider"},
+		})
+		assert.Error(err)
 	})
 }
 
@@ -227,6 +257,24 @@ func TestChatbox_EndToEnd(t *testing.T) {
 				assert.Expect(last.Message.Role, "assistant")
 				assert.Contains(last.Message.Content, "42")
 			}
+		}
+	})
+
+	t.Run("results_of_the_calculator", func(t *testing.T) {
+		assert := testarossa.For(t)
+		tools := []string{calculatorapi.Arithmetic.MethodURL()}
+		for question, expected := range map[string]string{
+			"What is 7 minus 7?":          "The answer is 0.",
+			"What is 1000 times 1000?":    "The answer is 1000000.",
+			"How much is 100 over 4?":     "The answer is 25.",
+			"Calculate 3 minus 10 please": "The answer is -7.",
+		} {
+			items := []llmapi.Item{llmapi.NewMessage("user", question).AsItem()}
+			result, _, _, err := client.Chat(ctx, chatboxapi.Hostname, "chatbox-default", items, tools, nil)
+			assert.Expect(
+				llmapi.LastAssistantMessage(result), expected,
+				err, nil,
+			)
 		}
 	})
 }

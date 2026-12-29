@@ -1,3 +1,7 @@
+# chatbox.example
+
+**CRITICAL**: This directory is a Microbus microservice. Before performing any task, check for pertinent skills in `.claude/skills/`. Follow the workflow of the most relevant skill.
+
 ## Design Rationale
 
 ### Purpose
@@ -8,11 +12,11 @@ Chatbox is a demo LLM provider that implements the `Turn` endpoint without calli
 
 The `Turn` endpoint pattern-matches user messages using a regex that recognizes math questions in the form "what is X op Y?", "how much is X op Y?", or "calculate X op Y". Supported operators include `+ - * /` and their English equivalents (`plus`, `minus`, `times`, `multiplied by`, `divided by`, `over`).
 
-When a calculator tool is available in the `tools` list, the chatbox generates a `ToolCall` for it - exactly as a real LLM would. When no tool is available, it computes the answer directly. For tool results (messages with `role: "tool"`), it formats the result as a natural-language response.
+When a calculator tool is available in the `tools` list, the chatbox generates a `ToolCall` for it - exactly as a real LLM would. When no tool is available, it computes the answer directly. For a tool result, it formats the result as a natural-language response.
 
 ### Demo Page
 
-The `/demo` web endpoint serves an interactive chat UI. On POST, it calls `llm.core`'s `Chat` endpoint. The provider dropdown offers the simulated chatbox (which pins `provider=chatbox.example`) and "Any configured provider" at the `fast`/`default`/`smart` tiers (which pass `provider=any` + the tier so `llm.core` auto-selects whichever real provider has a key). The LLM service routes back to chatbox (or the resolved real provider) over the bus, the provider returns a tool call, the LLM service executes it against the calculator, and the provider formats the final answer.
+The `/demo` web endpoint serves an interactive chat UI. On POST, it calls `llm.core`'s `Chat` endpoint. The provider dropdown offers "Simulated", which pins `provider=chatbox.example`, and "Real", which passes `provider=any` with the `fast` tier so that `llm.core` auto-selects whichever real provider has a key. The LLM service routes back to chatbox (or the resolved real provider) over the bus, the provider returns a tool call, the LLM service executes it against the calculator, and the provider formats the final answer. The page gets the conversation as a JSON list of `llmapi.Item`, and shows the messages, the tool calls and the tool results in it.
 
 ### Walled off from provider resolution
 

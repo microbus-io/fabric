@@ -19,7 +19,6 @@ import (
 	"github.com/microbus-io/fabric/coreservices/accesstoken/accesstokenapi"
 	"github.com/microbus-io/fabric/coreservices/bearertoken"
 	"github.com/microbus-io/fabric/coreservices/foreman"
-	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/fabric/coreservices/llm"
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/fabric/exampleservices/banksupport/banksupportapi"
@@ -310,7 +309,6 @@ func TestBankSupport_Logout(t *testing.T) { // MARKER: Logout
 func TestBankSupport_Demo(t *testing.T) { // MARKER: Demo
 	t.Parallel()
 	ctx := t.Context()
-	_ = ctx
 
 	// Initialize the microservice under test
 	svc := NewService()
@@ -318,35 +316,48 @@ func TestBankSupport_Demo(t *testing.T) { // MARKER: Demo
 	// Initialize the tester client
 	tester := connector.New("tester.client")
 	client := banksupportapi.NewClient(tester)
-	_ = client
 
 	// Run the testing app
 	app := application.New()
 	app.Add(
 		// HINT: Add microservices or mocks required for this test
+		accesstoken.NewService(),
 		svc,
 		tester,
 	)
 	app.RunInTest(t)
 
-	/*
-		HINT: Fill in test cases using the following pattern
+	t.Run("console_of_customer", func(t *testing.T) {
+		assert := testarossa.For(t)
 
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
+		res, err := client.WithOptions(pub.Token(customerToken(t, ctx, tester, "bob"))).Demo(ctx, "GET", "", nil)
+		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusOK) {
+			body, err := io.ReadAll(res.Body)
+			assert.NoError(err)
+			assert.HTMLMatch(body, "H1", "^Hello, Bob Baker$")
+			assert.HTMLMatch(body, "SPAN.balance", `^\$-`) // Overdrawn
+		}
+	})
 
-			res, err := client.Demo(ctx, "GET", "", nil)
-			if assert.NoError(err) {
-				assert.Expect(res.StatusCode, http.StatusOK)
-			}
-		})
-	*/
+	t.Run("denied_without_customer_claim", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		_, err := client.Demo(ctx, "GET", "", nil)
+		assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+	})
+
+	t.Run("without_foreman", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// The failure is an error of the endpoint, not a page
+		_, err := client.WithOptions(pub.Token(customerToken(t, ctx, tester, "bob"))).Demo(ctx, "POST", "", url.Values{"query": {"hi"}})
+		assert.Error(err)
+	})
 }
 
 func TestBankSupport_RunSupport(t *testing.T) { // MARKER: RunSupport
 	t.Parallel()
 	ctx := t.Context()
-	_ = ctx
 
 	// Initialize the microservice under test
 	svc := NewService()
@@ -354,33 +365,33 @@ func TestBankSupport_RunSupport(t *testing.T) { // MARKER: RunSupport
 	// Initialize the tester
 	tester := connector.New("tester.client")
 	exec := banksupportapi.NewExecutor(tester)
-	_ = exec
+
+	// The LLM ends the conversation without an answer
+	llmMock := llm.NewMock()
+	llmMock.MockChatLoop(func(ctx context.Context, flow *workflow.Flow, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (itemsOut []llmapi.Item, usage llmapi.Usage, err error) {
+		return items, llmapi.Usage{}, nil
+	})
 
 	// Run the testing app
 	app := application.New()
 	app.Add(
 		// HINT: Add microservices or mocks required for this test
+		foreman.NewService(),
+		llmMock,
 		svc,
 		tester,
 	)
 	app.RunInTest(t)
 
-	/*
-		HINT: Fill in test cases using the following pattern.
-		Use WithOutputFlow to also verify control signals (Goto, Retry, Interrupt, Sleep) if applicable.
+	t.Run("no_answer_fails", func(t *testing.T) {
+		assert := testarossa.For(t)
 
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
-
-			advice, blockCard, risk, err := exec.RunSupport(ctx, query)
-			assert.Expect(
-				advice, expectedAdvice,
-				blockCard, expectedBlockCard,
-				risk, expectedRisk,
-				err, nil,
-			)
-		})
-	*/
+		_, _, _, status, err := exec.Support(ctx, "What is my balance?")
+		assert.Expect(
+			err, nil,
+			status, workflow.StatusFailed,
+		)
+	})
 }
 
 func TestBankSupport_DemoStatus(t *testing.T) { // MARKER: DemoStatus
@@ -390,8 +401,6 @@ func TestBankSupport_DemoStatus(t *testing.T) { // MARKER: DemoStatus
 	svc := NewService()
 	tester := connector.New("tester.client")
 	client := banksupportapi.NewClient(tester)
-	foremanClient := foremanapi.NewClient(tester)
-
 	llmMock := llm.NewMock()
 	llmMock.MockChatLoop(func(ctx context.Context, flow *workflow.Flow, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (itemsOut []llmapi.Item, usage llmapi.Usage, err error) {
 		itemsOut = append(items, llmapi.NewMessage("assistant", "{\"advice\":\"All good.\",\"blockCard\":false,\"risk\":1}").AsItem())
@@ -412,9 +421,8 @@ func TestBankSupport_DemoStatus(t *testing.T) { // MARKER: DemoStatus
 	t.Run("returns_completed_verdict", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		// Launch the workflow, then long-poll it to completion through DemoStatus.
-		flowKey, err := foremanClient.Create(ctx, banksupportapi.Support.URL(), banksupportapi.SupportIn{Query: "hi"}, nil)
-		assert.NoError(err)
+		// Launch the workflow from the page, then long-poll it to completion through DemoStatus
+		flowKey := askDemo(t, client.WithOptions(pub.Token(customerToken(t, ctx, tester, "alice"))), "hi")
 
 		status, advice, blockCard, risk, errorMsg, err := client.WithOptions(pub.Token(customerToken(t, ctx, tester, "alice"))).DemoStatus(ctx, flowKey)
 		assert.Expect(
@@ -427,10 +435,61 @@ func TestBankSupport_DemoStatus(t *testing.T) { // MARKER: DemoStatus
 		)
 	})
 
+	t.Run("flow_of_another_customer", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		flowKey := askDemo(t, client.WithOptions(pub.Token(customerToken(t, ctx, tester, "alice"))), "hi")
+		_, advice, _, _, _, err := client.WithOptions(pub.Token(customerToken(t, ctx, tester, "bob"))).DemoStatus(ctx, flowKey)
+		assert.Expect(
+			errors.StatusCode(err), http.StatusNotFound,
+			advice, "",
+		)
+	})
+
 	t.Run("denied_without_customer_claim", func(t *testing.T) {
 		assert := testarossa.For(t)
 
 		_, _, _, _, _, err := client.DemoStatus(ctx, "whatever")
 		assert.Error(err)
 	})
+}
+
+var pollStatusCall = regexp.MustCompile(`pollStatus\("([^"]+)"\)`)
+
+// askDemo asks a question on the demo page and returns the key of the flow that the page polls.
+func askDemo(t *testing.T, client banksupportapi.Client, query string) (flowKey string) {
+	assert := testarossa.For(t)
+	res, err := client.Demo(t.Context(), "POST", "", url.Values{"query": {query}})
+	if !assert.NoError(err) {
+		return ""
+	}
+	body, err := io.ReadAll(res.Body)
+	assert.NoError(err)
+	match := pollStatusCall.FindSubmatch(body)
+	if !assert.NotNil(match) {
+		return ""
+	}
+	return string(match[1])
+}
+
+// TestBankSupport_FailureMessage checks that only a developer sees why a flow failed.
+func TestBankSupport_FailureMessage(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	outcome := &workflow.FlowOutcome{
+		Status: workflow.StatusFailed,
+		Error:  "the cause",
+	}
+	for deployment, expected := range map[string]string{
+		connector.LOCAL:   "the cause",
+		connector.TESTING: "the cause",
+		connector.LAB:     "",
+		connector.PROD:    "",
+	} {
+		svc := NewService()
+		err := svc.SetDeployment(deployment)
+		assert.NoError(err)
+		assert.Equal(expected, svc.failureMessage(outcome))
+	}
 }

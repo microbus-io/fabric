@@ -43,10 +43,6 @@
         </form>
     </div>
 
-    {{ if .Error }}
-    <div class="card error">Error: {{ .Error }}</div>
-    {{ end }}
-
     {{ if .FlowKey }}
     <div class="card">
         <p id="status" class="waiting">Asking agent. Please wait...</p>

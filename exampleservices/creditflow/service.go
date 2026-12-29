@@ -28,6 +28,7 @@ import (
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/pub"
 
 	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
@@ -58,6 +59,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	return nil
 }
 
@@ -225,6 +229,7 @@ func (svc *Service) Decision(ctx context.Context, flow *workflow.Flow, creditVer
 
 // demoStep holds the data for a single step row in the demo template.
 type demoStep struct {
+	StepKey  string
 	TaskName string
 	Status   string
 	Changes  string
@@ -235,19 +240,14 @@ type demoStep struct {
 func flattenSteps(steps []foremanapi.FlowStep, indent bool) []demoStep {
 	var result []demoStep
 	for _, s := range steps {
-		changes := ""
-		if s.Changes.Len() > 0 {
-			b, _ := json.Marshal(s.Changes)
-			changes = string(b)
-		}
 		taskName := s.TaskName
 		if i := strings.LastIndex(taskName, "/"); i >= 0 {
 			taskName = taskName[i+1:]
 		}
 		result = append(result, demoStep{
+			StepKey:  s.StepKey,
 			TaskName: taskName,
 			Status:   s.Status,
-			Changes:  changes,
 			Indent:   indent,
 		})
 		if len(s.SubHistory) > 0 {
@@ -255,6 +255,29 @@ func flattenSteps(steps []foremanapi.FlowStep, indent bool) []demoStep {
 		}
 	}
 	return result
+}
+
+// loadChanges fills in what each step changed in the state of the flow, which its history leaves out.
+func (svc *Service) loadChanges(ctx context.Context, steps []demoStep) (err error) {
+	var jobs []func(ctx context.Context) (err error)
+	for i := range steps {
+		jobs = append(jobs, func(ctx context.Context) (err error) {
+			step, err := foremanapi.NewClient(svc).Step(ctx, steps[i].StepKey)
+			if err != nil {
+				return errors.Trace(err)
+			}
+			if step.Changes.Len() == 0 {
+				return nil
+			}
+			changes, err := json.Marshal(step.Changes, json.Deterministic(true))
+			if err != nil {
+				return errors.Trace(err)
+			}
+			steps[i].Changes = string(changes)
+			return nil
+		})
+	}
+	return svc.Parallel(ctx, jobs...)
 }
 
 // demoResult holds the result of running the credit approval workflow.
@@ -277,11 +300,18 @@ func (svc *Service) runWorkflow(ctx context.Context, initialState creditflowapi.
 	}
 	result.status = outcome.Status
 
-	// The demo shows the outcome also without the history
+	// The demo shows the outcome also without the history, or without the changes of its steps
 	steps, err := foremanapi.NewClient(svc).History(ctx, flowKey)
 	if err == nil {
 		result.steps = flattenSteps(steps, false)
 		result.mermaid = workflow.NewFlowRenderer(steps).Render()
+		err = svc.loadChanges(ctx, result.steps)
+	}
+	if err != nil {
+		svc.LogWarn(ctx, "Loading flow history",
+			"flow", flowKey,
+			"error", err,
+		)
 	}
 	return result, nil
 }

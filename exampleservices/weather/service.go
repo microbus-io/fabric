@@ -10,6 +10,7 @@ import (
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
 
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/fabric/exampleservices/weather/weatherapi"
@@ -36,6 +37,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	return nil
 }
 
@@ -129,12 +133,11 @@ func weatherAgentPrompt(question string) (items []llmapi.Item, tools []string) {
 
 // finalAnswer returns the content of the last assistant message in a completed conversation.
 func finalAnswer(items []llmapi.Item) (string, error) {
-	for i := len(items) - 1; i >= 0; i-- {
-		if items[i].Type() == llmapi.ItemMessage && items[i].Message.Role == "assistant" {
-			return items[i].Message.Content, nil
-		}
+	answer := llmapi.LastAssistantMessage(items)
+	if answer == "" {
+		return "", errors.New("no answer from the LLM")
 	}
-	return "", errors.New("no answer from the LLM")
+	return answer, nil
 }
 
 /*

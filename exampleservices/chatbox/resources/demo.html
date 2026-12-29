@@ -93,13 +93,19 @@
                     body: body,
                 });
                 if (!resp.ok) {
-                    const text = await resp.text();
-                    addMessage('assistant', 'Error: ' + text);
+                    const failure = await resp.json();
+                    addMessage('assistant', 'Error: ' + failure.err.error);
                     return;
                 }
-                const messages = await resp.json();
-                for (const msg of messages) {
-                    addMessage(msg.role, msg.content);
+                const items = await resp.json();
+                for (const item of items.slice(1)) { // The first is the message of the user
+                    if (item.message) {
+                        addMessage(item.message.role, item.message.content);
+                    } else if (item.toolCall) {
+                        addMessage('tool', 'Call: ' + item.toolCall.name + ' ' + JSON.stringify(item.toolCall.arguments));
+                    } else if (item.toolResult) {
+                        addMessage('tool', 'Result: ' + item.toolResult.output);
+                    }
                 }
             } catch (err) {
                 addMessage('assistant', 'Error: ' + err.message);

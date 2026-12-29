@@ -43,7 +43,7 @@ declined).
 A workflow's provider must not import `foremanapi` to run its own graph (the foreman is infrastructure in front
 of the workflow, not a downstream dependency). This microservice is the documented exception: it *owns the
 triggering surface* - the `Demo` web page is the UI that starts and resumes the flow - so the `foremanapi`
-`Create` / `Await` / `Resume` calls live in the `Demo` handler, which is triggering code, not workflow-provider
+`Create` / `Poll` / `Resume` calls live in the `Demo` handler, which is triggering code, not workflow-provider
 code. That is the same self-contained-service shortcut `creditflow`'s demo uses. In a real system the booking UI
 would be its own microservice and this one would expose only the graph and tasks.
 
@@ -54,6 +54,15 @@ then propose the next or book. A single stateless functional URL cannot round-tr
 and must be resumed by `flowKey`. The `Demo` page carries the `flowKey` in a hidden form field across the
 Accept / Keep-searching buttons so the traveler never copy-pastes it, which is why the tour stop is a web UI and
 not a pair of clickable functional endpoints.
+
+The page waits with the foreman's `Poll` rather than `Await`. The seat agent can outlast the request that accepts a flight,
+such as when the LLM provider is slow or limits the rate, and `Poll` then returns a running outcome instead of an error.
+The page shows a "Check again" button that carries the `flowKey`, so the booking is not lost.
+
+The foreman takes the key of any flow, so the page checks that the one it is given is of a `BookFlight` flow before it
+resumes or shows it. A failure to run the workflow is returned as an error of the endpoint, so that the HTTP ingress
+decides how much of it to show. The error of a flow is text that the ingress cannot redact, and is shown only in `LOCAL`
+and `TESTING`.
 
 ### Seat selection degrades without a provider key
 

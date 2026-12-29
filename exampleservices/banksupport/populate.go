@@ -20,6 +20,7 @@ const discretionaryJitter = 0.2
 // demoAccount is a seeded, read-only demo account held in memory. The map of accounts is built once in OnStartup
 // and never mutated afterward, so it needs no lock.
 type demoAccount struct {
+	username     string
 	holder       string
 	balanceCents int
 	txns         []banksupportapi.TxnView // most-recent-first
@@ -54,6 +55,7 @@ func (svc *Service) populateDemoData() {
 	for username, cust := range demoCustomers {
 		views, dates, delta := generateTransactions(cust, now.Add(-backfillWindow), now, seededRand(username))
 		svc.accounts[username] = &demoAccount{
+			username:     username,
 			holder:       cust.holder,
 			balanceCents: cust.startCents + delta,
 			txns:         views,

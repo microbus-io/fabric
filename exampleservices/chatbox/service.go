@@ -27,6 +27,7 @@ import (
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
 
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/fabric/exampleservices/calculator/calculatorapi"
@@ -55,6 +56,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	return nil
 }
 
@@ -91,10 +95,11 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 
 	// If the last item is a tool result, format it as a response
 	if last.ToolResult != nil {
-		var result map[string]any
-		json.Unmarshal([]byte(last.ToolResult.Output), &result)
-		if r, ok := result["result"]; ok {
-			return reply(fmt.Sprintf("The answer is %v.", r), llmapi.StopReasonEndTurn)
+		// The result is left out of the JSON when it is 0, so tell that the calculator answered by the operator that it echoes
+		var out calculatorapi.ArithmeticOut
+		err = json.Unmarshal([]byte(last.ToolResult.Output), &out)
+		if err == nil && out.OpEcho != "" {
+			return reply(fmt.Sprintf("The answer is %d.", out.Result), llmapi.StopReasonEndTurn)
 		}
 		return reply(fmt.Sprintf("The result is: %s", last.ToolResult.Output), llmapi.StopReasonEndTurn)
 	}
@@ -103,13 +108,12 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 	if last.Message != nil && last.Message.Role == "user" {
 		matches := mathPattern.FindStringSubmatch(last.Message.Content)
 		if matches != nil {
-			x, _ := strconv.Atoi(matches[1])
-			opStr := strings.TrimSpace(strings.ToLower(matches[2]))
-			y, _ := strconv.Atoi(matches[3])
-			op, ok := opMap[opStr]
-			if !ok {
-				op = opStr
+			x, errX := strconv.Atoi(matches[1])
+			y, errY := strconv.Atoi(matches[3])
+			if errX != nil || errY != nil {
+				return reply("That number is too large for me.", llmapi.StopReasonEndTurn)
 			}
+			op := opMap[strings.ToLower(matches[2])]
 
 			// Check if we have a calculator tool available
 			var calcTool *llmapi.Tool
@@ -122,7 +126,14 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			}
 
 			if calcTool != nil {
-				args, _ := json.Marshal(map[string]any{"x": x, "op": op, "y": y})
+				args, err := json.Marshal(calculatorapi.ArithmeticIn{
+					X:  x,
+					Op: op,
+					Y:  y,
+				})
+				if err != nil {
+					return nil, "", usage, errors.Trace(err)
+				}
 				return []llmapi.Item{
 					llmapi.NewMessage("assistant", fmt.Sprintf("I'll use the calculator to compute %d %s %d.", x, op, y)).AsItem(),
 					llmapi.ToolCall{ID: "chatbox_1", Name: calcTool.Name, Arguments: args}.AsItem(),
@@ -165,14 +176,13 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 	}
 
 	// POST: process the chat message via the LLM service
-	if err = r.ParseForm(); err != nil {
-		return errors.Trace(err)
+	err = r.ParseForm()
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
 	}
 	userMessage := r.FormValue("message")
 	if userMessage == "" {
-		w.WriteHeader(http.StatusBadRequest)
-		w.Write([]byte("Missing message"))
-		return nil
+		return errors.New("missing message", http.StatusBadRequest)
 	}
 	provider := r.FormValue("provider")
 	if provider == "" {
@@ -188,9 +198,7 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 	tools := []string{calculatorapi.Arithmetic.MethodURL()}
 	result, _, _, err := llmapi.NewClient(svc).Chat(r.Context(), provider, model, items, tools, nil)
 	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte(err.Error()))
-		return nil
+		return errors.Trace(err) // The HTTP ingress decides how much of it to show
 	}
 
 	// Return the conversation as JSON

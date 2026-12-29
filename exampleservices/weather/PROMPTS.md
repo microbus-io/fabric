@@ -18,7 +18,9 @@ default. Keep it to a single host (`weather.example`) with:
   `llmapi.NewSubgraph(flow).ChatLoop(...)`, exposing `LatLng` and `Forecast` as the LLM's tools. The one
   node is real subgraph composition: `ChatLoop` is itself multi-step, so the workflow is durable and each
   step gets its own time budget.
+- A functional endpoint, `Ask`, that runs the same loop synchronously with `llm.core`'s `Chat`, sharing the prompt and the
+  tools with `Answer`, so that the tour has a URL to open in a browser. The microservice does not call the foreman.
 
-`Answer` passes `llmapi.ProviderAny` and `llmapi.ModelDefault`, so the example runs against whatever single
+`Answer` and `Ask` pass `llmapi.ProviderAny` and `llmapi.ModelDefault`, so the example runs against whatever single
 provider key the user has configured. Only a real LLM provider key is required to run it end-to-end; the
-tests mock `ChatLoop` and need no key.
+tests mock `ChatLoop` and `Chat`, and need no key.

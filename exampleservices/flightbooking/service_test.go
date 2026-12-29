@@ -4,8 +4,10 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -130,6 +132,16 @@ func mockSeatAgent(seat string) *llm.Mock {
 	return llmMock
 }
 
+// proposedFlight returns the flight on which the flow is parked.
+func proposedFlight(t *testing.T, outcome *workflow.FlowOutcome) (flight flightbookingapi.Flight) {
+	ok, err := outcome.InterruptPayload.Get("flight", &flight)
+	testarossa.For(t).Expect(
+		ok, true,
+		err, nil,
+	)
+	return flight
+}
+
 func TestFlightBooking_BookFlight_AcceptFirst(t *testing.T) { // MARKER: BookFlight
 	t.Parallel()
 	ctx := t.Context()
@@ -158,9 +170,7 @@ func TestFlightBooking_BookFlight_AcceptFirst(t *testing.T) { // MARKER: BookFli
 	outcome, err := foremanClient.Await(ctx, flowKey)
 	assert.NoError(err)
 	assert.Equal(outcome.Status, workflow.StatusInterrupted)
-	f, ok := proposedFlight(outcome)
-	assert.True(ok)
-	assert.Equal(f.Destination, "London")
+	assert.Equal(proposedFlight(t, outcome).Destination, "London")
 
 	// Accept it; the flow chooses a seat via the child agent and confirms the booking.
 	err = foremanClient.Resume(ctx, flowKey, map[string]any{"accepted": true})
@@ -204,7 +214,7 @@ func TestFlightBooking_BookFlight_KeepSearching(t *testing.T) { // MARKER: BookF
 	outcome, err := foremanClient.Await(ctx, flowKey)
 	assert.NoError(err)
 	assert.Equal(outcome.Status, workflow.StatusInterrupted)
-	first, _ := proposedFlight(outcome)
+	first := proposedFlight(t, outcome)
 
 	// Keep searching: the flow loops back and proposes a different flight.
 	err = foremanClient.Resume(ctx, flowKey, map[string]any{"accepted": false})
@@ -212,7 +222,7 @@ func TestFlightBooking_BookFlight_KeepSearching(t *testing.T) { // MARKER: BookF
 	outcome, err = foremanClient.Await(ctx, flowKey)
 	assert.NoError(err)
 	assert.Equal(outcome.Status, workflow.StatusInterrupted)
-	second, _ := proposedFlight(outcome)
+	second := proposedFlight(t, outcome)
 	assert.NotEqual(second.FlightNo, first.FlightNo)
 
 	// Accept the second candidate.
@@ -254,7 +264,6 @@ func TestFlightBooking_BookFlight_NoFlights(t *testing.T) { // MARKER: BookFligh
 func TestFlightBooking_Demo(t *testing.T) { // MARKER: Demo
 	t.Parallel()
 	ctx := t.Context()
-	_ = ctx
 
 	// Initialize the microservice under test
 	svc := NewService()
@@ -262,35 +271,164 @@ func TestFlightBooking_Demo(t *testing.T) { // MARKER: Demo
 	// Initialize the tester client
 	tester := connector.New("tester.client")
 	client := flightbookingapi.NewClient(tester)
-	_ = client
 
 	// Run the testing app
 	app := application.New()
 	app.Add(
 		// HINT: Add microservices or mocks required for this test
 		svc,
+		foreman.NewService(),
+		mockSeatAgent("14A"),
 		tester,
 	)
 	app.RunInTest(t)
 
-	/*
-		HINT: Fill in test cases using the following pattern
+	search := url.Values{
+		"origin":         {"San Francisco"},
+		"destination":    {"London"},
+		"seatPreference": {"a window seat"},
+	}
 
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
+	t.Run("get_form", func(t *testing.T) {
+		assert := testarossa.For(t)
 
-			res, err := client.Demo(ctx, "GET", "", nil)
-			if assert.NoError(err) {
-				assert.Expect(res.StatusCode, http.StatusOK)
-			}
-		})
-	*/
+		res, err := client.Demo(ctx, "GET", "", nil)
+		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusOK) {
+			body, err := io.ReadAll(res.Body)
+			assert.NoError(err)
+			assert.Contains(body, "San Francisco")
+			assert.NotContains(body, "Proposed flight")
+		}
+	})
+
+	t.Run("search_then_accept_second", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		body := postDemo(t, client, search)
+		assert.HTMLMatch(body, "TD B", "^Oceanic OA815$")
+		assert.HTMLMatch(body, "TD SMALL", `"exhausted":false`) // What a step changed is in the history
+		flowKey := demoFlowKey(body)
+
+		body = postDemo(t, client, url.Values{"flowKey": {flowKey}, "decision": {"keep"}})
+		assert.HTMLMatch(body, "TD B", "^Meridian ME221$")
+		assert.Equal(flowKey, demoFlowKey(body))
+
+		body = postDemo(t, client, url.Values{"flowKey": {flowKey}, "decision": {"accept"}})
+		assert.HTMLMatch(body, "P.booked", "^Booked Meridian ME221 ")
+		assert.HTMLMatch(body, "PRE.mermaid", "ConfirmBooking")
+	})
+
+	t.Run("no_flights", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		body := postDemo(t, client, url.Values{"origin": {"Nowhere"}, "destination": {"<b>Elsewhere"}})
+		assert.Contains(body, "No flight was booked")
+		assert.NotContains(body, "<b>Elsewhere")
+	})
+
+	t.Run("flow_of_another_workflow", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		flowKey, err := foremanapi.NewClient(tester).Create(ctx, flightbookingapi.ChooseSeatAgent.URL(), flightbookingapi.ChooseSeatAgentIn{}, nil)
+		assert.NoError(err)
+		_, err = client.Demo(ctx, "POST", "", url.Values{"flowKey": {flowKey}})
+		assert.Equal(http.StatusNotFound, errors.StatusCode(err))
+	})
+
+	t.Run("unknown_flow", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// The failure is an error of the endpoint, not a page
+		_, err := client.Demo(ctx, "POST", "", url.Values{"flowKey": {"no-such-flow"}, "decision": {"accept"}})
+		assert.Error(err)
+	})
+}
+
+// postDemo posts a form to the demo page and returns the page.
+func postDemo(t *testing.T, client flightbookingapi.Client, form url.Values) []byte {
+	assert := testarossa.For(t)
+	res, err := client.Demo(t.Context(), "POST", "", form)
+	if !assert.NoError(err) {
+		return nil
+	}
+	body, err := io.ReadAll(res.Body)
+	assert.NoError(err)
+	return body
+}
+
+var flowKeyInput = regexp.MustCompile(`name="flowKey" value="([^"]+)"`)
+
+// demoFlowKey returns the key of the flow that the buttons of the demo page carry, or an empty string if there is none.
+func demoFlowKey(body []byte) string {
+	match := flowKeyInput.FindSubmatch(body)
+	if match == nil {
+		return ""
+	}
+	return string(match[1])
+}
+
+func TestFlightBooking_DemoStillRunning(t *testing.T) { // MARKER: Demo
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// The seat agent takes longer than the request that accepts the flight
+	release := make(chan struct{})
+	llmMock := llm.NewMock()
+	llmMock.MockChatLoop(func(ctx context.Context, flow *workflow.Flow, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (itemsOut []llmapi.Item, usage llmapi.Usage, err error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, llmapi.Usage{}, ctx.Err()
+		}
+		itemsOut = append(items, llmapi.NewMessage("assistant", "14F").AsItem())
+		return itemsOut, llmapi.Usage{}, nil
+	})
+
+	tester := connector.New("tester.client")
+	client := flightbookingapi.NewClient(tester)
+	app := application.New()
+	app.Add(NewService(), foreman.NewService(), llmMock, tester)
+	app.RunInTest(t)
+
+	body := postDemo(t, client, url.Values{"origin": {"San Francisco"}, "destination": {"London"}})
+	flowKey := demoFlowKey(body)
+	assert.NotEqual("", flowKey)
+
+	// The page keeps the key of the flow, with which to check on it again
+	body = postDemo(t, client.WithOptions(pub.Timeout(2*time.Second)), url.Values{"flowKey": {flowKey}, "decision": {"accept"}})
+	assert.Contains(body, "still working")
+	assert.Equal(flowKey, demoFlowKey(body))
+
+	close(release)
+	body = postDemo(t, client, url.Values{"flowKey": {flowKey}})
+	assert.HTMLMatch(body, "P.booked", "seat 14F")
+}
+
+// TestFlightBooking_FailureMessage checks that only a developer sees why a flow failed.
+func TestFlightBooking_FailureMessage(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	outcome := &workflow.FlowOutcome{
+		Status: workflow.StatusFailed,
+		Error:  "the cause",
+	}
+	for deployment, expected := range map[string]string{
+		connector.LOCAL:   "the cause",
+		connector.TESTING: "the cause",
+		connector.LAB:     "the workflow failed",
+		connector.PROD:    "the workflow failed",
+	} {
+		svc := NewService()
+		err := svc.SetDeployment(deployment)
+		assert.NoError(err)
+		assert.Equal(expected, svc.failureMessage(outcome))
+	}
 }
 
 func TestFlightBooking_AwaitDecision(t *testing.T) { // MARKER: AwaitDecision
 	t.Parallel()
 	ctx := t.Context()
-	_ = ctx
 
 	// Initialize the microservice under test
 	svc := NewService()
@@ -298,7 +436,6 @@ func TestFlightBooking_AwaitDecision(t *testing.T) { // MARKER: AwaitDecision
 	// Initialize the tester
 	tester := connector.New("tester.client")
 	exec := flightbookingapi.NewExecutor(tester)
-	_ = exec
 
 	// Run the testing app
 	app := application.New()
@@ -309,59 +446,73 @@ func TestFlightBooking_AwaitDecision(t *testing.T) { // MARKER: AwaitDecision
 	)
 	app.RunInTest(t)
 
-	/*
-		HINT: Fill in test cases using the following pattern.
-		Use WithOutputFlow to also verify control signals (Goto, Retry, Interrupt, Sleep) if applicable.
+	t.Run("parks_on_the_flight", func(t *testing.T) {
+		assert := testarossa.For(t)
 
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
-
-			accepted, flightIndexOut, err := exec.AwaitDecision(ctx, currentFlight, flightIndex)
-			assert.Expect(
-				accepted, expectedAccepted,
-				flightIndexOut, expectedFlightIndexOut,
-				err, nil,
-			)
-		})
-	*/
+		// The decisions are tested through the workflow, in TestFlightBooking_BookFlight_KeepSearching
+		var out workflow.Flow
+		accepted, flightIndexOut, err := exec.WithOutputFlow(&out).AwaitDecision(ctx, flightbookingapi.Flight{FlightNo: "OA815"}, 1)
+		assert.Expect(
+			accepted, false,
+			flightIndexOut, 1,
+			err, nil,
+		)
+		raw := workflow.RawFlow{Flow: out}
+		payload, ok := raw.InterruptRequested()
+		assert.True(ok)
+		var flight flightbookingapi.Flight
+		_, err = payload.Get("flight", &flight)
+		assert.Expect(
+			flight.FlightNo, "OA815",
+			err, nil,
+		)
+	})
 }
 
 func TestFlightBooking_ChooseSeat(t *testing.T) { // MARKER: ChooseSeat
 	t.Parallel()
 	ctx := t.Context()
-	_ = ctx
 
 	// Initialize the microservice under test
 	svc := NewService()
 
-	// Initialize the tester
+	// Initialize the testers
 	tester := connector.New("tester.client")
-	exec := flightbookingapi.NewExecutor(tester)
-	_ = exec
+	foremanClient := foremanapi.NewClient(tester)
 
 	// Run the testing app
 	app := application.New()
 	app.Add(
 		// HINT: Add microservices or mocks required for this test
 		svc,
+		foreman.NewService(),
+		llm.NewService(),
 		tester,
 	)
 	app.RunInTest(t)
 
-	/*
-		HINT: Fill in test cases using the following pattern.
-		Use WithOutputFlow to also verify control signals (Goto, Retry, Interrupt, Sleep) if applicable.
+	t.Run("first_seat_without_a_provider", func(t *testing.T) {
+		assert := testarossa.For(t)
 
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
-
-			seat, err := exec.ChooseSeat(ctx, seatPreference, currentFlight)
+		in := flightbookingapi.BookFlightIn{
+			Origin:      "San Francisco",
+			Destination: "London",
+		}
+		flowKey, err := foremanClient.Create(ctx, flightbookingapi.BookFlight.URL(), in, nil)
+		assert.NoError(err)
+		_, err = foremanClient.Await(ctx, flowKey)
+		assert.NoError(err)
+		err = foremanClient.Resume(ctx, flowKey, map[string]any{"accepted": true})
+		assert.NoError(err)
+		var out flightbookingapi.BookFlightOut
+		outcome, err := foremanClient.AwaitAndParse(ctx, flowKey, &out)
+		if assert.NoError(err) {
 			assert.Expect(
-				seat, expectedSeat,
-				err, nil,
+				outcome.Status, workflow.StatusCompleted,
+				out.Seat, "3A",
 			)
-		})
-	*/
+		}
+	})
 }
 
 func TestFlightBooking_ConfirmBooking(t *testing.T) { // MARKER: ConfirmBooking
@@ -480,6 +631,58 @@ func TestFlightBooking_PickSeat(t *testing.T) { // MARKER: PickSeat
 	*/
 }
 
+func TestFlightBooking_ChooseSeatAgent(t *testing.T) { // MARKER: ChooseSeatAgent
+	t.Parallel()
+	ctx := t.Context()
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// Initialize the testers
+	tester := connector.New("tester.client")
+	exec := flightbookingapi.NewExecutor(tester)
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		foreman.NewService(),
+		mockSeatAgent("I suggest seat 12A."),
+		tester,
+	)
+	app.RunInTest(t)
+
+	t.Run("seat_in_a_sentence", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		seat, status, err := exec.ChooseSeatAgent(ctx, "a window seat", []string{"2A", "12A"})
+		assert.Expect(
+			err, nil,
+			status, workflow.StatusCompleted,
+			seat, "12A",
+		)
+	})
+}
+
+func TestFlightBooking_MatchSeat(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	seats := []string{"2A", "12A", "14F"}
+	for answer, expected := range map[string]string{
+		"14F":                     "14F",
+		" 14f\n":                  "14F",
+		"**12A**":                 "12A",
+		"Seat 12A is by a window": "12A",
+		"30C":                     "2A", // Not available, so the first seat
+		"":                        "2A",
+	} {
+		assert.Equal(expected, matchSeat(answer, seats), answer)
+	}
+	assert.Equal("", matchSeat("14F", nil))
+}
+
 func TestFlightBooking_BookFlight(t *testing.T) { // MARKER: BookFlight
 	t.Parallel()
 	ctx := t.Context()
@@ -516,45 +719,6 @@ func TestFlightBooking_BookFlight(t *testing.T) { // MARKER: BookFlight
 				confirmation, expectedConfirmation,
 				airline, expectedAirline,
 				flightNo, expectedFlightNo,
-				seat, expectedSeat,
-			)
-		})
-	*/
-}
-
-func TestFlightBooking_ChooseSeatAgent(t *testing.T) { // MARKER: ChooseSeatAgent
-	t.Parallel()
-	ctx := t.Context()
-	_ = ctx
-
-	// Initialize the microservice under test
-	svc := NewService()
-
-	// Initialize the testers
-	tester := connector.New("tester.client")
-	exec := flightbookingapi.NewExecutor(tester)
-	_ = exec
-
-	// Run the testing app
-	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-		foreman.NewService(),
-		tester,
-	)
-	app.RunInTest(t)
-
-	/*
-		HINT: Fill in test cases using the following pattern
-
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
-
-			seat, status, err := exec.ChooseSeatAgent(ctx, seatPreference, availableSeats)
-			assert.Expect(
-				err, nil,
-				status, workflow.StatusCompleted,
 				seat, expectedSeat,
 			)
 		})

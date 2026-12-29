@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode"
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
 
+	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/fabric/exampleservices/flightbooking/flightbookingapi"
@@ -36,6 +38,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
+		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
+	}
 	return nil
 }
 
@@ -173,28 +178,17 @@ func (svc *Service) BookFlight(ctx context.Context) (graph *workflow.Graph, err 
 	return graph, nil
 }
 
-// finalAnswer returns the content of the last assistant message in a completed conversation.
-func finalAnswer(items []llmapi.Item) (string, error) {
-	for i := len(items) - 1; i >= 0; i-- {
-		if items[i].Type() == llmapi.ItemMessage && items[i].Message.Role == "assistant" {
-			return items[i].Message.Content, nil
-		}
-	}
-	return "", errors.New("no answer from the LLM")
-}
-
 // matchSeat normalizes the model's reply to one of the available seat labels, falling back to the first seat.
 func matchSeat(answer string, availableSeats []string) string {
-	reply := strings.ToUpper(strings.TrimSpace(answer))
-	for _, s := range availableSeats {
-		if strings.EqualFold(strings.TrimSpace(s), reply) {
-			return s
-		}
-	}
-	// The model may answer in a sentence; pick the first available seat label it mentions.
-	for _, s := range availableSeats {
-		if strings.Contains(reply, strings.ToUpper(s)) {
-			return s
+	// The model may answer in a sentence. Compare whole words, since 2A is also in 12A
+	words := strings.FieldsFunc(answer, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	for _, word := range words {
+		for _, seat := range availableSeats {
+			if strings.EqualFold(seat, word) {
+				return seat
+			}
 		}
 	}
 	if len(availableSeats) > 0 {
@@ -218,11 +212,7 @@ func (svc *Service) PickSeat(ctx context.Context, flow *workflow.Flow, seatPrefe
 	if err != nil {
 		return "", errors.Trace(err)
 	}
-	answer, err := finalAnswer(result)
-	if err != nil {
-		return "", errors.Trace(err)
-	}
-	return matchSeat(answer, availableSeats), nil
+	return matchSeat(llmapi.LastAssistantMessage(result), availableSeats), nil
 }
 
 /*
@@ -238,6 +228,7 @@ func (svc *Service) ChooseSeatAgent(ctx context.Context) (graph *workflow.Graph,
 
 // demoStep holds the data for a single step row in the demo template.
 type demoStep struct {
+	StepKey  string
 	TaskName string
 	Status   string
 	Changes  string
@@ -248,34 +239,38 @@ type demoStep struct {
 func flattenSteps(steps []foremanapi.FlowStep, indent bool) []demoStep {
 	var result []demoStep
 	for _, s := range steps {
-		changes := ""
-		if s.Changes.Len() > 0 {
-			b, _ := json.Marshal(s.Changes)
-			changes = string(b)
-		}
-		taskName := s.TaskName
-		if i := strings.LastIndex(taskName, "/"); i >= 0 {
-			taskName = taskName[i+1:]
-		}
-		result = append(result, demoStep{TaskName: taskName, Status: s.Status, Changes: changes, Indent: indent})
-		if len(s.SubHistory) > 0 {
-			result = append(result, flattenSteps(s.SubHistory, true)...)
-		}
+		result = append(result, demoStep{
+			StepKey:  s.StepKey,
+			TaskName: s.TaskName,
+			Status:   s.Status,
+			Indent:   indent,
+		})
+		result = append(result, flattenSteps(s.SubHistory, true)...)
 	}
 	return result
 }
 
-// proposedFlight decodes the flight the flow is currently parked on from its interrupt payload.
-func proposedFlight(outcome *workflow.FlowOutcome) (flightbookingapi.Flight, bool) {
-	if outcome == nil {
-		return flightbookingapi.Flight{}, false
+// loadChanges fills in what each step changed in the state of the flow, which its history leaves out.
+func (svc *Service) loadChanges(ctx context.Context, steps []demoStep) (err error) {
+	var jobs []func(ctx context.Context) (err error)
+	for i := range steps {
+		jobs = append(jobs, func(ctx context.Context) (err error) {
+			step, err := foremanapi.NewClient(svc).Step(ctx, steps[i].StepKey)
+			if err != nil {
+				return errors.Trace(err)
+			}
+			if step.Changes.Len() == 0 {
+				return nil
+			}
+			changes, err := json.Marshal(step.Changes, json.Deterministic(true))
+			if err != nil {
+				return errors.Trace(err)
+			}
+			steps[i].Changes = string(changes)
+			return nil
+		})
 	}
-	var f flightbookingapi.Flight
-	ok, err := outcome.InterruptPayload.Get("flight", &f)
-	if err != nil || !ok {
-		return flightbookingapi.Flight{}, false
-	}
-	return f, true
+	return svc.Parallel(ctx, jobs...)
 }
 
 // demoData is the view model rendered by the demo template.
@@ -287,6 +282,7 @@ type demoData struct {
 	Error          string
 	Status         string
 	FlowKey        string
+	Running        bool
 	Proposed       bool
 	Flight         flightbookingapi.Flight
 	Booked         bool
@@ -296,39 +292,53 @@ type demoData struct {
 	MermaidDiagram string
 }
 
-// loadHistory fills the step history and Mermaid diagram for a flow into the view model.
-func (svc *Service) loadHistory(ctx context.Context, flowKey string, data *demoData) {
+// failureMessage returns what the page shows of a flow that failed. Its error is for the developer alone.
+func (svc *Service) failureMessage(outcome *workflow.FlowOutcome) string {
+	if svc.Deployment() == connector.LOCAL || svc.Deployment() == connector.TESTING {
+		return outcome.Error
+	}
+	return "the workflow failed"
+}
+
+// loadOutcome waits for the flow to stop, for as long as the request allows, and fills the view model with its outcome.
+func (svc *Service) loadOutcome(ctx context.Context, flowKey string, data *demoData) (err error) {
+	var out flightbookingapi.BookFlightOut
+	outcome, err := foremanapi.NewClient(svc).PollAndParse(ctx, flowKey, &out)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	data.FlowKey = flowKey
+	data.Status = outcome.Status
+	switch {
+	case !outcome.Stopped():
+		data.Running = true
+	case outcome.Status == workflow.StatusInterrupted:
+		data.Proposed, err = outcome.InterruptPayload.Get("flight", &data.Flight)
+		if err != nil {
+			return errors.Trace(err)
+		}
+	case outcome.Status == workflow.StatusCompleted:
+		data.Booked = out.Airline != ""
+		data.Confirmation = out.Confirmation
+		data.Seat = out.Seat
+	case outcome.Status == workflow.StatusFailed:
+		data.Error = svc.failureMessage(outcome)
+	}
+
+	// The demo shows the outcome also without the history, or without the changes of its steps
 	steps, err := foremanapi.NewClient(svc).History(ctx, flowKey)
 	if err == nil {
 		data.Steps = flattenSteps(steps, false)
 		data.MermaidDiagram = workflow.NewFlowRenderer(steps).Render()
+		err = svc.loadChanges(ctx, data.Steps)
 	}
-}
-
-// render decodes a stopped flow's outcome into the view model.
-func (svc *Service) render(ctx context.Context, flowKey string, outcome *workflow.FlowOutcome, data *demoData) {
-	data.FlowKey = flowKey
-	if outcome != nil {
-		data.Status = outcome.Status
+	if err != nil {
+		svc.LogWarn(ctx, "Loading flow history",
+			"flow", flowKey,
+			"error", err,
+		)
 	}
-	switch {
-	case outcome != nil && outcome.Status == "interrupted":
-		if f, ok := proposedFlight(outcome); ok {
-			data.Proposed = true
-			data.Flight = f
-		}
-	case outcome != nil && outcome.Status == "completed":
-		var out flightbookingapi.BookFlightOut
-		if b, err := json.Marshal(outcome.State); err == nil {
-			_ = json.Unmarshal(b, &out)
-		}
-		data.Booked = out.Airline != ""
-		data.Confirmation = out.Confirmation
-		data.Seat = out.Seat
-	case outcome != nil && outcome.Status == "failed":
-		data.Error = outcome.Error
-	}
-	svc.loadHistory(ctx, flowKey, data)
+	return nil
 }
 
 /*
@@ -356,34 +366,38 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 	if r.Method == "POST" {
 		data.Submitted = true
 		flowKey := r.FormValue("flowKey")
-		var outcome *workflow.FlowOutcome
+		decision := r.FormValue("decision")
 		if flowKey == "" {
-			// Start a new booking flow; it parks on the first proposed flight.
-			in := flightbookingapi.BookFlightIn{Origin: data.Origin, Destination: data.Destination, SeatPreference: data.SeatPreference}
+			// Start a new booking flow; it parks on the first proposed flight
+			in := flightbookingapi.BookFlightIn{
+				Origin:         data.Origin,
+				Destination:    data.Destination,
+				SeatPreference: data.SeatPreference,
+			}
 			flowKey, err = foremanapi.NewClient(svc).Create(ctx, flightbookingapi.BookFlight.URL(), in, nil)
 			if err != nil {
-				data.Error = fmt.Sprintf("%+v", err)
-			} else {
-				outcome, err = foremanapi.NewClient(svc).Await(ctx, flowKey)
-				if err != nil {
-					data.Error = fmt.Sprintf("%+v", err)
-				}
+				return errors.Trace(err)
 			}
 		} else {
-			// Resume the parked flow with the traveler's accept/keep-searching decision.
-			accepted := r.FormValue("decision") == "accept"
-			err = foremanapi.NewClient(svc).Resume(ctx, flowKey, map[string]any{"accepted": accepted})
+			// The foreman takes the key of any flow, so check that it is one of a booking
+			summary, err := foremanapi.NewClient(svc).Summary(ctx, flowKey)
 			if err != nil {
-				data.Error = fmt.Sprintf("%+v", err)
-			} else {
-				outcome, err = foremanapi.NewClient(svc).Await(ctx, flowKey)
+				return errors.Trace(err)
+			}
+			if summary.WorkflowURL != flightbookingapi.BookFlight.URL() {
+				return errors.New("flow not found", http.StatusNotFound)
+			}
+			if decision != "" {
+				// Resume the parked flow with the traveler's accept/keep-searching decision
+				err = foremanapi.NewClient(svc).Resume(ctx, flowKey, map[string]any{"accepted": decision == "accept"})
 				if err != nil {
-					data.Error = fmt.Sprintf("%+v", err)
+					return errors.Trace(err)
 				}
 			}
 		}
-		if data.Error == "" {
-			svc.render(ctx, flowKey, outcome, &data)
+		err = svc.loadOutcome(ctx, flowKey, &data)
+		if err != nil {
+			return errors.Trace(err)
 		}
 	}
 
