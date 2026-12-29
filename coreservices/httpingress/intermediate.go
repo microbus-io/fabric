@@ -305,19 +305,6 @@ or on Linux the limit of its container or the memory of the machine. Where that 
 		cfg.DefaultValue(httpingressapi.RequestMemoryLimit.Default),
 		cfg.Validation(httpingressapi.RequestMemoryLimit.Validation),
 	)
-	svc.DefineConfig( // MARKER: AllowedOrigins
-		httpingressapi.AllowedOrigins.Name,
-		cfg.Description(`AllowedOrigins is DEPRECATED. It has been split into AllowedCredentialedOrigins and
-AllowedUncredentialedOrigins so that an origin's access to credentials is always explicit.
-Setting this config to any non-empty value causes the microservice to refuse to start,
-rather than silently ignore an operator's intended posture.
-
-Deprecated: Use AllowedCredentialedOrigins or AllowedUncredentialedOrigins instead`),
-		cfg.Validator(func(ctx context.Context, _value string) error {
-			v := httpingressapi.AllowedOriginsStr(_value)
-			return errors.Trace(dv8.Validate(ctx, &v))
-		}),
-	)
 	svc.DefineConfig( // MARKER: AllowedCredentialedOrigins
 		httpingressapi.AllowedCredentialedOrigins.Name,
 		cfg.Description(`AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests, each an
@@ -370,16 +357,6 @@ to the address that connected to the ingress. Each listed proxy must append the 
 X-Forwarded-For. An entry that is neither an IP address nor a CIDR range, or that names an IPv6 zone, is skipped with
 a warning.`),
 		cfg.OnChanged(svc.OnChangedTrustedProxies),
-	)
-	svc.DefineConfig( // MARKER: PortMappings
-		httpingressapi.PortMappings.Name,
-		cfg.Description(`PortMappings is REMOVED. The x:y->z port-rewrite model has been replaced by AllowedInternalPorts
-(internal-port allowlist, no rewrite). Setting this config to any non-empty value causes the
-microservice to refuse to start, rather than silently ignore an operator's intended posture.`),
-		cfg.Validator(func(ctx context.Context, _value string) error {
-			v := httpingressapi.PortMappingsStr(_value)
-			return errors.Trace(dv8.Validate(ctx, &v))
-		}),
 	)
 	svc.DefineConfig( // MARKER: AllowedInternalPorts
 		httpingressapi.AllowedInternalPorts.Name,
@@ -689,23 +666,6 @@ func (svc *Intermediate) SetRequestMemoryLimit(value int) (err error) { // MARKE
 }
 
 /*
-AllowedOrigins is DEPRECATED. It has been split into AllowedCredentialedOrigins and
-AllowedUncredentialedOrigins so that an origin's access to credentials is always explicit.
-Setting this config to any non-empty value causes the microservice to refuse to start,
-rather than silently ignore an operator's intended posture.
-
-Deprecated: Use AllowedCredentialedOrigins or AllowedUncredentialedOrigins instead
-*/
-func (svc *Intermediate) AllowedOrigins() (value httpingressapi.AllowedOriginsStr) { // MARKER: AllowedOrigins
-	return httpingressapi.AllowedOriginsStr(svc.Config(httpingressapi.AllowedOrigins.Name))
-}
-
-// SetAllowedOrigins sets the value of the configuration property.
-func (svc *Intermediate) SetAllowedOrigins(value httpingressapi.AllowedOriginsStr) (err error) { // MARKER: AllowedOrigins
-	return svc.SetConfig(httpingressapi.AllowedOrigins.Name, string(value))
-}
-
-/*
 AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests, each an
 http or https scheme and a host with an optional port, such as https://app.example.
 A listed origin is reflected in Access-Control-Allow-Origin along with Access-Control-Allow-Credentials: true,
@@ -776,20 +736,6 @@ func (svc *Intermediate) TrustedProxies() (value string) { // MARKER: TrustedPro
 // SetTrustedProxies sets the value of the configuration property.
 func (svc *Intermediate) SetTrustedProxies(value string) (err error) { // MARKER: TrustedProxies
 	return svc.SetConfig(httpingressapi.TrustedProxies.Name, value)
-}
-
-/*
-PortMappings is REMOVED. The x:y->z port-rewrite model has been replaced by AllowedInternalPorts
-(internal-port allowlist, no rewrite). Setting this config to any non-empty value causes the
-microservice to refuse to start, rather than silently ignore an operator's intended posture.
-*/
-func (svc *Intermediate) PortMappings() (value httpingressapi.PortMappingsStr) { // MARKER: PortMappings
-	return httpingressapi.PortMappingsStr(svc.Config(httpingressapi.PortMappings.Name))
-}
-
-// SetPortMappings sets the value of the configuration property.
-func (svc *Intermediate) SetPortMappings(value httpingressapi.PortMappingsStr) (err error) { // MARKER: PortMappings
-	return svc.SetConfig(httpingressapi.PortMappings.Name, string(value))
 }
 
 /*

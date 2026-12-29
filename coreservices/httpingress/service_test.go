@@ -1110,7 +1110,7 @@ func TestHTTPIngress_OnChangedPorts(t *testing.T) { // MARKER: Ports
 	})
 }
 
-func TestHTTPIngress_ConfigValidation(t *testing.T) { // MARKER: AllowedOrigins, PortMappings
+func TestHTTPIngress_ConfigValidation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
@@ -1120,8 +1120,6 @@ func TestHTTPIngress_ConfigValidation(t *testing.T) { // MARKER: AllowedOrigins,
 		set     func(svc *Service) error
 		message string
 	}{
-		{"AllowedOrigins", func(svc *Service) error { return svc.SetAllowedOrigins("https://app.example") }, "AllowedOrigins has been split"},
-		{"PortMappings", func(svc *Service) error { return svc.SetPortMappings("8080:443") }, "PortMappings has been removed"},
 		{"AllowedCredentialedOrigins", func(svc *Service) error { return svc.SetAllowedCredentialedOrigins("https://a.example, *") }, "wildcard origin cannot be credentialed"},
 		{"AllowedInternalPorts", func(svc *Service) error { return svc.SetAllowedInternalPorts("80") }, "out of range [1024,65535]"},
 		{"Ports", func(svc *Service) error { return svc.SetPorts("80 tls") }, "port 80 cannot be TLS"},
@@ -1163,8 +1161,6 @@ func TestHTTPIngress_ConfigValidation(t *testing.T) { // MARKER: AllowedOrigins,
 	}
 	assert := testarossa.For(t)
 	assert.Expect(
-		svc.AllowedOrigins().String(), "",
-		svc.PortMappings().String(), "",
 		svc.AllowedCredentialedOrigins().String(), "",
 		svc.AllowedInternalPorts().String(), "",
 		svc.Ports().String(), "22065",

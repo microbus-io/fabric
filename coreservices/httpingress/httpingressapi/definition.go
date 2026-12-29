@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 466
+const Version = 467
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -71,19 +71,6 @@ var RequestMemoryLimit = define.Config{ // MARKER: RequestMemoryLimit
 	Value:      int(0),
 	Default:    "0",
 	Validation: "int [0,]",
-}
-
-/*
-AllowedOrigins is DEPRECATED. It has been split into AllowedCredentialedOrigins and
-AllowedUncredentialedOrigins so that an origin's access to credentials is always explicit.
-Setting this config to any non-empty value causes the microservice to refuse to start,
-rather than silently ignore an operator's intended posture.
-
-Deprecated: Use AllowedCredentialedOrigins or AllowedUncredentialedOrigins instead
-*/
-var AllowedOrigins = define.Config{ // MARKER: AllowedOrigins
-	Name:  "AllowedOrigins",
-	Value: AllowedOriginsStr(""),
 }
 
 /*
@@ -145,16 +132,6 @@ var TrustedProxies = define.Config{ // MARKER: TrustedProxies
 	Name:     "TrustedProxies",
 	Value:    string(""),
 	Callback: true,
-}
-
-/*
-PortMappings is REMOVED. The x:y->z port-rewrite model has been replaced by AllowedInternalPorts
-(internal-port allowlist, no rewrite). Setting this config to any non-empty value causes the
-microservice to refuse to start, rather than silently ignore an operator's intended posture.
-*/
-var PortMappings = define.Config{ // MARKER: PortMappings
-	Name:  "PortMappings",
-	Value: PortMappingsStr(""),
 }
 
 /*

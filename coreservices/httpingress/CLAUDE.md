@@ -217,14 +217,14 @@ Cloudflare's "Flexible" SSL mode is the well-known case. The deployment guide sa
 
 ### Configs that need parsing are validated by their own parser
 
-`Ports`, `AllowedInternalPorts`, `AllowedCredentialedOrigins`, `AllowedUncredentialedOrigins`, `AllowedOrigins` and
-`PortMappings` carry named string types of the api package (`PortsStr` and so on), whose `Validate` method the connector
-calls on every value before it commits it. A value that fails is handled by the connector's uniform rule: a refresh that
-holds it is rejected whole, and startup refuses to start. The parsing is a method of the type, such as `PortsStr.Entries`
-and `AllowedCredentialedOriginsStr.Origins`, and `Validate` calls the same method, so the check that admits a value and the code
-that applies it parse alike. The values stay plain strings: every deployed value is a plain list, and a JSON value
-would invalidate all of them. Do not check such a value with a regular expression that mirrors its parser: the two
-drift apart unless a test pins them together, which the method makes unnecessary.
+`Ports`, `AllowedInternalPorts`, `AllowedCredentialedOrigins` and `AllowedUncredentialedOrigins` carry named string
+types of the api package (`PortsStr` and so on), whose `Validate` method the connector calls on every value before it
+commits it. A value that fails is handled by the connector's uniform rule: a refresh that holds it is rejected whole,
+and startup refuses to start. The parsing is a method of the type, such as `PortsStr.Entries` and
+`AllowedCredentialedOriginsStr.Origins`, and `Validate` calls the same method, so the check that admits a value and the
+code that applies it parse alike. The values stay plain strings: every deployed value is a plain list, and a JSON value
+would invalidate all of them. Do not check such a value with a regular expression that mirrors its parser: the two drift
+apart unless a test pins them together, which the method makes unnecessary.
 
 `PortsStr.Entries` splits the list on commas, takes an optional ` tls` suffix off each entry, and reads the rest as a
 port: a plain number from 1 to 65535 (not `08443`, `+8443` or `8443.0`), listed once, and not `80` with `tls`.
@@ -257,14 +257,6 @@ load-bearing structural control for the framework's claim-less ACL-only admin en
   request for `:888` could quietly become a different endpoint at `:443`. The per-endpoint `requiredClaims` enforced at
   the connector is the second, authoritative layer of defense regardless.
 
-### `PortMappings` refuses any value
-
-The `PortMappings` config, an `x:y->z` port rewrite, is defined but does nothing: the validation of its type,
-`PortMappingsStr`, rejects any non-empty value, which makes the ingress refuse to start, and a refresh that sets it be
-rejected. Failing closed is deliberately stricter than "warn and ignore": a prod operator who
-set `PortMappings` to enforce a posture should see their configuration take effect or see a hard failure that points
-them at `AllowedInternalPorts`, never silent erosion of the posture they thought they were running.
-
 ### CORS splits origins by credential trust
 
 CORS origins are configured in two lists rather than one: `AllowedCredentialedOrigins` (reflected origin +
@@ -275,15 +267,12 @@ lives only in the uncredentialed list, where the browser itself blocks credentia
 `Access-Control-Allow-Origin: *`. Naming an origin in the credentialed list is an explicit trust statement, greppable in
 config as the credentialed attack surface. The credentialed list is checked first, so `AllowedCredentialedOrigins:
 https://app.example` plus `AllowedUncredentialedOrigins: *` gives the app credentialed access and everyone else public
-uncredentialed access. The `AllowedOrigins` config, which would conflate the two postures, reflecting any allowed origin
-with credentials, is defined but does nothing; like `PortMappings`, its type's validation refuses any value, which
-refuses startup rather than silently ignoring an operator's intended posture. The validation of
-`AllowedCredentialedOrigins` refuses the wildcard origin too, and the `null` origin, which any sandboxed iframe, `data:`
-page or cross-origin redirect sends, so trusting it with credentials is the same vulnerability. The validations of both
-lists refuse an entry that is not a scheme and a host, with an optional port, such as `https://*.example.com`, and one
-that no browser would send, such as with a hostname that is not in ASCII, or the port `0443`. These would match no
-origin and so silently grant nothing. The uncredentialed list admits `*` besides. Both check entries with one function,
-`checkOrigin`.
+uncredentialed access. The validation of `AllowedCredentialedOrigins` refuses the wildcard origin too, and the `null`
+origin, which any sandboxed iframe, `data:` page or cross-origin redirect sends, so trusting it with credentials is the
+same vulnerability. The validations of both lists refuse an entry that is not a scheme and a host, with an optional
+port, such as `https://*.example.com`, and one that no browser would send, such as with a hostname that is not in ASCII,
+or the port `0443`. These would match no origin and so silently grant nothing. The uncredentialed list admits `*`
+besides. Both check entries with one function, `checkOrigin`.
 
 The browser keeps an uncredentialed origin from reading a response with credentials, but not from posting a plain form,
 which takes no preflight, and to which the browser attaches the cookies of the ingress's site unless their `SameSite`
@@ -887,9 +876,12 @@ along, cannot tell. Only the op code `Res` counts as the reply, since a client t
 with an error.
 
 The new connection has the labels of the old one by the time that it opens, so its client goes on as if nothing
-happened, and does not ask the application for them again. The client names the old one as it opens the new one, at
-`/sockets/connect?alloc=<allocation>&replaces=<address>`. Before the replica that it connects to accepts the upgrade
-(`takeOverSocketLabels`):
+happened, and does not ask the application for them again. Do not have the page label each new connection instead,
+though it can do so after a drop: `onConnected` would then run about once an hour without an `onDisconnected` before it,
+which is hard to explain to the developer of a page, and every page would have to get it right.
+
+The client names the old one as it opens the new one, at `/sockets/connect?alloc=<allocation>&replaces=<address>`.
+Before the replica that it connects to accepts the upgrade (`takeOverSocketLabels`):
 
 1. It asks the replica that holds the old connection to hand it over (`HandOverSocketLabels`).
 2. That one gives the labels to the new connection (`InheritSocketLabels`), which has them once it answers.
