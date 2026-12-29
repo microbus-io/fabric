@@ -72,6 +72,7 @@ type openaiContent struct {
 	FileURL    string       `json:"file_url,omitzero"`    // input_file by its URL
 	FileData   string       `json:"file_data,omitzero"`   // input_file as a data URL
 	Filename   string       `json:"filename,omitzero"`    // input_file, required with file_data
+	Refusal    string       `json:"refusal,omitzero"`     // refusal
 }
 
 // openaiAudio is the content of an input_audio part, in the form that LiteLLM translates for the provider.
@@ -91,15 +92,20 @@ type openaiTool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitzero"`
 	Parameters  jsontext.Value `json:"parameters"`
+	Strict      bool           `json:"strict"` // Always sent, since OpenAI may otherwise make the optional arguments required
 }
 
 // openaiResponse is the body of a Responses API completion.
 type openaiResponse struct {
 	Output            []openaiItem `json:"output"`
-	Status            string       `json:"status"` // completed, incomplete
+	Status            string       `json:"status"` // completed, incomplete, failed
 	IncompleteDetails struct {
 		Reason string `json:"reason"`
 	} `json:"incomplete_details"`
+	Error struct { // Set when Status is failed
+		Message string `json:"message"`
+		Code    any    `json:"code"`
+	} `json:"error"`
 	Model string      `json:"model"`
 	Usage openaiUsage `json:"usage"`
 }

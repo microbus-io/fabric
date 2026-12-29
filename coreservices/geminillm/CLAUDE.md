@@ -30,19 +30,21 @@ Gemini 2.5 models (`gemini-2.5-flash`, `gemini-2.5-pro`) ship with thinking enab
 We carry the signature via `llmapi.Reasoning` items (`Reasoning.Signature`). In the item model there is
 no per-part signature field; instead a signature is a standalone reasoning item positioned immediately
 before the item it binds to:
-- A response part carrying a `thoughtSignature` is emitted as a `Reasoning{Signature}` item just before
-  the message or tool_call item it belonged to.
-- A `thought:true` part (the model's internal reasoning text) becomes a `Reasoning{Summary}` item.
+- A function call or a text part carrying a `thoughtSignature` is emitted as a `Reasoning{Signature}` item just before
+  its tool_call or message item.
+- A `thought:true` part (the model's internal reasoning text) becomes a `Reasoning{Summary}` item, for display. It is not
+  sent back, so its signature, if it has one, is not kept.
 
-On the next `Turn`, the input converter holds each reasoning item's signature in a `pendingSig` and
-attaches it to the next text/functionCall part it emits, re-gluing what the split separated. This is the
-same positional-adjacency contract OpenAI's Responses API uses for reasoning items, and the conversation
-slice preserves order across the bus and the workflow append-reducer, so adjacency is reliable.
+On the next `Turn`, the input converter puts the signature of a reasoning item on the part of the very next item, and on no
+other.
 
-If you're touching the conversion code, the invariant to preserve is: **every part the model sent us with
-a thoughtSignature must come back to it on the next turn with that same signature attached** (as a
-reasoning item immediately before its part). Dropping a signature is silently corrupting — it doesn't
-fail, but the model's quality on subsequent turns degrades.
+If you're touching the conversion code, the invariant to preserve is: **a signature goes back on the part that it came on, or
+not at all**. By Google's documentation, the one of the first function call of each step is required, and a request without
+it fails with a `400`. Any other is optional, and a part with a signature must not be merged with one without. So a
+signature is dropped where it has no part of its own to return on:
+- **A last part with neither text nor a function call.** To send the signature on another part would misplace it.
+- **An answer in several text parts.** They become one message, since `LastAssistantMessage` would otherwise return only the
+  end of the answer.
 
 ## Reasoning Effort
 
@@ -50,8 +52,8 @@ fail, but the model's quality on subsequent turns degrades.
 (`geminiThinkingConfig`); the `generationConfig` object is built whenever any of `MaxTokens`/`Temperature`/`Effort` is
 set. The value is passed through unchanged (llm.core does not normalize effort). `thinkingLevel` is a Gemini 3.x
 feature - the models list advertises only a `thinking` bool, no level metadata - so an effort value sent to a
-non-3.x/non-thinking model returns Gemini's `400`. Gemini accepts `minimal`/`low`/`medium`/`high` (a per-family
-subset) and has no `xhigh`/`max`.
+non-3.x/non-thinking model returns Gemini's `400`. Gemini accepts `minimal`/`low`/`medium`/`high`/`xhigh` (a per-family
+subset) and has no `max`.
 
 ## Multimodal Attachments
 
@@ -84,6 +86,7 @@ in `service.go` translates Gemini's `finishReason` field:
 | `STOP` + no tool calls                                              | `StopReasonEndTurn`      |
 | `MAX_TOKENS`                                                        | `StopReasonMaxTokens`    |
 | `SAFETY` / `RECITATION` / `BLOCKLIST` / `PROHIBITED_CONTENT` / `SPII` | `StopReasonRefusal`    |
+| No candidates, and a `promptFeedback.blockReason`                   | `StopReasonRefusal`      |
 | `""` / anything else (`OTHER`, `MALFORMED_FUNCTION_CALL`, `LANGUAGE`, ...) | `StopReasonUnknown` |
 
 Gemini is unique in that `STOP` covers both natural end and tool-call turns — the API doesn't have
@@ -107,13 +110,12 @@ The API's status code is kept, except that a refusal of the API key or of its ac
 its refusal is not the fault of the caller: passed on as a `401`, it would tell a signed-in user to sign in, and the
 ingress would show them the provider's message, which is meant for the owner of the key.
 
-On a non-OK response the provider parses Gemini's `{error:{message,status,details[]}}` body and constitutes a
-`TracedError` via `errors.New`: the text is the body's `error.message`; the attributes are the status
-code, `status` (e.g. `RESOURCE_EXHAUSTED`), `quotaId` and `quotaValue` (from `details[].google.rpc.QuotaFailure`),
-`retryDelay` (the raw, second-truncated value from `details[].google.rpc.RetryInfo`), and `retryAfter` (the retry
-signal, only when retryable). Gemini returns **no rate-limit headers** - the wait and the quota detail live only in
-the body's `details[]` array, a heterogeneous list of typed objects keyed by `@type` (`google.rpc.Help`,
-`google.rpc.QuotaFailure`, `google.rpc.RetryInfo`).
+On a non-OK response the text of the error is the `error.message` of Gemini's body. The attributes are the
+status code, `retryAfter` when the error is retryable, and the raw response: `headers`, all of them but those that the
+egress proxy adds, and `body`, cut to 16KB. A caller of `Chat` can make its own decision from those.
+Gemini returns
+**no rate-limit headers** - the wait and the quota detail live only in the body's `details[]` array, a heterogeneous list of
+typed objects keyed by `@type` (`google.rpc.Help`, `google.rpc.QuotaFailure`, `google.rpc.RetryInfo`).
 
 ### Poison vs transient: the request's token count decides whether to attach retryAfter
 
@@ -127,6 +129,11 @@ ceiling, since a rare multi-byte character can tokenize to several tokens). When
 (`len(body) < quotaValue`), the request provably cannot be poison, so it is classified retryable without any further
 call. This covers the common case - most requests are far under a 1M-tokens/minute quota - and the byte length of the
 full request also folds in the system instruction and tools, so nothing sent is missed.
+
+**Only a quota of tokens is compared.** A response lists each quota that was exceeded, and the value of one such as
+`GenerateRequestsPerMinutePerProjectPerModel-FreeTier` is a number of requests. A single request always fits it, so it is
+left out: compared with the tokens, a quota of 15 requests a minute would make every request poison. If several quotas
+of tokens were exceeded, the lowest counts.
 
 The ceiling does not hold for media, so a request with an attachment always asks for the count. The tokens of an image do
 not depend on its bytes, and a `URI` of a few bytes can stand for a long video.
@@ -149,13 +156,13 @@ The comparison:
 
 - count > quota (poison): a single request larger than the entire per-minute budget, can never succeed. **No**
   `retryAfter`; ChatLoop will not retry.
-- a `quotaId` ending in `PerDay` (daily-quota exhaustion): a give-up, not a per-minute throttle. **No** `retryAfter`.
+- a `quotaId` with `PerDay` in it, in any of the violations (daily-quota exhaustion): a give-up, not a per-minute throttle. **No** `retryAfter`.
 - otherwise (count <= quota, per-minute quota): a genuine transient overflow - an earlier request in the same
   minute filled the window. `retryAfter` is attached.
 
 Because Google returns `429` in both poison and transient cases, the authentic status is `429` either way; the only
-difference is whether `retryAfter` is present, and that verdict is ours, not Google's. The raw `quotaValue`,
-`quotaId`, and `retryDelay` are always attached so a caller of `Chat` can see the full picture regardless.
+difference is whether `retryAfter` is present, and that verdict is ours, not Google's. The raw `body` shows a caller of
+`Chat` the full picture regardless.
 
 ### Why `retryAfter` adds a 1s margin
 
@@ -201,9 +208,6 @@ body:
       {"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"42s"}]}}
 ```
 
-A `quotaId` ending in `PerDay` (daily-quota exhaustion) should be treated as a give-up rather than retried; that
-case is not yet special-cased because the probes only reached the per-minute quota.
-
 ### 503 UNAVAILABLE
 
 A `503 UNAVAILABLE` is a transient overload (the model is momentarily swamped), not a permanent failure, and Gemini
@@ -235,8 +239,14 @@ the whole request with a `400` over a keyword that it does not list, such as the
 
 Gemini fails a request with a `400` if the first function call of a turn in the history has no signature. A conversation
 that another provider started has none, so the converter puts `skip_thought_signature_validator` there, the placeholder that
-Google documents. The other calls of the turn need none: Gemini signs only the first of its own parallel calls. A result
-names the function of its call, which the converter looks up by the ID that the other provider gave the call.
+Google documents. The other calls of the turn need none: Gemini signs only the first of its own parallel calls.
+
+### Tool calls go by ID
+
+A model can call one function several times in a turn. Gemini matches each result to its call by `id`, and by the name and the
+order if there is none. Not every model gives its calls an ID, and other parts of the application, or another provider
+that continues the conversation, need one that is unique, so a call without one gets a random ID. A result also names the
+function of its call, which the converter looks up by that ID.
 
 ### Gemini rounds numbers, so tool results are sent as text
 

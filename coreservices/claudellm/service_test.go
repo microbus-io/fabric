@@ -23,8 +23,10 @@ import (
 	"encoding/json/v2"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -491,7 +493,9 @@ func TestClaudeLLM_RetryAfter(t *testing.T) {
 	app.RunInTest(t)
 	svc.SetAPIKey("test-key")
 
+	calls := 0
 	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		calls++
 		w.Header().Set("Retry-After", "30")
 		w.WriteHeader(http.StatusTooManyRequests)
 		w.Write([]byte(`{"error":{"type":"rate_limit_error","message":"slow down"}}`))
@@ -508,6 +512,224 @@ func TestClaudeLLM_RetryAfter(t *testing.T) {
 			assert.Equal(properties["retryAfter"], properties["retryAfter!"])
 		}
 	}
+	assert.Equal(1, calls)
+}
+
+// TestClaudeLLM_CacheBreakpoints checks that the first breakpoint covers both the tools and the system prompt, which comes
+// after them in the prefix that the API caches.
+func TestClaudeLLM_CacheBreakpoints(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := claudellmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	var sent claudeRequest
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+		sent = claudeRequest{}
+		err = json.UnmarshalRead(req.Body, &sent)
+		assert.NoError(err)
+		w.Write([]byte(`{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`))
+		return nil
+	})
+	system := llmapi.NewMessage("system", "Be brief").AsItem()
+	user := llmapi.NewMessage("user", "Hi").AsItem()
+	tools := []llmapi.Tool{
+		{Name: "b", InputSchema: jsontext.Value("{}")},
+		{Name: "a", InputSchema: jsontext.Value("{}")},
+	}
+
+	_, _, _, err := client.Turn(t.Context(), "claude-haiku-4-5", []llmapi.Item{system, user}, tools, nil)
+	assert.NoError(err)
+	if assert.Len(sent.System, 1) && assert.Len(sent.Tools, 2) {
+		assert.NotNil(sent.System[0].CacheControl)
+		assert.Nil(sent.Tools[1].CacheControl)
+		assert.NotNil(sent.Messages[0].Content[0].CacheControl)
+	}
+
+	_, _, _, err = client.Turn(t.Context(), "claude-haiku-4-5", []llmapi.Item{user}, tools, nil)
+	assert.NoError(err)
+	if assert.Len(sent.Tools, 2) {
+		assert.Nil(sent.Tools[0].CacheControl)
+		assert.NotNil(sent.Tools[1].CacheControl)
+	}
+}
+
+// TestClaudeLLM_Stop checks the reason that a turn stopped, and how many of its tokens went to thinking.
+func TestClaudeLLM_Stop(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := claudellmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+	for native, normalized := range map[string]string{
+		"max_tokens":                    llmapi.StopReasonMaxTokens,
+		"model_context_window_exceeded": llmapi.StopReasonMaxTokens,
+		"refusal":                       llmapi.StopReasonRefusal,
+		"pause_turn":                    llmapi.StopReasonPauseTurn,
+		"something_new":                 llmapi.StopReasonUnknown,
+	} {
+		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+			w.Write([]byte(`{"content":[],"stop_reason":"` + native + `","usage":{"output_tokens":505,"output_tokens_details":{"thinking_tokens":163}}}`))
+			return nil
+		})
+		_, stopReason, usage, err := client.Turn(t.Context(), "claude-haiku-4-5", items, nil, nil)
+		if assert.NoError(err) {
+			assert.Equal(normalized, stopReason, native)
+			assert.Equal(505, usage.OutputTokens)
+			assert.Equal(163, usage.ReasoningTokens)
+		}
+	}
+}
+
+// TestClaudeLLM_UnsendableItems checks that what the API would refuse in the history does not fail the conversation.
+func TestClaudeLLM_UnsendableItems(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := claudellmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	var sent claudeRequest
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+		err = json.UnmarshalRead(req.Body, &sent)
+		assert.NoError(err)
+		w.Write([]byte(`{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`))
+		return nil
+	})
+	items := []llmapi.Item{
+		llmapi.NewMessage("user", "").AsItem(),
+		llmapi.NewMessage("user", "Go").AsItem(),
+		llmapi.ToolCall{ID: "1", Name: "a"}.AsItem(),
+		llmapi.ToolCall{ID: "2", Name: "b", Arguments: llmapi.ToolArguments(`{"x":`)}.AsItem(),
+		llmapi.ToolCall{ID: "3", Name: "c", Arguments: jsontext.Value(`{"x":1}`)}.AsItem(),
+		llmapi.NewToolResult("1", "").AsItem(),
+		llmapi.NewToolResult("2", "invalid").AsItem(),
+		llmapi.NewToolResult("3", "ok").AsItem(),
+	}
+	_, _, _, err := client.Turn(t.Context(), "claude-haiku-4-5", items, nil, nil)
+	assert.NoError(err)
+	if assert.Len(sent.Messages, 3) && assert.Len(sent.Messages[1].Content, 3) {
+		assert.Equal("Go", sent.Messages[0].Content[0].Text)
+		assert.Equal("{}", string(sent.Messages[1].Content[0].Input))
+		assert.Equal("{}", string(sent.Messages[1].Content[1].Input))
+		assert.Equal(`{"x":1}`, string(sent.Messages[1].Content[2].Input))
+	}
+}
+
+// TestClaudeLLM_Overload checks that an overload of the API is retried, unless the API says not to.
+func TestClaudeLLM_Overload(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := claudellmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+	for i, tc := range []struct {
+		status    int
+		header    string
+		value     string
+		body      string
+		wait      time.Duration
+		retryable bool
+	}{
+		{529, "", "", `{"error":{"type":"overloaded_error","message":"Overloaded"}}`, 5 * time.Second, true},
+		{503, "", "", `{"error":{"type":"overloaded_error","message":"Overloaded"}}`, 5 * time.Second, true},
+		{529, "Retry-After", "30", `{"error":{"type":"overloaded_error","message":"Overloaded"}}`, 30 * time.Second, true},
+		{529, "X-Should-Retry", "false", `{"error":{"type":"overloaded_error","message":"Overloaded"}}`, 0, false},
+		{429, "", "", `{"error":{"type":"rate_limit_error","message":"You have reached your API usage limits"}}`, 0, false},
+		{500, "", "", `{"error":{"type":"api_error","message":"Internal"}}`, 0, false},
+	} {
+		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+			if tc.header != "" {
+				w.Header().Set(tc.header, tc.value)
+			}
+			w.WriteHeader(tc.status)
+			w.Write([]byte(tc.body))
+			return nil
+		})
+		// A retryable error blocks its model, so each case has one of its own
+		_, _, _, err := client.Turn(t.Context(), "claude-x"+strconv.Itoa(i), items, nil, nil)
+		if assert.Error(err) {
+			wait, retryable := llmapi.RetryAfter(err)
+			assert.Equal(tc.retryable, retryable, i)
+			assert.Equal(tc.wait, wait, i)
+			assert.Equal(tc.status, errors.StatusCode(err))
+		}
+	}
+}
+
+// TestClaudeLLM_Options checks that the options of a turn are sent, that the limit of the model is the default one, and that
+// the tokens that were cached are reported.
+func TestClaudeLLM_Options(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := claudellmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	reply := ""
+	var sent string
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+		body, _ := io.ReadAll(req.Body)
+		sent = string(body)
+		w.Write([]byte(reply))
+		return nil
+	})
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+	reply = `{"data":[{"id":"claude-haiku-4-5","created_at":"2025-10-01T00:00:00Z","max_tokens":64000}]}`
+	err := svc.RefreshModels(t.Context())
+	assert.NoError(err)
+
+	reply = `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4}}`
+	_, _, usage, err := client.Turn(t.Context(), "claude-haiku-4-5", items, nil, nil)
+	assert.NoError(err)
+	assert.Contains(sent, `"max_tokens":64000`)
+	assert.NotContains(sent, `"output_config"`)
+	assert.Equal(1, usage.InputTokens)
+	assert.Equal(3, usage.CacheReadTokens)
+	assert.Equal(4, usage.CacheWriteTokens)
+
+	_, _, _, err = client.Turn(t.Context(), "claude-haiku-4-5", items, nil, &llmapi.TurnOptions{MaxTokens: 100, Effort: "low"})
+	assert.NoError(err)
+	assert.Contains(sent, `"max_tokens":100`)
+	assert.Contains(sent, `"output_config":{"effort":"low"}`)
 }
 
 // toolCalls returns the tool calls among the items of a turn.

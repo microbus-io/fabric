@@ -83,13 +83,13 @@ func TestLitellmRetryAfter(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	assert.Equal("60s", litellmRetryAfter(header()))
-	assert.Equal("5s", litellmRetryAfter(header("Retry-After", "5")))
-	assert.Equal("250ms", litellmRetryAfter(header("Retry-After-Ms", "250", "Retry-After", "5")))
-	assert.Equal("7s", litellmRetryAfter(header("Retry-After", "-1", "llm_provider-retry-after", "7")))
-	assert.Equal("300ms", litellmRetryAfter(header("llm_provider-retry-after-ms", "300", "llm_provider-retry-after", "7")))
-	assert.Equal("6m0s", litellmRetryAfter(header("X-Ratelimit-Reset-Tokens", "6m", "X-Ratelimit-Reset-Requests", "1s")))
-	assert.Equal("24h0m0s", litellmRetryAfter(header("X-Ratelimit-Reset-Tokens", "1000h")))
+	assert.Equal("1m0s", litellmRetryAfter(header(), time.Minute))
+	assert.Equal("5s", litellmRetryAfter(header("Retry-After", "5"), time.Minute))
+	assert.Equal("250ms", litellmRetryAfter(header("Retry-After-Ms", "250", "Retry-After", "5"), time.Minute))
+	assert.Equal("7s", litellmRetryAfter(header("Retry-After", "-1", "llm_provider-retry-after", "7"), time.Minute))
+	assert.Equal("300ms", litellmRetryAfter(header("llm_provider-retry-after-ms", "300", "llm_provider-retry-after", "7"), time.Minute))
+	assert.Equal("6m0s", litellmRetryAfter(header("X-Ratelimit-Reset-Tokens", "6m", "X-Ratelimit-Reset-Requests", "1s"), time.Minute))
+	assert.Equal("24h0m0s", litellmRetryAfter(header("X-Ratelimit-Reset-Tokens", "1000h"), time.Minute))
 }
 
 // header builds a header from name-value pairs.

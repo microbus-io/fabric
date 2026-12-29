@@ -86,11 +86,13 @@ type geminiFileData struct {
 }
 
 type geminiFuncCall struct {
+	ID   string         `json:"id,omitzero"` // Not every model gives one
 	Name string         `json:"name"`
 	Args jsontext.Value `json:"args"` // Raw, since large numbers lose digits when decoded
 }
 
 type geminiFuncResp struct {
+	ID       string            `json:"id,omitzero"` // Of the geminiFuncCall
 	Name     string            `json:"name"`
 	Response map[string]string `json:"response"`
 }
@@ -110,6 +112,9 @@ type geminiResponse struct {
 		Content      geminiContent `json:"content"`
 		FinishReason string        `json:"finishReason"`
 	} `json:"candidates"`
+	PromptFeedback struct {
+		BlockReason string `json:"blockReason"` // The prompt was blocked, and there are no candidates
+	} `json:"promptFeedback"`
 	ModelVersion  string              `json:"modelVersion"`
 	UsageMetadata geminiUsageMetadata `json:"usageMetadata"`
 }

@@ -25,13 +25,21 @@ crossing the bus) is unchanged, so nothing downstream is affected:
 
 `max_tokens` is renamed `max_output_tokens`.
 
-The provider ships no typed model catalog and **no shipped default alias table**: provider model IDs rotate every quarter, so any maintained list would go stale. Instead `resolveModel` (in `service.go`) resolves a capability tier (`fast`/`default`/`smart`) or a synthesized floating alias (`gpt-latest`/`gpt-pro-latest`/`gpt-mini-latest`/`gpt-nano-latest`) through a `svc.modelAliases` table that is populated lazily from the live models-list API on first use. The `gpt-*-latest` aliases stand in for the floating pointer OpenAI does not publish; they are namespaced with the `gpt-` prefix on purpose - a bare generic family word like `mini`/`nano` is **not** a global alias, since it would collide across providers under `"any"` resolution. Only the neutral tiers are global. A concrete model id passes through *without* the table: `isConcreteOpenAIModel` (a `gpt-` prefix followed by a version digit, or an `o1-`/`o3-`/`o4-` prefix) is returned verbatim, so a concrete `Turn` never depends on the models-list fetch and a newly released model works before it is listed. The digit test is what separates a concrete `gpt-5.5` from a synthesized `gpt-latest` alias (letter after the dash), which must go through the table. Anything unrecognized returns `""`. **Consequence of dropping defaults:** until a fetch succeeds, only concrete prefixed names resolve - a tier/family alias returns `""` (and `OnResolveProvider` answers `ok=false`) rather than a stale default. This is an accepted hard dependency: resolving an alias needs the same API and key as the chat call itself.
+The provider ships no typed model catalog and **no shipped default alias table**: provider model IDs rotate every quarter, so any maintained list would go stale. Instead `resolveModel` (in `service.go`) resolves a capability tier (`fast`/`default`/`smart`) or a synthesized floating alias (`gpt-astra-latest`/`gpt-sol-latest`/`gpt-terra-latest`/`gpt-luna-latest`) through a `svc.modelAliases` table that is populated lazily from the live models-list API on first use. The `gpt-<family>-latest` aliases stand in for the floating pointer OpenAI does not publish; they are namespaced with the `gpt-` prefix on purpose - a bare family word like `sol`/`luna` is **not** a global alias, since it would collide across providers under `"any"` resolution. Only the neutral tiers are global. A concrete model id passes through *without* the table: `isConcreteOpenAIModel` (a `gpt-` prefix followed by a version digit, or an `o1-`/`o3-`/`o4-` prefix) is returned verbatim, so a concrete `Turn` never depends on the models-list fetch and a newly released model works before it is listed. The digit test is what separates a concrete `gpt-6.2-sol` from a synthesized `gpt-sol-latest` alias (letter after the dash), which must go through the table. Anything unrecognized returns `""`. **Consequence of dropping defaults:** until a fetch succeeds, only concrete prefixed names resolve - a tier/family alias returns `""` (and `OnResolveProvider` answers `ok=false`) rather than a stale default. This is an accepted hard dependency: resolving an alias needs the same API and key as the chat call itself.
 
 ## Model Alias Refresh
 
 The alias table is populated by `RefreshModels`, which fetches the OpenAI models-list API (`ModelsURL`, default `https://api.openai.com/v1/models`) and rebuilds `svc.modelAliases`. It runs three ways: an eager warm at startup (launched from `OnStartup` via `svc.Go`, non-blocking), a 6h ticker, and a lazy fetch on the first alias resolve. The lazy path is `ensureAliases`: a **retryable "once"** - concurrent resolves are serialized by `fetchMu` and a populated table short-circuits, but a *failed* fetch leaves the table empty so the next call retries. (A plain `sync.Once` is deliberately avoided: with no default fallback, a wedged first fetch would break alias resolution until the ticker.) The table is swapped under `aliasMu` (an `RWMutex`; `resolveModel` reads under `RLock`).
 
-`buildChatgptAliases` (pure, unit-tested) builds the table from the live list: each tier and its `gpt-*-latest` alias points at the *latest* `gpt-5`-or-later model of that variant. "Latest" is the highest version, tie-broken by the newer `created` timestamp - version leads so a re-published older model never outranks a higher version. Mapping: base `gpt-5.x` -> `default` + `gpt-latest`, `-pro` -> `smart` + `gpt-pro-latest`, `-mini` -> `fast` + `gpt-mini-latest`, `-nano` -> `gpt-nano-latest`. The variant regex only accepts a single all-letters suffix ending the id, so `-preview`/`-beta` markers, dated snapshots (`gpt-5.5-2025-04-01`), and multi-segment names (`gpt-5.5-pro-preview`) never match - a "latest" pointer tracks stable, dateless flagships only. Pre-5 families (`gpt-4o`, `gpt-4.1`), o-series, and non-tier suffixes (`gpt-5-codex`, `gpt-5.5-chat`) are excluded; a variant absent from the list simply has no alias.
+`buildChatgptAliases` (pure, unit-tested) builds the table from the live list: the tier and the `gpt-<family>-latest` alias of each family of
+models points at the *latest* one of the family. "Latest" is the highest version, its major and minor numbers compared each as a whole,
+tie-broken by the newer `created` timestamp, so that a re-published older model never outranks a higher version. The families are `astra` ->
+`smart`, `sol` -> `default`, `terra` -> `fast`, and `luna`, which has no tier. `terra` is what OpenAI names as the successor of its `mini`
+models, and `luna` as that of `nano`. Names that go on after the family, such as previews and dated snapshots, never match: a "latest"
+pointer tracks stable, dateless models only. Models without a family, such as `gpt-5.5`, are reached by their own name.
+
+OpenAI can rename its families, as it did after GPT 5.5. The tiers then stay on the last models with the old names, without an error, until
+OpenAI shuts these down. When it announces a new scheme, change `openaiFamilyRE` and `familyTiers`.
 
 A missing key is a no-op; a fetch failure is returned by `RefreshModels` (never swallowed) and logged by the framework - its `svc.Go` warm-up and the 6h ticker both log a returned error - while staying non-fatal, so the last-known table keeps serving. A successful fetch doubles as early API-key validation: a `401`/`403` surfaces in the log shortly after startup rather than only on first use. The OpenAI list is sparse (`id`, `created`, `owned_by` only - no token limits or reasoning flag), which is why reasoning is inferred by name; see Reasoning Items and Replay.
 
@@ -83,6 +91,11 @@ etc.) `400`s on a `reasoning` field. The value is passed through unchanged (llm.
 OpenAI accepts `none`/`minimal`/`low`/`medium`/`high`/`xhigh` as a per-model subset, and an unsupported level returns
 its `400`.
 
+## Tools Are Not Strict
+
+Every tool is sent with `strict: false`. Without the field, the Responses API tries to turn the schema into one of strict mode, in which
+every argument is required, so the model would have to make up a value for an argument that it would otherwise leave out.
+
 ## Empty Response Diagnostics
 
 When a turn returns no text and no tool calls, the provider emits a `Debug` log with the model,
@@ -91,8 +104,7 @@ response `status`, `incomplete_details.reason`, normalized stopReason, and the r
 content-filter reason, or a completed turn whose `output` array carried only a `reasoning` item.
 Without this, the empty response falls through to `stopReason == ""` (`StopReasonUnknown`) and
 surfaces only as an opaque `502 unknown stop reason` at `llm.core`, masking the real cause. The raw
-body is the load-bearing field. This mirrors the same diagnostic in the Gemini provider so the three
-providers behave alike on the no-content shape. The response body is read into a buffer (`io.ReadAll`)
+body is the load-bearing field. The Gemini provider has the same diagnostic. The response body is read into a buffer (`io.ReadAll`)
 before decoding so it is available to log.
 
 ## Stop-Reason Mapping
@@ -107,6 +119,7 @@ no single `finish_reason` field, so `mapStopReason` in `service.go` derives it f
 | `completed`, no tool calls                        | `StopReasonEndTurn`   |
 | `incomplete` / `max_output_tokens`               | `StopReasonMaxTokens` |
 | `incomplete` / `content_filter`                   | `StopReasonRefusal`   |
+| any, with a `refusal` part in a message           | `StopReasonRefusal`   |
 | anything else                                     | `StopReasonUnknown`   |
 
 Tool use is inferred from the presence of `function_call` items on an otherwise-completed turn rather
@@ -140,12 +153,12 @@ becomes a `502`. The key is a config of this microservice, so its refusal is not
 `401`, it would tell a signed-in user to sign in, and the ingress would show them the provider's message, which is meant
 for the owner of the key.
 
-On a non-OK response the provider parses OpenAI's `{error:{message,type,code,param}}` body and constitutes a
-`TracedError` via `errors.New`: the text is the body's `error.message`; the attributes are the status
-code, `type`, `code`, `param` (only when non-null), `organization` (extracted from the message with the regex
-`org-[A-Za-z0-9]+` - OpenAI puts the org id in the prose, not a header), `X-Request-Id`, and the **entire
-`X-Ratelimit-*` header family** (`HeaderAttrs`: limit/remaining/reset for both requests and tokens) so a caller of
-`Chat` can make its own retry decision from the raw values.
+On a non-OK response the text of the error is the `error.message` of OpenAI's body. The attributes are the
+status code, `retryAfter` when the error is retryable, and the raw response: `headers`, all of them but those that the
+egress proxy adds, and `body`, cut to 16KB. A caller of `Chat` can make its own decision from those.
+
+A response can also fail under a status of 200, with the `status` `failed` and an `error`. It is a `502` with the message and
+the `code` of that error.
 
 **OpenAI disguises an unfixable request as a 429.** A request whose token count exceeds the entire per-minute token
 budget (TPM) comes back as `429` with `code:"rate_limit_exceeded"` - on the wire identical to a transient throttle,
@@ -157,8 +170,12 @@ but it can never succeed by waiting. The provider classifies it by *not* attachi
   preemption gate refuses every call to the model for as long as it says.
 - The poison case - `Requested > Limit` (regex `Limit (\d+), Requested (\d+)`), a single request larger than the
   whole budget - and `insufficient_quota` (billing) get **no** `retryAfter`. ChatLoop will not retry them. The status
-  stays an authentic `429`; the `requested > limit` arithmetic in the message is the human-readable proof it is
-  permanent.
+  of the first stays an authentic `429`. The second is about the account of the API key, and becomes a `502`, as a `402` does.
+- A `429 slow_down` is a throttle too, and is treated as one.
+- The message of a `429` is one of our own, since the ingress shows it to external clients. That of OpenAI is written for the owner of
+  the account, and stays in the `body` of the error.
+- A `503`, which OpenAI returns when a model is overloaded, gets a `retryAfter` from the same headers, or else 5 seconds,
+  unless `X-Should-Retry` is `false`.
 
 ### Example: request exceeds the per-minute token budget (live capture)
 
@@ -175,7 +192,7 @@ headers (all captured as attributes):
   X-Request-Id:                 req_fca0e758794340b397e34649c09e3c41
 body:
   {"error":{
-     "message":"Request too large for gpt-4o in organization org-QYrP4ECVZ7NglfryGTiPWUWE on tokens per min (TPM): Limit 30000, Requested 250011. The input or output tokens must be reduced in order to run successfully. ...",
+     "message":"Request too large for gpt-4o in organization org-... on tokens per min (TPM): Limit 30000, Requested 250011. The input or output tokens must be reduced in order to run successfully. ...",
      "type":"tokens","param":null,"code":"rate_limit_exceeded"}}
 ```
 

@@ -51,10 +51,13 @@ var (
 // maxRetryAfter caps the wait that the headers of a 429 can ask for.
 const maxRetryAfter = 24 * time.Hour
 
-// litellmRetryAfter derives the wait to observe after a LiteLLM 429, at most 24 hours. It prefers an explicit
+// overloadWait is the wait after an overload of the API whose response does not give one.
+const overloadWait = 5 * time.Second
+
+// litellmRetryAfter derives the wait to observe after a throttle or an overload, at most 24 hours. It prefers an explicit
 // retry-after-ms, then Retry-After (seconds, or an HTTP date), then the same two as LiteLLM forwards them from
-// the provider, then the OpenAI-style reset durations, and finally a 60s default so a throttle is always retryable.
-func litellmRetryAfter(h http.Header) string {
+// the provider, then the OpenAI-style reset durations, and finally the default, so that it is always retryable.
+func litellmRetryAfter(h http.Header, defaultWait time.Duration) string {
 	for _, prefix := range []string{"", "llm_provider-"} {
 		wait, ok := retryAfterMillis(h.Get(prefix + "retry-after-ms"))
 		if !ok {
@@ -74,7 +77,7 @@ func litellmRetryAfter(h http.Header) string {
 	if best > 0 {
 		return min(best, maxRetryAfter).String()
 	}
-	return "60s"
+	return defaultWait.String()
 }
 
 // retryAfterMillis reads a retry-after-ms header, a number of milliseconds rounded up to a whole one, as a wait of at
@@ -265,9 +268,7 @@ func (svc *Service) listModelNames(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	if svc.APIKey() != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+svc.APIKey())
-	}
+	httpReq.Header.Set("Authorization", "Bearer "+svc.APIKey())
 	httpResp, err := httpegressapi.NewClient(svc).Do(ctx, httpReq)
 	if err != nil {
 		return nil, errors.Trace(err)
@@ -359,11 +360,15 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			if it.ToolCall == nil {
 				continue
 			}
+			args := string(it.ToolCall.Arguments)
+			if !utils.IsJSONObject(it.ToolCall.Arguments) {
+				args = "{}" // LiteLLM fails to translate anything else for some providers
+			}
 			oaiInput = append(oaiInput, openaiItem{
 				Type:   "function_call",
 				CallID: it.ToolCall.ID,
 				Name:   it.ToolCall.Name,
-				Args:   string(it.ToolCall.Arguments),
+				Args:   args,
 			})
 		case llmapi.ItemToolResult:
 			if it.ToolResult == nil {
@@ -419,9 +424,9 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 	if options != nil {
 		reqBody.MaxOutputTokens = options.MaxTokens
 		reqBody.Temperature = options.Temperature
-		// Reasoning effort passes through verbatim; the summary surfaces reasoning for display. Only a
-		// reasoning model accepts the field, so a non-reasoning model never receives it.
-		if options.Effort != "" && svc.knownReasoning(model) {
+		// Reasoning effort passes through verbatim, and a model that does not take it fails the request; the summary
+		// surfaces reasoning for display.
+		if options.Effort != "" {
 			reqBody.Reasoning = &openaiReasoning{Effort: options.Effort, Summary: "auto"}
 		}
 	}
@@ -467,12 +472,25 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusProxyAuthRequired:
 			// The provider refuses the API key or its account, not the caller
 			args[1] = http.StatusBadGateway
+		case http.StatusTooManyRequests:
+			// The message of the provider can be about the account of the API key, and a client sees that of a 429
+			args[0] = "rate limited by the LLM provider"
 		}
 		// retryAfter is the retry signal to ChatLoop. LiteLLM's retry decision is status-code-only and cannot detect
 		// the poison case, so we treat any 429 as retryable and rely on CallLLM's bounded retry cap plus metrics to
 		// contain a permanently-too-large request (the litellm exception - no per-provider poison heuristic here).
-		if httpResp.StatusCode == http.StatusTooManyRequests {
-			ra := litellmRetryAfter(httpResp.Header)
+		// An overload is retryable too.
+		var defaultWait time.Duration // Without a header that gives one
+		switch httpResp.StatusCode {
+		case http.StatusTooManyRequests:
+			defaultWait = time.Minute
+		case http.StatusServiceUnavailable, 529:
+			if httpResp.Header.Get("X-Should-Retry") != "false" {
+				defaultWait = overloadWait
+			}
+		}
+		if defaultWait > 0 {
+			ra := litellmRetryAfter(httpResp.Header, defaultWait)
 			args = append(args, "retryAfter", ra, "retryAfter!", ra)
 			if d, perr := time.ParseDuration(ra); perr == nil {
 				svc.blockModel(model, d)
@@ -488,9 +506,14 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		return nil, "", llmapi.Usage{}, errors.Trace(err)
 	}
 
+	if oaiResp.Error.Message != "" {
+		return nil, "", llmapi.Usage{}, errors.New("%s", oaiResp.Error.Message, http.StatusBadGateway, "code", oaiResp.Error.Code)
+	}
+
 	// Walk the output items in order, preserving reasoning/message/function_call sequencing so a later
 	// turn can echo reasoning items back adjacent to their tool call.
 	hasToolCalls := false
+	refused := false
 	for _, item := range oaiResp.Output {
 		switch item.Type {
 		case "reasoning":
@@ -502,8 +525,12 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		case "message":
 			var text string
 			for _, part := range item.Content {
-				if part.Type == "output_text" {
+				switch part.Type {
+				case "output_text":
 					text += part.Text
+				case "refusal":
+					text += part.Refusal
+					refused = true
 				}
 			}
 			outItems = append(outItems, llmapi.NewMessage("assistant", text).AsItem())
@@ -517,6 +544,9 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		}
 	}
 	stopReason = mapStopReason(oaiResp.Status, oaiResp.IncompleteDetails.Reason, hasToolCalls)
+	if refused {
+		stopReason = llmapi.StopReasonRefusal // Reported as a completed turn
+	}
 
 	cachedTokens := oaiResp.Usage.InputTokensDetails.CachedTokens
 	usage = llmapi.Usage{

@@ -53,6 +53,9 @@ var (
 // maxRetryAfter caps the wait that a Retry-After header can ask for.
 const maxRetryAfter = 24 * time.Hour
 
+// overloadWait is the wait after an overload of the API whose response does not give one.
+const overloadWait = 5 * time.Second
+
 // retryAfterSeconds reads a Retry-After header, a whole number of seconds or an HTTP date, as a wait of at most 24
 // hours. A date in the past is a wait of 0.
 func retryAfterSeconds(v string) (wait time.Duration, ok bool) {
@@ -371,7 +374,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 	}
 	// Anthropic requires max_tokens, so default it to the model's own output cap (from the models-list fetch) rather
 	// than an arbitrary low number; fall back to 128k when the model's limit is not known yet. A caller-supplied value
-	// wins. A value above the model's streaming threshold will 400 until streaming is supported.
+	// wins.
 	maxTokens := svc.modelMax(model)
 	if maxTokens == 0 {
 		maxTokens = claudeFallbackMaxTokens
@@ -384,8 +387,8 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 	// assistant text item plus the tool_call items that follow it coalesce into one assistant message
 	// (text then tool_use blocks); tool_result items coalesce into a single user message, as Anthropic
 	// requires all tool_results for a turn to share one user message. Content is always a block array so
-	// cache_control can attach to the last block uniformly. Reasoning items are dropped: extended
-	// thinking is not enabled, so no thinking blocks are produced or replayed.
+	// cache_control can attach to the last block uniformly. Reasoning items are dropped, as are the
+	// thinking blocks of the response.
 	var systemMsg string
 	claudeMsgs := make([]claudeMessage, 0, len(items))
 	for _, it := range items {
@@ -424,8 +427,11 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 					}
 					blocks = append(blocks, block)
 				}
-				if it.Message.Content != "" || len(blocks) == 0 {
+				if it.Message.Content != "" {
 					blocks = append(blocks, claudeContentBlock{Type: "text", Text: it.Message.Content})
+				}
+				if len(blocks) == 0 {
+					continue // The API refuses an empty message
 				}
 				claudeMsgs = append(claudeMsgs, claudeMessage{
 					Role:    it.Message.Role,
@@ -441,6 +447,9 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				ID:    it.ToolCall.ID,
 				Name:  it.ToolCall.Name,
 				Input: it.ToolCall.Arguments,
+			}
+			if !utils.IsJSONObject(block.Input) {
+				block.Input = jsontext.Value("{}") // Claude takes nothing else
 			}
 			if n := len(claudeMsgs); n > 0 && claudeMsgs[n-1].Role == "assistant" {
 				claudeMsgs[n-1].Content = append(claudeMsgs[n-1].Content, block)
@@ -487,25 +496,24 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		systemBlocks = []claudeContentBlock{{Type: "text", Text: systemMsg}}
 	}
 
-	// Apply prompt-caching breakpoints. Anthropic's cache is prefix-based and silently
-	// declines to cache content below the per-model size threshold (~1024 tokens for
-	// Sonnet/Opus, ~2048 for Haiku), so unconditionally setting these markers is a no-op
-	// for small requests and a free win for large ones.
+	// Apply prompt-caching breakpoints. Anthropic's cache is prefix-based, in the order of tools, system
+	// and messages, and silently declines to cache content below a size threshold that depends on the
+	// model, so the markers are set unconditionally.
 	//
 	// Breakpoint 1: cache the stable preamble.
-	//   - Last tool when tools are present  -> caches "system + tools"
-	//   - Else last system block            -> caches "system"
+	//   - Last system block when there is one -> caches "tools + system"
+	//   - Else last tool                      -> caches "tools"
 	// Breakpoint 2: cache the conversation history.
-	//   - Last content block of last message -> caches "system + tools + history"
+	//   - Last content block of last message -> caches "tools + system + history"
 	//
 	// This uses 2 of the 4 breakpoints Anthropic allows per request, leaving headroom
 	// for future per-call hints (e.g. an explicit caller-supplied breakpoint).
 	ephemeral := &claudeCacheControl{Type: "ephemeral"}
 	switch {
-	case len(claudeTools) > 0:
-		claudeTools[len(claudeTools)-1].CacheControl = ephemeral
 	case len(systemBlocks) > 0:
 		systemBlocks[len(systemBlocks)-1].CacheControl = ephemeral
+	case len(claudeTools) > 0:
+		claudeTools[len(claudeTools)-1].CacheControl = ephemeral
 	}
 	if n := len(claudeMsgs); n > 0 {
 		lastMsg := &claudeMsgs[n-1]
@@ -572,8 +580,15 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			// The provider refuses the API key or its account, not the caller
 			args[1] = http.StatusBadGateway
 		}
-		// retryAfter is the retry signal to ChatLoop; Anthropic sends Retry-After only on retryable errors.
+		// retryAfter is the retry signal to ChatLoop. Anthropic sends Retry-After only on retryable errors, and an overload
+		// is retryable without one.
 		wait, ok := retryAfterSeconds(httpResp.Header.Get("Retry-After"))
+		if !ok && httpResp.Header.Get("X-Should-Retry") != "false" {
+			switch httpResp.StatusCode {
+			case http.StatusServiceUnavailable, 529:
+				wait, ok = overloadWait, true
+			}
+		}
 		if ok {
 			args = append(args, "retryAfter", wait.String(), "retryAfter!", wait.String())
 			svc.blockModel(model, wait)
@@ -613,6 +628,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 	usage = llmapi.Usage{
 		InputTokens:      claudeResp.Usage.InputTokens,
 		OutputTokens:     claudeResp.Usage.OutputTokens,
+		ReasoningTokens:  claudeResp.Usage.OutputTokensDetails.ThinkingTokens,
 		CacheReadTokens:  claudeResp.Usage.CacheReadInputTokens,
 		CacheWriteTokens: claudeResp.Usage.CacheCreationInputTokens,
 		Model:            claudeResp.Model,
@@ -624,16 +640,15 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 }
 
 // mapStopReason translates Anthropic's stop_reason field to the normalized llmapi value.
-// The Anthropic Messages API documents end_turn, tool_use, max_tokens, stop_sequence,
-// refusal, and pause_turn. An empty or unrecognized value is reported as Unknown so callers
-// surface it instead of treating it as a completion.
+// An empty or unrecognized value is reported as Unknown so callers surface it instead of
+// treating it as a completion.
 func mapStopReason(s string) string {
 	switch s {
 	case "end_turn":
 		return llmapi.StopReasonEndTurn
 	case "tool_use":
 		return llmapi.StopReasonToolUse
-	case "max_tokens":
+	case "max_tokens", "model_context_window_exceeded": // Both truncate the response
 		return llmapi.StopReasonMaxTokens
 	case "stop_sequence":
 		return llmapi.StopReasonStopSequence

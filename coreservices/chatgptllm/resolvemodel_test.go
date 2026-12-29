@@ -29,24 +29,24 @@ func TestResolveModel(t *testing.T) {
 	// resolve by prefix passthrough.
 	svc := &Service{}
 	svc.modelAliases = map[string]string{
-		"fast": "gpt-5.4-mini", "default": "gpt-5.5", "smart": "gpt-5.5-pro",
-		"gpt-latest": "gpt-5.5", "gpt-pro-latest": "gpt-5.5-pro",
-		"gpt-mini-latest": "gpt-5.4-mini", "gpt-nano-latest": "gpt-5.4-nano",
+		"fast": "gpt-6.1-terra", "default": "gpt-6.2-sol", "smart": "gpt-6.3-astra",
+		"gpt-astra-latest": "gpt-6.3-astra", "gpt-sol-latest": "gpt-6.2-sol",
+		"gpt-terra-latest": "gpt-6.1-terra", "gpt-luna-latest": "gpt-6-luna",
 	}
 	cases := map[string]string{
-		"fast":            "gpt-5.4-mini", // tier alias
-		"default":         "gpt-5.5",      // tier alias
-		"smart":           "gpt-5.5-pro",  // tier alias
-		"mini":            "",             // generic family word is not a global alias
-		"gpt-mini-latest": "gpt-5.4-mini", // namespaced synthesized alias resolves via table
-		"gpt-latest":      "gpt-5.5",      // synthesized floating alias resolves via table, not prefix passthrough
-		"gpt-5.5":         "gpt-5.5",      // concrete (prefix + version digit) passes through without the table
-		"gpt-9.9":         "gpt-9.9",      // unlisted concrete still passes through by prefix
-		"o3-pro":          "o3-pro",       // o-series variant passes through
-		"o3":              "o3",           // bare o-series is concrete
-		"o1":              "o1",           // bare o-series is concrete
-		"claude-opus":     "",             // foreign vendor
-		"":                "",             // empty
+		"fast":            "gpt-6.1-terra", // tier alias
+		"default":         "gpt-6.2-sol",   // tier alias
+		"smart":           "gpt-6.3-astra", // tier alias
+		"luna":            "",              // generic family word is not a global alias
+		"gpt-luna-latest": "gpt-6-luna",    // namespaced synthesized alias resolves via table
+		"gpt-sol-latest":  "gpt-6.2-sol",   // synthesized floating alias resolves via table, not prefix passthrough
+		"gpt-5.5":         "gpt-5.5",       // concrete (prefix + version digit) passes through without the table
+		"gpt-9.9":         "gpt-9.9",       // unlisted concrete still passes through by prefix
+		"o3-pro":          "o3-pro",        // o-series variant passes through
+		"o3":              "o3",            // bare o-series is concrete
+		"o1":              "o1",            // bare o-series is concrete
+		"claude-opus":     "",              // foreign vendor
+		"":                "",              // empty
 	}
 	for in, want := range cases {
 		got, err := svc.resolveModel(t.Context(), in)
@@ -67,33 +67,40 @@ func TestBuildChatgptAliases(t *testing.T) {
 		t.Errorf("buildChatgptAliases(nil) = %v, want empty", got)
 	}
 
-	// A subset of the live catalog. The latest per variant is the highest version, tie-broken by created; older
-	// families, preview/dated names, non-tier suffixes, and non-text models are ignored.
+	// The latest per family is the highest version, tie-broken by created. Names without a family, preview and dated names,
+	// other suffixes, and non-text models are ignored.
 	models := []listedModel{
-		{id: "gpt-5.5-pro", created: 100},
-		{id: "gpt-5.5", created: 99},
-		{id: "gpt-5.4", created: 500},         // newer timestamp but lower version; gpt-5.5 still wins default
-		{id: "gpt-5.6-preview", created: 600}, // highest version but a preview; excluded, so gpt-5.5 stays
-		{id: "gpt-5.4-mini", created: 90},
-		{id: "gpt-5.4-nano", created: 89},
-		{id: "gpt-5-codex", created: 200},            // non-tier suffix, ignored
-		{id: "gpt-5.5-chat", created: 201},           // chat variant, ignored
-		{id: "gpt-5.5-pro-preview", created: 700},    // multi-segment, excluded; gpt-5.5-pro stays smart
-		{id: "gpt-4o", created: 300},                 // <5, ignored
+		{id: "gpt-6.3-astra", created: 100},
+		{id: "gpt-6.2-astra", created: 99},
+		{id: "gpt-6.2-sol", created: 98},
+		{id: "gpt-5.6-sol", created: 500},           // newer timestamp but lower version
+		{id: "gpt-6.4-sol-preview", created: 600},   // highest version but a preview
+		{id: "gpt-6.4-sol-2026-12-01", created: 60}, // highest version but dated
+		{id: "gpt-6.1-terra", created: 90},
+		{id: "gpt-6-luna", created: 89},
+		{id: "gpt-6.3-cyber", created: 200},          // no tier
+		{id: "gpt-5.5", created: 700},                // no family
+		{id: "gpt-5.5-pro", created: 701},            // no family
 		{id: "o3", created: 300},                     // o-series has no tier alias
-		{id: "text-embedding-3-large", created: 400}, // non-text, ignored
+		{id: "text-embedding-3-large", created: 400}, // non-text
 	}
 	want := map[string]string{
-		llmapi.ModelFast:    "gpt-5.4-mini",
-		llmapi.ModelDefault: "gpt-5.5",
-		llmapi.ModelSmart:   "gpt-5.5-pro",
-		"gpt-latest":        "gpt-5.5",
-		"gpt-pro-latest":    "gpt-5.5-pro",
-		"gpt-mini-latest":   "gpt-5.4-mini",
-		"gpt-nano-latest":   "gpt-5.4-nano",
+		llmapi.ModelFast:    "gpt-6.1-terra",
+		llmapi.ModelDefault: "gpt-6.2-sol",
+		llmapi.ModelSmart:   "gpt-6.3-astra",
+		"gpt-astra-latest":  "gpt-6.3-astra",
+		"gpt-sol-latest":    "gpt-6.2-sol",
+		"gpt-terra-latest":  "gpt-6.1-terra",
+		"gpt-luna-latest":   "gpt-6-luna",
 	}
 	if got := buildChatgptAliases(models); !maps.Equal(got, want) {
 		t.Errorf("buildChatgptAliases = %v, want %v", got, want)
+	}
+
+	// The minor version is a number of its own: 6.10 comes after 6.9
+	got := buildChatgptAliases([]listedModel{{id: "gpt-6.10-sol"}, {id: "gpt-6.9-sol"}, {id: "gpt-6.1-sol"}})
+	if got[llmapi.ModelDefault] != "gpt-6.10-sol" {
+		t.Errorf("default = %v, want gpt-6.10-sol", got[llmapi.ModelDefault])
 	}
 }
 
@@ -107,8 +114,8 @@ func TestIsReasoningModel(t *testing.T) {
 		"gpt-5":               true,  // gpt-5 cutoff
 		"gpt-5.5":             true,  // gpt-5+
 		"gpt-5.4-mini":        true,  // gpt-5+ variant
-		"gpt-6":               true,  // future gpt above cutoff
-		"gpt-6.2-pro":         true,  // future gpt variant
+		"gpt-6":               true,  // gpt above cutoff
+		"gpt-6.2-sol":         true,  // gpt above cutoff, with a family
 		"gpt-next":            true,  // unversioned gpt defaults to reasoning
 		"gpt-5.5-chat":        false, // gpt-5+ chat variant is non-reasoning
 		"gpt-5.5-chat-latest": false, // gpt-5+ chat variant is non-reasoning

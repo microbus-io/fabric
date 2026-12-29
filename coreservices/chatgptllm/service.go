@@ -18,6 +18,7 @@ package chatgptllm
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json/jsontext"
@@ -27,6 +28,7 @@ import (
 	"mime"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +48,9 @@ var openaiTPMRE = regexp.MustCompile(`Limit (\d+), Requested (\d+)`)
 
 // maxRetryAfter caps the wait that the headers of a 429 can ask for.
 const maxRetryAfter = 24 * time.Hour
+
+// overloadWait is the wait after an overload of the API whose response does not give one.
+const overloadWait = 5 * time.Second
 
 // openaiRetryAfter returns the wait a genuine throttle should observe, at most 24 hours, as a duration string, or ""
 // when no header gives one. It prefers an explicit retry-after-ms, then Retry-After (seconds, or an HTTP date), then
@@ -200,7 +205,7 @@ func (svc *Service) resolveModel(ctx context.Context, model string) (string, err
 }
 
 // isConcreteOpenAIModel reports whether model is a concrete id (gpt- + a version digit, or an o-series o + a digit)
-// rather than an alias; the digit distinguishes gpt-5.5 from the synthesized gpt-latest alias, and matches the o-series
+// rather than an alias; the digit distinguishes gpt-6.2-sol from the synthesized gpt-sol-latest alias, and matches the o-series
 // the same way isReasoningModel does so a bare o3/o1 is recognized.
 func isConcreteOpenAIModel(model string) bool {
 	if strings.HasPrefix(model, "gpt-") && len(model) > 4 && model[4] >= '0' && model[4] <= '9' {
@@ -321,7 +326,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				Type:   "function_call",
 				CallID: it.ToolCall.ID,
 				Name:   it.ToolCall.Name,
-				Args:   string(it.ToolCall.Arguments),
+				Args:   cmp.Or(string(it.ToolCall.Arguments), "{}"), // Required
 			})
 		case llmapi.ItemToolResult:
 			if it.ToolResult == nil {
@@ -424,25 +429,41 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusProxyAuthRequired:
 			// The provider refuses the API key or its account, not the caller
 			args[1] = http.StatusBadGateway
+		case http.StatusTooManyRequests:
+			// The message of OpenAI is about the account of the API key, and a client sees that of a 429
+			if apiErr.Error.Code == "insufficient_quota" {
+				args[1] = http.StatusBadGateway
+			} else {
+				args[0] = "rate limited by OpenAI"
+			}
 		}
 		// retryAfter is the retry signal to ChatLoop; only a genuine throttle (429 rate_limit_exceeded whose request
-		// fits the limit) gets one. Poison (Requested > Limit) and insufficient_quota get none.
-		if httpResp.StatusCode == http.StatusTooManyRequests && apiErr.Error.Code == "rate_limit_exceeded" {
-			poison := false
+		// fits the limit, or slow_down) and an overload get one. Poison (Requested > Limit) and insufficient_quota get none.
+		var defaultWait time.Duration // Without a header that gives one
+		switch {
+		case httpResp.StatusCode == http.StatusTooManyRequests && apiErr.Error.Code == "rate_limit_exceeded":
+			defaultWait = time.Minute
 			if m := openaiTPMRE.FindStringSubmatch(apiErr.Error.Message); m != nil {
 				limit, _ := strconv.Atoi(m[1])
 				requested, _ := strconv.Atoi(m[2])
-				poison = requested > limit
+				if requested > limit {
+					defaultWait = 0
+					args[0] = "request too large for the rate limit of OpenAI"
+				}
 			}
-			if !poison {
-				ra := openaiRetryAfter(httpResp.Header)
-				if ra == "" {
-					ra = "60s"
-				}
-				args = append(args, "retryAfter", ra, "retryAfter!", ra)
-				if d, perr := time.ParseDuration(ra); perr == nil {
-					svc.blockModel(model, d)
-				}
+		case httpResp.StatusCode == http.StatusTooManyRequests && apiErr.Error.Code == "slow_down":
+			defaultWait = time.Minute
+		case httpResp.StatusCode == http.StatusServiceUnavailable && httpResp.Header.Get("X-Should-Retry") != "false":
+			defaultWait = overloadWait
+		}
+		if defaultWait > 0 {
+			ra := openaiRetryAfter(httpResp.Header)
+			if ra == "" {
+				ra = defaultWait.String()
+			}
+			args = append(args, "retryAfter", ra, "retryAfter!", ra)
+			if d, perr := time.ParseDuration(ra); perr == nil {
+				svc.blockModel(model, d)
 			}
 		}
 		args = append(args, errorDetailAttrs(httpResp.Header, respBody)...)
@@ -459,11 +480,16 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		return nil, "", llmapi.Usage{}, errors.Trace(err)
 	}
 
+	if oaiResp.Error.Message != "" {
+		return nil, "", llmapi.Usage{}, errors.New("%s", oaiResp.Error.Message, http.StatusBadGateway, "code", oaiResp.Error.Code)
+	}
+
 	// Walk the output items in order, preserving reasoning/message/function_call sequencing so a later
 	// turn can echo reasoning items back adjacent to their tool call. Reasoning items carry the
 	// encrypted payload (and any summary) needed for replay.
 	hasContent := false
 	hasToolCalls := false
+	refused := false
 	for _, item := range oaiResp.Output {
 		switch item.Type {
 		case "reasoning":
@@ -475,8 +501,12 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		case "message":
 			var text string
 			for _, part := range item.Content {
-				if part.Type == "output_text" {
+				switch part.Type {
+				case "output_text":
 					text += part.Text
+				case "refusal":
+					text += part.Refusal
+					refused = true
 				}
 			}
 			outItems = append(outItems, llmapi.NewMessage("assistant", text).AsItem())
@@ -493,6 +523,9 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		}
 	}
 	stopReason = mapStopReason(oaiResp.Status, oaiResp.IncompleteDetails.Reason, hasToolCalls)
+	if refused {
+		stopReason = llmapi.StopReasonRefusal // Reported as a completed turn
+	}
 
 	// No content and no tool calls is the smoking-gun shape behind downstream "LLM returned no
 	// final assistant content" errors - typically an incomplete response from a content-filter
@@ -609,57 +642,48 @@ func (svc *Service) listModels(ctx context.Context) ([]listedModel, error) {
 	return models, nil
 }
 
-// openaiVariantRE parses a gpt-<version>[-<variant>] id. The single all-letters suffix requirement excludes
-// preview/beta/dated/multi-segment names, so a "latest" alias tracks stable, dateless flagships only.
-var openaiVariantRE = regexp.MustCompile(`^gpt-([0-9]+(?:\.[0-9]+)?)(?:-([a-z]+))?$`)
+// openaiFamilyRE parses a gpt-<version>-<family> id. A name that goes on after the family, such as a preview or a dated one, does
+// not match, so that a "latest" alias tracks stable, dateless models only.
+var openaiFamilyRE = regexp.MustCompile(`^gpt-([0-9]+)(?:\.([0-9]+))?-(astra|sol|terra|luna)$`)
 
-// gptVariant is the running best model of a variant, ranked by version then recency.
-type gptVariant struct {
+// familyTiers are the tiers of the families of models. The family luna has none.
+var familyTiers = map[string]string{
+	"astra": llmapi.ModelSmart,
+	"sol":   llmapi.ModelDefault,
+	"terra": llmapi.ModelFast,
+}
+
+// gptModel is the running best model of a family, ranked by version then recency.
+type gptModel struct {
 	id      string
-	version float64
+	version [2]int // major, minor
 	created int64
 }
 
-// buildChatgptAliases builds the alias table from the live list: each tier and its synthesized gpt-*-latest alias ->
-// latest gpt-5+ model of the variant (highest version, tie-broken by created). base->default, pro->smart, mini->fast,
-// nano->nano. Pre-5/chat/preview/non-tier models are excluded.
+// buildChatgptAliases builds the alias table from the live list: the tier and the synthesized gpt-<family>-latest alias of
+// each family -> its latest model (highest version, tie-broken by created).
 func buildChatgptAliases(models []listedModel) map[string]string {
-	aliases := map[string]string{}
-	best := map[string]gptVariant{} // variant ("", "pro", "mini", "nano") -> latest gpt-5+ model
+	best := map[string]gptModel{} // By family
 	for _, m := range models {
-		match := openaiVariantRE.FindStringSubmatch(m.id)
+		match := openaiFamilyRE.FindStringSubmatch(m.id)
 		if match == nil {
 			continue
 		}
-		version, perr := strconv.ParseFloat(match[1], 64)
-		if perr != nil || version < 5 {
-			continue
-		}
-		variant := match[2]
-		switch variant {
-		case "", "pro", "mini", "nano":
-		default:
-			continue
-		}
-		cur, ok := best[variant]
-		if !ok || version > cur.version || (version == cur.version && m.created > cur.created) {
-			best[variant] = gptVariant{id: m.id, version: version, created: m.created}
+		major, _ := strconv.Atoi(match[1])
+		minor, _ := strconv.Atoi(match[2]) // 0 if there is none
+		version := [2]int{major, minor}
+		family := match[3]
+		cur, ok := best[family]
+		if !ok || cmp.Or(slices.Compare(version[:], cur.version[:]), cmp.Compare(m.created, cur.created)) > 0 {
+			best[family] = gptModel{id: m.id, version: version, created: m.created}
 		}
 	}
-	if m, ok := best[""]; ok {
-		aliases[llmapi.ModelDefault] = m.id
-		aliases["gpt-latest"] = m.id
-	}
-	if m, ok := best["pro"]; ok {
-		aliases[llmapi.ModelSmart] = m.id
-		aliases["gpt-pro-latest"] = m.id
-	}
-	if m, ok := best["mini"]; ok {
-		aliases[llmapi.ModelFast] = m.id
-		aliases["gpt-mini-latest"] = m.id
-	}
-	if m, ok := best["nano"]; ok {
-		aliases["gpt-nano-latest"] = m.id
+	aliases := map[string]string{}
+	for family, m := range best {
+		aliases["gpt-"+family+"-latest"] = m.id
+		if tier := familyTiers[family]; tier != "" {
+			aliases[tier] = m.id
+		}
 	}
 	return aliases
 }

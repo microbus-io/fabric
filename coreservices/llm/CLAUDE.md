@@ -23,7 +23,7 @@ turn as `[]Item` (reasoning, message, and tool_call items in order); `Chat`/`Cha
 
 - **`provider`** is a provider microservice hostname; empty or `"any"` triggers resolution. **`model`** is a
   capability-tier alias (`fast`/`default`/`smart`, exported as `llmapi.ModelFast`/`ModelDefault`/`ModelSmart`), a
-  provider family alias (`claude-opus-latest`, `gpt-mini-latest`, ...; a bare word such as `opus` is not one), or a concrete model name; empty defaults to `"default"`.
+  provider family alias (`claude-opus-latest`, `gpt-terra-latest`, ...; a bare word such as `opus` is not one), or a concrete model name; empty defaults to `"default"`.
 - **Model is still a cost choice** (Opus is ~100x the cost of Haiku), so it stays visible at the call site - but as a
   portable *tier* rather than a vendor-specific string, so an example runs on whatever single provider a user
   configured. There is no `DefaultProvider`/`DefaultTier` config: an llm.core-side default would hide the cost knob

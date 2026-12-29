@@ -23,8 +23,10 @@ import (
 	"encoding/json/v2"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -364,6 +366,7 @@ func TestChatGPTLLM_RefusedKey(t *testing.T) {
 		{http.StatusProxyAuthRequired, body, http.StatusBadGateway},
 		{http.StatusBadRequest, body, http.StatusBadRequest},
 		{http.StatusNotFound, body, http.StatusNotFound},
+		{http.StatusTooManyRequests, `{"error":{"code":"insufficient_quota","message":"Quota"}}`, http.StatusBadGateway},
 	} {
 		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
 			w.WriteHeader(tc.status)
@@ -522,7 +525,9 @@ func TestChatGPTLLM_RetryAfter(t *testing.T) {
 	app.RunInTest(t)
 	svc.SetAPIKey("test-key")
 
+	calls := 0
 	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		calls++
 		w.Header().Set("Retry-After", "30")
 		w.WriteHeader(http.StatusTooManyRequests)
 		w.Write([]byte(`{"error":{"code":"rate_limit_exceeded","message":"slow down"}}`))
@@ -539,6 +544,240 @@ func TestChatGPTLLM_RetryAfter(t *testing.T) {
 			assert.Equal(properties["retryAfter"], properties["retryAfter!"])
 		}
 	}
+	assert.Equal(1, calls)
+}
+
+// TestChatGPTLLM_Refusal checks that a refusal is told apart from an answer, and that its text is not lost.
+func TestChatGPTLLM_Refusal(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := chatgptllmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		w.Write([]byte(`{"output":[{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":"I can't help with that"}]}],"status":"completed","model":"m"}`))
+		return nil
+	})
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+	out, stopReason, _, err := client.Turn(t.Context(), "gpt-5.4-mini", items, nil, nil)
+	if assert.NoError(err) {
+		assert.Equal(llmapi.StopReasonRefusal, stopReason)
+		assert.Equal("I can't help with that", llmapi.LastAssistantMessage(out))
+	}
+}
+
+// TestChatGPTLLM_FailedResponse checks that the error of a response that failed under a status of 200 reaches the caller.
+func TestChatGPTLLM_FailedResponse(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := chatgptllmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		w.Write([]byte(`{"output":[],"status":"failed","error":{"code":"image_too_small","message":"The image is too small"},"model":"m"}`))
+		return nil
+	})
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+	_, _, _, err := client.Turn(t.Context(), "gpt-5.4-mini", items, nil, nil)
+	if assert.Error(err) {
+		assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
+		assert.Contains(err.Error(), "The image is too small")
+	}
+}
+
+// TestChatGPTLLM_ToolCallWithoutArguments checks that a call without arguments is sent with some, which the API requires.
+func TestChatGPTLLM_ToolCallWithoutArguments(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := chatgptllmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	var sent openaiRequest
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+		err = json.UnmarshalRead(req.Body, &sent)
+		assert.NoError(err)
+		w.Write([]byte(`{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"status":"completed","model":"m"}`))
+		return nil
+	})
+	items := []llmapi.Item{
+		llmapi.NewMessage("user", "Go").AsItem(),
+		llmapi.ToolCall{ID: "1", Name: "a"}.AsItem(),
+		llmapi.NewToolResult("1", "ok").AsItem(),
+	}
+	_, _, _, err := client.Turn(t.Context(), "gpt-5.4-mini", items, nil, nil)
+	assert.NoError(err)
+	if assert.Len(sent.Input, 3) {
+		assert.Equal("{}", sent.Input[1].Args)
+	}
+}
+
+// TestChatGPTLLM_Overload checks that an overload and a throttle of the API are retried, unless waiting cannot help.
+func TestChatGPTLLM_Overload(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := chatgptllmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+	for i, tc := range []struct {
+		status    int
+		header    string
+		value     string
+		body      string
+		wait      time.Duration
+		retryable bool
+	}{
+		{503, "", "", `{"error":{"code":"server_is_overloaded","message":"Overloaded"}}`, 5 * time.Second, true},
+		{503, "Retry-After-Ms", "1500", `{"error":{"code":"server_is_overloaded","message":"Overloaded"}}`, 1500 * time.Millisecond, true},
+		{503, "X-Should-Retry", "false", `{"error":{"code":"server_is_overloaded","message":"Overloaded"}}`, 0, false},
+		{429, "Retry-After", "7", `{"error":{"code":"slow_down","message":"Slow down"}}`, 7 * time.Second, true},
+		{429, "", "", `{"error":{"code":"slow_down","message":"Slow down"}}`, time.Minute, true},
+		{429, "", "", `{"error":{"code":"rate_limit_exceeded","message":"Organization org-1 on TPM: Limit 30000, Requested 2000"}}`, time.Minute, true},
+		{429, "", "", `{"error":{"code":"rate_limit_exceeded","message":"Organization org-1 on TPM: Limit 30000, Requested 250011"}}`, 0, false},
+		{500, "", "", `{"error":{"code":"server_error","message":"Internal"}}`, 0, false},
+	} {
+		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+			if tc.header != "" {
+				w.Header().Set(tc.header, tc.value)
+			}
+			w.WriteHeader(tc.status)
+			w.Write([]byte(tc.body))
+			return nil
+		})
+		// A retryable error blocks its model, so each case has one of its own
+		_, _, _, err := client.Turn(t.Context(), "gpt-5.4-mini"+strconv.Itoa(i), items, nil, nil)
+		if assert.Error(err) {
+			wait, retryable := llmapi.RetryAfter(err)
+			assert.Equal(tc.retryable, retryable, i)
+			assert.Equal(tc.wait, wait, i)
+			assert.Equal(tc.status, errors.StatusCode(err))
+			assert.NotContains(err.Error(), "org-1")
+		}
+	}
+}
+
+// TestChatGPTLLM_Options checks that the options of a turn are sent, other than an effort to a model that does not reason,
+// which refuses it, and that the tokens that were cached are not counted twice.
+func TestChatGPTLLM_Options(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := chatgptllmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	reply := ""
+	var sent string
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+		body, _ := io.ReadAll(req.Body)
+		sent = string(body)
+		w.Write([]byte(reply))
+		return nil
+	})
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+	reply = `{"output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}],"status":"completed","usage":{"input_tokens":10,"output_tokens":7,"input_tokens_details":{"cached_tokens":4},"output_tokens_details":{"reasoning_tokens":5}}}`
+	options := &llmapi.TurnOptions{MaxTokens: 100, Temperature: 0.5, Effort: "low"}
+	_, _, usage, err := client.Turn(t.Context(), "gpt-5.4-mini", items, []llmapi.Tool{{Name: "Load", InputSchema: jsontext.Value(`{"type":"object"}`)}}, options)
+	assert.NoError(err)
+	assert.Contains(sent, `"max_output_tokens":100`)
+	assert.Contains(sent, `"temperature":0.5`)
+	assert.Contains(sent, `"reasoning":{"effort":"low","summary":"auto"}`)
+	assert.Contains(sent, `"strict":false`)
+	assert.Equal(6, usage.InputTokens)
+	assert.Equal(4, usage.CacheReadTokens)
+	assert.Equal(7, usage.OutputTokens)
+	assert.Equal(5, usage.ReasoningTokens)
+
+	_, _, _, err = client.Turn(t.Context(), "gpt-4o", items, nil, options)
+	assert.NoError(err)
+	assert.NotContains(sent, `"reasoning"`)
+	assert.NotContains(sent, `"include"`)
+}
+
+// TestChatGPTLLM_ReasoningReplay checks that a reasoning item goes back in its place, before the call that it led to, and that one
+// that cannot be replayed is left out.
+func TestChatGPTLLM_ReasoningReplay(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := chatgptllmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	reply := ""
+	var sent string
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+		body, _ := io.ReadAll(req.Body)
+		sent = string(body)
+		w.Write([]byte(reply))
+		return nil
+	})
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+	reply = `{"output":[{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"Hm"}],"encrypted_content":"ENC"},{"type":"function_call","call_id":"c1","name":"Load","arguments":"{}"}],"status":"completed","usage":{"output_tokens_details":{"reasoning_tokens":5}}}`
+	out, stopReason, _, err := client.Turn(t.Context(), "gpt-5.4-mini", items, nil, nil)
+	assert.NoError(err)
+	assert.Equal(llmapi.StopReasonToolUse, stopReason)
+	items = append(items, llmapi.Reasoning{Signature: "S"}.AsItem())
+	items = append(items, out...)
+	items = append(items, llmapi.NewToolResult("c1", "ok").AsItem())
+	_, _, _, err = client.Turn(t.Context(), "gpt-5.4-mini", items, nil, nil)
+	assert.NoError(err)
+	assert.Contains(sent, `"include":["reasoning.encrypted_content"]`)
+	assert.Contains(sent, `{"type":"message","role":"user","content":[{"type":"input_text","text":"Hi"}]},{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"Hm"}],"encrypted_content":"ENC"},{"type":"function_call","call_id":"c1","name":"Load","arguments":"{}"}`)
+}
+
+// TestChatGPTLLM_StopReason checks the normalized reason for which a turn stopped.
+func TestChatGPTLLM_StopReason(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	assert.Equal(llmapi.StopReasonEndTurn, mapStopReason("completed", "", false))
+	assert.Equal(llmapi.StopReasonToolUse, mapStopReason("completed", "", true))
+	assert.Equal(llmapi.StopReasonMaxTokens, mapStopReason("incomplete", "max_output_tokens", true))
+	assert.Equal(llmapi.StopReasonRefusal, mapStopReason("incomplete", "content_filter", false))
+	assert.Equal(llmapi.StopReasonUnknown, mapStopReason("incomplete", "something_new", false))
+	assert.Equal(llmapi.StopReasonUnknown, mapStopReason("", "", false))
 }
 
 // toolCalls returns the tool calls among the items of a turn.

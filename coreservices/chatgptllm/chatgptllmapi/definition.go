@@ -32,7 +32,7 @@ const Hostname = "chatgpt.llm.core"
 const Name = "ChatGPTLLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 12
+const Version = 13
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The ChatGPT LLM provider microservice implements the Turn endpoint for the OpenAI Responses API.`

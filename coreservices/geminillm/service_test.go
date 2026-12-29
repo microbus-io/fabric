@@ -23,6 +23,7 @@ import (
 	"encoding/json/v2"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -263,7 +264,7 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		// Gemini 2.5 loses thinking continuity.
 		round2 := []llmapi.Item{llmapi.NewMessage("user", "Look it up").AsItem()}
 		round2 = append(round2, out...)
-		round2 = append(round2, llmapi.NewToolResult("Lookup", `{"result":"42"}`).AsItem())
+		round2 = append(round2, llmapi.NewToolResult(calls[0].ID, `{"result":"42"}`).AsItem())
 		_, _, _, err = client.Turn(ctx, "gemini-2.5-flash", round2, nil, nil)
 		if !assert.NoError(err) {
 			return
@@ -410,8 +411,8 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		assert := testarossa.For(t)
 
 		// Gemini pairs the function responses with the calls of the one model content before them
-		const modelParts = `[{"text":"First"},{"functionCall":{"name":"A","args":{"x":1}},"thoughtSignature":"SIG-A"},` +
-			`{"text":"Then"},{"functionCall":{"name":"B","args":{"x":2}},"thoughtSignature":"SIG-B"}]`
+		const modelParts = `[{"text":"First"},{"functionCall":{"id":"a","name":"A","args":{"x":1}},"thoughtSignature":"SIG-A"},` +
+			`{"text":"Then"},{"functionCall":{"id":"b","name":"B","args":{"x":2}},"thoughtSignature":"SIG-B"}]`
 		var sent struct {
 			Contents []struct {
 				Role  string         `json:"role"`
@@ -432,7 +433,7 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		out, _, _, err := client.Turn(ctx, "gemini-2.5-flash", items, nil, nil)
 		assert.NoError(err)
 		items = append(items, out...)
-		items = append(items, llmapi.NewToolResult("A", `{"y":1}`).AsItem(), llmapi.NewToolResult("B", `{"y":2}`).AsItem())
+		items = append(items, llmapi.NewToolResult("a", `{"y":1}`).AsItem(), llmapi.NewToolResult("b", `{"y":2}`).AsItem())
 		sent.Contents = nil
 		_, _, _, err = client.Turn(ctx, "gemini-2.5-flash", items, nil, nil)
 		assert.NoError(err)
@@ -797,7 +798,7 @@ func TestGeminiLLM_ToolResultAttachments(t *testing.T) {
 	}
 	_, _, _, err := client.Turn(t.Context(), "gemini-3.5-flash", items, nil, nil)
 	assert.NoError(err)
-	assert.Contains(sent, `{"functionResponse":{"name":"look","response":{"result":"T"}}},{"text":"cover:"},{"inlineData":{"mimeType":"image/png","data":"iVBORw=="}},{"inlineData":{"mimeType":"application/pdf","data":"UERG"}},{"text":"voice:"},{"inlineData":{"mimeType":"audio/wav","data":"V0FW"}},{"text":"zip: application/zip, not shown"},{"text":"icon: image/x-icon, not shown"},{"text":"malformed: image/png; charset, not shown"},{"text":"unknown: attachment, not shown"},{"text":"photo:"},{"fileData":{"mimeType":"image/png","fileUri":"https://x/y.png"}},{"text":"page:"},{"fileData":{"mimeType":"text/plain","fileUri":"https://x"}}]`)
+	assert.Contains(sent, `{"functionResponse":{"id":"1","name":"look","response":{"result":"T"}}},{"text":"cover:"},{"inlineData":{"mimeType":"image/png","data":"iVBORw=="}},{"inlineData":{"mimeType":"application/pdf","data":"UERG"}},{"text":"voice:"},{"inlineData":{"mimeType":"audio/wav","data":"V0FW"}},{"text":"zip: application/zip, not shown"},{"text":"icon: image/x-icon, not shown"},{"text":"malformed: image/png; charset, not shown"},{"text":"unknown: attachment, not shown"},{"text":"photo:"},{"fileData":{"mimeType":"image/png","fileUri":"https://x/y.png"}},{"text":"page:"},{"fileData":{"mimeType":"text/plain","fileUri":"https://x"}}]`)
 }
 
 // TestGeminiLLM_QuotaOfMedia checks that a request with an attachment, whose tokens its bytes do not bound, is retried only
@@ -868,7 +869,9 @@ func TestGeminiLLM_RetryAfter(t *testing.T) {
 	app.RunInTest(t)
 	svc.SetAPIKey("test-key")
 
+	calls := 0
 	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		calls++
 		w.WriteHeader(http.StatusTooManyRequests)
 		w.Write([]byte(`{"error":{"message":"slow down","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"30s"}]}}`))
 		return nil
@@ -883,6 +886,336 @@ func TestGeminiLLM_RetryAfter(t *testing.T) {
 			assert.NotNil(properties["retryAfter"])
 			assert.Equal(properties["retryAfter"], properties["retryAfter!"])
 		}
+	}
+	assert.Equal(1, calls)
+}
+
+// TestGeminiLLM_SignatureStaysOnItsPart checks that a thought signature goes back on the part that it came on, or not at all.
+func TestGeminiLLM_SignatureStaysOnItsPart(t *testing.T) {
+	t.Parallel()
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := geminillmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	for _, tc := range []struct {
+		name   string
+		parts  string // Of the reply
+		answer string
+		resent string // The parts of the reply as they are sent back
+	}{
+		{
+			name:   "text",
+			parts:  `[{"text":"A","thoughtSignature":"S"}]`,
+			answer: "A",
+			resent: `[{"text":"A","thoughtSignature":"S"}]`,
+		},
+		{
+			name:   "last_part_without_text",
+			parts:  `[{"text":"A"},{"text":"","thoughtSignature":"S"}]`,
+			answer: "A",
+			resent: `[{"text":"A"}]`,
+		},
+		{
+			name:   "signed_thought",
+			parts:  `[{"text":"Hm","thought":true,"thoughtSignature":"S"},{"text":"A"}]`,
+			answer: "A",
+			resent: `[{"text":"A"}]`,
+		},
+		{
+			name:   "signed_thought_without_text",
+			parts:  `[{"text":"","thought":true,"thoughtSignature":"S"},{"text":"A"}]`,
+			answer: "A",
+			resent: `[{"text":"A"}]`,
+		},
+		{
+			// An answer in several parts is one message, which has no place for the signature of one of them
+			name:   "answer_in_two_parts",
+			parts:  `[{"text":"A1 "},{"text":"A2","thoughtSignature":"S"}]`,
+			answer: "A1 A2",
+			resent: `[{"text":"A1 A2"}]`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			reply := tc.parts
+			var sent struct {
+				Contents []struct {
+					Parts jsontext.Value `json:"parts"`
+				} `json:"contents"`
+			}
+			httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+				req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+				sent.Contents = nil
+				err = json.UnmarshalRead(req.Body, &sent)
+				assert.NoError(err)
+				w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":` + reply + `},"finishReason":"STOP"}]}`))
+				return nil
+			})
+			items := []llmapi.Item{llmapi.NewMessage("user", "1").AsItem()}
+			out, _, _, err := client.Turn(t.Context(), "gemini-3.5-flash", items, nil, nil)
+			assert.NoError(err)
+			assert.Equal(tc.answer, llmapi.LastAssistantMessage(out))
+			items = append(items, out...)
+			items = append(items, llmapi.NewMessage("user", "2").AsItem())
+			reply = `[{"text":"B"}]`
+			out, _, _, err = client.Turn(t.Context(), "gemini-3.5-flash", items, nil, nil)
+			assert.NoError(err)
+			items = append(items, out...)
+			items = append(items, llmapi.NewMessage("user", "3").AsItem())
+			_, _, _, err = client.Turn(t.Context(), "gemini-3.5-flash", items, nil, nil)
+			assert.NoError(err)
+			if assert.Len(sent.Contents, 5) {
+				assert.Equal(tc.resent, string(sent.Contents[1].Parts))
+				assert.Equal(`[{"text":"B"}]`, string(sent.Contents[3].Parts))
+			}
+		})
+	}
+}
+
+// TestGeminiLLM_ToolCallIDs checks that calls of the same function in one turn can be told apart, and that a result goes back
+// under the ID of its call.
+func TestGeminiLLM_ToolCallIDs(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := geminillmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	reply := ""
+	var sent string
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+		body, _ := io.ReadAll(req.Body)
+		sent = string(body)
+		w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":` + reply + `},"finishReason":"STOP"}]}`))
+		return nil
+	})
+	user := llmapi.NewMessage("user", "Weather in Paris and London?").AsItem()
+
+	reply = `[{"functionCall":{"id":"f1","name":"Weather","args":{"city":"Paris"}},"thoughtSignature":"S"},{"functionCall":{"id":"f2","name":"Weather","args":{"city":"London"}}}]`
+	out, _, _, err := client.Turn(t.Context(), "gemini-3.5-flash", []llmapi.Item{user}, nil, nil)
+	assert.NoError(err)
+	calls := toolCalls(out)
+	if assert.Len(calls, 2) {
+		assert.Equal("f1", calls[0].ID)
+		assert.Equal("f2", calls[1].ID)
+	}
+	items := append([]llmapi.Item{user}, out...)
+	items = append(items, llmapi.NewToolResult("f1", "20C").AsItem(), llmapi.NewToolResult("f2", "12C").AsItem())
+	_, _, _, err = client.Turn(t.Context(), "gemini-3.5-flash", items, nil, nil)
+	assert.NoError(err)
+	assert.Contains(sent, `"functionCall":{"id":"f1","name":"Weather","args":{"city":"Paris"}}`)
+	assert.Contains(sent, `"functionCall":{"id":"f2","name":"Weather","args":{"city":"London"}}`)
+	assert.Contains(sent, `"functionResponse":{"id":"f1","name":"Weather","response":{"result":"20C"}}`)
+	assert.Contains(sent, `"functionResponse":{"id":"f2","name":"Weather","response":{"result":"12C"}}`)
+
+	// Not every model gives its calls an ID
+	reply = `[{"functionCall":{"name":"Weather","args":{"city":"Paris"}}},{"functionCall":{"name":"Weather","args":{"city":"London"}}}]`
+	out, _, _, err = client.Turn(t.Context(), "gemini-3.5-flash", []llmapi.Item{user}, nil, nil)
+	assert.NoError(err)
+	calls = toolCalls(out)
+	if assert.Len(calls, 2) {
+		assert.NotEqual("", calls[0].ID)
+		assert.NotEqual(calls[0].ID, calls[1].ID)
+	}
+}
+
+// TestGeminiLLM_Quotas checks which quotas are worth waiting for. Only a quota of tokens can be too small for a request.
+func TestGeminiLLM_Quotas(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := geminillmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	const (
+		requestsPerMinute  = `{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier","quotaValue":"15"}`
+		requestsPerDay     = `{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier","quotaValue":"1500"}`
+		tokensPerMinute    = `{"quotaId":"GenerateContentInputTokensPerModelPerMinute-FreeTier","quotaValue":"250000"}`
+		fewTokensPerMinute = `{"quotaId":"GenerateContentInputTokensPerModelPerMinute-FreeTier","quotaValue":"40"}`
+	)
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+	for i, tc := range []struct {
+		violations string
+		retryable  bool
+	}{
+		{requestsPerMinute, true},
+		{tokensPerMinute, true},
+		{requestsPerMinute + "," + tokensPerMinute, true},
+		{requestsPerDay, false},
+		{requestsPerDay + "," + requestsPerMinute, false},
+		{fewTokensPerMinute, false},
+		{fewTokensPerMinute + "," + requestsPerMinute, false},
+	} {
+		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+			req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+			if strings.Contains(req.URL.String(), "countTokens") {
+				w.Write([]byte(`{"totalTokens":100}`))
+				return nil
+			}
+			w.WriteHeader(http.StatusTooManyRequests)
+			w.Write([]byte(`{"error":{"message":"quota","details":[
+				{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[` + tc.violations + `]},
+				{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"20s"}]}}`))
+			return nil
+		})
+		// A retryable error blocks its model, so each case has one of its own
+		_, _, _, err := client.Turn(t.Context(), "gemini-"+strconv.Itoa(i), items, nil, nil)
+		if assert.Error(err) {
+			_, retryable := llmapi.RetryAfter(err)
+			assert.Equal(tc.retryable, retryable, tc.violations)
+		}
+	}
+}
+
+// TestGeminiLLM_BlockedPrompt checks that a blocked prompt, to which there are no candidates, is a refusal.
+func TestGeminiLLM_BlockedPrompt(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := geminillmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		w.Write([]byte(`{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"},"usageMetadata":{"promptTokenCount":7}}`))
+		return nil
+	})
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+	_, stopReason, usage, err := client.Turn(t.Context(), "gemini-3.5-flash", items, nil, nil)
+	if assert.NoError(err) {
+		assert.Equal(llmapi.StopReasonRefusal, stopReason)
+		assert.Equal(7, usage.InputTokens)
+	}
+}
+
+// TestGeminiLLM_ModelInURL checks that the name of a model is one segment of the path of the API.
+func TestGeminiLLM_ModelInURL(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := geminillmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	var sentURI string
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+		sentURI = req.RequestURI
+		w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`))
+		return nil
+	})
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+	_, _, _, err := client.Turn(t.Context(), "gemini-3.5-flash", items, nil, nil)
+	assert.NoError(err)
+	assert.True(strings.HasSuffix(sentURI, "/v1beta/models/gemini-3.5-flash:generateContent"), sentURI)
+	_, _, _, err = client.Turn(t.Context(), "gemini-x/y?z", items, nil, nil)
+	assert.NoError(err)
+	assert.True(strings.HasSuffix(sentURI, "/v1beta/models/gemini-x%2Fy%3Fz:generateContent"), sentURI)
+}
+
+// TestGeminiLLM_Options checks that the options of a turn are sent, and that the tokens that were cached are not counted twice.
+func TestGeminiLLM_Options(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := geminillmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	reply := ""
+	var sent string
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+		body, _ := io.ReadAll(req.Body)
+		sent = string(body)
+		w.Write([]byte(reply))
+		return nil
+	})
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+	reply = `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"cachedContentTokenCount":4,"candidatesTokenCount":2}}`
+	options := &llmapi.TurnOptions{MaxTokens: 100, Temperature: 0.5, Effort: "low"}
+	_, _, usage, err := client.Turn(t.Context(), "gemini-3.5-flash", items, nil, options)
+	assert.NoError(err)
+	assert.Contains(sent, `"generationConfig":{"maxOutputTokens":100,"temperature":0.5,"thinkingConfig":{"thinkingLevel":"low"}}`)
+	assert.Equal(6, usage.InputTokens)
+	assert.Equal(4, usage.CacheReadTokens)
+}
+
+// TestGeminiLLM_FinishReason checks the normalized reason for which a turn stopped.
+func TestGeminiLLM_FinishReason(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	assert.Equal(llmapi.StopReasonEndTurn, mapFinishReason("STOP", false))
+	assert.Equal(llmapi.StopReasonToolUse, mapFinishReason("STOP", true))
+	assert.Equal(llmapi.StopReasonMaxTokens, mapFinishReason("MAX_TOKENS", true))
+	for _, s := range []string{"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"} {
+		assert.Equal(llmapi.StopReasonRefusal, mapFinishReason(s, false), s)
+	}
+	assert.Equal(llmapi.StopReasonUnknown, mapFinishReason("MALFORMED_FUNCTION_CALL", true))
+	assert.Equal(llmapi.StopReasonUnknown, mapFinishReason("", false))
+}
+
+// TestGeminiLLM_Overload checks that an overload of the API is retried, although it gives no wait.
+func TestGeminiLLM_Overload(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := geminillmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte(`{"error":{"status":"UNAVAILABLE","message":"The model is overloaded"}}`))
+		return nil
+	})
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+	_, _, _, err := client.Turn(t.Context(), "gemini-3.5-flash", items, nil, nil)
+	if assert.Error(err) {
+		wait, retryable := llmapi.RetryAfter(err)
+		assert.True(retryable)
+		assert.True(wait > 0)
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
 	}
 }
 

@@ -14,14 +14,16 @@ only once a model is observed to reason). Reasoning support is detected at **run
 runtime detection matters especially behind LiteLLM, where the model string is operator-defined and can't
 be pattern-matched. Its `Turn` returns the same `(items, stopReason, usage)` shape `llm.core` dispatches against
 (`llm.core` deserializes the provider response into `llmapi.TurnOut`, including `stopReason`; a missing
-`stopReason` would read as `StopReasonUnknown` and 502 every turn). The only intended differences from
-`chatgptllm` are the LiteLLM-specific `num_retries` field, the localhost default, and the absence of the
-empty-response debug diagnostic.
+`stopReason` would read as `StopReasonUnknown` and 502 every turn). It differs from `chatgptllm` where the proxy does:
+`num_retries`, the localhost defaults, the table of models, the runtime detection of reasoning, the form of audio, and the
+handling of rate limits. The arguments of a tool call that are not a JSON object are sent as `{}`, since LiteLLM fails
+the request when it cannot parse them for a provider that takes an object, such as Anthropic.
 
 `mapStopReason` derives the normalized reason from the Responses `status`, `incomplete_details.reason`, and whether
 any `function_call` items were emitted (`completed` + tool calls -> `StopReasonToolUse`; `completed` alone ->
 `StopReasonEndTurn`; `incomplete` / `max_output_tokens` -> `StopReasonMaxTokens`; `incomplete` / `content_filter` ->
-`StopReasonRefusal`; anything else -> `StopReasonUnknown`). It is identical to the `chatgptllm` mapping.
+`StopReasonRefusal`; anything else -> `StopReasonUnknown`). A message with a `refusal` part is a `StopReasonRefusal`
+whatever the status. It is identical to the `chatgptllm` mapping.
 
 `llm.core` does not maintain a provider registry - it routes by hostname (`ForHost(provider)`). This provider
 is reachable as `lite.llm.core`; nothing in `llm.core` needed to change to add it.
@@ -69,10 +71,15 @@ bug here.
 ### Reasoning effort
 
 `TurnOptions.Effort`, when non-empty, is written verbatim to the Responses `reasoning.effort` field with
-`reasoning.summary:"auto"`, gated on the runtime `knownReasoning(model)` check (the same `reasoningSeen` signal that
-gates `include=reasoning.encrypted_content`), since a non-reasoning backend `400`s on a `reasoning` field. The value is
-passed through unchanged (llm.core does not normalize effort); the accepted set depends on the operator-defined backend
-model, and an unsupported level returns the `400` of the provider.
+`reasoning.summary:"auto"`. Do not gate it on `knownReasoning`, as `include=reasoning.encrypted_content` is: the option would be
+dropped without a word until this replica has seen the model reason, and for good on a model that reasons only when it is asked to. The
+caller asked for the effort, so a model that does not take it, or the level, returns the `400` of its provider. LiteLLM can be told to
+drop it instead, with its `drop_params`.
+
+### Tools are not strict
+
+Every tool is sent with `strict: false`, as `chatgptllm` does. Otherwise it depends on the provider behind the proxy whether the optional
+arguments of a tool stay optional.
 
 Types (`Message`, `Tool`, `ToolCall`, `Usage`, `TurnOptions`) are imported from `llmapi` to ensure a uniform
 interface across all provider microservices.
@@ -116,7 +123,13 @@ is finite - it must never regress to an unbounded retry, or a poison request wou
 The wait is capped at 24 hours, since the headers come from outside the application, and the gate refuses every call
 to the model for as long as they say.
 
-The gate is keyed by the `model` string (the value sent to the proxy). Non-429 errors carry no `retryAfter` and are
+The message of a `429` is one of our own, since the ingress shows it to external clients. That of the provider is written for the
+owner of the account, and stays in the `body` of the error.
+
+An overload of the proxy or of the provider behind it, a `503` or a `529`, is retryable too, after 5 seconds if no header
+gives a wait, unless `X-Should-Retry` is `false`.
+
+The gate is keyed by the `model` string (the value sent to the proxy). Other errors carry no `retryAfter` and are
 permanent. Everything else (raw `body` truncated to 16KB + filtered `headers`) is attached for caller introspection,
 identical to the other providers.
 

@@ -1,27 +1,37 @@
 ## ChatGPT LLM Provider Microservice
 
-Create a core microservice at hostname `chatgpt.llm.core` that implements the `Turn` endpoint for the OpenAI Responses API (`/v1/responses`). Use the HTTP egress proxy for all outbound requests. Import `Message`, `Tool`, `ToolCall`, `Usage`, and `TurnOptions` types from `llmapi` to ensure a uniform interface.
+Create a core microservice at hostname `chatgpt.llm.core` that implements the `Turn` endpoint for the OpenAI Responses API (`/v1/responses`).
 
-Expose one endpoint:
+Expose one endpoint, as `llm.core` defines it:
 
-- `Turn(model string, messages []Message, tools []Tool, options *TurnOptions) (content string, toolCalls []ToolCall, stopReason string, usage Usage)` on `POST :444/turn`
+- `Turn(model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (items []llmapi.Item, stopReason string, usage llmapi.Usage)` on `POST :444/turn`. It returns only the items of the new turn.
+
+Use the HTTP egress proxy for all outbound requests, and the types of `llmapi`, so that all providers share one interface.
+
+### Models
+
+- `RefreshModels`, a ticker every 6 hours, reads the list of models at `ModelsURL` into a table of aliases. Run it at startup too, without waiting for it, and on the first use if it did not succeed yet.
+- `OnResolveProvider(model) (ok bool)`, an event of `llm.core`, answers `ok` if there is an API key and the model is recognized.
+- `smart` and `gpt-astra-latest` are the latest `gpt-<version>-astra`, `default` and `gpt-sol-latest` the latest `-sol`, `fast` and `gpt-terra-latest` the latest `-terra`, and `gpt-luna-latest` the latest `-luna`. Leave out previews and dated names. `gpt-` with a version, and `o` with a digit, pass as they are. `Turn` passes on a name that it does not recognize too.
 
 ### Turn Logic
 
-1. Convert `[]llmapi.Message` to the Responses `input` array of typed items:
-   - `system` messages fold into the top-level `instructions` string (concatenated).
-   - `user` messages become `message` items with a `content` part of type `input_text`.
-   - `assistant` messages: text becomes a `message` item with an `output_text` content part; each entry in the `ToolCalls` JSON becomes a `function_call` item with `call_id`, `name`, and `arguments` (arguments is a JSON-encoded string).
-   - `tool` messages become `function_call_output` items with `call_id` from `msg.ToolCallID` and `output` from the content.
-2. Convert `[]llmapi.Tool` to the flat Responses tool shape: `type: "function"` with `name`, `description`, and `parameters` (as `jsontext.Value`) directly on the object (no nested `function` wrapper).
-3. Map `options.MaxTokens` to `max_output_tokens`.
-4. POST to `svc.ResponsesURL()` with `Authorization: Bearer <APIKey>`.
-5. On non-200 status, parse OpenAI's `{error:{message,type,code}}` envelope and attach `retryAfter` only on a genuinely transient `429 rate_limit_exceeded` (see the error-classification and rate-limit-preemption notes in `CLAUDE.md`). A refusal of the API key or its account (`401`, `402`, `403` or `407`) is returned as a `502`.
-6. Parse the response `output` array: join `output_text` parts of `message` items into `content`, and read each `function_call` item into `[]llmapi.ToolCall` (its `call_id` is the `ID`). Derive the normalized `stopReason` from `status`, `incomplete_details.reason`, and whether any tool calls were emitted. Populate `usage` from the `usage` block (`input_tokens`, `output_tokens`, `input_tokens_details.cached_tokens`, `output_tokens_details.reasoning_tokens`).
+1. Fold `system` messages into `instructions`. Map every other item to one item of `input`, in order: `message` (with `input_text` or `output_text`), `function_call`, `function_call_output`, and `reasoning` if it has encrypted content. A call without arguments has `{}`.
+2. Send attachments as `input_image`, `input_audio` or `input_file`, each as a data URL or by its URL. In a tool result, put each after its name, and replace one that the API may not take there with a note.
+3. Send each tool as a flat `function`, with `name`, `description` and `parameters`.
+4. Send `store: false`. For a model that reasons, which its name tells (the o-series, and GPT 5 and later other than `-chat`), include `reasoning.encrypted_content`, and send `Effort` as `reasoning.effort` with an automatic summary. Send `MaxTokens` as `max_output_tokens`, and every tool with `strict: false`.
+5. Return the items of `output` in order: `reasoning`, `message` and `function_call`. A response with an `error` is a `502`.
+6. Derive the stop reason from `status`, `incomplete_details.reason` and whether there are tool calls. A `refusal` part is a refusal, and its text is that of the message. Count cached tokens apart from the other input tokens.
+
+
+### Errors
+
+- Keep the status of the API, but return a refusal of the API key or its account (`401`, `402`, `403`, `407`, or a `429` with the code `insufficient_quota`) as a `502`. Give any other `429` a message of our own. Attach the headers and the body, cut to 16KB, as properties.
+- Set `retryAfter` and `retryAfter!`, a duration of at most 24 hours, on an error that waiting can cure, and on no other. That is a `429` with the code `slow_down`, or `rate_limit_exceeded` if the request fits the limit that the message states, and a `503` without `X-Should-Retry: false`. Take the wait from `Retry-After-Ms`, `Retry-After` or the `X-Ratelimit-Reset-*` headers, or else 60 seconds, and 5 for a `503`.
+- After such an error, refuse calls to the same model with a `429` until the wait is over, without calling the API.
 
 ### Config Properties
 
-- `ResponsesURL` - OpenAI responses endpoint URL, default `https://api.openai.com/v1/responses`, validated as URL.
-- `APIKey` - OpenAI API key, `secret: true`.
-
-The `model` is a required per-call argument, not a config property.
+- `ResponsesURL` - the Responses API, default `https://api.openai.com/v1/responses`, validated as URL.
+- `ModelsURL` - the list of models, default `https://api.openai.com/v1/models`, validated as URL.
+- `APIKey` - the OpenAI API key, secret.

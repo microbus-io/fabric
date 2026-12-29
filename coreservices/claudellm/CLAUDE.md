@@ -1,6 +1,6 @@
 ## Design Rationale
 
-This microservice implements the `Turn` endpoint for the Claude (Anthropic) LLM provider. It translates between the Microbus `[]llmapi.Item` conversation log and the Claude Messages API format. The flat item log is regrouped into Claude's two-level shape: a `system` message folds into `system`, an assistant text item and the `tool_call` items after it coalesce into one assistant message (text then `tool_use` blocks), and `tool_result` items coalesce into one user message (Anthropic requires all tool_results for a turn to share a user message). Reasoning items are dropped on input: extended thinking is not enabled, so Claude produces no thinking blocks to round-trip, and a Claude conversation never contains reasoning items to replay.
+This microservice implements the `Turn` endpoint for the Claude (Anthropic) LLM provider. It translates between the Microbus `[]llmapi.Item` conversation log and the Claude Messages API format. The flat item log is regrouped into Claude's two-level shape: a `system` message folds into `system`, an assistant text item and the `tool_call` items after it coalesce into one assistant message (text then `tool_use` blocks), and `tool_result` items coalesce into one user message (Anthropic requires all tool_results for a turn to share a user message). Thinking is not carried from turn to turn: the thinking blocks of a response are left out of its items, and reasoning items are dropped on input. A tool call whose arguments are not a JSON object, which a model can write and another provider passes on, is sent with none, since Claude refuses the whole request over it.
 
 The provider ships no typed model catalog and **no shipped default alias table**: provider model IDs rotate every quarter, so any maintained list would go stale. Instead `resolveModel` (in `service.go`) resolves a capability tier (`fast`/`default`/`smart`) or a synthesized floating alias (`claude-opus-latest`/`claude-sonnet-latest`/`claude-haiku-latest`/`claude-fable-latest`) through a `svc.modelAliases` table populated lazily from the live models-list API on first use. Anthropic publishes no `-latest` pointer, so these are synthesized (each resolves to the newest concrete model of its family); they are namespaced under the `claude-` prefix on purpose - a bare family word like `opus`/`sonnet` is **not** a global alias, since it would collide across providers under `"any"` resolution. Only the neutral tiers are global. A concrete `claude-` id passes through *without* the table (a `claude-` prefix that does **not** end in `-latest`), so a concrete `Turn` never depends on the models-list fetch and a newly released model works before it is listed; a `claude-*-latest` name has no matching API model, so it falls to the table. Anything unrecognized returns `""`. **Consequence of dropping defaults:** until a fetch succeeds, only concrete `claude-` names resolve - a tier/family alias returns `""` (and `OnResolveProvider` answers `ok=false`) rather than a stale default. This is an accepted hard dependency: resolving an alias needs the same API and key as the chat call itself.
 
@@ -10,11 +10,11 @@ The alias table is populated by `RefreshModels`, which fetches the Claude models
 
 `buildClaudeAliases` (pure, unit-tested) builds the table from the live list: each family's synthesized `claude-<family>-latest` alias (`opus`/`sonnet`/`haiku`/`fable`) and the tier pointing at it (`haiku` -> `fast`, `sonnet` -> `default`, `opus` -> `smart`) resolves to the newest concrete model of that family, by `created_at`. Only the known families are mapped; a family absent from the list simply has no alias.
 
-The same fetch also captures each model's `max_tokens` (its output cap) into `svc.modelMaxTokens` (`buildClaudeMaxTokens`, pure/unit-tested). Anthropic's Messages API **requires** `max_tokens` - unlike the other three providers, which omit the field and let the model use its own maximum - so `Turn` cannot leave it unset. It therefore defaults `max_tokens` to the resolved model's own output cap from that map (so responses are not artificially truncated), which has a dated model by its undated name too, since the API lists `claude-haiku-4-5-20251001` and takes `claude-haiku-4-5`, falling back to `claudeFallbackMaxTokens` (128k) only when the model's limit is not yet known (a concrete-passthrough model not in the list, or a call before the warm completes). A caller-supplied `options.MaxTokens` always wins. This provider does not stream, so a value above a model's streaming threshold will `400` until streaming is added. A missing key is a no-op; a fetch failure is returned by `RefreshModels` (never swallowed) and logged by the framework - its `svc.Go` warm-up and the 6h ticker both log a returned error - while staying non-fatal, so the last-known table keeps serving. A successful fetch doubles as early API-key validation: a `401`/`403` surfaces in the log shortly after startup rather than only on first use.
+The same fetch also captures each model's `max_tokens` (its output cap) into `svc.modelMaxTokens` (`buildClaudeMaxTokens`, pure/unit-tested). Anthropic's Messages API **requires** `max_tokens` - unlike the other three providers, which omit the field and let the model use its own maximum - so `Turn` cannot leave it unset. It therefore defaults `max_tokens` to the resolved model's own output cap from that map (so responses are not artificially truncated), which has a dated model by its undated name too, since the API lists `claude-haiku-4-5-20251001` and takes `claude-haiku-4-5`, falling back to `claudeFallbackMaxTokens` (128k) only when the model's limit is not yet known (a concrete-passthrough model not in the list, or a call before the warm completes). A caller-supplied `options.MaxTokens` always wins. The API takes a large `max_tokens` without streaming, and only its SDKs refuse one. A missing key is a no-op; a fetch failure is returned by `RefreshModels` (never swallowed) and logged by the framework - its `svc.Go` warm-up and the 6h ticker both log a returned error - while staying non-fatal, so the last-known table keeps serving. A successful fetch doubles as early API-key validation: a `401`/`403` surfaces in the log shortly after startup rather than only on first use.
 
 `OnResolveProvider` is this provider's sink for the `llm.core` resolve event: it answers `ok = APIKey configured && resolveModel(model) != ""`, so `llm.core` selects this provider under an empty/`"any"` request only when Claude holds a key and recognizes the model. See `coreservices/llm/CLAUDE.md` "Provider and Model Resolution".
 
-`Turn` populates `llmapi.Usage` with input/output token counts, cache read/write tokens (from Claude's `cache_read_input_tokens` and `cache_creation_input_tokens` fields), the model identifier echoed by the response, and `Turns: 1`. `llm.core` aggregates these across turns and emits the `LLMTokens` metric.
+`Turn` populates `llmapi.Usage` with input/output token counts, cache read/write tokens (from Claude's `cache_read_input_tokens` and `cache_creation_input_tokens` fields), reasoning tokens (from `output_tokens_details.thinking_tokens`), the model identifier echoed by the response, and `Turns: 1`. `llm.core` aggregates these across turns and emits the `LLMTokens` metric.
 
 Types (`Message`, `Tool`, `ToolCall`, `Usage`, `TurnOptions`) are imported from `llmapi` to ensure a uniform interface across all provider microservices.
 
@@ -22,22 +22,21 @@ Types (`Message`, `Tool`, `ToolCall`, `Usage`, `TurnOptions`) are imported from 
 
 `TurnOptions.Effort`, when non-empty, is written verbatim to the top-level `output_config.effort` request field
 (`claudeOutputConfig`). Effort is **not** nested under `thinking` on Anthropic - it is its own top-level object, and it
-controls overall token spend across the whole response (text, tool calls, and thinking when enabled) rather than
-toggling extended thinking. Setting effort therefore does not on its own produce thinking blocks, so the input-side
-drop of reasoning items still holds. The value is passed through unchanged (llm.core does not normalize effort); an
+controls overall token spend across the whole response, thinking included. Whether a model thinks when the request has no
+`thinking` field, as here, depends on the model, and the newer ones do. The value is passed through unchanged (llm.core does not normalize effort); an
 unsupported level for the resolved model returns Anthropic's `400`. Current models accept `low`/`medium`/`high`, with
 `xhigh` and `max` on the newest tiers.
 
 ## Stop-Reason Mapping
 
 `Turn` returns a normalized `stopReason` (constants in `llmapi/stopreason.go`). `mapStopReason` in
-`service.go` translates Anthropic's `stop_reason` field one-to-one:
+`service.go` translates Anthropic's `stop_reason` field:
 
 | Anthropic            | Normalized                  |
 |----------------------|-----------------------------|
 | `end_turn`           | `StopReasonEndTurn`         |
 | `tool_use`           | `StopReasonToolUse`         |
-| `max_tokens`         | `StopReasonMaxTokens`       |
+| `max_tokens`, `model_context_window_exceeded` | `StopReasonMaxTokens` |
 | `stop_sequence`      | `StopReasonStopSequence`    |
 | `refusal`            | `StopReasonRefusal`         |
 | `pause_turn`         | `StopReasonPauseTurn`       |
@@ -56,10 +55,10 @@ Anthropic's prompt cache is opt-in via `cache_control: {"type": "ephemeral"}` ma
 
 Two breakpoints are set unconditionally on every request, using 2 of the 4 markers Anthropic allows:
 
-1. **Last tool** if tools are present, else **last system block** if system is present - caches the stable preamble.
+1. **Last system block** if system is present, else **last tool** if tools are present - caches the stable preamble. The order of the prefix is tools, system, messages, so a marker on the last tool would leave the system prompt out.
 2. **Last content block of the last message** - caches the conversation history as a prefix that the next turn (which appends new messages) can reuse.
 
-These are set unconditionally because Anthropic silently declines to cache content below the per-model size threshold (~1024 tokens for Sonnet/Opus, ~2048 for Haiku). For small requests the markers are a no-op; for large ones they're a free win. There's no need to gate by an estimated token count - server-side handles the threshold.
+These are set unconditionally because Anthropic silently declines to cache content below the per-model size threshold (which its documentation lists). For small requests the markers are a no-op; for large ones they're a free win. There's no need to gate by an estimated token count - server-side handles the threshold.
 
 ### Why mark the *last* block, not the second-to-last
 
@@ -125,17 +124,14 @@ becomes a `502`. The key is a config of this microservice, so its refusal is not
 `401`, it would tell a signed-in user to sign in, and the ingress would show them the provider's message, which is meant
 for the owner of the key.
 
-On a non-OK response the provider parses Anthropic's `{error:{type,message}}` body and constitutes a `TracedError`
-via `errors.New`: the text is the body's `error.message`; the attributes are the status code,
-`type` (body `error.type`), `Request-Id` and `Traceresponse` headers, and the **entire `Anthropic-*` header family**
-(`HeaderAttrs`) - the organization id (`Anthropic-Organization-Id`, the per-org account identifier, returned on every
-response) plus every `Anthropic-Ratelimit-*` dimension. Capturing the full header set lets a caller of `Chat` make
-its own retry decision from the raw limit/remaining/reset values, not just the boolean `retryAfter`.
+On a non-OK response the text of the error is the `error.message` of Anthropic's body. The attributes are the
+status code, `retryAfter` when the error is retryable, and the raw response: `headers`, all of them but those that the
+egress proxy adds, and `body`, cut to 16KB. A caller of `Chat` can make its own decision from those.
 
-`retryAfter` is set from the `Retry-After` header (delta-seconds). **Anthropic sends `Retry-After` exactly on the
-cases it wants retried** (429 `rate_limit_error`, 529 `overloaded_error`), and omits it on permanent failures - so
-keying `retryAfter` off that header needs no per-type allow-list and naturally classifies the permanent cases
-(billing `402`, oversized `413`, context-window `400`, auth `401/403`) as non-retryable.
+`retryAfter` is set from the `Retry-After` header. Anthropic sends it with a throttle that will pass, and omits it on
+permanent failures, such as the monthly spend cap, which is a `429` too. So keying `retryAfter` off that header needs no
+per-type allow-list. An overload, a `529` or a `503`, passes too, so without the header it is retried after 5
+seconds, unless `X-Should-Retry` is `false`.
 
 The header is read as a whole number of seconds or an HTTP date, as the standard defines it, and the wait is capped at
 24 hours. It comes from

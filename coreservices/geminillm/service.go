@@ -19,11 +19,13 @@ package geminillm
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,7 +56,7 @@ func (svc *Service) countInputTokens(ctx context.Context, model string, reqBody 
 	if err != nil {
 		return 0, errors.Trace(err)
 	}
-	apiURL := svc.ModelsURL() + "/" + model + ":countTokens"
+	apiURL := svc.ModelsURL() + "/" + url.PathEscape(model) + ":countTokens"
 	httpReq, err := http.NewRequest("POST", apiURL, bytes.NewReader(body))
 	if err != nil {
 		return 0, errors.Trace(err)
@@ -363,22 +365,20 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 	}
 
 	// Convert the item log to Gemini's two-level shape. System messages hoist into the dedicated
-	// systemInstruction field (blank-line joined). Reasoning items carry a thought signature that binds
-	// to the item that follows them: pendingSig holds it until the next text/functionCall part consumes
-	// it, re-gluing the signature Gemini requires on that exact part. The assistant text and tool_call items of a
-	// turn, in any order, coalesce into one model content; tool_result items coalesce into one user content,
-	// matching Gemini's call/response pairing.
+	// systemInstruction field (blank-line joined). A reasoning item without a summary carries the thought
+	// signature of the item right after it, which goes back on that exact part. The assistant text and
+	// tool_call items of a turn, in any order, coalesce into one model content; tool_result items coalesce
+	// into one user content, matching Gemini's call/response pairing.
 	var systemInstruction *geminiContent
 	var systemParts []string
 	contents := make([]geminiContent, 0, len(items))
-	var pendingSig string
 	functionNames := map[string]string{} // By the ID of the tool call
-	for _, it := range items {
+	for i, it := range items {
+		signature := ""
+		if i > 0 && items[i-1].Type() == llmapi.ItemReasoning && len(items[i-1].Reasoning.Summary) == 0 {
+			signature = items[i-1].Reasoning.Signature
+		}
 		switch it.Type() {
-		case llmapi.ItemReasoning:
-			if it.Reasoning != nil && it.Reasoning.Signature != "" {
-				pendingSig = it.Reasoning.Signature
-			}
 		case llmapi.ItemMessage:
 			if it.Message == nil {
 				continue
@@ -394,8 +394,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			case "assistant":
 				parts := make([]geminiPart, 0, 1+len(it.Message.Attachments))
 				if it.Message.Content != "" {
-					parts = append(parts, geminiPart{Text: it.Message.Content, ThoughtSignature: pendingSig})
-					pendingSig = ""
+					parts = append(parts, geminiPart{Text: it.Message.Content, ThoughtSignature: signature})
 				}
 				attached, err := attachmentsToParts(it.Message.Attachments)
 				if err != nil {
@@ -437,10 +436,13 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			}
 			functionNames[it.ToolCall.ID] = it.ToolCall.Name
 			part := geminiPart{
-				FunctionCall:     &geminiFuncCall{Name: it.ToolCall.Name, Args: args},
-				ThoughtSignature: pendingSig,
+				FunctionCall: &geminiFuncCall{
+					ID:   it.ToolCall.ID,
+					Name: it.ToolCall.Name,
+					Args: args,
+				},
+				ThoughtSignature: signature,
 			}
-			pendingSig = ""
 			if n := len(contents); n == 0 || contents[n-1].Role != "model" {
 				contents = append(contents, geminiContent{Role: "model"})
 			}
@@ -456,14 +458,10 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			if it.ToolResult == nil {
 				continue
 			}
-			// Gemini keys a functionResponse by the name of the function. The ID of a call of its own is that name.
-			name := functionNames[it.ToolResult.CallID]
-			if name == "" {
-				name = it.ToolResult.CallID
-			}
 			part := geminiPart{
 				FunctionResponse: &geminiFuncResp{
-					Name:     name,
+					ID:       it.ToolResult.CallID,
+					Name:     functionNames[it.ToolResult.CallID],
 					Response: map[string]string{"result": it.ToolResult.Output},
 				},
 			}
@@ -524,7 +522,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		return nil, "", llmapi.Usage{}, errors.Trace(err)
 	}
 
-	apiURL := svc.ModelsURL() + "/" + model + ":generateContent"
+	apiURL := svc.ModelsURL() + "/" + url.PathEscape(model) + ":generateContent"
 	httpReq, err := http.NewRequest("POST", apiURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, "", llmapi.Usage{}, errors.Trace(err)
@@ -568,9 +566,9 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			message = "Gemini API error"
 		}
 		// Parse only what the retry decision needs; the full body and headers are attached raw below.
-		var retryDelay, quotaID string
-		var quotaValue int64
-		var keyInvalid bool
+		var retryDelay string
+		var quotaValue int64 // The lowest quota of tokens that was exceeded
+		var keyInvalid, perDay bool
 		for _, d := range apiErr.Error.Details {
 			switch {
 			case strings.HasSuffix(d.Type, "ErrorInfo"):
@@ -579,8 +577,14 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				retryDelay = d.RetryDelay
 			case strings.HasSuffix(d.Type, "QuotaFailure"):
 				for _, v := range d.Violations {
-					quotaID = v.QuotaID
-					if qv, convErr := strconv.ParseInt(v.QuotaValue, 10, 64); convErr == nil {
+					if strings.Contains(v.QuotaID, "PerDay") {
+						perDay = true
+					}
+					if strings.Contains(v.QuotaID, "Requests") {
+						continue // Its value is a number of requests, to which the tokens do not compare
+					}
+					qv, convErr := strconv.ParseInt(v.QuotaValue, 10, 64)
+					if convErr == nil && qv > 0 && (quotaValue == 0 || qv < quotaValue) {
 						quotaValue = qv
 					}
 				}
@@ -615,7 +619,6 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				poison = int64(tokens) > quotaValue
 			}
 		}
-		perDay := strings.Contains(quotaID, "PerDay")
 		if httpResp.StatusCode == http.StatusTooManyRequests && retryDelay != "" && !poison && !perDay {
 			retryAfter := retryDelay
 			wait, ok := geminiRetryWait(retryDelay)
@@ -650,48 +653,59 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		// Gemini can split a single assistant answer across several text parts. Accumulate consecutive
 		// text into one assistant message (matching the other providers) so LastAssistantMessage sees
 		// the whole answer and the replayed conversation stays role-alternating. The buffer is flushed
-		// before any non-text item (tool call, reasoning signature, thought) and at the end.
-		var text strings.Builder
+		// before any non-text item (tool call, thought) and at the end. A message of several parts loses
+		// their signatures, which may go back only on the part that each came on, and are optional on text.
+		var text, signature string
 		flushText := func() {
-			if text.Len() > 0 {
-				outItems = append(outItems, llmapi.NewMessage("assistant", text.String()).AsItem())
-				hasContent = true
-				text.Reset()
+			if text == "" {
+				return
 			}
+			if signature != "" {
+				outItems = append(outItems, llmapi.Reasoning{Signature: signature}.AsItem())
+			}
+			outItems = append(outItems, llmapi.NewMessage("assistant", text).AsItem())
+			hasContent = true
+			text, signature = "", ""
 		}
 		for _, part := range gemResp.Candidates[0].Content.Parts {
 			// Thought parts are the model's internal reasoning (Gemini 2.5 thinking models). Emit them
-			// as reasoning items carrying the thinking text and signature, and keep them out of the
-			// visible assistant content.
+			// as reasoning items carrying the thinking text, and keep them out of the visible assistant
+			// content. They are not sent back, and so neither is a signature of theirs.
 			if part.Thought {
 				flushText()
-				r := llmapi.Reasoning{Signature: part.ThoughtSignature}
 				if part.Text != "" {
-					r.Summary = []string{part.Text}
+					outItems = append(outItems, llmapi.Reasoning{Summary: []string{part.Text}}.AsItem())
 				}
-				outItems = append(outItems, r.AsItem())
 				continue
 			}
-			// A signature on a non-thought part binds to that part; emit it as a reasoning item
-			// immediately before the item it belongs to so a later turn can re-glue it by position.
-			if part.ThoughtSignature != "" {
-				flushText()
-				outItems = append(outItems, llmapi.Reasoning{Signature: part.ThoughtSignature}.AsItem())
-			}
+			// A signature binds to its part; emit it as a reasoning item immediately before the item of
+			// that part, so that a later turn can re-glue it by position.
 			if part.FunctionCall != nil {
 				flushText()
+				if part.ThoughtSignature != "" {
+					outItems = append(outItems, llmapi.Reasoning{Signature: part.ThoughtSignature}.AsItem())
+				}
+				id := part.FunctionCall.ID
+				if id == "" {
+					id = rand.Text()
+				}
 				args := part.FunctionCall.Args
 				if len(args) == 0 {
 					args = jsontext.Value("{}") // Gemini leaves out the arguments of a call that has none
 				}
 				outItems = append(outItems, llmapi.ToolCall{
-					ID:        part.FunctionCall.Name,
+					ID:        id,
 					Name:      part.FunctionCall.Name,
 					Arguments: args,
 				}.AsItem())
 				hasToolCalls = true
 			} else if part.Text != "" {
-				text.WriteString(part.Text)
+				if text == "" {
+					signature = part.ThoughtSignature
+				} else {
+					signature = ""
+				}
+				text += part.Text
 			}
 			if part.InlineData != nil || part.FileData != nil {
 				mediaPartCount++
@@ -699,6 +713,8 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		}
 		flushText()
 		stopReason = mapFinishReason(gemResp.Candidates[0].FinishReason, hasToolCalls)
+	} else if gemResp.PromptFeedback.BlockReason != "" {
+		stopReason = llmapi.StopReasonRefusal
 	}
 	// Image-generation models (e.g. gemini-2.5-flash-image-preview) return inlineData/fileData
 	// parts carrying produced media. Surfacing them through Turn would require widening the
@@ -724,6 +740,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		svc.LogDebug(ctx, "Gemini returned no content and no tool calls",
 			"model", model,
 			"finishReason", finishReason,
+			"blockReason", gemResp.PromptFeedback.BlockReason,
 			"stopReason", stopReason,
 			"rawBody", string(rawBody),
 		)
