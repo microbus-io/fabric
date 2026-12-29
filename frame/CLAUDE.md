@@ -36,11 +36,17 @@ The default in user code should be `CloneContext` or `ContextWithClonedFrameOf`.
 
 The split exists because the connector's `verifyToken` accepts `alg=none` only when the deployment is `TESTING`. Production code calls `SetToken` with a real signed token; tests call `SetActor` to skip the signing dance. Outside `TESTING`, an unsigned actor token is rejected as `401 Unauthorized` even though it parses syntactically. The same `Microbus-Actor` wire format covers both cases - what changes is whether the receiver enforces the signature.
 
-### `ParseActor` and `IfActor` ignore non-JWT actors silently
+### `ParseActor` ignores non-JWT actors silently
 
-If `Microbus-Actor` is present but doesn't `LooksLikeJWT` (i.e. not three base64url segments separated by dots), it's treated as if no actor were attached. `ParseActor` returns `(false, nil)`; `IfActor` evaluates against an empty claims map. There is no error.
+If `Microbus-Actor` is present but doesn't `LooksLikeJWT` (i.e. not three base64url segments separated by dots), it's treated as if no actor were attached. `ParseActor` returns `(false, nil)`, and no error.
 
 This is the framework's "the actor header is for JWTs only" boundary - anything else is dropped. If you stash a plain string in `Microbus-Actor` expecting `Get(HeaderActor)` to round-trip it, `ParseActor` will not see it.
+
+### No expression over the claims
+
+The frame has no method that evaluates a boolean expression over the claims of the actor. A handler parses them into a struct
+and checks them in Go, which the compiler checks too. An expression that is put together at run time from a value of the request
+could be made always true by the caller, as SQL can. The expressions of `requiredClaims` are fixed in `definition.go`.
 
 ### `Microbus-Time-Budget` wire format
 

@@ -953,7 +953,7 @@ func (c *Connector) handleRequest(
 
 	// Check actor constraints. Whenever an actor token is present it is verified,
 	// even if the endpoint declares no requiredClaims, so a handler that reads claims
-	// via IfActor/ParseActor can trust them. A missing token fails only when the
+	// via ParseActor can trust them. A missing token fails only when the
 	// endpoint declares requiredClaims.
 	if handlerErr == nil {
 		actor := httpReq.Header.Get(frame.HeaderActor)

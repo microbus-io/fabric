@@ -1766,7 +1766,11 @@ func TestConnector_ActorVerifiedWithoutRequiredClaims(t *testing.T) {
 	con.Subscribe("Open",
 		func(w http.ResponseWriter, r *http.Request) error {
 			entered++
-			sawAdmin, _ = frame.Of(r).IfActor("roles->'admin'")
+			var actor struct {
+				Roles []string `json:"roles"`
+			}
+			_, _ = frame.Of(r).ParseActor(&actor)
+			sawAdmin = slices.Contains(actor.Roles, "admin")
 			return nil
 		},
 		sub.At("GET", "open"),

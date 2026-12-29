@@ -1293,9 +1293,9 @@ handler runs. When `requiredClaims` is empty, `verifyToken` still checks the sig
 evaluation.
 
 This exists because signature verification and claim reads were otherwise decoupled: handlers read actor claims via
-`frame.IfActor` / `frame.ParseActor`, which parse with `ParseUnverified` (the `frame` package is a thin header
+`frame.ParseActor`, which parses with `ParseUnverified` (the `frame` package is a thin header
 wrapper with no key access, so it cannot verify). If verification only ran under a non-empty `requiredClaims`, an
-endpoint that authorized in-handler via `IfActor` instead of declaratively would trust claims nothing had checked,
+endpoint that authorized in-handler instead of declaratively would trust claims nothing had checked,
 and any mesh peer authorized to reach it could forge an actor with arbitrary claims. Verifying on presence closes
 that gap: by the time a handler reads claims, the framework has already validated the signature. The external path
 was never exposed here - the ingress `InternalHeaders` middleware strips inbound `Microbus-*` headers and re-mints

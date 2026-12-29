@@ -117,7 +117,7 @@ call a sensitive endpoint. An empty expression admits every caller who can reach
 to check reachability across deployment modes, and leave publicly reachable routes ungated only when their
 operations are intentionally public.
 
-**IMPORTANT**: If the microservice reads actor claims (`frame.Of(ctx).IfActor` or `ParseActor`), imports auth-related packages (`bearertokenapi`, `accesstokenapi`), or the task involves setting up authentication infrastructure, read `.claude/rules/auth.txt` before proceeding.
+**IMPORTANT**: If the microservice reads actor claims (`frame.Of(ctx).ParseActor`), imports auth-related packages (`bearertokenapi`, `accesstokenapi`), or the task involves setting up authentication infrastructure, read `.claude/rules/auth.txt` before proceeding.
 
 ### Required JWT Claims
 

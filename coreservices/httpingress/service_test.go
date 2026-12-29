@@ -329,7 +329,11 @@ func TestHttpingress_Incoming(t *testing.T) {
 		connector.New("auth.token.entry").Init(func(c *connector.Connector) (err error) {
 			c.Subscribe("Ok",
 				func(w http.ResponseWriter, r *http.Request) error {
-					if ok, _ := frame.Of(r).IfActor(`iss`); ok {
+					var actor struct {
+						Issuer string `json:"iss"`
+					}
+					_, _ = frame.Of(r).ParseActor(&actor)
+					if actor.Issuer != "" {
 						countActors++
 					}
 					return nil

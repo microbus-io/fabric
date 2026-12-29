@@ -30,7 +30,6 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/microbus-io/boolexp"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/internal/utils"
 )
@@ -559,22 +558,4 @@ func (f Frame) ParseActor(obj any) (ok bool, err error) {
 		return false, errors.Trace(err)
 	}
 	return true, nil
-}
-
-// IfActor evaluates the boolean expression against the claims of the actor associated with the frame.
-// The =~ and !~ operators evaluate the left operand against a regexp.
-// String constants, including regexp patterns, must be quoted using single quotes, double quotes or backticks.
-//
-// For example, "iss=='my_issuer' && (roles->'admin' || roles->'manager') && foo!='baz' && level>=5 && region=~'US'"
-// evaluates to true for the actor {"iss":"my_issuer","sub":"harry@hogwarts.edu","roles":["admin"],"foo":"bar","level":5,"region":"AMER US"}.
-func (f Frame) IfActor(boolExp string) (ok bool, err error) {
-	claims, err := f.actorClaims()
-	if err != nil {
-		return false, errors.Trace(err)
-	}
-	satisfy, err := boolexp.Eval(boolExp, map[string]any(claims))
-	if err != nil {
-		return false, errors.Trace(err)
-	}
-	return satisfy, nil
 }

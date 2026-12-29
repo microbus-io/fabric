@@ -48,7 +48,11 @@ func TestAuthorization_Validation(t *testing.T) {
 
 	received := false
 	err := mw(func(w http.ResponseWriter, r *http.Request) (err error) {
-		received, _ = frame.Of(r).IfActor(`sub=="foo@example.com"`)
+		var actor struct {
+			Sub string `json:"sub"`
+		}
+		_, _ = frame.Of(r).ParseActor(&actor)
+		received = actor.Sub == "foo@example.com"
 		return nil
 	})(w, r)
 	if assert.NoError(err) {
@@ -62,7 +66,11 @@ func TestAuthorization_Validation(t *testing.T) {
 
 	received = false
 	err = mw(func(w http.ResponseWriter, r *http.Request) (err error) {
-		received, _ = frame.Of(r).IfActor(`sub=="foo@example.com"`)
+		var actor struct {
+			Sub string `json:"sub"`
+		}
+		_, _ = frame.Of(r).ParseActor(&actor)
+		received = actor.Sub == "foo@example.com"
 		return nil
 	})(w, r)
 	if assert.NoError(err) {

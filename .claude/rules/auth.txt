@@ -12,7 +12,7 @@ bearertokenapi.NewClient(svc).Mint(ctx, map[string]any{
 })
 ```
 
-Put an ID that can exceed 2^53, about 9 * 10^15, such as a Snowflake ID, in a claim as a string. A larger number is rounded when the token is read, possibly to the ID of someone else, so `Mint` of both token services refuses one, with a `400` if it comes from the caller, or a `500` if a claims transformer added it. Read the claim into a `string` field, or into an `int64` field with the tag `json:"uid,string"`, and quote the ID in `requiredClaims` and `IfActor`, as in `uid=='7300000000000000001'`.
+Put an ID that can exceed 2^53, about 9 * 10^15, such as a Snowflake ID, in a claim as a string. A larger number is rounded when the token is read, possibly to the ID of someone else, so `Mint` of both token services refuses one, with a `400` if it comes from the caller, or a `500` if a claims transformer added it. Read the claim into a `string` field, or into an `int64` field with the tag `json:"uid,string"`, and quote the ID in `requiredClaims`, as in `uid=='7300000000000000001'`.
 
 The authenticator returns the signed JWT to the caller (e.g. via a `Set-Cookie` header or JSON response). From that point, the ingress middleware handles token exchange and claims propagation automatically.
 
@@ -137,18 +137,18 @@ An error other than a `401` or a `403` fails the request. A step of a workflow i
 
 ## Reading Actor Claims
 
-Most authorization needs no code at all - declare `requiredClaims` on the endpoint and the framework denies unqualified callers before the handler runs. Reach into the claims from code only for conditional logic that `requiredClaims` cannot express, such as branching a query by role. The frame exposes the request's claims directly:
-
-- `frame.Of(ctx).IfActor(boolExp)` evaluates a boolean expression over the claims (same syntax as `requiredClaims`) and returns `(ok bool, err error)`. This is the simplest path and needs no struct.
-- `frame.Of(ctx).ParseActor(&obj)` unmarshals the claims into a struct or `map[string]any`. The returned `ok` flag reports whether an actor is attached to the request.
+Most authorization needs no code at all - declare `requiredClaims` on the endpoint and the framework denies unqualified callers before the handler runs. Reach into the claims from code only for conditional logic that `requiredClaims` cannot express, such as branching a query by role. Parse the claims that the handler needs into a struct with `frame.Of(ctx).ParseActor(&actor)`, or all of them into a `map[string]any`. The returned `ok` flag reports whether an actor is attached to the request. Without one, the struct is left as it is.
 
 ```go
 func (svc *Service) MyEndpoint(ctx context.Context) error {
-	admin, err := frame.Of(ctx).IfActor("roles->'admin'")
+	var actor struct {
+		Roles []string `json:"roles"`
+	}
+	_, err := frame.Of(ctx).ParseActor(&actor)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	if admin {
+	if slices.Contains(actor.Roles, "admin") {
 		// ...
 	}
 	return nil
@@ -181,7 +181,6 @@ func (svc *Service) CloseAccount(ctx context.Context, tenantID string, accountID
 ```
 
 - Check that the claim is not empty. Otherwise, an actor without a tenant matches an argument that was left out.
-- Do not build an expression for `IfActor` from an argument or any other value of the request. A caller who sends `x' || 'a'=='a` would make `"tid=='" + tenantID + "'"` always true.
 - If the argument is an ID, such as that of an order, load the order and compare its tenant.
 - Leave out an argument that must always equal a claim, and read the claim instead.
 
