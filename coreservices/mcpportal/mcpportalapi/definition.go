@@ -31,7 +31,7 @@ const Hostname = "mcp.core"
 const Name = "MCPPortal"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 17
+const Version = 18
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The MCP portal exposes the functions on the bus as tools to LLM clients via the Model Context Protocol.

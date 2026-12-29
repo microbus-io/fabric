@@ -165,7 +165,7 @@ func (svc *Service) MCP(w http.ResponseWriter, r *http.Request) (err error) { //
 }
 
 // tokenRefused reports whether the request has a bearer token but no actor, which is how the HTTP ingress passes on a
-// request whose token it did not accept.
+// request with a token of an issuer other than the bearer token service.
 func tokenRefused(r *http.Request) bool {
 	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	return strings.EqualFold(scheme, "Bearer") && strings.TrimSpace(token) != "" && r.Header.Get(frame.HeaderActor) == ""

@@ -23,6 +23,8 @@ import (
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/coreservices/bearertoken/bearertokenapi"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
@@ -67,7 +69,7 @@ func TestAuthorization_Validation(t *testing.T) {
 		assert.True(received)
 	}
 
-	// Invalid token
+	// Refused token
 	w = httpx.NewResponseRecorder()
 	r, _ = http.NewRequest("GET", "/page", nil)
 	r.Header.Set("Authorization", "Bearer "+mintBearerToken(jwt.MapClaims{"sub": "foo@example.com", "ok": false}))
@@ -77,8 +79,9 @@ func TestAuthorization_Validation(t *testing.T) {
 		received = r.Header.Get(frame.HeaderActor) != ""
 		return nil
 	})(w, r)
-	if assert.NoError(err) {
-		assert.False(received)
+	if assert.Error(err) {
+		assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+		assert.True(received, "The handler must not run")
 	}
 }
 
@@ -86,7 +89,7 @@ func TestAuthorization_IncorrectSignature(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": "foo@example.com", "ok": true})
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"iss": bearertokenapi.Hostname, "sub": "foo@example.com", "ok": true})
 	incorrectlySignedToken, _ := token.SignedString([]byte("incorrect-signature"))
 
 	mw := Authorization(exchange)
@@ -100,8 +103,9 @@ func TestAuthorization_IncorrectSignature(t *testing.T) {
 		received = r.Header.Get(frame.HeaderActor) != ""
 		return nil
 	})(w, r)
-	if assert.NoError(err) {
-		assert.False(received)
+	if assert.Error(err) {
+		assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+		assert.True(received, "The handler must not run")
 	}
 }
 
@@ -119,14 +123,15 @@ func TestAuthorization_Order(t *testing.T) {
 	// Authorization cookie
 	w := httpx.NewResponseRecorder()
 	r, _ := http.NewRequest("GET", "/page", nil)
-	r.AddCookie(&http.Cookie{
+	cookie := &http.Cookie{
 		Name:     "Authorization",
 		Value:    mintBearerToken(jwt.MapClaims{"sub": "foo@example.com", "by": "cookie", "ok": true}),
 		MaxAge:   60,
 		HttpOnly: true,
 		Secure:   false,
 		Path:     "/",
-	})
+	}
+	r.AddCookie(cookie)
 
 	err := mw(func(w http.ResponseWriter, r *http.Request) (err error) {
 		frame.Of(r).ParseActor(&actor)
@@ -139,7 +144,7 @@ func TestAuthorization_Order(t *testing.T) {
 	// Authorization: Bearer
 	w = httpx.NewResponseRecorder()
 	r.Header.Set("Authorization", "Bearer "+mintBearerToken(jwt.MapClaims{"sub": "foo@example.com", "by": "header", "ok": true}))
-	assert.Contains(r.Header.Get("Cookie"), "Authorization") // Cookie is still there but overridden by header
+	r.AddCookie(cookie) // Overridden by the header
 	err = mw(func(w http.ResponseWriter, r *http.Request) (err error) {
 		frame.Of(r).ParseActor(&actor)
 		return nil
@@ -170,7 +175,7 @@ func TestAuthorization_MalformedJWT(t *testing.T) {
 		return nil
 	})(w, r)
 	if assert.NoError(err) {
-		assert.True(validatorCalled)
+		assert.False(validatorCalled)
 		assert.False(received)
 	}
 }
@@ -200,7 +205,11 @@ func TestAuthorization_NoJWT(t *testing.T) {
 	}
 }
 
+// mintBearerToken signs a token as the bearer token service, unless the claims name another issuer.
 func mintBearerToken(claims jwt.MapClaims) string {
+	if claims["iss"] == nil {
+		claims["iss"] = "https://" + bearertokenapi.Hostname
+	}
 	x := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	s, _ := x.SignedString([]byte(bearerTokenSigKey))
 	return s
@@ -227,4 +236,71 @@ func exchange(ctx context.Context, bearerToken string) (accessToken string, err 
 		return "", nil
 	}
 	return mintAccessToken(claims), nil
+}
+
+// TestAuthorization_OwnTokenRemoved checks that a token of the bearer token service never goes past the middleware, whether it is accepted or
+// not, and that all other credentials do.
+func TestAuthorization_OwnTokenRemoved(t *testing.T) {
+	t.Parallel()
+
+	good := mintBearerToken(jwt.MapClaims{"sub": "foo@example.com", "ok": true})
+	refused := mintBearerToken(jwt.MapClaims{"sub": "foo@example.com", "ok": false})
+	foreign := mintBearerToken(jwt.MapClaims{"sub": "foo@example.com", "ok": true, "iss": "https://idp.example"})
+
+	mw := Authorization(exchange)
+	const accepted, anonymous, unauthorized = "accepted", "anonymous", "unauthorized"
+	for _, tc := range []struct {
+		name       string
+		header     []string
+		cookie     string
+		want       string
+		wantHeader []string
+		wantCookie string
+	}{
+		{"header", []string{"Bearer " + good}, "a=1", accepted, nil, "a=1"},
+		{"header_any_case", []string{"bearer  " + good}, "", accepted, nil, ""},
+		{"cookie", nil, "a=1; Authorization=" + good + "; b=2", accepted, nil, "a=1; b=2"},
+		{"quoted_cookie", nil, `Authorization="` + good + `"`, accepted, nil, ""},
+		{"repeated_cookie", nil, "Authorization=" + good + "; Authorization=" + refused, accepted, nil, ""},
+		{"header_over_cookie", []string{"Bearer " + good}, "a=1; Authorization=" + refused, accepted, nil, "a=1"},
+		{"refused_header", []string{"Bearer " + refused}, "", unauthorized, nil, ""},
+		{"refused_header_over_cookie", []string{"Bearer " + refused}, "Authorization=" + good, unauthorized, nil, ""},
+		{"refused_cookie", nil, "a=1; Authorization=" + refused, anonymous, nil, "a=1"},
+		{"basic", []string{"Basic dTpw"}, "a=1;b=2", anonymous, []string{"Basic dTpw"}, "a=1;b=2"},
+		{"basic_beside_cookie", []string{"Basic dTpw"}, "Authorization=" + good, accepted, []string{"Basic dTpw"}, ""},
+		{"secret_key", []string{"Bearer secret"}, "", anonymous, []string{"Bearer secret"}, ""},
+		{"foreign_header", []string{"Bearer " + foreign}, "", anonymous, []string{"Bearer " + foreign}, ""},
+		{"foreign_header_beside_cookie", []string{"Bearer " + foreign}, "Authorization=" + good, accepted, []string{"Bearer " + foreign}, ""},
+		{"foreign_header_beside_header", []string{"Bearer " + foreign, "Bearer " + good}, "", accepted, []string{"Bearer " + foreign}, ""},
+		{"foreign_cookie", nil, "Authorization=" + foreign, anonymous, nil, "Authorization=" + foreign},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			r, _ := http.NewRequest("GET", "/", nil)
+			for _, value := range tc.header {
+				r.Header.Add("Authorization", value)
+			}
+			if tc.cookie != "" {
+				r.Header.Set("Cookie", tc.cookie)
+			}
+			w := httpx.NewResponseRecorder()
+			got := unauthorized
+			err := mw(func(w http.ResponseWriter, r *http.Request) error {
+				got = anonymous
+				if r.Header.Get(frame.HeaderActor) != "" {
+					got = accepted
+				}
+				assert.Equal(tc.wantHeader, r.Header["Authorization"])
+				assert.Equal(tc.wantCookie, r.Header.Get("Cookie"))
+				return nil
+			})(w, r)
+			assert.Equal(tc.want, got)
+			if tc.want == unauthorized {
+				assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+				assert.Equal(`Bearer error="invalid_token"`, w.Header().Get("WWW-Authenticate"))
+			} else {
+				assert.NoError(err)
+			}
+		})
+	}
 }

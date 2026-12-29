@@ -818,8 +818,11 @@ func TestHttpingress_Incoming(t *testing.T) {
 		assert.NoError(err)
 		req.Header.Set("Authorization", "Bearer "+signedJWT)
 
-		_, err = httpClient.Do(req)
-		assert.NoError(err)
+		res, err := httpClient.Do(req)
+		if assert.NoError(err) {
+			assert.Equal(http.StatusUnauthorized, res.StatusCode)
+			assert.Equal(`Bearer error="invalid_token"`, res.Header.Get("WWW-Authenticate"))
+		}
 		assert.Equal(0, countActors)
 
 		// Do not accept incoming Microbus-Actor header
@@ -3668,7 +3671,8 @@ func TestHTTPIngress_CookieOfUncredentialedOrigin(t *testing.T) {
 		} {
 			statusCode, cookies := post(tc[0], tc[1], false)
 			assert.Equal(http.StatusOK, statusCode, uncredentialed, tc)
-			assert.Contains(cookies, "Authorization=")
+			// The cookie of the token is removed, and no other
+			assert.Equal("theme=dark; lang=en", cookies)
 		}
 	}
 }

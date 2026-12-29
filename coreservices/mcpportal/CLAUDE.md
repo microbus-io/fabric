@@ -184,11 +184,19 @@ Add a revision to the lists in `protocol.go` only together with what it requires
 
 ### A refused token is not taken for none
 
-The ingress passes a request whose bearer token it did not accept on as an anonymous one, for the sake of browsers
-(`coreservices/httpingress/CLAUDE.md`). A client of the portal would then see its tools disappear when its token expires, with
-nothing to tell the user why. The spec requires a `401` for such a token. The ingress leaves the `Authorization` header in the
-request, so the portal can tell: it answers a bearer token that comes without an actor with a `401`, by any method. A client
-without a token still gets the open tools.
+The portal is open to everyone, and lists the tools that the actor may call. So a client whose token is refused would get a
+`200` with fewer tools, and nothing would tell the user why. The spec requires a `401` for such a token, by which the client
+gets another. Two places answer it:
+
+- **The HTTP ingress refuses a token of `bearer.token.core`,** such as one that expired, before the request gets to the portal
+  (`coreservices/httpingress/middleware/CLAUDE.md`). It removes such a token from the request also when it accepts it, so the
+  portal never sees one.
+- **The portal refuses any other bearer token** (`tokenRefused`), such as that of an outside identity provider, which the ingress
+  leaves in the `Authorization` header for microservices to authenticate. The portal accepts none, so a bearer token that comes
+  without an actor is a `401`, by any method.
+
+A client without a token still gets the open tools. The actor alone decides what a client may see and call, and the portal
+reads the header only to tell a token that was not accepted from none.
 
 Only the header counts, by which the spec has clients send their token. The ingress takes a token from the `Authorization`
 cookie too, but that is for browsers, which are not clients of the portal: MCP is an envelope over the endpoints made for LLMs,

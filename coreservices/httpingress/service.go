@@ -1002,31 +1002,17 @@ func (svc *Service) fetchBearerTokenKeys(ctx context.Context, host string, kid s
 }
 
 // exchangeToken returns the internal access token that corresponds to an external bearer token. It is "" without an error if the bearer
-// token is not valid, which leaves the request anonymous.
+// token is refused.
 func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (accessToken string, err error) {
-	if !utils.LooksLikeJWT(bearerToken) {
-		return "", nil
-	}
-
-	// Parse the external bearer JWT (unverified) to extract issuer and kid
-	parsedToken, _ := jwt.Parse(bearerToken, nil)
-	if parsedToken == nil {
-		return "", nil
-	}
-	claims, ok := parsedToken.Claims.(jwt.MapClaims)
-	if !ok {
-		return "", nil
-	}
-
-	// Extract the issuer hostname and pin it to the framework's bearer token service.
+	// Pin the issuer to the framework's bearer token service.
 	// External IDPs cannot drop tokens directly through the ingress - they must wrap
 	// through bearer.token.core to obtain a framework-issued token.
-	issStr, _ := claims["iss"].(string)
-	_, issuerHost, ok := strings.Cut(issStr, "://")
-	if !ok {
-		issuerHost = issStr
-	}
+	issuerHost := utils.TokenIssuer(bearerToken)
 	if issuerHost != bearertokenapi.Hostname {
+		return "", nil
+	}
+	parsedToken, _ := jwt.Parse(bearerToken, nil) // Unverified
+	if parsedToken == nil {
 		return "", nil
 	}
 
@@ -1036,7 +1022,7 @@ func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (acce
 		return "", nil
 	}
 
-	// Look up the public key. An unknown key, or an absent bearer.token.core, leaves the request anonymous
+	// Look up the public key. A token is refused if its key is unknown, or bearer.token.core is absent
 	key, err := svc.bearerKeys.Key(ctx, issuerHost, kid)
 	if errors.Is(err, keystore.ErrUnknownKey) || errors.StatusCode(err) == http.StatusNotFound {
 		return "", nil
@@ -1057,7 +1043,7 @@ func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (acce
 		return "", nil
 	}
 
-	// Claims that cannot be minted leave the request anonymous, as a token that is not valid does
+	// A token whose claims cannot be minted is refused, as one that is not valid is
 	_, err = utils.NormalizeClaims(verifiedClaims)
 	if err != nil {
 		return "", nil
@@ -1067,7 +1053,7 @@ func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (acce
 	accessToken, err = accesstokenapi.NewClient(svc).Mint(ctx, map[string]any(verifiedClaims))
 	switch errors.StatusCode(err) {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return "", nil // A claims transformer refused the actor, which leaves the request anonymous
+		return "", nil // A claims transformer refused the actor
 	}
 	if errors.FaultCode(err) == "undelivered" {
 		// access.token.core did not take the request, which says nothing of the URL that the client requested

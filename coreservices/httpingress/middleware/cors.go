@@ -56,7 +56,7 @@ func Cors(
 			}
 			if allowed != "" && !credentialed {
 				// The browser attaches it to a form that the origin posts, though the origin has no credentials
-				dropAuthorizationCookie(r)
+				dropAuthorizationCookie(r, func(value string) bool { return true })
 			}
 			err := next(w, r)
 			setCorsHeaders(w.Header(), r, allowed, credentialed)

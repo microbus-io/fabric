@@ -18,16 +18,22 @@ service's claims transformers), so its claims are not a subset of the bearer's. 
 application policy - the authenticator's mint call and the registered transformers - not something the ingress or the
 framework enforces. The exchange is therefore not a safer mint than a direct `:666` call.
 
-### A refused actor is an anonymous one
+### Our bearer token never crosses the bus
 
-A claims transformer that returns a `401` or a `403`, such as for a user who was deleted, leaves the request anonymous, as a
-bearer token that is not valid does. Do not fail the request: the browser sends its cookie for every page, so the user could
-open none until it expires, not even the login page. An `ErrorPageRedirect` before `Authorization` would redirect the login
-page to itself without end, which it refuses to do whatever the cause. Two redirects can still send a browser back and forth
-between their error pages, if each page fails with the status of the other.
+`Authorization` removes every token of `bearer.token.core` from the request, header and cookie, whether it was accepted or not,
+and sets the actor in its place. The middleware package's `CLAUDE.md` gives the rules and the reasons.
 
-A bearer token whose claims `Mint` would refuse, such as for a number of 2^53 or more, leaves the request anonymous too, for
-the same reason. `bearer.token.core` issues no such token, so this is for one that a version without its check issued, which
+### A refused token fails the request in the header, and not in the cookie
+
+A token is refused when it is not valid, such as for having expired, and when a claims transformer refuses its user with a
+`401` or a `403`, such as one who was deleted. In the header, the ingress answers a `401`. In the cookie, the request goes on
+as an anonymous one. Do not fail that one: the browser sends its cookie for every page, so the user could open none until it
+expires, not even the login page. An `ErrorPageRedirect` before `Authorization` would redirect the login page to itself without
+end, which it refuses to do whatever the cause. Two redirects can still send a browser back and forth between their error
+pages, if each page fails with the status of the other.
+
+A bearer token whose claims `Mint` would refuse, such as for a number of 2^53 or more, is refused too.
+`bearer.token.core` issues no such token, so this is for one that a version without its check issued, which
 lives for `AuthTokenTTL`. `exchangeToken` checks the claims itself (`utils.NormalizeClaims`), rather than take a `400` of
 `Mint` for a refusal, since a claims transformer can fail with a `400`, which fails the request.
 
@@ -658,8 +664,7 @@ longer (`TestHTTPIngress_WithdrawnBearerKeyExpires`). A key that the response ma
 which the first token of the new key brings about (`TestHTTPIngress_CompromisedBearerKey`).
 
 The lookup's outcome decides the exchange (`TestHTTPIngress_ExchangeTokenOutcomes`). An unknown or withdrawn key, and
-a 404 from the fetch, which means no bearer token service is running, leave the request anonymous, as an invalid
-signature does, so endpoints that require claims reject it and public ones serve it. Any other failure is returned
+a 404 from the fetch, which means no bearer token service is running, refuse the token, as an invalid signature does. Any other failure is returned
 with its status, including the 504 of a request whose deadline passes while it waits for the keys; reporting it as
 anonymous would hide an outage behind a stream of 401s. The fetch timeout is a fixed 2s, since the ingress cannot read
 the connector's round-trip time. It leaves time for a replica to collect the keys of the others.

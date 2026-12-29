@@ -54,6 +54,10 @@ When the HTTP ingress proxy receives a request with a bearer token, it automatic
 5. The access token service sets critical claims (`iss`, `idp`, `iat`, `exp`, `jti`) and signs the token
 6. The signed access token is attached to the request and propagated automatically to all downstream microservices via the `Microbus-Actor` header
 
+A bearer token that is not valid, such as one that expired, is refused. In the header, the request fails with a `401`, also to a public endpoint, so a client should then drop the token and sign in again. In the cookie, which a browser sends by itself, the request goes on as if nobody were signed in.
+
+The ingress removes the bearer token from the request, whether it accepted it or not, so no microservice sees it. To act for the user, call other microservices on the `ctx` of the request, which carries the actor. All other credentials are passed on for a microservice to authenticate, such as those of a webhook or the token of an external identity provider.
+
 ## Claims Enrichment
 
 Claims transformers allow enriching the access token with additional claims during minting. Register transformers in `main/main.go` when initializing the access token service:
@@ -110,7 +114,7 @@ if isManager {
 
 A bearer token and a workflow can outlive their user. There are two ways for a transformer to respond:
 
-- **Refuse the user** with an error of status `403` or `401`. The request, or the step of the workflow, goes on as if nobody were signed in: public endpoints work, and one with `requiredClaims` responds with a `401`, which can lead a browser to the login page.
+- **Refuse the user** with an error of status `403` or `401`. The request, or the step of the workflow, goes on as if nobody were signed in: public endpoints work, and one with `requiredClaims` responds with a `401`, which can lead a browser to the login page. A request with the bearer token in its header, rather than in the cookie, fails with a `401`.
 - **Delete the claims that grant rights**, such as `roles`, and keep those that identify the user, such as `sub`. An endpoint that requires one of the deleted claims then responds with a `403`, and the logs still show who it was. One that requires only a claim which was kept, such as `requiredClaims: sub`, still lets the user in, so refuse the user instead if any endpoint does.
 
 In both, the steps of a workflow that require no claims still run. A task that should not act for a user who is gone has to check for it.

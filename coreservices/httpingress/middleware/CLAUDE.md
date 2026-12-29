@@ -26,6 +26,32 @@ bodies it reads, and a middleware after it that replaces the body bounds its own
 runs out takes reading the `TimeBudget` config ahead of `Timeout`; instead, the body is read before `Timeout` starts the
 budget. For the same reason, the ingress does not derive its `WriteTimeout` from `TimeBudget`.
 
+### `Authorization` takes the framework's own tokens, and only these
+
+`Authorization` handles the tokens whose `iss` claim is `bearer.token.core`, and no other credentials:
+
+| | Accepted | Refused, such as for having expired |
+| --- | --- | --- |
+| Own token in the header | Removed, and the actor is set | Removed, and the request fails with a `401` |
+| Own token in the cookie | Removed, and the actor is set | Removed, and the request goes on without an actor |
+| Any other credentials | Left in the request | Left in the request |
+
+- **An own token never goes past the middleware, accepted or not.** It is good from outside, for 30 days by default, so a
+  microservice that logs its headers, or copies them to a remote server, would give away the session of the user. Do not make
+  it depend on whether the token was accepted: a token can be refused and still live, such as that of a user whom a claims
+  transformer refuses, and a microservice could not rely on what it gets.
+- **The issuer is read before the signature is verified** (`utils.TokenIssuer`), since a token that cannot be verified has to be
+  recognized too. Whoever forges the issuer only has their own request refused. A token that is accepted always names it.
+- **All else goes through,** since it is for a microservice to authenticate: the token of an outside identity provider, the
+  credentials of a webhook, the secret key of `metrics.core`. These do not hide an own token beside them: a request with
+  another issuer's token in the header is authenticated by its cookie, as one with `Basic` credentials is.
+- **A refused token in the header is a `401`,** with a `WWW-Authenticate` of `invalid_token`, by which its client learns to get
+  another. Nothing downstream could tell it, since the token is gone. A client chooses to send the header, and can leave it
+  out of a request to a public endpoint. It is a `401` also if the cookie holds a good token.
+- **A refused token in the cookie is not,** since a browser attaches the cookie by itself, also to the request of the login page.
+
+A project that wants the token in a microservice inserts a middleware before `Authorization` that copies it to another header.
+
 ### `RequestBody` reads a body to its end, and holds it until the chain returns
 
 `RequestBody` ends a read only at `io.EOF`. `net/http`'s body reader returns `io.ErrUnexpectedEOF` when the connection

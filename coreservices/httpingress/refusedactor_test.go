@@ -128,6 +128,18 @@ func TestHttpingress_RefusedActor(t *testing.T) {
 			}
 			statusCode, _ := get(down, "/pages/public")
 			assert.Equal(http.StatusServiceUnavailable, statusCode)
+
+			// A client that sends the token in the header is told that it is refused, also by a public page
+			token, err := bearertokenapi.NewClient(tester).Mint(t.Context(), map[string]any{"sub": deleted})
+			assert.NoError(err)
+			req, err := http.NewRequest("GET", "http://localhost:"+port+"/pages/public", nil)
+			assert.NoError(err)
+			req.Header.Set("Authorization", "Bearer "+token)
+			res, err := client.Do(req)
+			if assert.NoError(err) {
+				res.Body.Close()
+				assert.Equal(http.StatusUnauthorized, res.StatusCode)
+			}
 		})
 	}
 }
