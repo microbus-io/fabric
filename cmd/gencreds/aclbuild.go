@@ -124,10 +124,13 @@ func buildACLRules(in aclInput) (rules []aclRule, warnings []string, err error) 
 
 	// inboundEvents - per-route SUB on the source's hostname.
 	for i, ev := range in.InboundEvents {
-		subj, w := buildInboundEventSubject(ev)
+		subj, w := buildInboundEventSubject(in.Self, ev)
 		if w != "" {
 			warnings = append(warnings, fmt.Sprintf("inboundEvent %d: %s", i, w))
 			continue
+		}
+		if subj == "" {
+			continue // Covered by the standard rules
 		}
 		rules = append(rules, aclRule{"SUB", subj})
 	}
@@ -140,6 +143,10 @@ func buildACLRules(in aclInput) (rules []aclRule, warnings []string, err error) 
 	for _, r := range in.OwnRoutes {
 		dest, port, encoded, ok := resolveOwnRoute(in.Self, r.Route)
 		if !ok || dest == selfFlat {
+			continue
+		}
+		if port == utils.PrivatePort {
+			warnings = append(warnings, fmt.Sprintf("own route %q: port %s takes no host other than the microservice's own", r.Route, port))
 			continue
 		}
 		subj := formatSubSubject(dest, port, r.Method, encoded)
@@ -195,14 +202,22 @@ func forHostAdmitted(host string, route string) bool {
 }
 
 // buildInboundEventSubject constructs the SUB subject for an inbound
-// event. Source slot is `*` (subscriptions wildcard the source).
-func buildInboundEventSubject(ev aclInboundEvent) (subject, warning string) {
+// event. Source slot is `*` (subscriptions wildcard the source). It is empty for
+// an event of the microservice's own on the private port, which the standard rules
+// grant, and one of another microservice gets a warning.
+func buildInboundEventSubject(self string, ev aclInboundEvent) (subject, warning string) {
 	if ev.Hostname == "" {
 		return "", "missing hostname"
 	}
 	dest, port, path, ok := resolveACLRoute(ev.Hostname, ev.Route)
 	if !ok {
 		return "", fmt.Sprintf("route %q failed to resolve", ev.Route)
+	}
+	if port == utils.PrivatePort {
+		if dest == schema.FlattenHostname(self) {
+			return "", ""
+		}
+		return "", fmt.Sprintf("%s route %q: port %s is private to the replicas of a microservice", ev.Hostname, ev.Route, port)
 	}
 	return formatSubSubject(dest, port, ev.Method, path), ""
 }

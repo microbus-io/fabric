@@ -120,7 +120,8 @@ warnings. It exits nonzero if there are any, which suits CI too
   microservice refuses it. A `ForHost` that is not a literal is taken for a
   replica if the client is the microservice's own, and is covered by the
   standard rules.
-- Per-route SUB rules from inbound event hooks.
+- Per-route SUB rules from inbound event hooks. A hook on the private port of
+  another microservice gets no rule and a warning, as a call to it does.
 - Alt-host SUB rules for own routes registered on a different
   hostname (e.g. `//openapi.json:0`, `//root`), and on every host
   (`//*:435/{path...}`), whose rule has `*` for its destination.

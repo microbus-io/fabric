@@ -197,11 +197,27 @@ func TestBuildACLRules_PrivatePort(t *testing.T) {
 				Endpoints: []aclEndpoint{{Route: ":0/{path...}", Method: "ANY"}}, // Any port does not include it
 			},
 		},
+		InboundEvents: []aclInboundEvent{
+			{Hostname: "own.example", Route: ":127/on-sync", Method: "POST"},
+			{Hostname: "other.example", Route: ":127/on-sync", Method: "POST"},
+			{Hostname: "*", Route: ":127/on-sync", Method: "POST"}, // A source named at run time
+		},
+		OwnRoutes: []aclOwnRoute{
+			{Route: ":127/sync", Method: "POST"},
+			{Route: "//own.example:127/sync", Method: "POST"},
+			{Route: "//other.example:127/sync", Method: "POST"},
+			{Route: "//*:127/sync", Method: "POST"},
+			{Route: "//other.example:0/any", Method: "POST"}, // Any port does not include it
+		},
 	})
 	assert.NoError(err)
-	if assert.Len(warnings, 2) {
+	if assert.Len(warnings, 6) {
 		assert.Contains(warnings[0], "other.example")
 		assert.Contains(warnings[0], "private")
+		assert.Contains(warnings[2], "inboundEvent 1: other.example")
+		assert.Contains(warnings[3], "inboundEvent 2: *")
+		assert.Contains(warnings[4], "//other.example:127/sync")
+		assert.Contains(warnings[5], "//*:127/sync")
 	}
 	var private []string
 	for _, r := range rules {
