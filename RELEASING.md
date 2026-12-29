@@ -131,9 +131,10 @@ branch, and before the release is cut, check all of the prose against the code:
 - **The release notes and `migration.md`**, against every commit since the previous release. Look for a change that
   neither mentions, a breaking change that only one of them does, and a description of a design that a later commit
   reworked.
-- **The whole documentation site**, not only the pages that the release edited, since a page that no one touched is the
-  likeliest to be stale. Check the names, signatures, defaults and sample code against the code, and run the commands
-  that a page has its reader rely on, such as a security audit or a CI gate.
+- **The pages of the documentation site that the release edited, and those about the areas of the code that it changed**,
+  which can be stale although no one touched them. Find the latter by searching the site for the names that changed. Check
+  the names, signatures, defaults and sample code against the code, and run the commands that a page has its reader rely
+  on, such as a security audit or a CI gate. The rest of the site does not need a check at every release.
 - **The prose added since the previous release**, against the documentation conventions in `CLAUDE.md`: godocs,
   comments, `CLAUDE.md` files, rules and skills. Look for statements that the last changes made false, too.
 
