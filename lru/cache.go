@@ -141,18 +141,18 @@ func (c *Cache[K, V]) unlink(nd *node[K, V]) {
 	nd.older = nil
 }
 
+// evictOldest removes the least recently used entry. The cache must not be empty.
+func (c *Cache[K, V]) evictOldest() {
+	oldest := c.oldest
+	c.unlink(oldest)
+	delete(c.lookup, oldest.key)
+	c.weight -= oldest.weight
+}
+
+// diet evicts the least recently used entries until the cache is within its weight limit.
 func (c *Cache[K, V]) diet() {
 	for c.weight > c.maxWeight && c.oldest != nil {
-		oldest := c.oldest
-		c.oldest = oldest.newer
-		oldest.newer = nil
-		delete(c.lookup, oldest.key)
-		c.weight -= oldest.weight
-	}
-	if c.oldest != nil {
-		c.oldest.older = nil
-	} else {
-		c.newest = nil
+		c.evictOldest()
 	}
 }
 
@@ -176,16 +176,7 @@ func (c *Cache[K, V]) maybeTrimOldest(k int, now time.Time) {
 		if c.oldest == nil || now.Sub(c.oldest.inserted) <= c.maxAge {
 			return
 		}
-		oldest := c.oldest
-		delete(c.lookup, oldest.key)
-		c.oldest = oldest.newer
-		if c.oldest != nil {
-			c.oldest.older = nil
-		} else {
-			c.newest = nil
-		}
-		c.weight -= oldest.weight
-		oldest.newer = nil
+		c.evictOldest()
 	}
 }
 

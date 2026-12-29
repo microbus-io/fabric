@@ -39,20 +39,21 @@ and more surgery in every store and delete, which is not worth it.
 
 ### List surgery goes through `unlink` and `pushNewest`
 
-The list keeps `newest == nil` if and only if `oldest == nil`. `store`, the bump in `load`, and `delete` all relink
-through the two shared helpers, and `pushNewest` is the single place that sets `oldest` when pushing onto an empty
-list. A hand-rolled push that skips that case breaks on exactly one input: bumping the only entry, which empties the
-list mid-move and leaves `oldest` nil. The next `store` then makes itself the tail, and `diet`'s tail fixup cuts the
-bumped entry off from both ends while it stays mapped and weighed. Neither `diet` nor the expiry reaper can reach it
+The list keeps `newest == nil` if and only if `oldest == nil`. Apart from `clear`, which empties it, only the two shared
+helpers change its pointers, and `pushNewest` is the single place that sets `oldest` when pushing onto an empty list. A
+hand-rolled push that skips that case breaks on exactly one input: bumping the only entry, which empties the list
+mid-move and leaves `oldest` nil. The next `store` then makes itself the tail, and once `diet` evicts it, the bumped
+entry is cut off from the tail while it stays mapped and weighed. Neither `diet` nor the expiry reaper can reach it
 again, so it lingers and its weight keeps counting against capacity. A bump of the node that is already newest does
-nothing. The tail pops in `diet` and `maybeTrimOldest` stay inlined because
-they operate only on `oldest`.
+nothing.
+
+Do not replace the list with `container/list`: it is not generic, so every access would need a type assertion, and it
+allocates an element for each entry beside the entry's own node.
 
 ### `maybeTrimOldest` must not call `delete`
 
-`delete` calls `maybeTrimOldest`, so `maybeTrimOldest` must not call `delete`, or the two would recurse. It instead
-inlines the tail unlink (the same removal `diet` performs), operating only on `c.oldest`. Keep this constraint in
-mind before "simplifying" the reaper to reuse `delete`.
+`delete` calls `maybeTrimOldest`, so `maybeTrimOldest` must not call `delete`, or the two would recurse. It removes the
+tail with `evictOldest`, as `diet` does, which does not reap.
 
 ### Expiry is measured against the cache-wide max age, not the per-call max age
 
