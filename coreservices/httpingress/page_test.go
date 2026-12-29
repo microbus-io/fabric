@@ -342,7 +342,10 @@ func (page *testPage) fetch(url string, options *goja.Object) *goja.Promise {
 	signal, ok := options.Get("signal").(*goja.Object)
 	if ok {
 		onAbort, _ := goja.AssertFunction(signal.Get("addEventListener"))
-		_, err := onAbort(signal, page.vm.ToValue("abort"), page.vm.ToValue(func() { cancel() }))
+		_, err := onAbort(signal, page.vm.ToValue("abort"), page.vm.ToValue(func() {
+			cancel()
+			_ = reject(page.vm.NewGoError(context.Canceled)) // At once, as in a browser, and not when the request returns
+		}))
 		if err != nil {
 			page.t.Error(err)
 		}
