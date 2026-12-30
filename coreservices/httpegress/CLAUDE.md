@@ -57,8 +57,12 @@ the path. In LOCAL and TESTING they keep the URL, which a developer needs to see
 
 The errors of parsing a proxied request or the `Location` of a redirect quote them too, so `readProxiedRequest` and
 `remoteError` follow the same rule. Only the text of Go's error tells the latter apart, and
-`TestHttpegress_FailedRequest` fails if Go rewords it. The client does not follow it: a URL that does not parse fails in
-the caller's own code, as it does with `http.NewRequest`.
+`TestHttpegress_FailedRequest` fails if Go rewords it.
+
+The client refuses a URL that does not parse in the caller's process, with a `400`, whose message the HTTP ingress shows to
+external clients. It cannot tell the deployment, so its error leaves out the URL in all of them. It does not wrap Go's
+error either, whose reason can quote part of a password, as in `invalid port ":secret" after host`. The hostname is there
+only if it is well formed and the URL has no `@`: where a password holds a `/`, what precedes it looks like a hostname.
 
 A request that fails before there is a response is a `502`, as is a body that fails to read, so that a caller can tell
 a remote server that is down from a failure of the egress. An error with a status of its own, such as the `403` of a

@@ -21,12 +21,26 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/httpx"
 )
+
+// hostOfURL matches a URL up to its path or query, if it starts with a well-formed hostname and an optional port.
+var hostOfURL = regexp.MustCompile(`(?i)^https?://([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::[0-9]+)?(?:[/?#]|$)`)
+
+// invalidURL returns the error of a URL that does not parse. It tells no more of the URL than its hostname, since the rest
+// can hold a secret, and leaves out the hostname too if it may be part of a user and password.
+func invalidURL(url string) error {
+	match := hostOfURL.FindStringSubmatch(url)
+	if match == nil || strings.Contains(url, "@") || strings.Contains(url, "%40") {
+		return errors.New("invalid URL", http.StatusBadRequest)
+	}
+	return errors.New("invalid URL of host '%s'", match[1], http.StatusBadRequest)
+}
 
 // checkHost returns an error for a request without a URL, or whose Host is not that of its URL.
 func checkHost(req *http.Request) (err error) {
@@ -54,7 +68,7 @@ func checkHost(req *http.Request) (err error) {
 func (c Client) Get(ctx context.Context, url string) (resp *http.Response, err error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
-		return nil, errors.Trace(err, http.StatusBadRequest)
+		return nil, errors.Trace(invalidURL(url))
 	}
 	resp, err = c.Do(ctx, req)
 	return resp, errors.Trace(err)
@@ -65,7 +79,7 @@ func (c Client) Get(ctx context.Context, url string) (resp *http.Response, err e
 func (c Client) Post(ctx context.Context, url string, contentType string, body any) (resp *http.Response, err error) {
 	req, err := http.NewRequest(http.MethodPost, url, nil)
 	if err != nil {
-		return nil, errors.Trace(err, http.StatusBadRequest)
+		return nil, errors.Trace(invalidURL(url))
 	}
 	err = httpx.SetRequestBody(req, body)
 	if err != nil {

@@ -24,6 +24,7 @@ import (
 	"compress/zlib"
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"math"
 	"math/rand"
@@ -1560,6 +1561,51 @@ func TestHttpegress_URLCredentials(t *testing.T) { // MARKER: MakeRequest
 		// A header that the caller set is kept
 		req.Header.Set("Authorization", "Bearer token")
 		assert.Equal("Bearer token", received(client.Do(ctx, req)), userInfo)
+	}
+}
+
+// TestHttpegress_UnparsableURL checks that the error of a URL that does not parse tells its hostname only, and none of
+// what can hold a secret.
+func TestHttpegress_UnparsableURL(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	ctx := t.Context()
+
+	client := httpegressapi.NewClient(connector.New("tester.client"))
+	cases := []struct {
+		url      string
+		expected string
+	}{
+		{"https://api.example.com/v1?key=SECRET&q=\n", "invalid URL of host 'api.example.com'"},
+		{"https://api.example.com:8443/SECRET/%zz", "invalid URL of host 'api.example.com'"},
+		{"HTTP://API.example.com?key=SECRET\x00", "invalid URL of host 'API.example.com'"},
+		{"https://192.0.2.1/%zz?key=SECRET", "invalid URL of host '192.0.2.1'"},
+		{"https://user:SECRET@api.example.com/%zz", "invalid URL"},
+		{"https://SECRET@api.example.com/%zz", "invalid URL"},
+		{"https://SECRET:123/456@api.example.com/%zz", "invalid URL"},
+		{"https://SECRET/456@api.example.com/%zz", "invalid URL"},
+		{"https://SECRET?456@api.example.com/\x00", "invalid URL"},
+		{"https://SECRET:123/456%40api.example.com/%zz", "invalid URL"},
+		{"https://user:SECRET/", "invalid URL"},
+		{"https://api.example.com:SECRET/", "invalid URL"},
+		{"https://api.example.com%SECRET/", "invalid URL"},
+		{"https://api example.com/SECRET", "invalid URL"},
+		{"https://[SECRET/", "invalid URL"},
+		{"://SECRET", "invalid URL"},
+		{"SECRET\x7f", "invalid URL"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.url, func(t *testing.T) {
+			assert := testarossa.For(t)
+			_, getErr := client.Get(ctx, tc.url)
+			_, postErr := client.Post(ctx, tc.url, "text/plain", "x")
+			for _, err := range []error{getErr, postErr} {
+				if assert.Error(err) {
+					assert.Equal(tc.expected, err.Error())
+					assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+					assert.NotContains(fmt.Sprintf("%+v", err), "SECRET") // In the properties, or in an error that it wraps
+				}
+			}
+		})
 	}
 }
 
