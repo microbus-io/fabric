@@ -396,6 +396,13 @@ func TestRender_DV8BodyConstraints(t *testing.T) {
 		Size    string            `json:"size,omitzero" dv8:"oneof S|M|L,default=M"`
 		Tags    []string          `json:"tags,omitzero" dv8:"len>0,each len<=16"`
 		Attribs map[string]string `json:"attribs,omitzero" dv8:"len<8,key len>=2,each notzero"`
+		Balance *int              `json:"balance,omitzero" dv8:"notnil,val>=0"`
+		Limit   *int              `json:"limit,omitzero" dv8:"default=10,val>=0"`
+		Score   float64           `json:"score,omitzero" dv8:"val>-Inf,val<Inf"`
+		Ratio   float64           `json:"ratio,omitzero" dv8:"val>=.5,val<=+5"`
+		Notes   []string          `json:"notes,omitzero" dv8:"notzero"`
+		Labels  map[string]string `json:"labels,omitzero" dv8:"notzero"`
+		Aliases *[]string         `json:"aliases,omitzero" dv8:"len>0"`
 	}
 	type CreateIn struct {
 		Person Person `json:"person,omitzero" dv8:"notzero"`
@@ -437,7 +444,7 @@ func TestRender_DV8BodyConstraints(t *testing.T) {
 	assert.Expect(inSchema["required"], []any{"person"})
 
 	personSchema := schemas["directory_test__Create_IN_Person"].(map[string]any)
-	assert.Expect(personSchema["required"], []any{"name"})
+	assert.Expect(personSchema["required"], []any{"name", "tags", "balance", "notes", "labels"})
 	props := personSchema["properties"].(map[string]any)
 
 	nameProp := props["name"].(map[string]any)
@@ -466,6 +473,22 @@ func TestRender_DV8BodyConstraints(t *testing.T) {
 	assert.Expect(attribsKeys["minLength"], float64(2)) // key len>=2
 	attribsVals := attribsProp["additionalProperties"].(map[string]any)
 	assert.Expect(attribsVals["minLength"], float64(1)) // each notzero
+
+	// A pointer is described as the value it points to, and notnil admits a zero
+	assert.Expect(props["balance"], map[string]any{"type": "integer", "minimum": float64(0)})
+	assert.Expect(props["limit"], map[string]any{"type": "integer", "minimum": float64(0), "default": float64(10)})
+
+	// JSON has no infinity, and does not write a number as .5 or +5
+	assert.Expect(props["score"], map[string]any{"type": "number"})
+	assert.Expect(props["ratio"], map[string]any{"type": "number", "minimum": 0.5, "maximum": float64(5)})
+
+	// notzero refuses a list or a map that is missing, and admits an empty one
+	notesProp := props["notes"].(map[string]any)
+	assert.Expect(notesProp["minItems"], nil)
+	labelsProp := props["labels"].(map[string]any)
+	assert.Expect(labelsProp["minProperties"], nil)
+	aliasesProp := props["aliases"].(map[string]any)
+	assert.Expect(aliasesProp["minItems"], float64(1))
 }
 
 // TestRender_DV8ParamConstraints covers the projection of dv8 directives declared on the fields backing
@@ -483,7 +506,7 @@ func TestRender_DV8ParamConstraints(t *testing.T) {
 		HTTPResponseBody []string `json:"-"`
 	}
 	type ImportIn struct {
-		HTTPRequestBody []string `json:"-" dv8:"notzero,each len>0"`
+		HTTPRequestBody []string `json:"-" dv8:"len>0,each len>0"`
 	}
 	type ImportOut struct {
 		Imported int `json:"imported,omitzero"`
@@ -543,7 +566,7 @@ func TestRender_DV8ParamConstraints(t *testing.T) {
 	components := doc["components"].(map[string]any)
 	schemas := components["schemas"].(map[string]any)
 	importIn := schemas["catalog_test__Import_IN"].(map[string]any)
-	assert.Expect(importIn["minItems"], float64(1)) // notzero
+	assert.Expect(importIn["minItems"], float64(1)) // len>0
 	importItems := importIn["items"].(map[string]any)
 	assert.Expect(importItems["minLength"], float64(1)) // each len>0
 }

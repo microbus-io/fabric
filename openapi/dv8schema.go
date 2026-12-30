@@ -18,6 +18,8 @@ package openapi
 
 import (
 	jsonv1 "encoding/json"
+	"encoding/json/jsontext"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -163,15 +165,40 @@ func applyDV8Directives(target *jsonschema.Schema, t reflect.Type, dirs []dv8.Di
 		}
 		if len(dir.Prefixes) == 0 {
 			applyDV8Directive(s, ft, dir, parent, name)
+			if parent != nil && refusesNilContainer(t, dir) && !slices.Contains(parent.Required, name) {
+				parent.Required = append(parent.Required, name)
+			}
 		} else {
 			applyDV8Directive(s, ft, dir, nil, "")
 		}
 	}
 }
 
+// refusesNilContainer indicates if the directive is a len that a slice or a map fails when it is nil, with a length of 0.
+// A nil pointer to one skips the check.
+func refusesNilContainer(t reflect.Type, dir dv8.Directive) bool {
+	if dir.Name != "len" || (t.Kind() != reflect.Slice && t.Kind() != reflect.Map) || encodesAsText(t) {
+		return false
+	}
+	bound, err := strconv.ParseUint(dir.Value, 10, 64)
+	if err != nil {
+		return false
+	}
+	switch dir.Operator {
+	case ">":
+		return true
+	case ">=", "==":
+		return bound > 0
+	case "!=":
+		return bound == 0
+	default:
+		return false
+	}
+}
+
 // applyDV8Directive translates one dv8 directive into JSON Schema keywords on the field's schema.
 func applyDV8Directive(s *jsonschema.Schema, t reflect.Type, dir dv8.Directive, parent *jsonschema.Schema, name string) {
-	if dir.Name == "notzero" && parent != nil && !slices.Contains(parent.Required, name) {
+	if (dir.Name == "notzero" || dir.Name == "notnil") && parent != nil && !slices.Contains(parent.Required, name) {
 		parent.Required = append(parent.Required, name)
 	}
 	if encodesAsText(t) {
@@ -185,14 +212,6 @@ func applyDV8Directive(s *jsonschema.Schema, t reflect.Type, dir dv8.Directive, 
 		case reflect.String:
 			if s.MinLength == nil {
 				s.MinLength = &one
-			}
-		case reflect.Slice, reflect.Array:
-			if s.MinItems == nil {
-				s.MinItems = &one
-			}
-		case reflect.Map:
-			if s.MinProperties == nil {
-				s.MinProperties = &one
 			}
 		case reflect.Bool:
 			s.Const = true
@@ -233,12 +252,11 @@ func applyDV8Directive(s *jsonschema.Schema, t reflect.Type, dir dv8.Directive, 
 		if !isNumericKind(t.Kind()) {
 			return
 		}
-		_, err := strconv.ParseFloat(dir.Value, 64)
-		if err != nil {
-			// Duration and time bounds are not JSON numbers
+		n, ok := jsonNumber(dir.Value)
+		if !ok {
+			// Duration, time and infinite bounds are not JSON numbers
 			return
 		}
-		n := jsonv1.Number(dir.Value)
 		switch dir.Operator {
 		case "==":
 			s.Minimum, s.Maximum = n, n
@@ -259,11 +277,11 @@ func applyDV8Directive(s *jsonschema.Schema, t reflect.Type, dir dv8.Directive, 
 			case t.Kind() == reflect.String:
 				enum = append(enum, v)
 			case isNumericKind(t.Kind()):
-				_, err := strconv.ParseFloat(v, 64)
-				if err != nil {
+				n, ok := jsonNumber(v)
+				if !ok {
 					return
 				}
-				enum = append(enum, jsonv1.Number(v))
+				enum = append(enum, n)
 			default:
 				return
 			}
@@ -283,12 +301,25 @@ func applyDV8Directive(s *jsonschema.Schema, t reflect.Type, dir dv8.Directive, 
 				s.Default = b
 			}
 		case isNumericKind(t.Kind()):
-			_, err := strconv.ParseFloat(dir.Value, 64)
-			if err == nil {
-				s.Default = jsonv1.Number(dir.Value)
+			n, ok := jsonNumber(dir.Value)
+			if ok {
+				s.Default = n
 			}
 		}
 	}
+}
+
+// jsonNumber returns the number of a directive as JSON writes it, or false if JSON has no such number.
+func jsonNumber(value string) (n jsonv1.Number, ok bool) {
+	f, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+		return "", false
+	}
+	if !jsontext.Value(value).IsValid() {
+		// Go reads forms that JSON does not, such as .5 and +5
+		value = strconv.FormatFloat(f, 'g', -1, 64)
+	}
+	return jsonv1.Number(value), true
 }
 
 // isNumericKind indicates if the kind is an integer or floating-point kind.

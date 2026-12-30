@@ -102,8 +102,8 @@ github.com/microbus-io/boolexp v1.6.1 h1:Ary+Z/zFnTml+1K9gruA93dbab8S1540Kg1gIl/
 github.com/microbus-io/boolexp v1.6.1/go.mod h1:GsFp21+jQH9W+/wvHwr/1EHpJlkperCrDBgSqNzE4ec=
 github.com/microbus-io/copyrighter v1.4.0 h1:EucSuHMyUO1fb+0eVOAz9ORpygTfaQxz/LK4jumciJ4=
 github.com/microbus-io/copyrighter v1.4.0/go.mod h1:zk1Tt0nD2cI3NA1i6SHOCRgj7n02TZLyq6uHAMqLmXs=
-github.com/microbus-io/dv8 v0.4.1 h1:Nn3GA7oUlaK/qjJX1AgW7Cl/JOHTERRY4N2lkxFHEe0=
-github.com/microbus-io/dv8 v0.4.1/go.mod h1:d1ocsIYDSiGUfl2XU3tV07gpPMc+nolhAHpxn7gaZQU=
+github.com/microbus-io/dv8 v0.6.0 h1:q0vDhJuX8H9n+CBdFVLEGm2VE/Kll4W+kxdh9mYoi00=
+github.com/microbus-io/dv8 v0.6.0/go.mod h1:VswPLh4/Y0WkqorhfPdcdanXSyCoA3ZYKDrEr9l+Qrw=
 github.com/microbus-io/dwarf v0.24.0 h1:5tQHqA9VMW1fBKHd2FdYcxWwAnAAHpxJoXZDtKOlZQw=
 github.com/microbus-io/dwarf v0.24.0/go.mod h1:hUNTklbPuiAzbm67go5IQuCMG/cim/0YqnzcuKboAFM=
 github.com/microbus-io/errors v1.5.0 h1:XYvO0k00nbxWXirBIfwgu0N086ZoDz6TcDABtEZjO7I=

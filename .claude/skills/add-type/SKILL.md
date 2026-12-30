@@ -56,18 +56,37 @@ type Person struct {
 }
 ```
 
+### Fields Where Zero Differs From Not Given
+
+A field that is left out of the JSON is read as its zero value, so a handler cannot tell a 0, a `false` or an empty string
+from a value that was not given. Where the two mean different things, make the field a pointer: `nil` is not given, and
+`new(0.0)` is a zero. Check it for `nil` before you use it, unless it has a `default` or a `notnil`.
+
+```go
+type SearchOptions struct {
+	MinScore *float64 `json:"minScore,omitzero" dv8:"val>=0"`         // nil if not given
+	Limit    *int     `json:"limit,omitzero" dv8:"default=10,val>=0"` // 10 if not given, and a 0 is kept
+	Offset   *int     `json:"offset,omitzero" dv8:"notnil,val>=0"`    // Must be given, and can be 0
+}
+```
+
+Do not use a pointer where a zero and a missing value mean the same, which is most fields.
+
 ## Validation With `dv8` Tags
 
 The [`dv8`](https://github.com/microbus-io/dv8) directives most commonly used (see its README for the full set):
 
-- `notzero` - requires a value that is not the type's zero value (non-nil for pointers, slices and maps; `true` for booleans)
-- `len<=64`, `len>0` - length of a string (in runes), slice, or map
+- `notzero` - requires a value that is not the type's zero value (non-nil for slices and maps; `true` for booleans; for
+  pointers, non-nil and pointing to a value that is not zero)
+- `notnil` - requires a pointer, slice or map that is not nil, and accepts a pointer to a zero value
+- `len<=64`, `len>0` - length of a string (in runes), slice, or map; use `len>0`, and not `notzero`, for a slice or map
+  that must not be empty
 - `val>=0`, `val<=120` - value range for numeric, duration, and time fields
 - `oneof S|M|L` - one of a set of values
 - `regexp ^[0-9]{5}$` - pattern match; a comma inside the pattern is escaped `\\,` (e.g. `{2\\,5}`)
 - `trim`, `tolower`, `toupper`, `default=x` - normalizing directives that rewrite the value before checks run
 - `each <directive>` - applies a directive to the elements of a slice or the values of a map, e.g. `each len>0`
-- `key <directive>` - applies a directive to the keys of a map
+- `key <directive>` - applies a directive to the keys of a map; one that would change a key, such as `key trim`, is refused
 
 Where the tags are enforced:
 

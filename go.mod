@@ -14,7 +14,7 @@ require (
 	github.com/invopop/jsonschema v0.14.0
 	github.com/microbus-io/bespa v0.2.0
 	github.com/microbus-io/boolexp v1.6.1
-	github.com/microbus-io/dv8 v0.4.1
+	github.com/microbus-io/dv8 v0.6.0
 	github.com/microbus-io/dwarf v0.24.0
 	github.com/microbus-io/errors v1.5.0
 	github.com/microbus-io/pyvenv v1.3.0

@@ -59,7 +59,7 @@ integer for a named `int` or an object for a struct, while JSON writes it as a s
 (`mapTextType`) makes it `{"type":"string"}`, which also makes it a `form` query parameter. A type with a JSON encoding
 of its own (`MarshalJSON`, `MarshalJSONTo`) or a schema of its own (`JSONSchema`) keeps its schema, since JSON and invopop
 use those first, and so does `net.IP`, which invopop already describes as a string with a format. The dv8 directives of
-such a type, other than the `required` of `notzero`, are not projected: they constrain the Go value, not its text.
+such a type, other than the `required` of `notzero` and `notnil`, are not projected: they constrain the Go value, not its text.
 
 The mapper also describes a `time.Duration` as an integer with the description `A duration in nanoseconds`, since
 invopop gives it no unit, and Microbus writes it as an integer of nanoseconds. invopop then sets the description of
@@ -147,16 +147,16 @@ Per-argument descriptions are optional in general: the endpoint's own descriptio
 
 ### dv8 directives are projected onto the schema
 
-The `dv8` validation tags that the framework enforces at the trust boundary are also projected onto the rendered schemas (`dv8schema.go`), so consumers - human docs and LLM tool-calling above all - see the real contract instead of discovering it via 400s: `len<=64` becomes `maxLength`, `val>=0` becomes `minimum`, `oneof` becomes `enum`, `regexp` becomes `pattern`, `notzero` adds the field to the parent's `required` (plus a type-appropriate minimum: `minLength`/`minItems`/`minProperties` of 1, `const: true` for booleans), `default=` becomes `default`, and the `each`/`key` prefixes descend into `items`/`additionalProperties`/`propertyNames`. The values of a map with integer keys are under `patternProperties` instead, beside an `additionalProperties` that is `jsonschema.FalseSchema`, which all schemas share: `mapValueSchema` finds the right one, and never returns a shared one to change.
+The `dv8` validation tags that the framework enforces at the trust boundary are also projected onto the rendered schemas (`dv8schema.go`), so consumers - human docs and LLM tool-calling above all - see the real contract instead of discovering it via 400s: `len<=64` becomes `maxLength`, `val>=0` becomes `minimum`, `oneof` becomes `enum`, `regexp` becomes `pattern`, `notzero` adds the field to the parent's `required` (plus a `minLength` of 1 for strings and `const: true` for booleans, but no minimum for a slice or a map, which dv8 admits when it is empty), `notnil` only adds it to `required`, a `len` that a nil slice or map fails, such as `len>0`, adds it too, `default=` becomes `default`, and the `each`/`key` prefixes descend into `items`/`additionalProperties`/`propertyNames`. The values of a map with integer keys are under `patternProperties` instead, beside an `additionalProperties` that is `jsonschema.FalseSchema`, which all schemas share: `mapValueSchema` finds the right one, and never returns a shared one to change.
 
 `invopop/jsonschema` has no hook for custom struct tags, so the projection is a post-reflection pass: `applyDV8Type`, called from the two reflect helpers, walks the Go type in parallel with the reflected schema (resolving `$defs` references) and patches JSON Schema keywords in. The tag grammar itself is parsed by `dv8.ParseTag`, which dv8 exports precisely so the grammar (comma splitting with `\,` escapes, `each`/`key` prefix chains, operator forms) stays single-sourced in the repo that owns it rather than duplicated here where it would silently drift.
 
 The projection is best-effort and deliberately *looser or equal* to what the runtime enforces - it must never cause a spec-strict client to reject a request the server would accept:
 
 - Mutating directives (`trim`, `tolower`, `toupper`) and structural ones (`delegate`, `on`, `-`) have no constraint analog and are skipped.
-- A `val` bound whose value is not a JSON number (durations like `24h`, timestamps) is skipped; numeric bounds on a `time.Duration` field would otherwise be correct only by accident (the wire format is nanoseconds).
+- A `val` bound whose value is not a JSON number (durations like `24h`, timestamps, `Inf`) is skipped, since one `jsonv1.Number` that JSON cannot write fails the encoding of the whole document; numeric bounds on a `time.Duration` field would otherwise be correct only by accident (the wire format is nanoseconds).
 - Unrecognized or malformed directives are skipped, never an error - validity is `dv8.Compile`'s job at microservice startup; rendering never fails on a bad tag.
-- Query parameters get the constraints on their schema but are still not marked `required` (see above), even for `notzero`.
+- Query parameters get the constraints on their schema but are still not marked `required` (see above), even for `notzero` or `notnil`.
 
 Two sharing rules keep constraints from leaking across uses of a type. A named type's `$defs` entry is shared by every field of that type, so it is mutated only by the type's *own* field tags (identical for all uses) and only once per reflection. Conversely, a *field-level* prefixed directive (`each len<=10` on a field of a named container type) is skipped when descent hits a `$ref` - projecting it onto the shared definition would impose one field's constraint on every other use.
 

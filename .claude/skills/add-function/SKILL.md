@@ -120,6 +120,7 @@ type MyFunctionOut struct { // MARKER: MyFunction
 
 - `Host` is always `Hostname`. `Method` and `Route` come from Step 3. Set `In` and `Out` to the In/Out struct literals (`MyFunctionIn{}`, `MyFunctionOut{}`)
 - The In struct holds the input arguments excluding `ctx`; the Out struct holds the output arguments excluding `err`. Use PascalCase field names and camelCase `json` tags with `omitzero`
+- Make an argument a pointer, e.g. `*float64`, only if a zero means something else than not given (see the `add-type` skill)
 - In struct fields may carry `dv8` validation tags (see the `add-type` skill); they are enforced automatically after decoding, rejecting an invalid payload with `400 Bad Request` before the handler runs. Tags on Out struct fields are inert
 - For a magic HTTP argument (`httpRequestBody`, `httpResponseBody`, `httpStatusCode`), set the field's `json` tag to `-`. A `jsonschema_description` tag still applies to a body field (`HTTPRequestBody`/`HTTPResponseBody`) and describes the whole body payload in the OpenAPI doc, e.g. `` `json:"-" jsonschema_description:"The object to create"` ``
 - If an In/Out field's type comes from another package (e.g. a `time.Time` field needs `"time"`), add that import to `definition.go`
