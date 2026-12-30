@@ -95,7 +95,8 @@ const (
 
 /*
 LogDebug logs a message at DEBUG level.
-DEBUG level messages are ignored in PROD environments or if the MICROBUS_LOG_DEBUG environment variable is not set.
+DEBUG level messages are ignored unless the MICROBUS_LOG_DEBUG environment variable is set. In PROD, they are never printed,
+but they are still exported to the OTLP collector, if one is configured for logs.
 The message should be static and concise. Optional arguments can be added for variable data.
 Arguments conform to the standard slog pattern.
 

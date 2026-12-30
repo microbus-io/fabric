@@ -13,7 +13,7 @@ This microservice implements agentic workflows. See `.claude/rules/workflows.txt
 FlightBooking is the suite's showcase for the parts of the framework that a synchronous LLM call cannot
 express: a durable graph, subgraph composition, and a
 **real human-in-the-loop pause** via `flow.Interrupt` / `foreman.Resume`. Where `weather.example` is a
-single-node agent and `creditflow.example` is human-in-the-loop *by branching*, this example parks the flow on
+single-node agent and `creditflow.example` only simulates a manual review, this example parks the flow on
 an actual Interrupt and resumes it with an external decision.
 
 ### The two ways to compose, taught deliberately

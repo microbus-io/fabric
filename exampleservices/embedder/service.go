@@ -42,7 +42,7 @@ var (
 /*
 Service implements the embedder.example microservice.
 
-Embedder loads a sentence-transformers model in an in-process Python virtual environment via
+Embedder loads a sentence-transformers model in a local Python subprocess via
 the [github.com/microbus-io/pyvenv] module and exposes two typed Go endpoints that delegate
 to it: Embed returns the vector for one string; Similarity returns the cosine similarity
 between two strings. The model loads on first Start of the venv and stays warm for subsequent

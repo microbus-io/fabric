@@ -15,7 +15,7 @@ const Hostname = "weather.example"
 const Name = "Weather"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 8
+const Version = 9
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Weather is an LLM agent that answers natural-language weather questions by geocoding a location and fetching its forecast through sequential tool-calling.`
@@ -94,7 +94,7 @@ type AskAgentOut struct { // MARKER: AskAgent
 
 /*
 Ask runs the weather agent synchronously for a natural-language question and returns its answer. It executes
-the same tool-calling loop as the AskAgent workflow, but in-process via a single llm.core Chat call rather
+the same tool-calling loop as the AskAgent workflow, but in a single synchronous Chat call to llm.core rather
 than as a durable workflow, giving the tour one browser-clickable endpoint.
 */
 var Ask = define.Function{ // MARKER: Ask

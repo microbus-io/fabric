@@ -96,9 +96,11 @@ obligations (salary, rent, utilities) are constant, while discretionary streams 
 jittered +/-20% so the ledger reads like a real statement rather than a metronome.
 
 The jitter is seeded deterministically from a hash of the username (`seededRand`), and that determinism is
-load-bearing, not merely reproducibility: replicas of `banksupport` that start on the same day build an identical store, so
-a customer's unicast requests - which round-robin across replicas - see the same balance and history. The history ends on
-the day of the startup, so replicas that start on different days differ, which is acceptable for a demo. True randomness would let replicas disagree, and the same customer would get different answers on successive calls.
+load-bearing, not merely reproducibility: replicas of `banksupport` that start at about the same time build an identical store, so
+a customer's unicast requests - which round-robin across replicas - see the same balance and history. The history ends at
+the time of the startup, with entries dated at noon, so replicas that start on different days, or before and after noon,
+can differ, which is acceptable for a demo. True randomness would let replicas disagree, and the same customer would get
+different answers on successive calls.
 Determinism also keeps bob reliably overdrawn - his fixed monthly surplus is dwarfed by discretionary spend, and
 +/-20% jitter cannot flip that - which is what exercises the agent's risk/block path.
 

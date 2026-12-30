@@ -30,7 +30,8 @@ var _ = Answerer(&MultiResponseRecorder{})
 /*
 Answerer sends any number of answers to one request. The [http.ResponseWriter] that a web handler is given on the bus
 implements it. The handler writes each answer to the [http.ResponseWriter] as it would an only response, and then sends
-it. What it wrote and did not send when it returns is the last answer.
+it. What it wrote and did not send when it returns is the last answer, unless it returns an error, which is then the last
+answer instead.
 
 	func (svc *Service) MyProxy(w http.ResponseWriter, r *http.Request) (err error) {
 		answerer := w.(httpx.Answerer)

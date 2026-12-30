@@ -113,11 +113,11 @@ Reducers are strict on their input type: `Add`, `Min` and `Max` take numbers, `M
 
 **Order.** `Append` (arrays) and `Concat` (strings) combine a cohort's values in branch order - for a `forEach`, the order of the input array - not in the order the branches complete, so the result is deterministic.
 
-**What a fan-in folds.** Each branch hands the fan-in the last value that it wrote to a field. A field that some branch gave a value is folded: first the value the branches were handed, then each branch's value. A field that no branch wrote keeps its value. So:
+**What a fan-in folds.** Each branch hands the fan-in the last value that it wrote to a field. A field that some branch gave a value is folded: first the value the branches were handed, then each branch's value. In a fan-out nested in a branch of another one, the value the branches were handed counts only if the enclosing branch wrote it. A field that no branch wrote keeps its value. So:
 
 - **In a branch, write the branch's own value, not the value you read.** With `results` on `ReducerAppend`, `flow.Set("results", []Result{r})` adds one result at the fan-in. `flow.Set("results", append(results, r))` hands the fan-in everything that the branch was handed, so it is added once more for each branch. Likewise a `VerifyEmployment` task running once per employer with `graph.SetReducer("failures", workflow.ReducerAdd)` returns `failures` of 0 or 1 (its own count), not the running total.
 - **A branch of several steps hands over its last value only.** To accumulate along a branch, its first step writes its own value alone, and each later step reads the field, which now holds the branch's value, adds to it and writes it back.
-- **`Del`, or a `Set` of nil, in a branch withdraws the branch's value** of a field with a reducer. The fan-in folds the other branches' values.
+- **`Del`, or a `Set` of nil, in a branch withdraws the branch's value** of a field with a reducer other than `Replace`. The fan-in folds the other branches' values. With `Replace`, the default, it removes the field, unless a later branch writes it.
 - **Clear a field before it collects again.** A loop that returns to the same fan-out folds onto what the last round left. `flow.Del` the field in a task after the fan-in, once its value was used.
 
 **Outside a branch, write the whole value.** `flow.Set("messages", []llmapi.Item{reply})` replaces the conversation with the reply, even with `ReducerAppend` on `messages`. To trim or reset a field, write what it should hold: `flow.Set("messages", history[max(0, len(history)-20):])` keeps the last 20.
@@ -195,7 +195,7 @@ error transitions.
 
 ## Switch Transitions
 
-`AddTransitionSwitch(from, to, when)` declares a first-match-wins outgoing transition. When the source task finishes, the foreman walks the source's `Switch` transitions in declaration order, evaluates each `when` expression against the post-task state, and follows the **first** one that matches. The remaining `Switch` transitions are skipped on that step. Because exactly one branch ever fires, the downstream branches do **not** need to converge on a `SetFanIn` node.
+`AddTransitionSwitch(from, to, when)` declares a first-match-wins outgoing transition. When the source task finishes, the foreman walks the source's `Switch` transitions in declaration order, evaluates each `when` expression against the post-task state, and follows the **first** one that matches. The remaining `Switch` transitions are skipped on that step. Because at most one branch ever fires, the downstream branches do **not** need to converge on a `SetFanIn` node. If none matches, the flow ends at the source task, or fails if that task is inside a fan-out branch, so make the last `Switch` a catch-all with `when="true"`.
 
 ```go
 graph.SetURL("Router", myserviceapi.Router.URL())
@@ -222,7 +222,7 @@ If no `Switch` matches at runtime, the flow ends at the source node (no successo
 
 Prefer in this order:
 
-1. **`AddTransitionSwitch`** for any routing where you want exactly one branch to run based on data the graph can see. It's the safest of the three: the validator guarantees mutual exclusivity (so two siblings can't accidentally both fire and leak a parallel branch), there's no `SetFanIn` to forget downstream, and the Mermaid diagram labels each arm with its predicate. The cost is rigidity: every success-path edge from the source must be `Switch` once any of them is, so you commit the whole node to switch-style routing.
+1. **`AddTransitionSwitch`** for any routing where you want exactly one branch to run based on data the graph can see. It's the safest of the three: only the first match is taken (so two siblings can't accidentally both fire and leak a parallel branch), there's no `SetFanIn` to forget downstream, and the Mermaid diagram labels each arm with its predicate. The cost is rigidity: every success-path edge from the source must be `Switch` once any of them is, so you commit the whole node to switch-style routing.
 2. **`AddTransitionWhen`** when the source genuinely **does** fan out under multiple matching conditions, or when one of the siblings is unconditional and represents a "do this in addition to" branch. `When` predicates are evaluated independently and any number of them can match - that's the right semantic for parallel work, the wrong one for routing. If you're writing two `AddTransitionWhen` calls whose predicates are intended to be mutually exclusive (`x>0` and `x<=0`), convert them to `Switch` so the validator enforces what you meant; non-exclusive `When` predicates are a footgun (both fire, you suddenly need `SetFanIn`).
 3. **`AddTransitionGoto`** only for runtime control-flow decisions the task body makes - loop-back from a fan-in node, "ask for more input then retry", LLM tool loops. `Goto` is invisible to the graph's structural rules (no lineage push/pop), so reach for it only when the branching condition is not a function of state that the graph could evaluate.
 
@@ -307,7 +307,7 @@ if yield {
 | **Re-entry signal** | `yield=false`, the Resume payload in `&resume` | `yield=false`, the child's final state in `&out` (success) or its failure as `err` |
 | **Failure mode** | No child to fail; `err` only for a payload that does not marshal, resume data that does not unmarshal into `&resume`, or a second park in the step | A failed child, or one that could not start, delivered to parent as `err`; parent decides retry/route/propagate |
 
-**A child that cannot start comes back as `err`, like a failed one.** When no microservice answers the workflow's URL the error is a 503, a graph that does not exist is a 404, an invalid graph is a 500, a graph that did not load within what was left of the task's time budget is a 408, and a subgraph more than 64 levels below the root flow is a 508; no child flow is created. Returning `err` takes the task's `onError` transition, or fails the step. To wait out a 503, arm `flow.Retry`: the next run's `Subgraph` call starts the child again. Either way the task runs again from the top, so code before its `Subgraph` call runs a second time.
+**A child that cannot start comes back as `err`, like a failed one.** When no microservice answers the workflow's URL the error is a 503, a workflow that requires claims is a 401 if the flow runs with no actor and a 403 if its actor does not satisfy them, a graph that does not exist is a 404, an invalid graph is a 500, an invalid field name in the child's input is a 400, a graph that did not load within what was left of the task's time budget is a 408, and a subgraph more than 64 levels below the root flow is a 508; no child flow is created. If the flow is cancelled before the child starts, the first call yields as usual, and `err` is the cancellation on re-entry, which has no status of its own: check for it with `workflow.IsCancelled(err)` before reading the status. Returning `err` takes the task's `onError` transition, or fails the step. To wait out a 503, arm `flow.Retry`: the next run's `Subgraph` call starts the child again. Either way the task runs again from the top, so code before its `Subgraph` call runs a second time.
 
 **Use the parker's `yield` bool to decide whether to continue.** Return when `yield` is true. After checking the
 error, the remaining code can use the resolved result. Do not add a state flag to detect re-entry; `yield` already
@@ -324,7 +324,7 @@ Keep fields the body sets with `flow.Set*` out of the task's outputs to avoid ov
 
 **Returning an error discards the dispatch's flow-state changes.** External effects already performed remain in effect. The generated handler is `out.X, err = svc.Task(...); if err != nil { return err }; err = flow.Set("x", &out.X); ...; encode(flow)`. When the task returns a non-nil `err`, the handler returns *before* both the `flow.Set` of each output arg and the flow re-encoding, so **neither the output args nor any `flow.Set`/`flow.Del` the task made in that dispatch reach the foreman** - the step fails, the pre-step state is kept intact, and routing goes to `OnError` if wired. A returned zero value (e.g. `return nil, err`) therefore does *not* overwrite the state var; the error preempts the write entirely. This is the mirror image of the park case above: success-with-yield re-encodes the flow so pre-park writes survive, whereas an error discards them. Consequence for authoring: you cannot return an error *and* persist state in the same dispatch. If a failure path must record something (a status, a partial result), the task has to succeed (`return nil`) and signal the failure through state plus `flow.Goto`, not through `err`.
 
-**A step parks at most once per dispatch, interrupt XOR subgraph, never both and never two of the same kind.** Sequential side-trips are sequential tasks in the graph, not multiple parks in one task. The guard fires in two places: the `Flow` rejects a second park synchronously with an error from the parker; the foreman re-checks the returned flow after the task returns (trust boundary for a bypassed parker).
+**A step parks at most once, interrupt XOR subgraph, until a `Retry` starts it over.** On a later run of the same step, a call of the other kind returns an error, and another call of the same kind does not park: it returns the first result again, even if its payload or URL is different. Sequential side-trips are sequential tasks in the graph, not multiple parks in one task. The guard fires in two places: the `Flow` rejects a second park synchronously with an error from the parker; the foreman re-checks the returned flow after the task returns (trust boundary for a bypassed parker).
 
 **No auto-merge.** The child's final state is returned to the calling task as `out`, not merged into the caller's state. Merging it in, if at all, is the calling task's job: it picks the fields it wants from `out` and sets them into its own state, with `flow.Set` or as its outputs.
 
@@ -495,23 +495,27 @@ A short list of high-leverage choices that emerge from operating these workflows
 **Use `flow.Del` / `flow.Clear` to drop state the rest of the flow does not need.** LLM responses, parsed documents, raw API bodies, image bytes - anything a task consumes once and would otherwise ride through every downstream step's persisted snapshot and bloat both the wire and the audit trail. Two primitives compose for any cleanup pattern:
 
 - `flow.Del(names...)` - drop the listed fields (variadic; mirrors `delete(m, k)`).
-- `flow.Clear()` - drop every field (mirrors `clear(m)`); useful in a task that is about to populate a fresh subgraph input from scratch.
+- `flow.Clear()` - drop every field (mirrors `clear(m)`); useful in a task that starts over with an empty state.
 
-To rename a field across a contract boundary, snapshot before clearing and re-set what should survive under its new name:
+To rename a field, set the new one and delete the old one, if the flow has it. The rest of the state stays as it is:
 
 ```go
-snap := flow.Snapshot()
 var messages []llmapi.Item
-snap.Get("messages", &messages)
-flow.Clear()
-flow.Set("conversation", messages)
+ok, err := flow.Get("messages", &messages)
+if err != nil {
+	return errors.Trace(err)
+}
+if ok {
+	flow.Set("conversation", messages)
+	flow.Del("messages")
+}
 ```
 
-`flow.Snapshot()` returns a `workflow.State`, a decoded copy of the state that is unaffected by the subsequent `Clear`, so the read side of the rename is safe to do in either order. A plain "keep only these" is the same shape without the rename, or just `flow.Del` of the fields that should go.
+Do not clear the state to rename a field: `flow.Clear` deletes every other field too, including those that other tasks rely on. To keep only a few fields, take a `flow.Snapshot()` first, a copy of the state that `Clear` does not affect, and set them again from it. To give a subgraph a field under another name, put it in the `in` of `flow.Subgraph` under that name, and leave the state of the parent alone.
 
-Both record JSON null in the step's changes for dropped fields, so the cleanup is preserved in the audit trail. A dropped field is removed from the state, whatever its reducer. Inside a fan-out branch, dropping a field with a reducer only withdraws the branch's own value from the fan-in, so drop such a field before the fan-out or after its fan-in. None of these methods are restricted to boundaries - call them mid-flow whenever a field has served its purpose.
+Both record JSON null in the step's changes for dropped fields, so the cleanup is preserved in the audit trail. A dropped field is removed from the state, whatever its reducer. Inside a fan-out branch, dropping a field with a reducer other than `Replace` only withdraws the branch's own value from the fan-in, so drop such a field before the fan-out or after its fan-in. With `Replace`, the default, the drop is a write like any other: it removes the field at the fan-in, unless a later branch writes it. None of these methods are restricted to boundaries - call them mid-flow whenever a field has served its purpose.
 
-**Prefer `Switch` > `When` > `Goto` for branching.** `AddTransitionSwitch` (first-match-wins, validator-enforced mutual exclusivity, no `SetFanIn` needed) is the right tool for any routing where exactly one branch should run. Drop to `AddTransitionWhen` only when you genuinely want parallel branches firing under independent predicates - `When` is fan-out, not routing, and two `When` predicates intended to be mutually exclusive should be a `Switch` instead. Reserve `AddTransitionGoto` for runtime loops the task body must decide (fan-in looping back, "ask for more info then retry"). See [Switch Transitions](#switch-transitions) for the full rationale and validation rules.
+**Prefer `Switch` > `When` > `Goto` for branching.** `AddTransitionSwitch` (first-match-wins, so at most one branch fires, and no `SetFanIn` is needed) is the right tool for any routing where exactly one branch should run. Drop to `AddTransitionWhen` only when you genuinely want parallel branches firing under independent predicates - `When` is fan-out, not routing, and two `When` predicates intended to be mutually exclusive should be a `Switch` instead. Reserve `AddTransitionGoto` for runtime loops the task body must decide (fan-in looping back, "ask for more info then retry"). See [Switch Transitions](#switch-transitions) for the full rationale and validation rules.
 
 **Make external side effects idempotent across dispatches.** Retries, park re-entry, and foreman lease recovery
 all start the task body from the top. Give each logical effect a durable key that stays the same on replay and
@@ -528,7 +532,7 @@ Pure computation can simply recompute its output.
 
 ## Time Budgets and Long-Running Work
 
-Each task step has an execution time budget enforced by the foreman as an HTTP call timeout. The foreman's `TimeBudget` config is the hard ceiling applied to every task dispatch: it defaults to `2m`, and its validation rejects anything outside `1s`-`15m`. A task endpoint declares its own, shorter budget on its subscription with the framework option `sub.TimeBudget(duration)`; the connector then shortens that task handler's context deadline to the smaller of the caller-provided budget and the declared one, so the task is cancelled at its declared bound. The budget is a property of the task endpoint, not of the workflow graph - the graph carries no timing.
+Each task step has an execution time budget enforced by the foreman as an HTTP call timeout. The foreman's `TimeBudget` config is the default budget of every task dispatch: it is `2m` unless configured, and its validation rejects anything outside `1s`-`15m`. A flow can override it with `FlowOptions.TimeBudget`, up to 15 minutes. A task endpoint declares its own, shorter budget on its subscription with the framework option `sub.TimeBudget(duration)`; the connector then shortens that task handler's context deadline to the smaller of the caller-provided budget and the declared one, so the task is cancelled at its declared bound. The budget is a property of the task endpoint, not of the workflow graph - the graph carries no timing.
 
 If a task exceeds its budget, the call to it ends with a `504`, which takes the task's `onError` transition or fails the step. If the foreman replica running a step crashes, another runs the step again, after about two minutes or 30 seconds after the step's time budget ran out, whichever is later. A task that intrinsically needs more than 15 minutes to finish must not block the worker - instead, use one of the two patterns below to free the worker between work and completion.
 
@@ -687,7 +691,7 @@ The options are set when a flow is started, and do not change after. Pass `nil`,
 
 In an application with tenants, set `FairnessKey` to the tenant, read from the claims of the actor. Otherwise all flows share one bucket, and a tenant that starts many flows holds up the others.
 
-A flow runs as the actor of the caller of `Create` or `Run`, or with no actor if the caller has none. `Resume`, `Continue` and `Fork` keep that actor, whoever calls them. Only the identity is fixed: each step gets a new access token, for which the claims transformers run again, so its claims are those of the day. To run a flow as someone else, call `Create`, with the final state of the other flow from `Snapshot` if needed. A flow that must run as an actor is created by a call made as that actor, such as with `pub.Actor` in a test, and not from a ticker, which has none. The foreman ignores `Baggage` in `FlowOptions`.
+A flow runs as the actor of the caller of `Create` or `Run`, or with no actor if the caller has none. `Resume`, `Continue` and `Fork` keep that actor, whoever calls them. Only the identity is fixed: each step gets a new access token, for which the claims transformers run again, so its claims are those of the day. If a transformer refuses the actor with a `401` or a `403`, such as a user who was deleted since, the task runs with no actor, and fails with a `401` if it requires claims. To run a flow as someone else, call `Create`, with the final state of the other flow from `Snapshot` if needed. A flow that must run as an actor is created by a call made as that actor, such as with `pub.Actor` in a test, and not from a ticker, which has none. The foreman ignores `Baggage` in `FlowOptions`.
 
 A microservice that takes the key of a flow or a step from a user, and calls `Resume`, `Continue` or `Fork` with it, first checks that the flow is theirs, such as by a record of its own, or that the user may act for others, such as an operator. The foreman does not check it, and the tasks run with the claims of the actor who created the flow.
 
@@ -715,8 +719,8 @@ Scheduling semantics (active): the foreman dispatches by a two-level selection o
   with a smaller weight for the same key lowers the key's share while it has due work.
 
 Relevant `foreman.core` configs: `MaxPriority` (the number of priority levels, the same on every replica), `Workers` (the
-maximum number of workers executing steps on each replica; left at -1, the engine derives it), and `TimeBudget` (the hard per-step dispatch
-ceiling; a task may declare a shorter `sub.TimeBudget` of its own).
+maximum number of workers executing steps on each replica; left at -1, the engine derives it), and `TimeBudget` (the default
+budget of each step, which a flow can override; a task may declare a shorter `sub.TimeBudget` of its own).
 
 ## Detecting Flow Completion
 
@@ -799,7 +803,7 @@ A flow is **open** while it is running or interrupted, and **closed** once it ha
 - `ListOpen(ctx, query)` - the open flows, most recently updated first. `Query.Limit` is required.
 - `ListRecentlyClosed(ctx, query)` - the closed flows not archived yet, most recently closed first. `Query.Limit` is required.
 - `ListClosed(ctx, query)` - the archived flows, most recently archived first. `Query.Limit`, `Query.FromTime` and `Query.ToTime` are required, and the window may reach at most 31 days.
-- None paginates: each returns the first `Limit` across all shards. A flow that closes leaves `ListOpen` at once and is in `ListRecentlyClosed` until it is archived, then in `ListClosed`. To list every closed flow, call `ListRecentlyClosed` and then `ListClosed`, and drop duplicates by `FlowKey`.
+- None paginates: each returns the first `Limit` across all shards. A flow that closes leaves `ListOpen` at once and is in `ListRecentlyClosed` until it is archived, then in `ListClosed`. To combine the two lists, call `ListRecentlyClosed` and then `ListClosed`, and drop duplicates by `FlowKey`. A flow that is deleted without archiving is never in `ListClosed`.
 - `Summary(ctx, flowKey)` - one flow's summary by its key, open or closed, archived or not. `Subgraph`, `RootFlowKey` and `ParentStepKey` tell a subgraph child from a root: `Resume`, `Cancel`, `Terminate`, `Delete` and `Continue` take the root's key.
 - `Delete(ctx, flowKey)` removes one closed flow; an open flow is a 409, so `Terminate` it first. A `Delete` right after the `Terminate` takes effect once the flow closes.
 - `Purge(ctx, query)` removes what `ListClosed` lists for the query, at most `Limit` flows a call; call it until `done`. It is for erasing specific records. `PurgeBefore(ctx, t)` drops whole archive days, the cheap way to remove in bulk.

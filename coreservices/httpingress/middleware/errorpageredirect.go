@@ -28,7 +28,9 @@ import (
 )
 
 // ErrorPageRedirect returns a middleware that redirects HTTP errors to an error page.
-// Only requests coming from a browser as indicated by Sec-Fetch-Mode:navigate and Sec-Fetch-Dest:document are redirected.
+// Only the requests of a browser that navigates to a document are redirected, as indicated by Sec-Fetch-Mode:navigate and
+// Sec-Fetch-Dest:document. A browser's request without these headers, which a browser sends only to an origin that it
+// trusts, such as over HTTPS or on localhost, is taken for such a navigation.
 // The URL of the original page is passed in the "src" parameter to the error page, which the browser requests with a GET,
 // also if the original request had a body.
 // An error of the error page itself is not redirected.

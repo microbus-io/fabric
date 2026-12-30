@@ -34,7 +34,8 @@ func (svc *Service) AskAll(w http.ResponseWriter, r *http.Request) (err error) {
 ```
 
 - A multicast yields each answer as it arrives. A unicast returns the first.
-- What is in the writer when the handler returns is the last answer. An error that it returns is one too.
+- What is in the writer when the handler returns is the last answer. If the handler returns an error, the error is the last answer
+  instead, and what is in the writer is not sent.
 - `AnswerNothing` is for a handler that did nothing with the request, since the caller of a unicast that no one answers gets an
   `undelivered`, and may send it again. Without the call, a handler that sends no answer replies with an empty response.
 - The writer is not safe for concurrent use. Goroutines that prepare answers in parallel write and send them under one lock.

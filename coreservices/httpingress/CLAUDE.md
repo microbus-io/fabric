@@ -263,8 +263,8 @@ CORS origins are configured in two lists rather than one: `AllowedCredentialedOr
 `Access-Control-Allow-Credentials: true`) and `AllowedUncredentialedOrigins` (origins, or `*`, that may read responses
 but never with credentials). The split exists to make the classic CORS vulnerability - reflecting an arbitrary caller's
 origin while granting credentials - *inexpressible*: the credentialed list rejects `*` at config time, and the wildcard
-lives only in the uncredentialed list, where the browser itself blocks credentials against a literal
-`Access-Control-Allow-Origin: *`. Naming an origin in the credentialed list is an explicit trust statement, greppable in
+lives only in the uncredentialed list, where the browser itself refuses a page the response to a credentialed request
+against a literal `Access-Control-Allow-Origin: *`. Naming an origin in the credentialed list is an explicit trust statement, greppable in
 config as the credentialed attack surface. The credentialed list is checked first, so `AllowedCredentialedOrigins:
 https://app.example` plus `AllowedUncredentialedOrigins: *` gives the app credentialed access and everyone else public
 uncredentialed access. The validation of `AllowedCredentialedOrigins` refuses the wildcard origin too, and the `null`

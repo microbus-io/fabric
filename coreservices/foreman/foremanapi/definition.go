@@ -17,7 +17,7 @@ const Hostname = "foreman.core"
 const Name = "Foreman"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 73
+const Version = 75
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Foreman orchestrates agentic workflow execution.`
@@ -28,8 +28,9 @@ Index (>= 1, unique, stable across restarts and identical on every replica), DSN
 templating), MaxConnections (the connection budget shared by the replicas that dispatch the shard, 0 to let the
 engine derive it), Weight (the shard's relative share of new-flow placement; any weight other than 1 switches the
 fleet to weighted placement), and Cordoned (excludes the shard from new-flow placement while everything already
-resident keeps running). Shards can be added but never removed, and a change takes effect only on restart,
-after a coordinated restart of every replica. Left empty, a LOCAL deployment falls back to a single SQLite
+resident keeps running). A change takes effect as each replica restarts. To add a shard, restart every replica with the
+shard cordoned, and then again with it not cordoned. To retire one, restart every replica with it cordoned, and drop its
+entry once none of its flows is needed. Left empty, a LOCAL deployment falls back to a single SQLite
 file shard, and a PROD or LAB deployment fails to start.
 */
 var Shards = define.Config{ // MARKER: Shards
@@ -353,8 +354,9 @@ type ListClosedOut struct { // MARKER: ListClosed
 /*
 ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the
 query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later,
-and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by
-FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.
+and then in ListClosed. To combine the two lists, call ListRecentlyClosed and then ListClosed, and drop duplicates by
+FlowKey. A flow that is deleted without archiving is never in ListClosed. Query.Limit is required. Query.FromTime and
+Query.ToTime optionally bound when a flow closed.
 */
 var ListRecentlyClosed = define.Function{ // MARKER: ListRecentlyClosed
 	Name: "ListRecentlyClosed",

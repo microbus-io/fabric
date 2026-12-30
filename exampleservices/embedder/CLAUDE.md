@@ -4,7 +4,7 @@
 
 ### Purpose
 
-Embedder is the worked example for the framework's in-process Python integration via
+Embedder is the worked example for the framework's Python integration via
 [`github.com/microbus-io/pyvenv`](https://github.com/microbus-io/pyvenv). It shows the full
 Go-Python bridge end-to-end: a real sentence-transformers model loaded in a Python venv that
 the microservice owns directly, two typed Go endpoints (`Embed`, `Similarity`) that delegate
@@ -22,7 +22,7 @@ model is ~80MB on disk and runs on CPU. It exercises pip install (a non-trivial 
 module-level model loading (loads on import inside the worker), and JSON-frame call/response
 without requiring a GPU or any external API key.
 
-### Why in-process pyvenv
+### Why the microservice owns the Python subprocess
 
 The microservice owns its Python subprocess the same way it owns its SQL connection (compare
 `microbus-io/sequel`). Local pipe, no bus round-trip per call, no envID/callID indirection,

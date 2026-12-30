@@ -95,7 +95,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		weatherapi.Ask.Name, svc.doAsk,
 		sub.At(weatherapi.Ask.Method, weatherapi.Ask.Route),
 		sub.Description(`Ask runs the weather agent synchronously for a natural-language question and returns its answer. It executes
-the same tool-calling loop as the AskAgent workflow, but in-process via a single llm.core Chat call rather
+the same tool-calling loop as the AskAgent workflow, but in a single synchronous Chat call to llm.core rather
 than as a durable workflow, giving the tour one browser-clickable endpoint.`),
 		sub.Function(weatherapi.AskIn{}, weatherapi.AskOut{}),
 	)

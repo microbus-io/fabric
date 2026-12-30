@@ -216,9 +216,11 @@ to scrub, since the baggage holds only the actor's identity.
 `Startup`, and the config has **no** `Callback`, so a runtime change to `Shards` does not re-shard a running
 foreman. Sharding is a heavyweight topology change (it opens and migrates database instances and changes how
 new flows are placed), and the engine rejects `SetShard` on a running engine outright, so a change takes effect
-only on the next restart, and only after a coordinated restart of *every* replica: a flow created on a shard a
-peer does not know is unroutable (404) there. Retire a shard by cordoning it (`"cordoned": true` keeps every
-resident flow running while excluding it from new placement) rather than dropping its entry.
+only as each replica restarts. A flow created on a shard that a peer does not know is unroutable (404) there, so a
+rolling restart must never put a replica that places flows on a shard beside one that does not list it. Add a shard in
+two rolling restarts, first with `"cordoned": true`, which excludes it from new placement while its flows are routable,
+and then without. Retire one the other way around: cordon it, let its flows drain and their retention pass, and then
+drop its entry. Dwarf adds no other condition, and neither does the foreman, which only hands the list to the engine.
 
 **`Workers` defaults to "derive", and a shard's connections are set per shard.** The engine derives each shard's
 connection budget (250-500 by round trip, clamped by the server's `max_connections`, split between the shard's

@@ -162,7 +162,16 @@ that read well.
 
 Do not fix these by chopping the text into a string of short rules, as in "If this, do this. This does that, except if
 this", which reads like a program rather than an explanation. Let sentences connect cause and effect, and do not explain
-what the reader already knows. When rewording, check each claim against the code, so that no condition is lost.
+what the reader already knows.
+
+When you reword a technical claim, check against the code that it still says who it applies to, when it applies, what
+happens by itself, and what the reader has to do. Keep defaults, exceptions and what happens on failure. A plainer
+sentence easily becomes an absolute one, such as "every microservice needs X" when only some do. If a page summarizes
+another, check that the two agree.
+
+Match the prose to the page's job. A landing page leads with what the reader can build. A tutorial says what to do and
+what the reader should see. A runbook says when to act and how to verify the result. A mission statement keeps its
+author's point of view.
 
 ### Conventions
 

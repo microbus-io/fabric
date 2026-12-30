@@ -8,7 +8,7 @@
 
 ## Overview
 
-A Python-backed microservice owns its own in-process Python virtual environment via the `pyvenv` module. The Go side stays the public contract holder and handles all framework concerns (logging, tracing, config, downstream calls, events, cache, resources). Python is invoked as a function: typed inputs in, typed outputs out, JSON on the wire over local pipes to a long-lived `worker.py` subprocess.
+A Python-backed microservice owns a Python virtual environment, and the local subprocess that runs in it, via the `pyvenv` module. The Go side stays the public contract holder and handles all framework concerns (logging, tracing, config, downstream calls, events, cache, resources). Python is invoked as a function: typed inputs in, typed outputs out, JSON on the wire over local pipes to a long-lived `worker.py` subprocess.
 
 Python sees no `ctx`, no span, no client stubs, and no config object. Only plain serializable data crosses the bridge.
 
@@ -123,8 +123,8 @@ End-to-end coverage of the pyvenv runtime itself (subprocess lifecycle, pip inst
 - **`define` failures** often leave the Python namespace partially mutated because `exec` aborts mid-script. `pyvenv.Venv.Start` kills the worker on a define failure, so a subsequent `Start` spawns a fresh process with a clean namespace. The on-disk venv is reused but the worker is fresh.
 - **`Call` / `Await` / `Poll` errors** surface as normal Go errors. An `Await` whose context ends returns that context's error while the in-flight Python work keeps running, so a workflow task uses `Poll` instead: it waits for 4/5 of the remaining budget and reports a still-running call as `done=false` with no error. The task persists the callID in flow state and, on `done=false`, rejoins the same call with `flow.Retry(0, 1.0, 0, 0, 0)` (`giveUpAfter` 0 is unlimited); any error is surfaced, including the one `Retry` returns when the flow was cancelled.
 - **Python exceptions** propagate as Go errors with the Python exception type and message embedded in the error string (e.g. `python call my_func failed: ValueError: expected positive integer`). Programmatic discrimination via `strings.Contains(err.Error(), "ValueError")` is the honest tool; Python exception types don't map cleanly to Go types. `sys.exit()` is an exception too, `SystemExit`, and fails only its own call.
-- **`ErrUnknown`** from Await/Result means the callID is not known to the Venv: the result was already consumed, the cache TTL evicted it, or it was never issued. Workflow tasks treat this as a hard error and let the workflow's OnError transition take over (since the in-flight Python work, if any, is unrecoverable from this replica's perspective).
-- **Subprocess death (`pyvenv.ErrDied`)** indicates the worker exited unexpectedly. The `LivenessCallback` fires `StateDied`, the microservice deactivates Python subs, and recovery via `svc.venv.Start(ctx)` is scheduled in the background. Awaits parked on in-flight calls at the moment of death wake with `ErrDied`; the workflow task / caller is expected to surface the error or retry.
+- **`ErrUnknown`** from Await/Result means the callID is not known to the Venv: the result, or the `ErrDied` of an interrupted call, was already consumed, the cache TTL evicted it, or this Venv never issued it. Workflow tasks treat this as a hard error and let the workflow's OnError transition take over (since the in-flight Python work, if any, is unrecoverable from this replica's perspective).
+- **Subprocess death (`pyvenv.ErrDied`)** indicates the worker exited unexpectedly. The `LivenessCallback` fires `StateDied`, the microservice deactivates Python subs, and recovery via `svc.venv.Start(ctx)` is scheduled in the background. Awaits parked on in-flight calls at the moment of death wake with `ErrDied`; the workflow task / caller is expected to surface the error or retry. `ErrDied` is delivered once and consumes the call, so a task that retries must first `flow.Del` the callID that it saved, or its next run polls a call that the Venv no longer knows and gets `ErrUnknown`. New calls return `ErrDied`, and `ErrNotReady` while `Start` runs.
 
 ## When not to use this
 
@@ -140,7 +140,7 @@ Each upstream microservice replica owns its own venv:
 - Requests load-balance freely across A and B. Each replica routes its own request to its own subprocess. No stickiness between an inbound request and a specific replica.
 - This works because the affinity that matters is between a replica and its subprocess, not between an inbound request and a specific Python interpreter. Identical seeding (same `requirements.txt`, same `*.py` files) means any replica can serve any request.
 
-When a replica crashes, its subprocess dies with it (the kernel cleans up the pipes and the child process). No external state to reclaim, since there's no shared venv pool. The orchestrator restarts the replica, which provisions a fresh subprocess on next `OnStartup`.
+When a replica crashes, its subprocess exits on its own, once it reads the end of the closed pipe. The on-disk venv, a `pyvenv-*` directory under the temp directory, stays behind, since only `Close` removes it: it goes away with the container, unless the temp directory is a mounted volume, and has to be deleted on a host that outlives its replicas, once no running replica uses it. The orchestrator restarts the replica, which provisions a fresh subprocess on next `OnStartup`.
 
 ## GPU coordination
 

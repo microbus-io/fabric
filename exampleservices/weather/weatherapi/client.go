@@ -363,7 +363,7 @@ func (_c MulticastClient) Forecast(ctx context.Context, lat float64, lng float64
 
 /*
 Ask runs the weather agent synchronously for a natural-language question and returns its answer. It executes
-the same tool-calling loop as the AskAgent workflow, but in-process via a single llm.core Chat call rather
+the same tool-calling loop as the AskAgent workflow, but in a single synchronous Chat call to llm.core rather
 than as a durable workflow, giving the tour one browser-clickable endpoint.
 */
 func (_c Client) Ask(ctx context.Context, q string) (answer string, err error) { // MARKER: Ask
@@ -384,7 +384,7 @@ func (_res *AskResponse) Get() (answer string, err error) { // MARKER: Ask
 
 /*
 Ask runs the weather agent synchronously for a natural-language question and returns its answer. It executes
-the same tool-calling loop as the AskAgent workflow, but in-process via a single llm.core Chat call rather
+the same tool-calling loop as the AskAgent workflow, but in a single synchronous Chat call to llm.core rather
 than as a durable workflow, giving the tour one browser-clickable endpoint.
 */
 func (_c MulticastClient) Ask(ctx context.Context, q string) iter.Seq[*AskResponse] { // MARKER: Ask

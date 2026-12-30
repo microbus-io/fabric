@@ -111,8 +111,9 @@ or on Linux the limit of its container or the memory of the machine. Where that 
 	)
 	svc.DefineConfig( // MARKER: MaxResponseSize
 		httpegressapi.MaxResponseSize.Name,
-		cfg.Description(`MaxResponseSize is the size of the largest response body to relay, in megabytes, decompressed. A larger response is refused
-with a 502. A request that expects more, or less, sets its own limit, in bytes, in the header Max-Response-Size.`),
+		cfg.Description(`MaxResponseSize is the size of the largest response body to relay, in megabytes, as the caller gets it: decompressed,
+unless the request asked for a coding itself. A larger response is refused with a 502. A request that expects more, or
+less, sets its own limit, in bytes, in the header Max-Response-Size.`),
 		cfg.DefaultValue(httpegressapi.MaxResponseSize.Default),
 		cfg.Validation(httpegressapi.MaxResponseSize.Validation),
 	)
@@ -164,8 +165,9 @@ func (svc *Intermediate) SetResponseMemoryLimit(value int) (err error) { // MARK
 }
 
 /*
-MaxResponseSize is the size of the largest response body to relay, in megabytes, decompressed. A larger response is refused
-with a 502. A request that expects more, or less, sets its own limit, in bytes, in the header Max-Response-Size.
+MaxResponseSize is the size of the largest response body to relay, in megabytes, as the caller gets it: decompressed,
+unless the request asked for a coding itself. A larger response is refused with a 502. A request that expects more, or
+less, sets its own limit, in bytes, in the header Max-Response-Size.
 */
 func (svc *Intermediate) MaxResponseSize() (value int) { // MARKER: MaxResponseSize
 	_val := svc.Config(httpegressapi.MaxResponseSize.Name)

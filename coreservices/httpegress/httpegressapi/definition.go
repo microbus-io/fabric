@@ -31,7 +31,7 @@ const Hostname = "http.egress.core"
 const Name = "HTTPEgress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 173
+const Version = 174
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP egress microservice relays HTTP requests to the internet.`
@@ -50,8 +50,9 @@ var ResponseMemoryLimit = define.Config{ // MARKER: ResponseMemoryLimit
 }
 
 /*
-MaxResponseSize is the size of the largest response body to relay, in megabytes, decompressed. A larger response is refused
-with a 502. A request that expects more, or less, sets its own limit, in bytes, in the header Max-Response-Size.
+MaxResponseSize is the size of the largest response body to relay, in megabytes, as the caller gets it: decompressed,
+unless the request asked for a coding itself. A larger response is refused with a 502. A request that expects more, or
+less, sets its own limit, in bytes, in the header Max-Response-Size.
 */
 var MaxResponseSize = define.Config{ // MARKER: MaxResponseSize
 	Name:       "MaxResponseSize",

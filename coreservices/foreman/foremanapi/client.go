@@ -606,8 +606,9 @@ func (_c MulticastClient) ListClosed(ctx context.Context, query Query) iter.Seq[
 /*
 ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the
 query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later,
-and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by
-FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.
+and then in ListClosed. To combine the two lists, call ListRecentlyClosed and then ListClosed, and drop duplicates by
+FlowKey. A flow that is deleted without archiving is never in ListClosed. Query.Limit is required. Query.FromTime and
+Query.ToTime optionally bound when a flow closed.
 */
 func (_c Client) ListRecentlyClosed(ctx context.Context, query Query) (flows []FlowSummary, err error) { // MARKER: ListRecentlyClosed
 	_in := ListRecentlyClosedIn{Query: query}
@@ -628,8 +629,9 @@ func (_res *ListRecentlyClosedResponse) Get() (flows []FlowSummary, err error) {
 /*
 ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the
 query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later,
-and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by
-FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.
+and then in ListClosed. To combine the two lists, call ListRecentlyClosed and then ListClosed, and drop duplicates by
+FlowKey. A flow that is deleted without archiving is never in ListClosed. Query.Limit is required. Query.FromTime and
+Query.ToTime optionally bound when a flow closed.
 */
 func (_c MulticastClient) ListRecentlyClosed(ctx context.Context, query Query) iter.Seq[*ListRecentlyClosedResponse] { // MARKER: ListRecentlyClosed
 	_in := ListRecentlyClosedIn{Query: query}

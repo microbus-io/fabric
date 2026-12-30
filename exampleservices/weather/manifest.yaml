@@ -5,7 +5,7 @@ general:
   hostname: weather.example
   description: Weather is an LLM agent that answers natural-language weather questions by geocoding a location and fetching its forecast through sequential tool-calling.
   package: github.com/microbus-io/fabric/exampleservices/weather
-  modifiedAt: "2026-07-03T13:10:33Z"
+  modifiedAt: "2026-12-30T00:15:54Z"
 
 functions:
   LatLng:
@@ -22,7 +22,7 @@ functions:
     signature: Ask(q string) (answer string)
     description: |-
       Ask runs the weather agent synchronously for a natural-language question and returns its answer. It executes
-      the same tool-calling loop as the AskAgent workflow, but in-process via a single llm.core Chat call rather
+      the same tool-calling loop as the AskAgent workflow, but in a single synchronous Chat call to llm.core rather
       than as a durable workflow, giving the tour one browser-clickable endpoint.
     method: ANY
     route: /ask

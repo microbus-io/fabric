@@ -1259,7 +1259,8 @@ through un-enriched (intended).
 `logHandler.Handle` does the context work once - mirror the record onto the active span as an event (non-PROD),
 increment `microbus_log_messages`, dump errors to stderr in developer deployments - then fans out to the deployment
 terminal handler (colorful in LOCAL, text in TESTING, JSON in LAB/PROD) and, when configured, an `otelslog` bridge. The
-`MICROBUS_LOG_DEBUG` gate lives in `Enabled`, so a gated debug record is never counted or exported. The trace id is a
+`MICROBUS_LOG_DEBUG` gate lives in `Enabled`, so a gated debug record is never counted or exported. In PROD the console
+leg takes no debug records, and the OTLP leg does, on purpose, once the operator turned them on. The trace id is a
 `trace` attribute only on the console leg (the OTLP leg gets native `TraceId`/`SpanId` from the bridge). Span-event
 mirroring runs alongside OTLP logs outside PROD only.
 

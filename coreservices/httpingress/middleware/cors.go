@@ -91,7 +91,7 @@ func setCorsHeaders(h http.Header, r *http.Request, allowed string, credentialed
 		}
 		return
 	}
-	// Uncredentialed mode: the browser blocks credentials, and the * values below act
+	// Uncredentialed mode: a page cannot read a response to a request with credentials, and the * values below act
 	// as true wildcards.
 	// Authorization is carved out of the Allow-Headers wildcard by spec and must be named.
 	h.Del("Access-Control-Allow-Credentials")

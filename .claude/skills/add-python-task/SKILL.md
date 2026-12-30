@@ -93,6 +93,17 @@ func (svc *Service) MyTask(ctx context.Context, flow *workflow.Flow, input1 stri
 
     var out myserviceapi.MyTaskOut
     done, err := svc.venv.Poll(ctx, callID, &out)
+    restarts := flow.GetInt("pyRestarts")
+    if errors.Is(err, pyvenv.ErrDied) && restarts < 3 {
+        // The Python process died and took the call with it: make a new call once it is back
+        flow.Del("pyCallID")
+        flow.SetInt("pyRestarts", restarts+1)
+        _, err = flow.Retry(10*time.Second, 1.0, 0, 0, 0)
+        if err != nil {
+            return 0, errors.Trace(err) // the flow was cancelled
+        }
+        return 0, nil
+    }
     if err != nil {
         return 0, errors.Trace(err)
     }
@@ -103,16 +114,19 @@ func (svc *Service) MyTask(ctx context.Context, flow *workflow.Flow, input1 stri
         }
         return 0, nil
     }
-    flow.Del("pyCallID") // the call is consumed, so later steps must not see it
+    flow.Del("pyCallID", "pyRestarts") // the call is consumed, so later steps must not see them
     return out.Output1, nil
 }
 ```
 
+`service.go` must import `time` and `github.com/microbus-io/pyvenv`.
+
 How the pattern composes:
 
 - **First entry**: `pyCallID` is empty, so the task issues `Call`, persists the returned callID, then polls. If the call completes within the wait, the result is returned and `pyCallID` is deleted.
+- **Death of the Python process**: `Poll` returns `pyvenv.ErrDied`, once, and the liveness callback starts the process again. The task deletes the lost `pyCallID` and retries, so a later run calls Python again from the start. It returns without an error, since an error would discard the deletion. Keep the count in `pyRestarts` rather than bound the retry with `giveUpAfter`, whose total also grows with the runs that only polled. The Python function can therefore run more than once: if it has side effects, make them idempotent.
 - **Retry entry**: `Poll` waits for 4/5 of the task's remaining time budget and returns `done=false` if the call is still running, leaving the rest of the budget to arm the retry and return. The `pyCallID` it set is kept, and the next dispatch skips `Call` and polls again, which completes immediately if Python has finished.
-- **Terminal error**: an error discards the writes of the run that returns it, but a `pyCallID` set by an earlier run remains in the state. A workflow that routes the failure to an `onError` handler and carries on should `flow.Del("pyCallID")` there.
+- **Terminal error**: any other error, or the fourth death, fails the step. An error discards the writes of the run that returns it, but a `pyCallID` and a `pyRestarts` set by an earlier run remain in the state. A workflow that routes the failure to an `onError` handler and carries on should `flow.Del("pyCallID", "pyRestarts")` there.
 
 #### Step 5: Add the Python Function to `service.py`
 

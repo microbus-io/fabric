@@ -518,8 +518,10 @@ function showMessage({ id, user, text }) {
 - `onDisconnected` runs when the page has no connection. It gets no events until the next `onConnected`. The client goes on
   trying by itself.
 - `onClosed` runs when the client no longer tries, because the function refused the page. It gets the `status` and the
-  `message` of the refusal. After a `401`, go to the login page. After the page called `client.close()`, the client
-  calls nothing.
+  `message` of the refusal. After a `401`, go to the login page. It also runs without a `status`, when `connArgs` failed,
+  or when the function redirected, or returned a JSON object without an allocation. After any other failure, such as of
+  the network, or a successful response that is empty or not JSON, the client keeps trying. After the page called
+  `client.close()`, the client calls nothing.
 
 ## Writing Another Client
 

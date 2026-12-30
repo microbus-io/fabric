@@ -17,9 +17,9 @@
 general:
   name: Embedder
   hostname: embedder.example
-  description: Embedder is a sentence-embedding microservice backed by sentence-transformers running in an in-process Python virtual environment via github.com/microbus-io/pyvenv.
+  description: Embedder is a sentence-embedding microservice backed by sentence-transformers running in a local Python subprocess via github.com/microbus-io/pyvenv.
   package: github.com/microbus-io/fabric/exampleservices/embedder
-  modifiedAt: "2026-12-29T17:24:28Z"
+  modifiedAt: "2026-12-30T00:25:10Z"
 
 configs:
   MaxWorkers:

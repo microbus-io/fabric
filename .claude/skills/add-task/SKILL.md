@@ -171,11 +171,11 @@ if yield || err != nil {
 **State hygiene.** If this task consumes large intermediates (LLM response, parsed payload, raw API body, image bytes) that downstream tasks do not need, drop them before returning. Two primitives compose for any cleanup pattern:
 
 - `flow.Del(names...)` - drop the listed fields.
-- `flow.Clear()` - drop every field; typical in a task that is about to build a fresh subgraph input from scratch.
+- `flow.Clear()` - drop every field; for a task that starts over with an empty state.
 
-To rename a field across a contract boundary, read it off `flow.Snapshot()` (a decoded copy that survives the clear), then `flow.Clear()` and `flow.Set` it under its new name.
+To rename a field, read it with `flow.Get`, and if the flow has it, `flow.Set` it under its new name and `flow.Del` the old one. Do not `flow.Clear()` for it, which deletes all other fields too.
 
-Each records JSON null in the step's changes for dropped fields, so the cleanup is preserved in the audit trail, and downstream state is absent the field, whatever its reducer. Inside a fan-out branch, dropping a field with a reducer only withdraws the branch's own value from the fan-in, so drop such a field before the fan-out or after its fan-in.
+Each records JSON null in the step's changes for dropped fields, so the cleanup is preserved in the audit trail, and downstream state is absent the field, whatever its reducer. Inside a fan-out branch, dropping a field with a reducer other than `Replace` only withdraws the branch's own value from the fan-in, so drop such a field before the fan-out or after its fan-in. With `Replace`, the default, the drop is a write like any other: it removes the field at the fan-in, unless a later branch writes it.
 
 #### Step 10: Test the Task
 

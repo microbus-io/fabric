@@ -82,7 +82,7 @@ Create `CLAUDE.md` with the hostname as an H1 heading:
 **CRITICAL**: This directory is a Microbus microservice. Before performing any task, check for pertinent skills in `.claude/skills/`. Follow the workflow of the most relevant skill.
 ```
 
-Create `PROMPTS.md` with the prompt used to create this microservice. Rephrase the language to include context that was not made explicit in the original prompt. The intent is to maintain an auditable trail of the prompts, and to allow a future agent to reproduce the functionality of the microservice from these prompts.
+Create `PROMPTS.md` with a description of the microservice, from which a future agent could recreate it from scratch. Start from the prompt used to create it, and include the context that the prompt did not make explicit. The file describes the microservice as it is, and is not a history of prompts: the `housekeeping` skill rewrites it as the microservice changes.
 
 Save the prompt as follows.
 

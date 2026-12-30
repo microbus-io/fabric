@@ -155,7 +155,8 @@ var forwardedHeaders = []string{
 }
 
 // makeWebRequest forwards a raw web call (its query string, body and forwardedHeaders) and relays the
-// remote response to w unchanged. httpx.Copy transfers the body buffer without copying its bytes.
+// response to w as it arrives from the egress proxy, which can have decompressed it. httpx.Copy transfers the body
+// buffer without copying its bytes.
 func (svc *Service) makeWebRequest(w http.ResponseWriter, r *http.Request, method, rawURL string) (err error) {
 	req, err := http.NewRequest(method, rawURL, r.Body)
 	if err != nil {

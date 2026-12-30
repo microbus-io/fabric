@@ -52,7 +52,7 @@ in the tour.
 ### Ask runs the agent synchronously, without the foreman
 
 `Ask(q) (answer)` is a plain functional endpoint that runs the same tool-calling loop as the `AskAgent`
-workflow, but synchronously: it calls `llm.core`'s `Chat` (the in-process loop) with the same system prompt
+workflow, but synchronously: it calls `Chat` of `llm.core`, where the loop runs, with the same system prompt
 and the same `LatLng`/`Forecast` tools, and returns the final assistant message. `Answer` (the workflow task)
 and `Ask` (the function) share the `weatherAgentPrompt` and `finalAnswer` helpers, so the two forms of the
 agent stay in lockstep. `Ask` exists to give the guided tour one browser-clickable URL (`/ask?q=...`).

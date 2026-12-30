@@ -48,7 +48,7 @@ The subscription route of an endpoint is resolved relative to the hostname of th
 
 It's recommended to set the route of a subscription to match the name of its handler, in kebab-case, e.g. `/my-handler`.
 
-An empty route `""` or `/` maps to the root path of the microservice.
+The route `/` maps to the root path of the microservice. A route is required: `cmd/genservice` refuses an empty one.
 
 Set a port by prepending it to the route, e.g. `:123/my-path`. A port alone with no path is also valid, e.g. `:123`. The default port is `:443`.
 
@@ -136,7 +136,7 @@ A claim on its own is true unless it is absent, `nil`, `false`, zero, or an empt
 
 Two claims that are both missing do not compare: `dept==owner` is false, and so is `dept!=owner`. A negation such as `!(dept==owner)` is therefore true for an actor who has neither. Compare with `nil` to check for a missing claim. The `when` of a workflow follows the same rule.
 
-Issuer verification is enforced at the framework layer: the connector pins JWKS lookup to the framework's token services, and the `iss` claim of every verified token is guaranteed to match a pinned hostname. Adding an `iss=~"access.token.core"` predicate to `requiredClaims` is therefore redundant and should be omitted. The original identity provider is available in the `idp` claim.
+Issuer verification is enforced at the framework layer: the connector pins JWKS lookup to the framework's token services, and the `iss` claim of every verified token is guaranteed to match a pinned hostname. Adding an `iss=~"access.token.core"` predicate to `requiredClaims` is therefore redundant and should be omitted. The `idp` claim holds the issuer of the claims that the access token was minted from, which for a request through the HTTP ingress is always `https://bearer.token.core`, and not an external identity provider. To know which provider signed the user in, have the microservice that mints the bearer token add a claim of its own, under a name other than `idp`, which is overwritten.
 
 ### SQL-Backed Microservices
 
@@ -156,7 +156,7 @@ In this codebase, **"workflow", "agent", and "agentic workflow" are interchangea
 
 ### Calling Python
 
-Microservices that need Python libraries (PyTorch, pandas, sentence-transformers, etc.) for their core compute own their own in-process Python virtual environment via the [`github.com/microbus-io/pyvenv`](https://github.com/microbus-io/pyvenv) module. The Go side handles all framework concerns (logging, tracing, config, downstream calls); Python is a pure compute kernel reached via local pipes to a long-lived worker subprocess.
+Microservices that need Python libraries (PyTorch, pandas, sentence-transformers, etc.) for their core compute own a Python virtual environment, and the local subprocess that runs in it, via the [`github.com/microbus-io/pyvenv`](https://github.com/microbus-io/pyvenv) module. The Go side handles all framework concerns (logging, tracing, config, downstream calls); Python is a pure compute kernel reached via local pipes to a long-lived worker subprocess.
 
 **IMPORTANT**: If the microservice's directory contains a `python.go` and/or a `service.py` at its root (i.e. it was scaffolded with `add-python-microservice`), read `.claude/rules/python.txt` before proceeding.
 
@@ -620,7 +620,8 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 ```
 
 A key has at most 16KB: use a hash in place of a longer one. Use `Get`, `Set`, `Delete`, `Peek`, `Has` or `Clear` to
-interact with the cache, and `GetOrCompute` to compute a missing value once per key and process.
+interact with the cache, and `GetOrCompute` to compute a missing value. Concurrent requests in one process share the
+computation.
 
 ### Reading Path Argument Values
 

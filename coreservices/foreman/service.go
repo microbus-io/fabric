@@ -374,8 +374,9 @@ func (svc *Service) Terminate(ctx context.Context, flowKey string, reason string
 /*
 ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the
 query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later,
-and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by
-FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.
+and then in ListClosed. To combine the two lists, call ListRecentlyClosed and then ListClosed, and drop duplicates by
+FlowKey. A flow that is deleted without archiving is never in ListClosed. Query.Limit is required. Query.FromTime and
+Query.ToTime optionally bound when a flow closed.
 */
 func (svc *Service) ListRecentlyClosed(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) { // MARKER: ListRecentlyClosed
 	return svc.engine.ListRecentlyClosed(ctx, query)

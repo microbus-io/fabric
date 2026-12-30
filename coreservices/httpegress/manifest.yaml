@@ -19,7 +19,7 @@ general:
   hostname: http.egress.core
   description: The HTTP egress microservice relays HTTP requests to the internet.
   package: github.com/microbus-io/fabric/coreservices/httpegress
-  modifiedAt: "2026-12-27T02:27:32Z"
+  modifiedAt: "2026-12-30T00:12:09Z"
 
 configs:
   ResponseMemoryLimit:
@@ -34,8 +34,9 @@ configs:
   MaxResponseSize:
     signature: MaxResponseSize() (value int)
     description: |-
-      MaxResponseSize is the size of the largest response body to relay, in megabytes, decompressed. A larger response is refused
-      with a 502. A request that expects more, or less, sets its own limit, in bytes, in the header Max-Response-Size.
+      MaxResponseSize is the size of the largest response body to relay, in megabytes, as the caller gets it: decompressed,
+      unless the request asked for a coding itself. A larger response is refused with a 502. A request that expects more, or
+      less, sets its own limit, in bytes, in the header Max-Response-Size.
     validation: int [1,]
     default: "4"
 
