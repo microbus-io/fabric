@@ -719,7 +719,8 @@ func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
 		}{
 			{llmapi.ChatOptions{}, nil},
 			{llmapi.ChatOptions{MaxTokens: 100}, &llmapi.TurnOptions{MaxTokens: 100}},
-			{llmapi.ChatOptions{Temperature: 0.5}, &llmapi.TurnOptions{Temperature: 0.5}},
+			{llmapi.ChatOptions{Temperature: new(0.5)}, &llmapi.TurnOptions{Temperature: new(0.5)}},
+			{llmapi.ChatOptions{Temperature: new(0.0)}, &llmapi.TurnOptions{Temperature: new(0.0)}},
 			{llmapi.ChatOptions{Effort: "low"}, &llmapi.TurnOptions{Effort: "low"}},
 		} {
 			tc.options.MaxToolRounds = 1

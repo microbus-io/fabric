@@ -711,7 +711,7 @@ func TestChatGPTLLM_Options(t *testing.T) {
 	})
 	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
 	reply = `{"output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}],"status":"completed","usage":{"input_tokens":10,"output_tokens":7,"input_tokens_details":{"cached_tokens":4},"output_tokens_details":{"reasoning_tokens":5}}}`
-	options := &llmapi.TurnOptions{MaxTokens: 100, Temperature: 0.5, Effort: "low"}
+	options := &llmapi.TurnOptions{MaxTokens: 100, Temperature: new(0.5), Effort: "low"}
 	_, _, usage, err := client.Turn(t.Context(), "gpt-5.4-mini", items, []llmapi.Tool{{Name: "Load", InputSchema: jsontext.Value(`{"type":"object"}`)}}, options)
 	assert.NoError(err)
 	assert.Contains(sent, `"max_output_tokens":100`)
@@ -727,6 +727,14 @@ func TestChatGPTLLM_Options(t *testing.T) {
 	assert.NoError(err)
 	assert.NotContains(sent, `"reasoning"`)
 	assert.NotContains(sent, `"include"`)
+
+	_, _, _, err = client.Turn(t.Context(), "gpt-4o", items, nil, &llmapi.TurnOptions{Temperature: new(0.0)})
+	assert.NoError(err)
+	assert.Contains(sent, `"temperature":0`)
+
+	_, _, _, err = client.Turn(t.Context(), "gpt-4o", items, nil, &llmapi.TurnOptions{MaxTokens: 100})
+	assert.NoError(err)
+	assert.NotContains(sent, `"temperature"`)
 }
 
 // TestChatGPTLLM_ReasoningReplay checks that a reasoning item goes back in its place, before the call that it led to, and that one

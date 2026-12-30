@@ -46,7 +46,7 @@ type geminiCountTokensResp struct {
 
 type geminiGenConfig struct {
 	MaxOutputTokens int                   `json:"maxOutputTokens,omitzero"`
-	Temperature     float64               `json:"temperature,omitzero"`
+	Temperature     *float64              `json:"temperature,omitzero"`
 	ThinkingConfig  *geminiThinkingConfig `json:"thinkingConfig,omitzero"`
 }
 

@@ -204,6 +204,8 @@ API fails the conversation. Do not hide it from the caller with a note.
 
 `ChatOptions` (caller-facing) and `TurnOptions` (provider-facing) are deliberately separate types so each layer controls what it exposes. `ChatOptions` adds `MaxToolRounds` (loop-level) and forwards `MaxTokens`/`Temperature`/`Effort` to a `TurnOptions` built per turn. The duplication is intentional: it lets future fields be added to one layer without auto-leaking to the other.
 
+`Temperature` is a pointer because 0 is a temperature of its own, for the least random answers, while `nil` leaves the provider's default.
+
 `MaxToolRounds` remains as a service config (operational guardrail), with `ChatOptions.MaxToolRounds` as an optional override.
 
 `Effort` is the reasoning-effort knob, and it is **passed through verbatim** - llm.core does not validate, clamp, or translate it, and no provider normalizes it against another's vocabulary. This is the same stance as model names ("llm.core never maps model names"): effort is a vendor knob, so each provider drops the string into its own native reasoning field and an unrecognized value returns that provider's `400`. Normalizing would mean owning a per-model clamp table and chasing three providers' quarterly effort-enum churn; a caller who wants cross-provider normalization routes through LiteLLM. Practical guidance for portable callers: `low`/`medium`/`high` are accepted by all three providers, while `xhigh`/`max` (Anthropic) and `none`/`minimal` (OpenAI) work only where the pinned provider accepts them - so effort, like model, is a choice the caller makes with the resolved provider in mind. Each provider's own CLAUDE.md documents which native field it maps `Effort` into.

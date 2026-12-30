@@ -506,7 +506,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		Tools:             gemTools,
 		SystemInstruction: systemInstruction,
 	}
-	if options != nil && (options.MaxTokens > 0 || options.Temperature != 0 || options.Effort != "") {
+	if options != nil && (options.MaxTokens > 0 || options.Temperature != nil || options.Effort != "") {
 		reqBody.GenerationConfig = &geminiGenConfig{
 			MaxOutputTokens: options.MaxTokens,
 			Temperature:     options.Temperature,

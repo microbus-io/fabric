@@ -32,7 +32,7 @@ const Hostname = "lite.llm.core"
 const Name = "LiteLLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 10
+const Version = 11
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The LiteLLM provider microservice implements the Turn endpoint for a LiteLLM proxy using the OpenAI Responses wire format.`

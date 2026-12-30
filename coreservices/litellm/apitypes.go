@@ -30,7 +30,7 @@ type openaiRequest struct {
 	Instructions    string           `json:"instructions,omitzero"`
 	Tools           []openaiTool     `json:"tools,omitzero"`
 	MaxOutputTokens int              `json:"max_output_tokens,omitzero"`
-	Temperature     float64          `json:"temperature,omitzero"`
+	Temperature     *float64         `json:"temperature,omitzero"`
 	Store           bool             `json:"store"`
 	Include         []string         `json:"include,omitzero"`
 	Reasoning       *openaiReasoning `json:"reasoning,omitzero"`

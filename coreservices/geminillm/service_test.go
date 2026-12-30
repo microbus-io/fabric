@@ -1167,12 +1167,20 @@ func TestGeminiLLM_Options(t *testing.T) {
 	})
 	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
 	reply = `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"cachedContentTokenCount":4,"candidatesTokenCount":2}}`
-	options := &llmapi.TurnOptions{MaxTokens: 100, Temperature: 0.5, Effort: "low"}
+	options := &llmapi.TurnOptions{MaxTokens: 100, Temperature: new(0.5), Effort: "low"}
 	_, _, usage, err := client.Turn(t.Context(), "gemini-3.5-flash", items, nil, options)
 	assert.NoError(err)
 	assert.Contains(sent, `"generationConfig":{"maxOutputTokens":100,"temperature":0.5,"thinkingConfig":{"thinkingLevel":"low"}}`)
 	assert.Equal(6, usage.InputTokens)
 	assert.Equal(4, usage.CacheReadTokens)
+
+	_, _, _, err = client.Turn(t.Context(), "gemini-3.5-flash", items, nil, &llmapi.TurnOptions{Temperature: new(0.0)})
+	assert.NoError(err)
+	assert.Contains(sent, `"generationConfig":{"temperature":0}`)
+
+	_, _, _, err = client.Turn(t.Context(), "gemini-3.5-flash", items, nil, &llmapi.TurnOptions{MaxTokens: 100})
+	assert.NoError(err)
+	assert.Contains(sent, `"generationConfig":{"maxOutputTokens":100}`)
 }
 
 // TestGeminiLLM_FinishReason checks the normalized reason for which a turn stopped.

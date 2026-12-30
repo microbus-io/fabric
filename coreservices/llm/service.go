@@ -163,7 +163,7 @@ func (svc *Service) turn(ctx context.Context, provider string, model string, ite
 
 // turnOptions returns the options of a chat that apply to each of its turns, or nil if none is set.
 func turnOptions(options *llmapi.ChatOptions) *llmapi.TurnOptions {
-	if options == nil || options.MaxTokens <= 0 && options.Temperature == 0 && options.Effort == "" {
+	if options == nil || options.MaxTokens <= 0 && options.Temperature == nil && options.Effort == "" {
 		return nil
 	}
 	return &llmapi.TurnOptions{
