@@ -114,12 +114,13 @@ type MyFunctionIn struct { // MARKER: MyFunction
 
 // MyFunctionOut are the output arguments of MyFunction.
 type MyFunctionOut struct { // MARKER: MyFunction
-	Output1 map[string]MyStruct `json:"output1,omitzero" jsonschema_description:"Output1 is X"`
+	Output1 map[string]MyStruct `json:"output1" jsonschema_description:"Output1 is X"`
 }
 ```
 
 - `Host` is always `Hostname`. `Method` and `Route` come from Step 3. Set `In` and `Out` to the In/Out struct literals (`MyFunctionIn{}`, `MyFunctionOut{}`)
-- The In struct holds the input arguments excluding `ctx`; the Out struct holds the output arguments excluding `err`. Use PascalCase field names and camelCase `json` tags with `omitzero`
+- The In struct holds the input arguments excluding `ctx`; the Out struct holds the output arguments excluding `err`. Use PascalCase field names and camelCase `json` tags
+- Leave `omitzero` out of the `json` tags of the Out struct, so that a caller, such as an LLM, sees a 0, a `false` or an empty list. If a result can have no value, make it a pointer, which must have `omitzero`, e.g. `*time.Time` with `json:"closedAt,omitzero"`. `genservice` checks both
 - Make an argument a pointer, e.g. `*float64`, only if a zero means something else than not given (see the `add-type` skill)
 - In struct fields may carry `dv8` validation tags (see the `add-type` skill); they are enforced automatically after decoding, rejecting an invalid payload with `400 Bad Request` before the handler runs. Tags on Out struct fields are inert
 - For a magic HTTP argument (`httpRequestBody`, `httpResponseBody`, `httpStatusCode`), set the field's `json` tag to `-`. A `jsonschema_description` tag still applies to a body field (`HTTPRequestBody`/`HTTPResponseBody`) and describes the whole body payload in the OpenAPI doc, e.g. `` `json:"-" jsonschema_description:"The object to create"` ``

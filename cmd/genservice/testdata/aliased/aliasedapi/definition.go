@@ -94,7 +94,7 @@ type WaitIn struct {
 
 // WaitOut are the output arguments of Wait.
 type WaitOut struct {
-	At   time.Time   `json:"at,omitzero"`
+	At   time.Time   `json:"at"`
 	Span *trace.Span `json:"span,omitzero"`
 }
 

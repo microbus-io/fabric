@@ -31,7 +31,7 @@ const Hostname = "eventsource.example"
 const Name = "EventSource"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 272
+const Version = 273
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The event source microservice fires events that are caught by the event sink microservice.`
@@ -50,7 +50,7 @@ type OnAllowRegisterIn struct { // MARKER: OnAllowRegister
 
 // OnAllowRegisterOut are the output arguments of OnAllowRegister.
 type OnAllowRegisterOut struct { // MARKER: OnAllowRegister
-	Allow bool `json:"allow,omitzero" jsonschema_description:"Allow is false to block the registration"`
+	Allow bool `json:"allow" jsonschema_description:"Allow is false to block the registration"`
 }
 
 // OnRegistered is triggered after successful registration.
@@ -83,5 +83,5 @@ type RegisterIn struct { // MARKER: Register
 
 // RegisterOut are the output arguments of Register.
 type RegisterOut struct { // MARKER: Register
-	Allowed bool `json:"allowed,omitzero" jsonschema_description:"Allowed is false if an event sink blocked the registration"`
+	Allowed bool `json:"allowed" jsonschema_description:"Allowed is false if an event sink blocked the registration"`
 }

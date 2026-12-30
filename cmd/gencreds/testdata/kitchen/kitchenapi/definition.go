@@ -105,7 +105,7 @@ type OnMyEventIn struct {
 
 // OnMyEventOut are the output arguments of OnMyEvent.
 type OnMyEventOut struct {
-	OK bool `json:"ok,omitzero"`
+	OK bool `json:"ok"`
 }
 
 // MyFunc handles the MyFunc endpoint and exercises every call pattern.
@@ -122,7 +122,7 @@ type MyFuncIn struct {
 
 // MyFuncOut are the output arguments of MyFunc.
 type MyFuncOut struct {
-	Output string `json:"output,omitzero"`
+	Output string `json:"output"`
 }
 
 // SelfPing handles peer-to-peer self-pings.

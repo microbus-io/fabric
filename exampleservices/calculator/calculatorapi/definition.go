@@ -31,7 +31,7 @@ const Hostname = "calculator.example"
 const Name = "Calculator"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 355
+const Version = 356
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Calculator microservice performs simple mathematical operations.`
@@ -66,10 +66,10 @@ type ArithmeticIn struct { // MARKER: Arithmetic
 
 // ArithmeticOut are the output arguments of Arithmetic.
 type ArithmeticOut struct { // MARKER: Arithmetic
-	XEcho  int    `json:"xEcho,omitzero" jsonschema_description:"XEcho echoes the left operand"`
-	OpEcho string `json:"opEcho,omitzero" jsonschema_description:"OpEcho echoes the operator"`
-	YEcho  int    `json:"yEcho,omitzero" jsonschema_description:"YEcho echoes the right operand"`
-	Result int    `json:"result,omitzero" jsonschema_description:"Result is the result of the operation"`
+	XEcho  int    `json:"xEcho" jsonschema_description:"XEcho echoes the left operand"`
+	OpEcho string `json:"opEcho" jsonschema_description:"OpEcho echoes the operator"`
+	YEcho  int    `json:"yEcho" jsonschema_description:"YEcho echoes the right operand"`
+	Result int    `json:"result" jsonschema_description:"Result is the result of the operation"`
 }
 
 // Square returns the square of the integer x.
@@ -86,8 +86,8 @@ type SquareIn struct { // MARKER: Square
 
 // SquareOut are the output arguments of Square.
 type SquareOut struct { // MARKER: Square
-	XEcho  int `json:"xEcho,omitzero" jsonschema_description:"XEcho echoes the input integer"`
-	Result int `json:"result,omitzero" jsonschema_description:"Result is X squared"`
+	XEcho  int `json:"xEcho" jsonschema_description:"XEcho echoes the input integer"`
+	Result int `json:"result" jsonschema_description:"Result is X squared"`
 }
 
 // Distance calculates the distance between two points. It demonstrates the use of the defined type Point.
@@ -105,5 +105,5 @@ type DistanceIn struct { // MARKER: Distance
 
 // DistanceOut are the output arguments of Distance.
 type DistanceOut struct { // MARKER: Distance
-	D float64 `json:"d,omitzero" jsonschema_description:"D is the Euclidean distance between P1 and P2"`
+	D float64 `json:"d" jsonschema_description:"D is the Euclidean distance between P1 and P2"`
 }

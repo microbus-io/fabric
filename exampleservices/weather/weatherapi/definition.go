@@ -15,7 +15,7 @@ const Hostname = "weather.example"
 const Name = "Weather"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 9
+const Version = 10
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Weather is an LLM agent that answers natural-language weather questions by geocoding a location and fetching its forecast through sequential tool-calling.`
@@ -34,8 +34,8 @@ type LatLngIn struct { // MARKER: LatLng
 
 // LatLngOut are the output arguments of LatLng.
 type LatLngOut struct { // MARKER: LatLng
-	Lat float64 `json:"lat,omitzero" jsonschema_description:"Lat is the latitude in decimal degrees"`
-	Lng float64 `json:"lng,omitzero" jsonschema_description:"Lng is the longitude in decimal degrees"`
+	Lat float64 `json:"lat" jsonschema_description:"Lat is the latitude in decimal degrees"`
+	Lng float64 `json:"lng" jsonschema_description:"Lng is the longitude in decimal degrees"`
 }
 
 // Forecast returns the current weather forecast for a latitude/longitude coordinate.
@@ -53,9 +53,9 @@ type ForecastIn struct { // MARKER: Forecast
 
 // ForecastOut are the output arguments of Forecast.
 type ForecastOut struct { // MARKER: Forecast
-	Summary             string  `json:"summary,omitzero" jsonschema_description:"Summary is a short human-readable description of the conditions, e.g. Sunny with light winds"`
-	TemperatureC        float64 `json:"temperatureC,omitzero" jsonschema_description:"TemperatureC is the temperature in degrees Celsius"`
-	PrecipitationChance int     `json:"precipitationChance,omitzero" jsonschema_description:"PrecipitationChance is the chance of precipitation as a percentage from 0 to 100"`
+	Summary             string  `json:"summary" jsonschema_description:"Summary is a short human-readable description of the conditions, e.g. Sunny with light winds"`
+	TemperatureC        float64 `json:"temperatureC" jsonschema_description:"TemperatureC is the temperature in degrees Celsius"`
+	PrecipitationChance int     `json:"precipitationChance" jsonschema_description:"PrecipitationChance is the chance of precipitation as a percentage from 0 to 100"`
 }
 
 // Answer runs the LLM tool-calling loop for a weather question, chaining the LatLng and Forecast tools, and returns the agent's reply.
@@ -72,7 +72,7 @@ type AnswerIn struct { // MARKER: Answer
 
 // AnswerOut are the output arguments of Answer.
 type AnswerOut struct { // MARKER: Answer
-	Answer string `json:"answer,omitzero"`
+	Answer string `json:"answer"`
 }
 
 // AskAgent answers a natural-language weather question. It runs the LLM tool-calling loop as a durable workflow, letting the model geocode a location with LatLng and fetch its forecast with Forecast before composing a reply.
@@ -89,7 +89,7 @@ type AskAgentIn struct { // MARKER: AskAgent
 
 // AskAgentOut are the output arguments of AskAgent.
 type AskAgentOut struct { // MARKER: AskAgent
-	Answer string `json:"answer,omitzero" jsonschema_description:"Answer is the agent's natural-language reply"`
+	Answer string `json:"answer" jsonschema_description:"Answer is the agent's natural-language reply"`
 }
 
 /*
@@ -110,5 +110,5 @@ type AskIn struct { // MARKER: Ask
 
 // AskOut are the output arguments of Ask.
 type AskOut struct { // MARKER: Ask
-	Answer string `json:"answer,omitzero" jsonschema_description:"Answer is the agent's natural-language reply"`
+	Answer string `json:"answer" jsonschema_description:"Answer is the agent's natural-language reply"`
 }

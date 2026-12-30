@@ -33,7 +33,7 @@ type ConnectIn struct { // MARKER: Connect
 
 // ConnectOut are the output arguments of Connect.
 type ConnectOut struct { // MARKER: Connect
-	Allocation string `json:"allocation,omitzero"`
+	Allocation string `json:"allocation"`
 }
 ```
 

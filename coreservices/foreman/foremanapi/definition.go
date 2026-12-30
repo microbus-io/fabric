@@ -17,7 +17,7 @@ const Hostname = "foreman.core"
 const Name = "Foreman"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 75
+const Version = 76
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Foreman orchestrates agentic workflow execution.`
@@ -137,7 +137,7 @@ type CreateIn struct { // MARKER: Create
 
 // CreateOut are the output arguments of Create.
 type CreateOut struct { // MARKER: Create
-	FlowKey string `json:"flowKey,omitzero"`
+	FlowKey string `json:"flowKey"`
 }
 
 // Snapshot returns the current outcome of a flow.
@@ -172,8 +172,8 @@ type FingerprintIn struct { // MARKER: Fingerprint
 
 // FingerprintOut are the output arguments of Fingerprint.
 type FingerprintOut struct { // MARKER: Fingerprint
-	Fingerprint string `json:"fingerprint,omitzero"`
-	Status      string `json:"status,omitzero"`
+	Fingerprint string `json:"fingerprint"`
+	Status      string `json:"status"`
 }
 
 /*
@@ -269,7 +269,7 @@ type ForkIn struct { // MARKER: Fork
 
 // ForkOut are the output arguments of Fork.
 type ForkOut struct { // MARKER: Fork
-	NewFlowKey string `json:"newFlowKey,omitzero"`
+	NewFlowKey string `json:"newFlowKey"`
 }
 
 // History returns the step-by-step execution history of a flow.
@@ -286,7 +286,7 @@ type HistoryIn struct { // MARKER: History
 
 // HistoryOut are the output arguments of History.
 type HistoryOut struct { // MARKER: History
-	Steps []FlowStep `json:"steps,omitzero"`
+	Steps []FlowStep `json:"steps"`
 }
 
 /*
@@ -327,7 +327,7 @@ type ListOpenIn struct { // MARKER: ListOpen
 
 // ListOpenOut are the output arguments of ListOpen.
 type ListOpenOut struct { // MARKER: ListOpen
-	Flows []FlowSummary `json:"flows,omitzero"`
+	Flows []FlowSummary `json:"flows"`
 }
 
 /*
@@ -348,7 +348,7 @@ type ListClosedIn struct { // MARKER: ListClosed
 
 // ListClosedOut are the output arguments of ListClosed.
 type ListClosedOut struct { // MARKER: ListClosed
-	Flows []FlowSummary `json:"flows,omitzero"`
+	Flows []FlowSummary `json:"flows"`
 }
 
 /*
@@ -371,7 +371,7 @@ type ListRecentlyClosedIn struct { // MARKER: ListRecentlyClosed
 
 // ListRecentlyClosedOut are the output arguments of ListRecentlyClosed.
 type ListRecentlyClosedOut struct { // MARKER: ListRecentlyClosed
-	Flows []FlowSummary `json:"flows,omitzero"`
+	Flows []FlowSummary `json:"flows"`
 }
 
 /*
@@ -431,8 +431,8 @@ type PurgeIn struct { // MARKER: Purge
 
 // PurgeOut are the output arguments of Purge.
 type PurgeOut struct { // MARKER: Purge
-	Removed int  `json:"removed,omitzero"`
-	Done    bool `json:"done,omitzero"`
+	Removed int  `json:"removed"`
+	Done    bool `json:"done"`
 }
 
 /*
@@ -467,7 +467,7 @@ type ShardInfoIn struct { // MARKER: ShardInfo
 
 // ShardInfoOut are the output arguments of ShardInfo.
 type ShardInfoOut struct { // MARKER: ShardInfo
-	Shards []ShardSummary `json:"shards,omitzero"`
+	Shards []ShardSummary `json:"shards"`
 }
 
 /*
@@ -568,7 +568,7 @@ type ContinueIn struct { // MARKER: Continue
 
 // ContinueOut are the output arguments of Continue.
 type ContinueOut struct { // MARKER: Continue
-	NewFlowKey string `json:"newFlowKey,omitzero"`
+	NewFlowKey string `json:"newFlowKey"`
 }
 
 /*

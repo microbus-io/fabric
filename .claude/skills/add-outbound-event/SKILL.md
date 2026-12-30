@@ -106,12 +106,13 @@ type OnMyEventIn struct { // MARKER: OnMyEvent
 
 // OnMyEventOut are the output arguments of OnMyEvent.
 type OnMyEventOut struct { // MARKER: OnMyEvent
-	Output1 map[string]MyStruct `json:"output1,omitzero"`
+	Output1 map[string]MyStruct `json:"output1"`
 }
 ```
 
 - `Host` is always `Hostname`. `Method` and `Route` come from Step 3
 - The In struct holds the input arguments excluding `ctx`; the Out struct holds the output arguments excluding `err`
+- Leave `omitzero` out of the `json` tags of the Out struct, so that a caller, such as an LLM, sees a 0, a `false` or an empty list. If a result can have no value, make it a pointer, which must have `omitzero`, e.g. `*time.Time` with `json:"closedAt,omitzero"`. `genservice` checks both
 - If an In/Out field's type comes from another package (e.g. a `time.Time` field needs `"time"`), add that import to `definition.go`
 
 #### Step 7: Generate the Boilerplate

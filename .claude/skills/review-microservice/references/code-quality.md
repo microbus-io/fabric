@@ -8,7 +8,7 @@
 - **Godoc** - do all exported functions and methods in `service.go` and `*api/` have godoc comments?
 - **Description consistency** - the description lives once, as the godoc on the `define.*` var in `definition.go`, and genservice propagates it everywhere. Flag a handler in `service.go` whose godoc meaningfully contradicts its var's godoc (not just minor wording differences).
 - **Magic HTTP arguments** - are `httpRequestBody`, `httpResponseBody`, and `httpStatusCode` used correctly in function signatures?
-- **Struct tags** - do JSON struct tags on the In/Out and domain structs in `*api/definition.go` (and sibling type files) use `omitzero` (not `omitempty`)?
+- **Struct tags** - do JSON struct tags on the In and domain structs in `*api/definition.go` (and sibling type files) use `omitzero` (not `omitempty`)? A domain type may leave it out of a field whose zero a reader must see. A field of an Out struct has neither option, unless it is a pointer, which has `omitzero`. `genservice` checks this.
 - **`jsonschema` tags** - do structs used in functional endpoint signatures have `jsonschema_description:"..."` tags on their fields?
 - **Concurrent map access** - are maps that are read or written from multiple goroutines (e.g. from ticker handlers, `svc.Go` calls, or `OnStartup` vs. request handlers) protected by a mutex or replaced with `sync.Map`? Flag unprotected shared maps.
 - **Ticker concurrency** - the connector runs a ticker's handler synchronously and drops the ticks it misses, so a

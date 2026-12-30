@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 469
+const Version = 470
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -286,7 +286,7 @@ type AllocateSocketIn struct { // MARKER: AllocateSocket
 }
 
 type AllocateSocketOut struct { // MARKER: AllocateSocket
-	Allocation string `json:"allocation,omitzero" jsonschema_description:"Secret with which the client opens the connection, once"`
+	Allocation string `json:"allocation" jsonschema_description:"Secret with which the client opens the connection, once"`
 }
 
 /*
@@ -306,8 +306,8 @@ type ClaimSocketIn struct { // MARKER: ClaimSocket
 }
 
 type ClaimSocketOut struct { // MARKER: ClaimSocket
-	Hostname string `json:"hostname,omitzero" jsonschema_description:"Hostname of the events that the client gets"`
-	Sub      string `json:"sub,omitzero" jsonschema_description:"Subject of the actor to whom the connection was allocated"`
+	Hostname string `json:"hostname" jsonschema_description:"Hostname of the events that the client gets"`
+	Sub      string `json:"sub" jsonschema_description:"Subject of the actor to whom the connection was allocated"`
 }
 
 /*
@@ -438,7 +438,7 @@ type FindSocketsIn struct { // MARKER: FindSockets
 }
 
 type FindSocketsOut struct { // MARKER: FindSockets
-	Sockets []Socket `json:"sockets,omitzero" jsonschema_description:"Matching sockets"`
+	Sockets []Socket `json:"sockets" jsonschema_description:"Matching sockets"`
 }
 
 /*

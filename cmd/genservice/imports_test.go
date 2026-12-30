@@ -136,7 +136,7 @@ func TestParseServiceResolvesEachFile(t *testing.T) {
 			"var Send = define.Function{Name: \"Send\", Host: Hostname, Method: \"POST\", Route: \"/send\", In: SendIn{}, Out: SendOut{}}\n\n" +
 			"type SendIn struct {\n\tCode w.Code `json:\"code,omitzero\"`\n}\n",
 		"out.go": "package svcapi\n\nimport w \"example.net/other\"\n\n" +
-			"type SendOut struct {\n\tTick w.Tick `json:\"tick,omitzero\"`\n}\n",
+			"type SendOut struct {\n\tTick w.Tick `json:\"tick\"`\n}\n",
 	})
 	svc, err := parseService(dir)
 	if !assert.NoError(err) {

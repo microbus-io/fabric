@@ -93,14 +93,15 @@ type MyWorkflowIn struct { // MARKER: MyWorkflow
 
 // MyWorkflowOut are the output arguments of MyWorkflow.
 type MyWorkflowOut struct { // MARKER: MyWorkflow
-	OutputField1 bool `json:"outputField1,omitzero"`
-	OutputField2 int  `json:"outputField2,omitzero"`
+	OutputField1 bool `json:"outputField1"`
+	OutputField2 int  `json:"outputField2"`
 }
 ```
 
 - `Host` is always `Hostname`. `Method` is always `GET`. `Route` comes from Step 3
 - The In/Out structs are documentation (OpenAPI, the runner UI, the generated Executor signature), not runtime contracts; state flows through the graph unfiltered
-- When a workflow both reads and returns the same state field (a read-modify-write field, e.g. a `counter` it increments), give the Out struct field the `Out` suffix and strip that suffix from the JSON tag so it maps to the same state key as the input (e.g. `CounterOut int` with `json:"counter,omitzero"`), exactly as a task does in `add-task`. Without the suffix the input and output share a name and the generated `Executor`/`Subgraph` signature collides (`counter redeclared in this block`) in a file you must not hand-edit
+- Leave `omitzero` out of the `json` tags of the Out struct, so that a caller, such as an LLM, sees a 0, a `false` or an empty list. If a result can have no value, make it a pointer, which must have `omitzero`, e.g. `*time.Time` with `json:"closedAt,omitzero"`. `genservice` checks both
+- When a workflow both reads and returns the same state field (a read-modify-write field, e.g. a `counter` it increments), give the Out struct field the `Out` suffix and strip that suffix from the JSON tag so it maps to the same state key as the input (e.g. `CounterOut int` with `json:"counter"`), exactly as a task does in `add-task`. Without the suffix the input and output share a name and the generated `Executor`/`Subgraph` signature collides (`counter redeclared in this block`) in a file you must not hand-edit
 - If an In/Out field's type comes from another package (e.g. a `time.Time` field needs `"time"`), add that import to `definition.go`
 - Add `RequiredClaims: "..."` only when the workflow must be gated; omit when open
 

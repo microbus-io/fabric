@@ -31,7 +31,7 @@ const Hostname = "embedder.example"
 const Name = "Embedder"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 6
+const Version = 7
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Embedder is a sentence-embedding microservice backed by sentence-transformers running in a local Python subprocess via github.com/microbus-io/pyvenv.`
@@ -59,7 +59,7 @@ type EmbedIn struct { // MARKER: Embed
 
 // EmbedOut are the output arguments of Embed.
 type EmbedOut struct { // MARKER: Embed
-	Vector []float64 `json:"vector,omitzero" jsonschema_description:"Vector is the embedding produced by the model"`
+	Vector []float64 `json:"vector" jsonschema_description:"Vector is the embedding produced by the model"`
 }
 
 // Similarity returns the cosine similarity between the embeddings of strings a and b.
@@ -78,7 +78,7 @@ type SimilarityIn struct { // MARKER: Similarity
 
 // SimilarityOut are the output arguments of Similarity.
 type SimilarityOut struct { // MARKER: Similarity
-	Score float64 `json:"score,omitzero" jsonschema_description:"Score is the cosine similarity in [-1.0, 1.0]"`
+	Score float64 `json:"score" jsonschema_description:"Score is the cosine similarity in [-1.0, 1.0]"`
 }
 
 // Demo serves the interactive demo page for the embedder.

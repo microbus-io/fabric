@@ -33,7 +33,7 @@ const Hostname = "access.token.core"
 const Name = "AccessToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 12
+const Version = 13
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `AccessToken generates short-lived JWTs signed with ephemeral Ed25519 keys for internal actor propagation.`
@@ -79,7 +79,7 @@ type MintIn struct { // MARKER: Mint
 
 // MintOut are the output arguments of Mint.
 type MintOut struct { // MARKER: Mint
-	Token string `json:"token,omitzero"`
+	Token string `json:"token"`
 }
 
 /*
@@ -104,7 +104,7 @@ type JWKSIn struct { // MARKER: JWKS
 // JWKSOut are the output arguments of JWKS.
 type JWKSOut struct { // MARKER: JWKS
 	Keys          []JWK `json:"keys"`
-	MaxAgeSeconds int   `json:"maxAgeSeconds,omitzero"`
+	MaxAgeSeconds int   `json:"maxAgeSeconds"`
 }
 
 /*
@@ -125,7 +125,7 @@ type LocalKeysIn struct { // MARKER: LocalKeys
 
 // LocalKeysOut are the output arguments of LocalKeys.
 type LocalKeysOut struct { // MARKER: LocalKeys
-	Keys []JWK `json:"keys,omitzero"`
+	Keys []JWK `json:"keys"`
 }
 
 // RotateKey checks if the current key has exceeded the rotation interval and generates a new key pair if so.

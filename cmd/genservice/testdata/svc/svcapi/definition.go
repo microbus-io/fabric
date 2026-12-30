@@ -56,7 +56,7 @@ type GreetIn struct {
 
 // GreetOut are the output arguments of Greet.
 type GreetOut struct {
-	Greeting string `json:"greeting,omitzero"`
+	Greeting string `json:"greeting"`
 }
 
 // Adopt registers a pet and returns the adoption time. It exercises qualification of a domain type
@@ -74,7 +74,7 @@ type AdoptIn struct {
 
 // AdoptOut are the output arguments of Adopt.
 type AdoptOut struct {
-	Since time.Time `json:"since,omitzero"`
+	Since time.Time `json:"since"`
 }
 
 // Browse exercises a method in lowercase, an array, and a generic type over a domain type.
@@ -92,7 +92,7 @@ type BrowseIn struct {
 
 // BrowseOut are the output arguments of Browse.
 type BrowseOut struct {
-	Found Page[Pet] `json:"found,omitzero"`
+	Found Page[Pet] `json:"found"`
 }
 
 // Pet is a domain type adopted by the microservice.
@@ -129,7 +129,7 @@ type CreatePetIn struct {
 
 // CreatePetOut are the output arguments of CreatePet.
 type CreatePetOut struct {
-	Key            string `json:"key,omitzero"`
+	Key            string `json:"key"`
 	HTTPStatusCode int    `json:"-"`
 }
 
@@ -164,7 +164,7 @@ type AltHostIn struct{}
 
 // AltHostOut are the output arguments of AltHost.
 type AltHostOut struct {
-	Thing SrcThing `json:"thing,omitzero"`
+	Thing SrcThing `json:"thing"`
 }
 
 // Dashboard serves an HTML dashboard on any method (ANY -> 4-arg web client).
@@ -202,7 +202,7 @@ type ProcessStepIn struct {
 
 // ProcessStepOut are the output arguments of ProcessStep.
 type ProcessStepOut struct {
-	Done bool `json:"done,omitzero"`
+	Done bool `json:"done"`
 }
 
 // ReviewStep is a workflow task whose output read-modify-writes the shared "count" state field.
@@ -220,7 +220,7 @@ type ReviewStepIn struct {
 
 // ReviewStepOut are the output arguments of ReviewStep.
 type ReviewStepOut struct {
-	CountOut int `json:"count,omitzero"`
+	CountOut int `json:"count"`
 }
 
 // MainFlow is the top-level workflow graph.
@@ -238,8 +238,8 @@ type MainFlowIn struct {
 
 // MainFlowOut are the output arguments of MainFlow.
 type MainFlowOut struct {
-	Done  bool      `json:"done,omitzero"`
-	Since time.Time `json:"since,omitzero"`
+	Done  bool      `json:"done"`
+	Since time.Time `json:"since"`
 }
 
 // OnSrcEvent handles the upstream srcapi.OnSrcEvent event.
@@ -264,7 +264,7 @@ type OnPeerSeenIn struct {
 
 // OnPeerSeenOut are the output arguments of OnPeerSeen.
 type OnPeerSeenOut struct {
-	Ack bool `json:"ack,omitzero"`
+	Ack bool `json:"ack"`
 }
 
 // RequestsTotal counts requests handled, labelled by status.

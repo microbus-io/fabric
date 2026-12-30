@@ -8,185 +8,105 @@
 - **`DEST`** = this release's own version, e.g. `v1.45.0`.
 
 ```
-SOURCE = v1.54.0
-DEST   = v1.55.0
+SOURCE = v1.55.0
+DEST   = v1.56.0
 ```
 
-## Migration (v1.54.0 -> v1.55.0)
+## Migration (v1.55.0 -> v1.56.0)
 
 *Phase 1 of `SKILL.md` applies this after it pins `go.mod` to `DEST`, and then regenerates the boilerplate and runs
 `go vet` itself.*
 
-A few functions and configs are removed (1). Two missing values no longer compare as equal in a boolean expression (2).
-Port `:127` is private to the replicas of a microservice (3), the HTTP ingress keeps the user's bearer token to itself
-(4), and a few endpoints and settings of the core microservices change (5). Then tell the user what else changed, and how
-to deploy (6).
+The fields of Out structs are in the reply also when they are zero, other than a nil pointer (1), which code that reads replies as JSON can
+notice (2). The `Temperature` of an LLM call is a pointer (3). The `dv8` module is stricter about its tags, and treats
+pointers differently (4). Then tell the user what else changed (5).
 
-### 1. Replace What Is Removed (Grep-Guided)
+### 1. Take `omitzero` Off the Out Structs (Scripted)
 
-```bash
-grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude \
-  '\.IfActor\(|HistoryMermaid|llmapi\.PendingToolCalls\(|errors\.Severity\(|\.Severity\b|AllowedOriginsStr|PortMappingsStr|SetAllowedOrigins\(|SetPortMappings\(' .
-```
-
-- **`frame.Of(ctx).IfActor(expr)`:** parse the claims that the expression names into a struct, and check them in Go. The
-  names in the `json` tags must match those of the claims exactly.
-
-  ```go
-  // Before
-  ok, err := frame.Of(ctx).IfActor("roles->'admin'")
-
-  // After
-  var actor struct {
-  	Roles []string `json:"roles"`
-  }
-  _, err := frame.Of(ctx).ParseActor(&actor)
-  if err != nil {
-  	return errors.Trace(err)
-  }
-  ok := slices.Contains(actor.Roles, "admin")
-  ```
-
-  An expression in `RequiredClaims` stays as it is.
-- **`HistoryMermaid` of `foremanapi`,** which the `creditflow` and `flightbooking` examples called, also in copies that
-  the tour made: get the steps from `History` and render them. The result is the text that `format=raw` returned. Remove
-  a mock of `HistoryMermaid`, and mock `History` instead.
-
-  ```go
-  steps, err := foremanapi.NewClient(svc).History(ctx, flowKey)
-  if err != nil {
-  	return errors.Trace(err)
-  }
-  diagram := workflow.NewFlowRenderer(steps).WithLinks("step").Render()
-  ```
-- **`llmapi.PendingToolCalls(items)`:** loop over the items, and take the `ToolCall` of each one that has it.
-- **`errors.Severity` and the `Severity` of a `TracedError`:** remove their use. The status code of an error decides how it
-  is logged.
-- **`SetAllowedOrigins` and `SetPortMappings` of the HTTP ingress,** and their types: use the configs of step 5.
-
-### 2. Check the Expressions That Compare Two Claims or Fields (Grep-Guided)
-
-The `boolexp` module v1.6.1 evaluates the expressions of `RequiredClaims` and the `when` of a transition of a workflow.
-`a==b`, `a<=b` and `a>=b` are false when both `a` and `b` are missing, where they were true. A negation such as `!(a==b)`
-is true then, where it was false, and can let in an actor that it was meant to refuse. Find the expressions:
+`genservice` refuses `omitzero` and `omitempty` in the `json` tag of a field of an Out struct, unless the field is a pointer,
+which must have `omitzero`. Run this from the root of the project. It corrects the tags of the Out struct of every
+function, event, task and workflow, and of no other struct:
 
 ```bash
-grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude \
-  'RequiredClaims|AddTransition(When|Switch)\(|boolexp\.(Eval|Parse|Validate)\(' .
+find . \( -path ./vendor -o -path ./.claude \) -prune -o -name definition.go -path '*api/definition.go' -print \
+  | while read -r def; do
+      dir=$(dirname "$def")
+      outs=$(cat "$dir"/*.go | perl -0777 -ne 'print join "|", /\bOut:\s*(\w+)\{\}/g')
+      if [ -n "$outs" ]; then
+        OUTS="$outs" perl -i -pe \
+          'if (/^type ($ENV{OUTS}) struct \{/ .. /^\}/) {
+             if (/^\s*\w+(,\s*\w+)*\s+\*/) { s/(json:"[^"]*?),omitempty\b/$1,omitzero/ }
+             else { s/(json:"[^"]*?),omit(zero|empty)\b/$1/ }
+           }' "$dir"/*.go
+        gofmt -w "$dir"
+      fi
+    done
 ```
 
-Only an expression that compares a claim or a field with another one is affected. One that compares with a constant, such
-as `tier=='gold'`, keeps its result. In each that is affected, start with the negated ones, and decide what a missing
-value should mean:
+If `genservice` still names a field, such as one of a struct that is declared in a `type ( ... )` group, correct its tag by
+hand, as the error says.
 
-- To refuse if either is missing, add a check: `dept!=nil && owner!=nil && !(dept==owner)`.
-- To accept if both are missing, say so: `dept==owner || (dept==nil && owner==nil)`.
+### 2. Check the Code That Reads Replies as JSON (Grep-Guided)
 
-Ask the user if the code does not tell which one is meant.
+A generated client reads the replies as before. Code that reads the JSON itself now finds every field of the Out struct that is not a nil pointer: a
+0, a `false`, an empty string, `[]` for a nil slice, `{}` for a nil map, `null` for a nil `any`, and `0001-01-01T00:00:00Z`
+for a zero `time.Time`. Where a time can be missing from a reply, make the field a `*time.Time` with `omitzero`, so that it is
+left out. Ask the user before you change the type of a field.
 
-### 3. Move Endpoints Off Port `:127` (Grep-Guided)
-
-Only the replicas of a microservice can call its endpoints on port `:127` now. A call from any other microservice, an
-event included, fails with a `500`.
-
-```bash
-grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude ':127\b' .
-```
-
-Leave out the matches that are not routes, such as an address. Move an endpoint that another microservice calls, or an
-event that another one sinks, to a port such as `:444`, or `:417` for an event. An endpoint that only the replicas call
-stays, and does not have to check `FromHost` any longer.
-
-A test that calls such an endpoint calls it with the client of the microservice under test rather than of the tester.
-
-### 4. Find the Code That Relies on the User's Bearer Token (Grep-Guided)
-
-The HTTP ingress removes the tokens of `bearer.token.core` from the `Authorization` header and the `Authorization` cookie of
-a request before it passes the request on. All other credentials go through as before.
-
-```bash
-grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '"Authorization"|middleware\.Authorization\(' .
-```
-
-- **A handler that reads the user's token from the request,** such as to call another microservice through the ingress on
-  the user's behalf, calls it over the bus instead, with the `ctx` of the request, which carries the actor.
-- **`middleware.Authorization` with a callback of the project's own** calls it only for tokens of `bearer.token.core`. If the
-  callback accepts tokens of another issuer, or keys that are not a JWT, nothing calls it for them any more, and their
-  requests go on without an actor. Write a middleware of the project's own for them: it reads the credential, verifies it,
-  mints an access token with `accesstokenapi.NewClient(svc).Mint`, and sets it with `frame.Of(r).SetToken`. Agree on this with
-  the user, since `Mint` is a trust root.
-
-Look also at the pages and clients that send a bearer token in the header:
-
-```bash
-grep -rnE --include='*.js' --include='*.ts' --include='*.html' --exclude-dir=vendor --exclude-dir=node_modules --exclude-dir=.claude \
-  'Authorization.*Bearer' .
-```
-
-A token in the header that is refused, such as for having expired, fails the request with a `401`, on a public endpoint
-too, where the request went on without an actor. Have the client discard the token when it gets a `401`, and leave it
-out of the request to log in.
-
-### 5. Update the Use of the Core Microservices (Grep-Guided)
-
-- **Configs of the HTTP ingress.** `PortMappings` and `AllowedOrigins` are removed. They had to be empty, so remove them from the
-  config files. `AllowedInternalPorts`, `AllowedCredentialedOrigins` and `AllowedUncredentialedOrigins` take their place.
+- **Tests that compare the JSON of a reply:** `go vet` does not find them. The tests at the end of the upgrade do.
+- **Pages and scripts that check whether a field is there:** look at those that call the microservices, for a check such as
+  `reply.items === undefined`, `'items' in reply` or `reply.items ? ... : ...`. An empty list is true in JavaScript.
 
   ```bash
-  grep -rnE --include='*.yaml' --include='*.yml' --exclude-dir=vendor --exclude-dir=.claude \
-    'PortMappings:|AllowedOrigins:|secret_?[kK]ey|gpt-((pro|mini|nano)-)?latest' .
+  grep -rnE --include='*.js' --include='*.ts' --include='*.html' --exclude-dir=vendor --exclude-dir=node_modules --exclude-dir=.claude \
+    'fetch\(|WebSocket\(' .
   ```
 
-- **The secret key of `metrics.core`** is accepted only in the `Authorization: Bearer` header. Change a scraper, or a script, that
-  sends it in the `secretKey`, `secretkey` or `secret_key` query argument. A wrong key is a `401`, where it was a `404`.
-- **Endpoints of `foreman.core`.** `Await` is at `:444/await`, where it was at `:444/wait-for-stop`, and `Create` accepts only
-  `POST`. The generated client uses both. Look for calls by URL:
+### 3. Make `Temperature` a Pointer (Grep-Guided)
 
-  ```bash
-  grep -rnE --exclude-dir=vendor --exclude-dir=.claude --exclude-dir=.git 'wait-for-stop|foreman\.core(:444)?/create' .
-  ```
+`Temperature` of `llmapi.ChatOptions` and `llmapi.TurnOptions` is a `*float64`, so that a temperature of 0 reaches the
+provider.
 
-- **Models of ChatGPT.** The aliases `gpt-latest`, `gpt-pro-latest`, `gpt-mini-latest` and `gpt-nano-latest` are gone. Use a tier,
-  `smart`, `default` or `fast`, or one of `gpt-astra-latest`, `gpt-sol-latest`, `gpt-terra-latest` and `gpt-luna-latest`:
-
-  ```bash
-  grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'gpt-((pro|mini|nano)-)?latest' .
-  ```
-
-- **`Effort` with `lite.llm.core`** is always sent. A model that does not take it fails the request with a `400`. Leave it out for
-  such a model, or set `drop_params` in LiteLLM.
-- **Tests of events.** The hint that `genservice` wrote in the test of an event checked only the responses that arrived, so a test
-  written after it passes if none does. In each loop over a trigger, count the responses, and check the count after it with
-  `assert.Equal(1, responses)`, or the number that the test expects:
-
-  ```bash
-  grep -rnE --include='*_test.go' --exclude-dir=vendor --exclude-dir=.claude 'range .*[tT]rigger' .
-  ```
-
-### 6. Tell the User
-
-**Tell the user to deploy this version in a maintenance window:** rebuild every microservice of the application, regenerate
-the NATS credentials with `gencreds`, stop every replica of the old version, the task servers included, and start the new
-ones with the new credentials. The two versions do not work together on one bus: their replicas do not get each other's
-cache and sync messages, and their clients call endpoints that have moved.
-
-If the project writes its NATS permissions by hand, each microservice needs two more, where `<self>` is its hostname with
-underscores for the dots:
-
-```
-PUB <plane>.private.127.<self>.<self>.>
-SUB <plane>.private.127.*.<self>.>
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\bTemperature\b' .
 ```
 
-Tell the user also, as far as it applies to the project:
+- `Temperature: 0.5` becomes `Temperature: new(0.5)`, and a variable `t` becomes `new(t)`.
+- Where a 0 meant the default of the provider, such as in a config, set the field only if the value is not 0. If the code does
+  not tell whether a 0 was meant as a temperature, ask the user.
+- Code that reads the field checks it for `nil` first.
 
-- A `4xx` is logged as info, where all but a `404` were warnings. An alert on those warnings should watch the status code of
-  `microbus_server_request_duration_seconds` instead.
-- A request that ends with a `503` no longer has its trace exported in `PROD`. It is still logged as an error.
-- The two Grafana dashboards of Microbus leave out port `127`, as they do `888`. Take them again from the `setup/grafana` directory of
-  the framework, and change `port!="888"` to `port!~"127|888"` in panels of the project's own.
-- The tiers of ChatGPT are other models, which can change what the user pays.
-- `ChatLoop` waits for a provider that is off the bus for up to `RateLimitHorizon`, 96 hours by default. A mistyped provider keeps a
-  flow waiting too. It also runs again a tool that a shutdown of `llm.core` cut off, so a tool that must not run twice should be a workflow.
-- The examples of Microbus, other than `helloworld`, refuse to start in `LAB` and `PROD`. Look in `main` for imports of
-  `github.com/microbus-io/fabric/exampleservices`.
+### 4. Check the `dv8` Tags (Grep-Guided)
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'dv8:"' .
+```
+
+**On a pointer to a string, a number, a bool, a `time.Time` or a `time.Duration`:**
+
+- `default` replaces only `nil`, where it also replaced a zero that was given.
+- `notzero` refuses a pointer to a zero as well as `nil`. Use `notnil` if a zero is accepted.
+- `val` constraints apply to a zero that was given, such as a 0 with `val>=5`.
+
+**On other fields:**
+
+- `notzero` on an array of a fixed size, or on an `any`, is now enforced.
+- `NaN` fails every `val` constraint other than `!=`.
+- `tolower` and `toupper` also change a `default`: `tolower,default=US` gives `us`.
+
+**Tags that are now refused,** which keeps the microservice from starting. Replace each with a `Validate` method, or do the
+work in the handler:
+
+- `key trim`, `key tolower`, `key toupper` and `key default=`, since a key of a map is not changed
+- More than one `on` in a tag or more than one `delegate` in a struct, and an `on` after `each` or `key`
+- `len` on an `any`
+- A `default` that does not fit the type of the field, such as `default=300` on an `int8`
+
+### 5. Tell the User
+
+Tell the user, as far as it applies to the project:
+
+- The OpenAPI documents list the fields of the replies as required, other than pointers. A `notzero` list or map is no longer described as having
+  at least one element, since `dv8` accepts an empty one. Use `len>0` for one that must not be empty.
+- Clients outside the application get the fields that were missing from the replies when they were zero. One that refuses a
+  field that it does not know needs a change.

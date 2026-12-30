@@ -15,7 +15,7 @@ const Hostname = "banksupport.example"
 const Name = "BankSupport"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 12
+const Version = 13
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `BankSupport is an LLM agent that answers a signed-in customer's banking questions using their own balance and transactions as tools, gated by actor-claims authentication.`
@@ -54,8 +54,8 @@ type BalanceIn struct { // MARKER: Balance
 
 // BalanceOut are the output arguments of Balance.
 type BalanceOut struct { // MARKER: Balance
-	BalanceCents int    `json:"balanceCents,omitzero" jsonschema_description:"BalanceCents is the customer's current balance in cents; negative means overdrawn"`
-	Holder       string `json:"holder,omitzero" jsonschema_description:"Holder is the account holder's name"`
+	BalanceCents int    `json:"balanceCents" jsonschema_description:"BalanceCents is the customer's current balance in cents; negative means overdrawn"`
+	Holder       string `json:"holder" jsonschema_description:"Holder is the account holder's name"`
 }
 
 // Transactions returns the signed-in customer's transactions in a date range. It derives the customer from the
@@ -75,7 +75,7 @@ type TransactionsIn struct { // MARKER: Transactions
 
 // TransactionsOut are the output arguments of Transactions.
 type TransactionsOut struct { // MARKER: Transactions
-	Transactions []TxnView `json:"transactions,omitzero" jsonschema_description:"Transactions are the customer's ledger entries in the requested range, most recent first"`
+	Transactions []TxnView `json:"transactions" jsonschema_description:"Transactions are the customer's ledger entries in the requested range, most recent first"`
 }
 
 /*
@@ -98,9 +98,9 @@ type SupportIn struct { // MARKER: Support
 
 // SupportOut are the output arguments of Support.
 type SupportOut struct { // MARKER: Support
-	Advice    string `json:"advice,omitzero" jsonschema_description:"Advice is the agent's natural-language answer"`
-	BlockCard bool   `json:"blockCard,omitzero" jsonschema_description:"BlockCard is true when the agent recommends blocking the customer's card"`
-	Risk      int    `json:"risk,omitzero" jsonschema_description:"Risk is a 0-10 assessment of the account's financial risk"`
+	Advice    string `json:"advice" jsonschema_description:"Advice is the agent's natural-language answer"`
+	BlockCard bool   `json:"blockCard" jsonschema_description:"BlockCard is true when the agent recommends blocking the customer's card"`
+	Risk      int    `json:"risk" jsonschema_description:"Risk is a 0-10 assessment of the account's financial risk"`
 }
 
 /*
@@ -120,9 +120,9 @@ type RunSupportIn struct { // MARKER: RunSupport
 
 // RunSupportOut are the output arguments of RunSupport.
 type RunSupportOut struct { // MARKER: RunSupport
-	Advice    string `json:"advice,omitzero"`
-	BlockCard bool   `json:"blockCard,omitzero"`
-	Risk      int    `json:"risk,omitzero"`
+	Advice    string `json:"advice"`
+	BlockCard bool   `json:"blockCard"`
+	Risk      int    `json:"risk"`
 }
 
 // DemoStatus long-polls a launched Support workflow via the foreman's Poll and returns the structured verdict
@@ -141,9 +141,9 @@ type DemoStatusIn struct { // MARKER: DemoStatus
 
 // DemoStatusOut are the output arguments of DemoStatus.
 type DemoStatusOut struct { // MARKER: DemoStatus
-	Status    string `json:"status,omitzero"`
-	Advice    string `json:"advice,omitzero"`
-	BlockCard bool   `json:"blockCard,omitzero"`
-	Risk      int    `json:"risk,omitzero"`
-	ErrorMsg  string `json:"errorMsg,omitzero"`
+	Status    string `json:"status"`
+	Advice    string `json:"advice"`
+	BlockCard bool   `json:"blockCard"`
+	Risk      int    `json:"risk"`
+	ErrorMsg  string `json:"errorMsg"`
 }

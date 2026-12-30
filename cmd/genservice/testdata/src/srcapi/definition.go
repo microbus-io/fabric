@@ -58,5 +58,5 @@ type OnSrcEventIn struct {
 
 // OnSrcEventOut are the output arguments of OnSrcEvent.
 type OnSrcEventOut struct {
-	OK bool `json:"ok,omitzero"`
+	OK bool `json:"ok"`
 }

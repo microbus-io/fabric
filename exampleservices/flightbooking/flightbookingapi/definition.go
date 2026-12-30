@@ -15,7 +15,7 @@ const Hostname = "flightbooking.example"
 const Name = "FlightBooking"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 7
+const Version = 8
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `FlightBooking is an example agentic workflow that searches flights, pauses for a human accept/keep-searching decision via Interrupt/Resume, and delegates seat selection to a child LLM workflow.`
@@ -42,8 +42,8 @@ type SearchFlightsIn struct { // MARKER: SearchFlights
 
 // SearchFlightsOut are the output arguments of SearchFlights.
 type SearchFlightsOut struct { // MARKER: SearchFlights
-	Candidates  []Flight `json:"candidates,omitzero"`
-	FlightIndex int      `json:"flightIndex,omitzero"`
+	Candidates  []Flight `json:"candidates"`
+	FlightIndex int      `json:"flightIndex"`
 }
 
 // ProposeFlight selects the candidate at the current index, or marks the search exhausted when the list runs out.
@@ -61,8 +61,8 @@ type ProposeFlightIn struct { // MARKER: ProposeFlight
 
 // ProposeFlightOut are the output arguments of ProposeFlight.
 type ProposeFlightOut struct { // MARKER: ProposeFlight
-	CurrentFlight Flight `json:"currentFlight,omitzero"`
-	Exhausted     bool   `json:"exhausted,omitzero"`
+	CurrentFlight Flight `json:"currentFlight"`
+	Exhausted     bool   `json:"exhausted"`
 }
 
 // AwaitDecision parks the flow on a human accept/keep-searching decision for the proposed flight and advances
@@ -81,8 +81,8 @@ type AwaitDecisionIn struct { // MARKER: AwaitDecision
 
 // AwaitDecisionOut are the output arguments of AwaitDecision.
 type AwaitDecisionOut struct { // MARKER: AwaitDecision
-	Accepted       bool `json:"accepted,omitzero"`
-	FlightIndexOut int  `json:"flightIndex,omitzero"`
+	Accepted       bool `json:"accepted"`
+	FlightIndexOut int  `json:"flightIndex"`
 }
 
 // ChooseSeat delegates seat selection for the accepted flight to the ChooseSeatAgent child workflow.
@@ -100,7 +100,7 @@ type ChooseSeatIn struct { // MARKER: ChooseSeat
 
 // ChooseSeatOut are the output arguments of ChooseSeat.
 type ChooseSeatOut struct { // MARKER: ChooseSeat
-	Seat string `json:"seat,omitzero"`
+	Seat string `json:"seat"`
 }
 
 // ConfirmBooking finalizes the booking of the accepted flight and chosen seat into a confirmation.
@@ -118,9 +118,9 @@ type ConfirmBookingIn struct { // MARKER: ConfirmBooking
 
 // ConfirmBookingOut are the output arguments of ConfirmBooking.
 type ConfirmBookingOut struct { // MARKER: ConfirmBooking
-	Confirmation string `json:"confirmation,omitzero"`
-	Airline      string `json:"airline,omitzero"`
-	FlightNo     string `json:"flightNo,omitzero"`
+	Confirmation string `json:"confirmation"`
+	Airline      string `json:"airline"`
+	FlightNo     string `json:"flightNo"`
 }
 
 // NoFlights ends the workflow with a not-booked message when no flight is available or every candidate is
@@ -137,7 +137,7 @@ type NoFlightsIn struct { // MARKER: NoFlights
 
 // NoFlightsOut are the output arguments of NoFlights.
 type NoFlightsOut struct { // MARKER: NoFlights
-	Confirmation string `json:"confirmation,omitzero"`
+	Confirmation string `json:"confirmation"`
 }
 
 // PickSeat asks the LLM to choose one seat from the available list that best matches the traveler's preference.
@@ -155,7 +155,7 @@ type PickSeatIn struct { // MARKER: PickSeat
 
 // PickSeatOut are the output arguments of PickSeat.
 type PickSeatOut struct { // MARKER: PickSeat
-	Seat string `json:"seat,omitzero"`
+	Seat string `json:"seat"`
 }
 
 /*
@@ -178,10 +178,10 @@ type BookFlightIn struct { // MARKER: BookFlight
 
 // BookFlightOut are the output arguments of BookFlight.
 type BookFlightOut struct { // MARKER: BookFlight
-	Confirmation string `json:"confirmation,omitzero" jsonschema_description:"Confirmation is the human-readable booking confirmation, or a not-booked message"`
-	Airline      string `json:"airline,omitzero" jsonschema_description:"Airline is the booked flight's airline"`
-	FlightNo     string `json:"flightNo,omitzero" jsonschema_description:"FlightNo is the booked flight number"`
-	Seat         string `json:"seat,omitzero" jsonschema_description:"Seat is the assigned seat label"`
+	Confirmation string `json:"confirmation" jsonschema_description:"Confirmation is the human-readable booking confirmation, or a not-booked message"`
+	Airline      string `json:"airline" jsonschema_description:"Airline is the booked flight's airline"`
+	FlightNo     string `json:"flightNo" jsonschema_description:"FlightNo is the booked flight number"`
+	Seat         string `json:"seat" jsonschema_description:"Seat is the assigned seat label"`
 }
 
 /*
@@ -202,5 +202,5 @@ type ChooseSeatAgentIn struct { // MARKER: ChooseSeatAgent
 
 // ChooseSeatAgentOut are the output arguments of ChooseSeatAgent.
 type ChooseSeatAgentOut struct { // MARKER: ChooseSeatAgent
-	Seat string `json:"seat,omitzero" jsonschema_description:"Seat is the chosen seat label"`
+	Seat string `json:"seat" jsonschema_description:"Seat is the chosen seat label"`
 }

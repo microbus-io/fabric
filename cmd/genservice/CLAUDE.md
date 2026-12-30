@@ -356,11 +356,10 @@ the foreman already holds. The Executor's `marshalTask` plays the foreman's part
 carrier, reads the result carrier, and applies the returned changes to the state it sent, so the `out` it parses
 and the `WithOutputFlow` flow hold the task's outputs. Each replaces its field, as it does in a flow.
 
-The outputs are written field by field rather than by marshaling the Out struct whole, because the struct's fields
-are `omitzero`: a whole-struct marshal drops every zero output, and a returned zero must reach the state like any
-other value. A pointer is passed so that a `MarshalJSON` with a pointer receiver
-is honored; `Set` marshals whatever it is given, and a value passed through `any` is not addressable. Writing per
-field also gives each output its own error from `Set`, such as a value that does not marshal.
+The outputs are written field by field rather than by marshaling the Out struct whole, so that each output has its own
+error from `Set`, such as for a value that does not marshal. A returned zero reaches the state like any other value. A
+pointer is passed so that a `MarshalJSON` with a pointer receiver is honored; `Set` marshals whatever it is given, and a
+value passed through `any` is not addressable.
 
 Because each field is read and written on its own, a struct-level encoding rule does not apply, so `parseService`
 rejects what would silently misbehave: a field that does not marshal to JSON (unexported or `json:"-"`), which the
@@ -404,8 +403,9 @@ distinct errors and checks each response's own, which catches a regression under
 ## Each multicast response gets outputs of its own
 
 `marshalPublish` decodes the replies of a multicast one after another into one output struct, and the generated method
-gives each response a copy of it. The struct is zeroed before each reply is decoded, since a field the reply omits
-(`omitzero`) would otherwise keep the value of the reply before it, and again before an error is passed on, so that an
+gives each response a copy of it. The struct is zeroed before each reply is decoded, since decoding
+merges into what the struct holds: a map would keep the keys of the reply before it, and a field that a reply lacks, such as
+one that a browser sends, its value. It is zeroed again before an error is passed on, so that an
 error's response returns zero outputs rather than those of the previous reply or of a partial decode. An error that a
 responder returned also carries its reply as `HTTPResponse`, whose frame names the responder.
 
@@ -568,6 +568,14 @@ so the wire format does not change.
 without the tag a request body would also be sent in the URL, and a status code in the response body. It also refuses
 an `HTTPRequestBody` with a method that has no body, such as `GET`, whose client would drop it without an error. The
 checks are here rather than at run time, since the tag and the method are fixed when the code is written.
+
+`validateOutputTags` refuses `omitzero` and `omitempty` on a field of an Out struct, since an LLM or a client in another
+language could not tell a zero or an empty list from a field that is missing. A pointer must have `omitzero` instead: its
+nil means that there is no value, and the OpenAPI document then describes the field as optional, where a `null` would
+contradict its schema. `omitempty` is refused there too, since `encoding/json/v2` also leaves out a pointer to an empty
+string or to a struct that encodes as `{}`. The rule depends on the type of the field alone and is enforced both ways,
+because `omitzero` is the convention everywhere else, and an agent that adds it out of habit gets no other sign that a zero
+is lost. It does not reach into domain types, which In structs share.
 
 `validateBodyArguments` refuses an argument by the name of a field of the `HTTPRequestBody`. An LLM or an MCP client gives the
 arguments of a tool side by side, where the two would be one: `PUT /persons/{key}` could not tell the key in the path from the

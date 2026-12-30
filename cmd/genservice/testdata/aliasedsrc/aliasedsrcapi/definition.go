@@ -52,5 +52,5 @@ type OnTockIn struct {
 
 // OnTockOut are the output arguments of OnTock.
 type OnTockOut struct {
-	Delay time.Duration `json:"delay,omitzero"`
+	Delay time.Duration `json:"delay"`
 }

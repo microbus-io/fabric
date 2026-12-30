@@ -32,7 +32,7 @@ const Hostname = "creditflow.example"
 const Name = "CreditFlow"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 14
+const Version = 15
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `CreditFlow is an example microservice that demonstrates agentic workflow features.`
@@ -58,12 +58,12 @@ type SubmitCreditApplicationIn struct { // MARKER: SubmitCreditApplication
 
 // SubmitCreditApplicationOut are the output arguments of SubmitCreditApplication.
 type SubmitCreditApplicationOut struct { // MARKER: SubmitCreditApplication
-	ApplicantName string   `json:"applicantName,omitzero"`
-	SSN           string   `json:"ssn,omitzero"`
-	Address       string   `json:"address,omitzero"`
-	Phone         string   `json:"phone,omitzero"`
-	Employers     []string `json:"employers,omitzero"`
-	CreditScore   int      `json:"creditScore,omitzero"`
+	ApplicantName string   `json:"applicantName"`
+	SSN           string   `json:"ssn"`
+	Address       string   `json:"address"`
+	Phone         string   `json:"phone"`
+	Employers     []string `json:"employers"`
+	CreditScore   int      `json:"creditScore"`
 }
 
 // VerifyCredit checks the applicant's credit score.
@@ -80,7 +80,7 @@ type VerifyCreditIn struct { // MARKER: VerifyCredit
 
 // VerifyCreditOut are the output arguments of VerifyCredit.
 type VerifyCreditOut struct { // MARKER: VerifyCredit
-	CreditVerified bool `json:"creditVerified,omitzero"`
+	CreditVerified bool `json:"creditVerified"`
 }
 
 // VerifyEmployment checks the applicant's employment status.
@@ -98,7 +98,7 @@ type VerifyEmploymentIn struct { // MARKER: VerifyEmployment
 
 // VerifyEmploymentOut are the output arguments of VerifyEmployment.
 type VerifyEmploymentOut struct { // MARKER: VerifyEmployment
-	EmploymentFailuresOut int `json:"employmentFailures,omitzero"`
+	EmploymentFailuresOut int `json:"employmentFailures"`
 }
 
 // InitIdentityVerification is the entry point for the identity verification subgraph.
@@ -134,7 +134,7 @@ type VerifySSNIn struct { // MARKER: VerifySSN
 
 // VerifySSNOut are the output arguments of VerifySSN.
 type VerifySSNOut struct { // MARKER: VerifySSN
-	SsnVerified bool `json:"ssnVerified,omitzero"`
+	SsnVerified bool `json:"ssnVerified"`
 }
 
 // VerifyAddress checks the applicant's address.
@@ -151,7 +151,7 @@ type VerifyAddressIn struct { // MARKER: VerifyAddress
 
 // VerifyAddressOut are the output arguments of VerifyAddress.
 type VerifyAddressOut struct { // MARKER: VerifyAddress
-	AddressVerified bool `json:"addressVerified,omitzero"`
+	AddressVerified bool `json:"addressVerified"`
 }
 
 // VerifyPhoneNumber checks the applicant's phone number.
@@ -169,7 +169,7 @@ type VerifyPhoneNumberIn struct { // MARKER: VerifyPhoneNumber
 
 // VerifyPhoneNumberOut are the output arguments of VerifyPhoneNumber.
 type VerifyPhoneNumberOut struct { // MARKER: VerifyPhoneNumber
-	PhoneVerified bool `json:"phoneVerified,omitzero"`
+	PhoneVerified bool `json:"phoneVerified"`
 }
 
 // IdentityDecision determines whether the applicant's identity is verified based on SSN, address, and phone checks.
@@ -188,7 +188,7 @@ type IdentityDecisionIn struct { // MARKER: IdentityDecision
 
 // IdentityDecisionOut are the output arguments of IdentityDecision.
 type IdentityDecisionOut struct { // MARKER: IdentityDecision
-	IdentityVerified bool `json:"identityVerified,omitzero"`
+	IdentityVerified bool `json:"identityVerified"`
 }
 
 // RunIdentityVerification invokes the IdentityVerification subgraph via flow.Subgraph and adopts identityVerified.
@@ -208,7 +208,7 @@ type RunIdentityVerificationIn struct { // MARKER: RunIdentityVerification
 
 // RunIdentityVerificationOut are the output arguments of RunIdentityVerification.
 type RunIdentityVerificationOut struct { // MARKER: RunIdentityVerification
-	IdentityVerified bool `json:"identityVerified,omitzero"`
+	IdentityVerified bool `json:"identityVerified"`
 }
 
 // RequestMoreInfo requests additional information for the credit review and increments the review attempt counter.
@@ -225,7 +225,7 @@ type RequestMoreInfoIn struct { // MARKER: RequestMoreInfo
 
 // RequestMoreInfoOut are the output arguments of RequestMoreInfo.
 type RequestMoreInfoOut struct { // MARKER: RequestMoreInfo
-	ReviewAttemptsOut int `json:"reviewAttempts,omitzero"`
+	ReviewAttemptsOut int `json:"reviewAttempts"`
 }
 
 // ReviewCredit performs a manual review of borderline credit scores. For very borderline scores (550-579)
@@ -246,7 +246,7 @@ type ReviewCreditIn struct { // MARKER: ReviewCredit
 
 // ReviewCreditOut are the output arguments of ReviewCredit.
 type ReviewCreditOut struct { // MARKER: ReviewCredit
-	CreditVerifiedOut bool `json:"creditVerified,omitzero"`
+	CreditVerifiedOut bool `json:"creditVerified"`
 }
 
 // HandleCreditError handles a credit verification error by setting creditVerified to false.
@@ -263,7 +263,7 @@ type HandleCreditErrorIn struct { // MARKER: HandleCreditError
 
 // HandleCreditErrorOut are the output arguments of HandleCreditError.
 type HandleCreditErrorOut struct { // MARKER: HandleCreditError
-	CreditVerified bool `json:"creditVerified,omitzero"`
+	CreditVerified bool `json:"creditVerified"`
 }
 
 // Decision determines whether to approve the credit application based on verification results.
@@ -282,7 +282,7 @@ type DecisionIn struct { // MARKER: Decision
 
 // DecisionOut are the output arguments of Decision.
 type DecisionOut struct { // MARKER: Decision
-	Approved bool `json:"approved,omitzero"`
+	Approved bool `json:"approved"`
 }
 
 // IdentityVerification defines the workflow graph for the identity verification process.
@@ -302,7 +302,7 @@ type IdentityVerificationIn struct { // MARKER: IdentityVerification
 
 // IdentityVerificationOut are the output arguments of IdentityVerification.
 type IdentityVerificationOut struct { // MARKER: IdentityVerification
-	IdentityVerified bool `json:"identityVerified,omitzero"`
+	IdentityVerified bool `json:"identityVerified"`
 }
 
 // CreditApproval defines the workflow graph for the full credit approval process.
@@ -319,8 +319,8 @@ type CreditApprovalIn struct { // MARKER: CreditApproval
 
 // CreditApprovalOut are the output arguments of CreditApproval.
 type CreditApprovalOut struct { // MARKER: CreditApproval
-	Approved           bool `json:"approved,omitzero"`
-	CreditVerified     bool `json:"creditVerified,omitzero"`
-	EmploymentFailures int  `json:"employmentFailures,omitzero"`
-	IdentityVerified   bool `json:"identityVerified,omitzero"`
+	Approved           bool `json:"approved"`
+	CreditVerified     bool `json:"creditVerified"`
+	EmploymentFailures int  `json:"employmentFailures"`
+	IdentityVerified   bool `json:"identityVerified"`
 }

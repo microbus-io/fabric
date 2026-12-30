@@ -32,7 +32,7 @@ const Hostname = "gemini.llm.core"
 const Name = "GeminiLLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 17
+const Version = 18
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Gemini LLM provider microservice implements the Turn endpoint for the Google Gemini API.`
@@ -81,7 +81,7 @@ type TurnIn struct { // MARKER: Turn
 
 // TurnOut are the output arguments of Turn.
 type TurnOut struct { // MARKER: Turn
-	ItemsOut   []llmapi.Item `json:"items,omitzero"`
-	StopReason string        `json:"stopReason,omitzero"`
-	Usage      llmapi.Usage  `json:"usage,omitzero"`
+	ItemsOut   []llmapi.Item `json:"items"`
+	StopReason string        `json:"stopReason"`
+	Usage      llmapi.Usage  `json:"usage"`
 }

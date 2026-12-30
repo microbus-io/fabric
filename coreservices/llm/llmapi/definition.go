@@ -33,7 +33,7 @@ const Hostname = "llm.core"
 const Name = "LLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 37
+const Version = 38
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The LLM microservice bridges LLM tool-calling protocols with Microbus endpoint invocations.`
@@ -101,7 +101,7 @@ type OnResolveProviderIn struct { // MARKER: OnResolveProvider
 
 // OnResolveProviderOut are the output arguments of OnResolveProvider.
 type OnResolveProviderOut struct { // MARKER: OnResolveProvider
-	OK bool `json:"ok,omitzero"`
+	OK bool `json:"ok"`
 }
 
 // Chat sends a conversation to an LLM with optional tools, looping through tool calls until the LLM returns a final answer. Provider is a provider microservice hostname (e.g. claude.llm.core); pass it empty or "any" to auto-select a configured provider. Model is a capability-tier alias (fast, default, smart), a provider family alias (e.g. claude-opus-latest), or a concrete model name; empty means default. Each toolURL names a Microbus Function endpoint exposed to the LLM by its method and URL, e.g. GET https://my.service/path, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST. Chat fetches each host's OpenAPI document and resolves the endpoint to a callable tool. A Workflow tool is rejected with a 400; run the ChatLoop workflow to use one. An error comes without the items of the turns before it, so a retry starts the conversation over and runs its tools again; llmapi.RetryAfter tells whether the error is a rate limit and how long to wait. Run the ChatLoop workflow for a conversation that must survive a failure.
@@ -122,9 +122,9 @@ type ChatIn struct { // MARKER: Chat
 
 // ChatOut are the output arguments of Chat.
 type ChatOut struct { // MARKER: Chat
-	ItemsOut         []Item `json:"items,omitzero" jsonschema_description:"items is the full conversation including new items produced by the LLM"`
-	Usage            Usage  `json:"usage,omitzero" jsonschema_description:"usage is the aggregate token consumption across all turns"`
-	ResolvedProvider string `json:"resolvedProvider,omitzero" jsonschema_description:"resolvedProvider is the provider hostname that served the conversation, resolved when the caller passed an empty or any provider"`
+	ItemsOut         []Item `json:"items" jsonschema_description:"items is the full conversation including new items produced by the LLM"`
+	Usage            Usage  `json:"usage" jsonschema_description:"usage is the aggregate token consumption across all turns"`
+	ResolvedProvider string `json:"resolvedProvider" jsonschema_description:"resolvedProvider is the provider hostname that served the conversation, resolved when the caller passed an empty or any provider"`
 }
 
 // Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm, litellm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
@@ -144,9 +144,9 @@ type TurnIn struct { // MARKER: Turn
 
 // TurnOut are the output arguments of Turn.
 type TurnOut struct { // MARKER: Turn
-	ItemsOut   []Item `json:"items,omitzero" jsonschema_description:"items is the LLM's response turn: reasoning, message, and tool_call items in order"`
-	StopReason string `json:"stopReason,omitzero"`
-	Usage      Usage  `json:"usage,omitzero" jsonschema_description:"usage is the token consumption for this single turn"`
+	ItemsOut   []Item `json:"items" jsonschema_description:"items is the LLM's response turn: reasoning, message, and tool_call items in order"`
+	StopReason string `json:"stopReason"`
+	Usage      Usage  `json:"usage" jsonschema_description:"usage is the token consumption for this single turn"`
 }
 
 // InitChat resolves caller-supplied tool URLs into LLM tool schemas via each host's OpenAPI document and stores them, along with chat options, in flow state for use by the rest of the chat loop.
@@ -190,9 +190,9 @@ type CallLLMIn struct { // MARKER: CallLLM
 // CallLLMOut are the output arguments of CallLLM. ItemsOut is the whole conversation, ending with the folded tool
 // results and the new turn; PendingToolCalls drives the forEach fan-out.
 type CallLLMOut struct { // MARKER: CallLLM
-	ItemsOut         []Item     `json:"items,omitzero"`
-	PendingToolCalls []ToolCall `json:"pendingToolCalls,omitzero"`
-	TurnUsage        Usage      `json:"turnUsage,omitzero"`
+	ItemsOut         []Item     `json:"items"`
+	PendingToolCalls []ToolCall `json:"pendingToolCalls"`
+	TurnUsage        Usage      `json:"turnUsage"`
 }
 
 // ProcessResponse accumulates usage and routes the loop: it fans out one ExecuteTool per pending tool
@@ -214,9 +214,9 @@ type ProcessResponseIn struct { // MARKER: ProcessResponse
 // accumulates usage; it does not touch the items state key, which CallLLM owns. The conversation
 // therefore survives to ChatLoop's terminal output (ChatLoopOut.ItemsOut) as CallLLM last wrote it.
 type ProcessResponseOut struct { // MARKER: ProcessResponse
-	ToolsRequested bool  `json:"toolsRequested,omitzero"`
-	ToolRoundsOut  int   `json:"toolRounds,omitzero"`
-	UsageOut       Usage `json:"usage,omitzero"`
+	ToolsRequested bool  `json:"toolsRequested"`
+	ToolRoundsOut  int   `json:"toolRounds"`
+	UsageOut       Usage `json:"usage"`
 }
 
 // ExecuteTool executes a single tool call, identified by the currentTool forEach variable, and returns
@@ -236,7 +236,7 @@ type ExecuteToolIn struct { // MARKER: ExecuteTool
 // ExecuteToolOut are the output arguments of ExecuteTool. ToolResults is the branch's own result, a single element
 // that the fan-in appends into the toolResults state key (Append-reduced).
 type ExecuteToolOut struct { // MARKER: ExecuteTool
-	ToolResults []ToolResult `json:"toolResults,omitzero"`
+	ToolResults []ToolResult `json:"toolResults"`
 }
 
 // ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST. A tool can run more than once for one call of the LLM, since the foreman runs a task again if it was cut off, such as by a shutdown. So expose an operation that must not be repeated as a workflow, whose tasks can key it by their step key.
@@ -258,6 +258,6 @@ type ChatLoopIn struct { // MARKER: ChatLoop
 // ChatLoopOut are the output arguments of ChatLoop. Those of a flow that continues another are of the whole conversation, the
 // Usage included.
 type ChatLoopOut struct { // MARKER: ChatLoop
-	ItemsOut []Item `json:"items,omitzero"`
-	Usage    Usage  `json:"usage,omitzero"`
+	ItemsOut []Item `json:"items"`
+	Usage    Usage  `json:"usage"`
 }

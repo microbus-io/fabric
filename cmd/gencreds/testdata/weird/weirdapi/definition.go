@@ -50,7 +50,7 @@ type OnSomethingIn struct {
 
 // OnSomethingOut are the output arguments of the outbound event.
 type OnSomethingOut struct {
-	OK bool `json:"ok,omitzero"`
+	OK bool `json:"ok"`
 }
 
 // Plain is a baseline function on the safe trust segment.
@@ -66,7 +66,7 @@ type PlainIn struct{}
 
 // PlainOut are the output arguments of Plain.
 type PlainOut struct {
-	Result string `json:"result,omitzero"`
+	Result string `json:"result"`
 }
 
 // PathArg accepts a path argument.

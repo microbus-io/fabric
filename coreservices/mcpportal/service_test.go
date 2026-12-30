@@ -822,7 +822,7 @@ func TestMCPPortal_MCP(t *testing.T) { // MARKER: MCP
 		for _, params := range []map[string]any{{"name": square}, {"name": square, "arguments": nil}} {
 			result := post(t, "443", "tools/call", params)
 			assert.Nil(result["isError"], params)
-			assert.Equal("{}", text(result), params)
+			assert.Equal(`{"xEcho":0,"result":0}`, text(result), params)
 		}
 	})
 

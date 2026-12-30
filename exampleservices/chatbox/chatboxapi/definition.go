@@ -32,7 +32,7 @@ const Hostname = "chatbox.example"
 const Name = "Chatbox"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 8
+const Version = 9
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Chatbox is a demo LLM provider that pattern-matches user messages to demonstrate the tool-calling flow.`
@@ -55,9 +55,9 @@ type TurnIn struct { // MARKER: Turn
 
 // TurnOut are the output arguments of Turn.
 type TurnOut struct { // MARKER: Turn
-	ItemsOut   []llmapi.Item `json:"items,omitzero" jsonschema_description:"items is the LLM's response turn"`
-	StopReason string        `json:"stopReason,omitzero" jsonschema_description:"StopReason is the normalized reason the turn ended"`
-	Usage      llmapi.Usage  `json:"usage,omitzero" jsonschema_description:"Usage is the token consumption"`
+	ItemsOut   []llmapi.Item `json:"items" jsonschema_description:"items is the LLM's response turn"`
+	StopReason string        `json:"stopReason" jsonschema_description:"StopReason is the normalized reason the turn ended"`
+	Usage      llmapi.Usage  `json:"usage" jsonschema_description:"Usage is the token consumption"`
 }
 
 // Demo serves the interactive demo page for the chatbox.

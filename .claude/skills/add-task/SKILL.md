@@ -121,13 +121,14 @@ type MyTaskIn struct { // MARKER: MyTask
 
 // MyTaskOut are the output arguments of MyTask.
 type MyTaskOut struct { // MARKER: MyTask
-	Output1 bool `json:"output1,omitzero"`
+	Output1 bool `json:"output1"`
 }
 ```
 
 - `Host` is always `Hostname`. `Method` is always `POST`. `Route` comes from Step 3
 - The In struct holds the input arguments excluding `ctx` and `flow`; the Out struct holds the output arguments excluding `err`
-- For an output field with the `Out` suffix, strip the suffix from the JSON tag so it maps to the same state key as the input (e.g. `CounterOut int` with `json:"counter,omitzero"`)
+- Leave `omitzero` out of the `json` tags of the Out struct, so that a caller, such as an LLM, sees a 0, a `false` or an empty list. If a result can have no value, make it a pointer, which must have `omitzero`, e.g. `*time.Time` with `json:"closedAt,omitzero"`. `genservice` checks both
+- For an output field with the `Out` suffix, strip the suffix from the JSON tag so it maps to the same state key as the input (e.g. `CounterOut int` with `json:"counter"`)
 - If an In/Out field's type comes from another package (e.g. a `time.Time` field needs `"time"`), add that import to `definition.go`
 - Add the gating fields only when needed:
   - `RequiredClaims: "roles->'manager' && level>2"` for the claims from Step 5 (omit when open)

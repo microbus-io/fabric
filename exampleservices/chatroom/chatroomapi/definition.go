@@ -31,7 +31,7 @@ const Hostname = "chatroom.example"
 const Name = "Chatroom"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 14
+const Version = 15
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Chatroom is a chat with rooms, whose page gets the messages of its room over a WebSocket.`
@@ -80,7 +80,7 @@ type IntroduceIn struct { // MARKER: Introduce
 
 // IntroduceOut are the output arguments of Introduce.
 type IntroduceOut struct { // MARKER: Introduce
-	User string `json:"user,omitzero" jsonschema_description:"User is the name of the user, or empty if the page is not in the room"`
+	User string `json:"user" jsonschema_description:"User is the name of the user, or empty if the page is not in the room"`
 }
 
 /*
@@ -117,7 +117,7 @@ type ConnectIn struct { // MARKER: Connect
 
 // ConnectOut are the output arguments of Connect.
 type ConnectOut struct { // MARKER: Connect
-	Allocation string `json:"allocation,omitzero" jsonschema_description:"Allocation is the secret that opens the WebSocket, once"`
+	Allocation string `json:"allocation" jsonschema_description:"Allocation is the secret that opens the WebSocket, once"`
 }
 
 /*
@@ -139,7 +139,7 @@ type JoinRoomIn struct { // MARKER: JoinRoom
 
 // JoinRoomOut are the output arguments of JoinRoom.
 type JoinRoomOut struct { // MARKER: JoinRoom
-	Messages []ChatMessage `json:"messages,omitzero" jsonschema_description:"Messages are the messages of the room"`
+	Messages []ChatMessage `json:"messages" jsonschema_description:"Messages are the messages of the room"`
 }
 
 /*
@@ -159,8 +159,8 @@ type LoadMessageIn struct { // MARKER: LoadMessage
 
 // LoadMessageOut are the output arguments of LoadMessage.
 type LoadMessageOut struct { // MARKER: LoadMessage
-	User string `json:"user,omitzero" jsonschema_description:"User is the name of whoever sent the message"`
-	Text string `json:"text,omitzero" jsonschema_description:"Text is what the message says"`
+	User string `json:"user" jsonschema_description:"User is the name of whoever sent the message"`
+	Text string `json:"text" jsonschema_description:"Text is what the message says"`
 }
 
 /*
@@ -181,7 +181,7 @@ type SendIn struct { // MARKER: Send
 
 // SendOut are the output arguments of Send.
 type SendOut struct { // MARKER: Send
-	ID int `json:"id,omitzero" jsonschema_description:"ID tells the message apart"`
+	ID int `json:"id" jsonschema_description:"ID tells the message apart"`
 }
 
 /*

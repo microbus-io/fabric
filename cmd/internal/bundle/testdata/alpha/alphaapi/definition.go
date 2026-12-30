@@ -46,7 +46,7 @@ type LoadIn struct { // MARKER: Load
 
 // LoadOut are the output arguments of Load.
 type LoadOut struct { // MARKER: Load
-	Value string `json:"value,omitzero"`
+	Value string `json:"value"`
 }
 
 // Mint mints a token.
@@ -63,7 +63,7 @@ type MintIn struct { // MARKER: Mint
 
 // MintOut are the output arguments of Mint.
 type MintOut struct { // MARKER: Mint
-	Token string `json:"token,omitzero"`
+	Token string `json:"token"`
 }
 
 // OnTick fires.

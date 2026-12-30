@@ -33,7 +33,7 @@ const Hostname = "bearer.token.core"
 const Name = "BearerToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 14
+const Version = 15
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `BearerToken signs long-lived JWTs with Ed25519 keys for external actor authentication.`
@@ -103,7 +103,7 @@ type MintIn struct { // MARKER: Mint
 
 // MintOut are the output arguments of Mint.
 type MintOut struct { // MARKER: Mint
-	Token string `json:"token,omitzero"`
+	Token string `json:"token"`
 }
 
 /*
@@ -128,7 +128,7 @@ type JWKSIn struct { // MARKER: JWKS
 // JWKSOut are the output arguments of JWKS.
 type JWKSOut struct { // MARKER: JWKS
 	Keys          []JWK `json:"keys"`
-	MaxAgeSeconds int   `json:"maxAgeSeconds,omitzero"`
+	MaxAgeSeconds int   `json:"maxAgeSeconds"`
 }
 
 /*
@@ -147,7 +147,7 @@ type LocalKeysIn struct { // MARKER: LocalKeys
 
 // LocalKeysOut are the output arguments of LocalKeys.
 type LocalKeysOut struct { // MARKER: LocalKeys
-	Keys []JWK `json:"keys,omitzero"`
+	Keys []JWK `json:"keys"`
 }
 
 /*

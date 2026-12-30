@@ -474,6 +474,46 @@ func TestParseServiceRejectsStringOption(t *testing.T) {
 	}
 }
 
+// TestParseServiceOutputTags pins that a field of an Out struct may not be left out of the JSON when it is zero or empty,
+// other than a pointer, which must be when it is nil. A field of an In struct or of a domain type may have either tag.
+func TestParseServiceOutputTags(t *testing.T) {
+	assert := testarossa.For(t)
+	parse := func(kind, route, typ, tag string) error {
+		_, err := parseService(writeDefinition(t, "var F = define."+kind+"{Name: \"F\", Host: Hostname, Method: \"POST\", Route: \""+route+"\", In: FIn{}, Out: FOut{}}\n"+
+			"type FIn struct {\n\tA int `json:\"a,omitzero\"`\n\tP *int `json:\"p\"`\n}\n"+
+			"type FOut struct {\n\tB "+typ+" `json:\""+tag+"\"`\n}\n"+
+			"type Point struct {\n\tX int `json:\"x,omitzero\"`\n}\n"))
+		return err
+	}
+	for kind, route := range map[string]string{
+		"Function":      "/f",
+		"OutboundEvent": ":417/f",
+		"Task":          ":428/f",
+		"Workflow":      ":428/f",
+	} {
+		for _, typ := range []string{"int", "Point", "[]*Point", "map[string]int"} {
+			assert.NoError(parse(kind, route, typ, "b"), kind, typ)
+			assert.NoError(parse(kind, route, typ, "b,case:ignore"), kind, typ)
+			for _, tag := range []string{"b,omitzero", "b,omitempty", "b,case:ignore,omitzero", ",omitzero"} {
+				err := parse(kind, route, typ, tag)
+				if assert.Error(err, kind, typ, tag) {
+					assert.Contains(err.Error(), "Out field B of F must not have omitzero or omitempty", kind, typ, tag)
+				}
+			}
+		}
+		assert.NoError(parse(kind, route, "*Point", "b,omitzero"), kind)
+		for _, tag := range []string{"b", "b,omitempty", "b,omitzero,omitempty"} {
+			err := parse(kind, route, "*Point", tag)
+			if assert.Error(err, kind, tag) {
+				assert.Contains(err.Error(), "Out field B of F is a pointer", kind, tag)
+			}
+		}
+	}
+	_, err := parseService(writeDefinition(t, "var F = define.Function{Name: \"F\", Host: Hostname, Method: \"GET\", Route: \"/f\", In: FIn{}, Out: FOut{}}\n"+
+		"type FIn struct{}\ntype FOut struct {\n\tHTTPResponseBody *int `json:\"-\"`\n}\n"))
+	assert.NoError(err)
+}
+
 // TestParseServiceRejectsEmbeddedArguments pins that the In or Out struct of a function, task, workflow or outbound
 // event may not embed another struct, whose fields genservice does not flatten into the feature's arguments.
 func TestParseServiceRejectsEmbeddedArguments(t *testing.T) {
@@ -559,7 +599,7 @@ func TestParseServiceRejectsReservedParamNames(t *testing.T) {
 			if !ok {
 				want = true
 			}
-			field := "\t" + name + " int `json:\"a,omitzero\"`\n"
+			field := "\t" + name + " int `json:\"a\"`\n"
 			for _, side := range []string{"In", "Out"} {
 				var err error
 				if side == "In" {
@@ -576,7 +616,7 @@ func TestParseServiceRejectsReservedParamNames(t *testing.T) {
 				}
 			}
 		}
-		err := parse(kind, "\tX int `json:\"x,omitzero\"`\n", "\tX int `json:\"x,omitzero\"`\n")
+		err := parse(kind, "\tX int `json:\"x,omitzero\"`\n", "\tX int `json:\"x\"`\n")
 		if assert.Error(err, kind) {
 			assert.Contains(err.Error(), "Out field X of F becomes the parameter x, as In field X does", kind)
 		}
@@ -584,7 +624,7 @@ func TestParseServiceRejectsReservedParamNames(t *testing.T) {
 		if assert.Error(err, kind) {
 			assert.Contains(err.Error(), "In field Ok of F becomes the parameter ok, as In field OK does", kind)
 		}
-		err = parse(kind, "\tX int `json:\"x,omitzero\"`\n", "\tXOut int `json:\"x,omitzero\"`\n")
+		err = parse(kind, "\tX int `json:\"x,omitzero\"`\n", "\tXOut int `json:\"x\"`\n")
 		assert.NoError(err, kind)
 	}
 }

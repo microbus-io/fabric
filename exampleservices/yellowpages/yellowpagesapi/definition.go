@@ -31,7 +31,7 @@ const Hostname = "yellowpages.example"
 const Name = "YellowPages"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 19
+const Version = 20
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `YellowPages persists persons in a SQL database.`
@@ -57,7 +57,7 @@ type CreateIn struct { // MARKER: Create
 
 // CreateOut are the output arguments of Create.
 type CreateOut struct { // MARKER: Create
-	Key int `json:"key,omitzero"`
+	Key int `json:"key"`
 }
 
 // Load returns the person with the given key, and whether it was found.
@@ -75,7 +75,7 @@ type LoadIn struct { // MARKER: Load
 // LoadOut are the output arguments of Load.
 type LoadOut struct { // MARKER: Load
 	Person *Person `json:"person,omitzero"`
-	Found  bool    `json:"found,omitzero"`
+	Found  bool    `json:"found"`
 }
 
 // Store updates an existing person, identified by its key, and reports whether it was found.
@@ -92,7 +92,7 @@ type StoreIn struct { // MARKER: Store
 
 // StoreOut are the output arguments of Store.
 type StoreOut struct { // MARKER: Store
-	Stored bool `json:"stored,omitzero"`
+	Stored bool `json:"stored"`
 }
 
 // Delete deletes the person with the given key, and reports whether it was found.
@@ -109,7 +109,7 @@ type DeleteIn struct { // MARKER: Delete
 
 // DeleteOut are the output arguments of Delete.
 type DeleteOut struct { // MARKER: Delete
-	Deleted bool `json:"deleted,omitzero"`
+	Deleted bool `json:"deleted"`
 }
 
 // List returns the persons matching the query, ordered by key.
@@ -126,7 +126,7 @@ type ListIn struct { // MARKER: List
 
 // ListOut are the output arguments of List.
 type ListOut struct { // MARKER: List
-	Persons []*Person `json:"persons,omitzero"`
+	Persons []*Person `json:"persons"`
 }
 
 // CreateREST creates a new person via REST, returning its key.
@@ -143,7 +143,7 @@ type CreateRESTIn struct { // MARKER: CreateREST
 
 // CreateRESTOut are the output arguments of CreateREST.
 type CreateRESTOut struct { // MARKER: CreateREST
-	Key            int `json:"key,omitzero"`
+	Key            int `json:"key"`
 	HTTPStatusCode int `json:"-"`
 }
 

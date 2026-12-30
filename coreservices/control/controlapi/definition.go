@@ -31,7 +31,7 @@ const Hostname = "control.core"
 const Name = "Control"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 238
+const Version = 239
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `This microservice is created for the sake of generating the client API for the :888 control subscriptions.
@@ -66,7 +66,7 @@ type PingIn struct { // MARKER: Ping
 
 // PingOut are the output arguments of Ping.
 type PingOut struct { // MARKER: Ping
-	Pong int `json:"pong,omitzero"`
+	Pong int `json:"pong"`
 }
 
 // ConfigRefresh pulls the latest config values from the configurator microservice.

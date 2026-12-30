@@ -92,6 +92,9 @@ type fieldDef struct {
 	jsonName string // name encoding/json marshals the field under, e.g. "creditScore"; empty if it is not marshaled
 	asString bool   // the json tag carries the ",string" option
 
+	omitZero  bool // the json tag carries the ",omitzero" option
+	omitEmpty bool // the json tag carries the ",omitempty" option
+
 	refs []importRef // the packages the type refers to
 }
 
@@ -234,6 +237,10 @@ func parseService(dir string) (*service, error) {
 			return nil, err
 		}
 		err = validateMagicFields(svc, ft)
+		if err != nil {
+			return nil, err
+		}
+		err = validateOutputTags(svc, ft)
 		if err != nil {
 			return nil, err
 		}
@@ -394,10 +401,12 @@ func collectStructs(svc *service, f *ast.File, file *fileImports) {
 					for _, n := range field.Names {
 						name, asString := jsonName(n.Name, field.Tag)
 						sd.fields = append(sd.fields, fieldDef{
-							goName:   n.Name,
-							typ:      typ,
-							jsonName: name,
-							asString: asString,
+							goName:    n.Name,
+							typ:       typ,
+							jsonName:  name,
+							asString:  asString,
+							omitZero:  hasJSONOption(field.Tag, "omitzero"),
+							omitEmpty: hasJSONOption(field.Tag, "omitempty"),
 						})
 					}
 				}
@@ -650,6 +659,29 @@ func validateMagicFields(svc *service, ft feature) error {
 	return nil
 }
 
+// validateOutputTags rejects a field of a feature's Out whose json tag leaves out a value that is zero or empty, which the
+// caller could then not tell from one that is missing, and a pointer whose tag does not leave out nil.
+func validateOutputTags(svc *service, ft feature) error {
+	if !carrierKinds[ft.kind] {
+		return nil
+	}
+	for _, x := range svc.fieldsOf(ft.out) {
+		if x.jsonName == "" {
+			continue // A magic field
+		}
+		if strings.HasPrefix(x.typ, "*") {
+			if !x.omitZero || x.omitEmpty {
+				return fmt.Errorf("Out field %s of %s is a pointer, whose json tag must have omitzero and not omitempty, so that only a nil is left out of the reply", x.goName, ft.name)
+			}
+			continue
+		}
+		if x.omitZero || x.omitEmpty {
+			return fmt.Errorf("Out field %s of %s must not have omitzero or omitempty in its json tag, so that a caller, such as an LLM, sees a value that is zero or empty: remove the option, or make the field a pointer if it can have no value", x.goName, ft.name)
+		}
+	}
+	return nil
+}
+
 // pathArgument matches a path argument of a route.
 var pathArgument = regexp.MustCompile(`\{([^/{}]*?)(\.\.\.)?\}`)
 
@@ -694,6 +726,12 @@ func jsonName(goName string, tag *ast.BasicLit) (name string, asString bool) {
 		name = goName
 	}
 	return name, slices.Contains(strings.Split(opts, ","), "string")
+}
+
+// hasJSONOption reports whether a field's json tag carries the option.
+func hasJSONOption(tag *ast.BasicLit, option string) bool {
+	_, opts, _ := strings.Cut(jsonTag(tag), ",")
+	return slices.Contains(strings.Split(opts, ","), option)
 }
 
 // jsonTag returns the value of the json key of a field's tag, or empty if it has none.

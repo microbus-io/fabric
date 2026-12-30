@@ -711,7 +711,9 @@ port of every microservice, or whose handler answers one request more than once,
 - lowercase for hostnames: `userservice.example`
 - kebab-case for URL routes and paths: `/annual-report`
 - lowercase for file names: `userservice.go, mytype.go`
-- camelCase for JSON tags: `json:"myProperty,omitzero"`
+- camelCase for JSON tags: `json:"myProperty,omitzero"`, or `json:"myProperty"` for a field of an Out struct that is not a
+  pointer, so that a caller, such as an LLM, sees a 0, a `false` or an empty list. A result that can have no value is a
+  pointer with `omitzero`, whose nil is left out. `cmd/genservice` refuses any other tag in an Out struct
 
 The hostname naming convention (segment structure, when to include each segment, folding a role word into the leaf)
 is a creation-time concern documented in the `name-microservice` skill, which the scaffolding skills consult.

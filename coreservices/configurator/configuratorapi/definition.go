@@ -32,7 +32,7 @@ const Hostname = "configurator.core"
 const Name = "Configurator"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 264
+const Version = 265
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Configurator is a core microservice that centralizes the dissemination of configuration values to other microservices.`
@@ -51,7 +51,7 @@ type ValuesIn struct { // MARKER: Values
 
 // ValuesOut are the output arguments of Values.
 type ValuesOut struct { // MARKER: Values
-	Values map[string]string `json:"values,omitzero"`
+	Values map[string]string `json:"values"`
 }
 
 // Refresh tells all microservices to contact the configurator and refresh their configs.
