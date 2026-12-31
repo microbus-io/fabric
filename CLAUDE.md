@@ -187,6 +187,8 @@ wins over the rest of this section where the two differ:
 - **Say "is an error" of an argument that an option refuses,** since the error surfaces later, from the function that takes
   the option.
 - **Comment on an exported field only if its name and type do not say enough.**
+- **Each comment stands on its own.** Repeat a fact that the reader needs rather than send them to the comment of another
+  identifier, even if the two then overlap.
 - **Godoc is not markdown.** Backticks, bold and `[text](url)` show up literally. Indent a code block, and start the
   items of a list with an indented dash.
 - **Link another identifier as `[Name]`, `[Type.Method]` or `[pkg.Name]`** where the reader would want to follow it, and
