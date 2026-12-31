@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -99,9 +100,25 @@ func (svc *Service) authenticate(req *http.Request) {
 	req.Header.Set("Authorization", "Bearer "+svc.BearerToken())
 }
 
+// newRemoteRequest creates a request to the remote API, without its credential. It refuses a path with a . or .. segment,
+// such as from a path argument, which the remote API could resolve to an operation that is not meant to be called.
+func (svc *Service) newRemoteRequest(method, rawURL string, body io.Reader) (req *http.Request, err error) {
+	req, err = http.NewRequest(method, rawURL, body)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	for segment := range strings.SplitSeq(req.URL.Path, "/") {
+		if segment == "." || segment == ".." {
+			return nil, errors.New("invalid path argument '%s'", segment, http.StatusBadRequest)
+		}
+	}
+	return req, nil
+}
+
 // makeFunctionRequest forwards a typed call to the remote API: it sends method+url with an optional
 // JSON-encoded in body, decodes the JSON of a 2xx response into out when out is non-nil, and returns the
 // remote status code unchanged. The body of any other response is not of the type of out, and is dropped.
+// A 2xx response with a body that is not JSON is an error.
 func (svc *Service) makeFunctionRequest(ctx context.Context, method, rawURL string, in, out any) (status int, err error) {
 	var body io.Reader
 	if in != nil {
@@ -111,7 +128,7 @@ func (svc *Service) makeFunctionRequest(ctx context.Context, method, rawURL stri
 		}
 		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, rawURL, body)
+	req, err := svc.newRemoteRequest(method, rawURL, body)
 	if err != nil {
 		return 0, errors.Trace(err)
 	}
@@ -131,11 +148,16 @@ func (svc *Service) makeFunctionRequest(ctx context.Context, method, rawURL stri
 	if err != nil {
 		return resp.StatusCode, errors.Trace(err)
 	}
-	if len(respBody) > 0 {
-		err = json.Unmarshal(respBody, out)
-		if err != nil {
-			return resp.StatusCode, errors.Trace(err)
-		}
+	if len(respBody) == 0 {
+		return resp.StatusCode, nil
+	}
+	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if mediaType != "application/json" && !strings.HasSuffix(mediaType, "+json") {
+		return 0, errors.New("the remote API responded with '%s' rather than JSON", mediaType, http.StatusBadGateway)
+	}
+	err = json.Unmarshal(respBody, out)
+	if err != nil {
+		return 0, errors.New("the remote API responded with JSON of another type: %w", err, http.StatusBadGateway)
 	}
 	return resp.StatusCode, nil
 }
@@ -151,7 +173,7 @@ var forwardedHeaders = []string{
 // response to w as it arrives from the egress proxy, which can have decompressed it. httpx.Copy transfers the body
 // buffer without copying its bytes.
 func (svc *Service) makeWebRequest(w http.ResponseWriter, r *http.Request, method, rawURL string) (err error) {
-	req, err := http.NewRequest(method, rawURL, r.Body)
+	req, err := svc.newRemoteRequest(method, rawURL, r.Body)
 	if err != nil {
 		return errors.Trace(err)
 	}

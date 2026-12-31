@@ -154,6 +154,9 @@ func TestPetstore_GetPetById(t *testing.T) { // MARKER: GetPetById
 		case "/v3/pet/200":
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{"id":200,"name":"Lavender"}`))
+		case "/v3/pet/502":
+			w.Header().Set("Content-Type", "text/html")
+			w.Write([]byte("<html>Sign in</html>"))
 		case "/v3/pet/204":
 			w.WriteHeader(http.StatusNoContent)
 		case "/v3/pet/400":
@@ -195,6 +198,12 @@ func TestPetstore_GetPetById(t *testing.T) { // MARKER: GetPetById
 			)
 		})
 	}
+
+	t.Run("not_json", func(t *testing.T) {
+		assert := testarossa.For(t)
+		_, _, err := client.GetPetById(ctx, 502)
+		assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
+	})
 }
 
 func TestPetstore_UploadFile(t *testing.T) { // MARKER: UploadFile
@@ -241,5 +250,13 @@ func TestPetstore_UploadFile(t *testing.T) { // MARKER: UploadFile
 			received.Header.Get("Cookie"), "",
 			received.Header.Get("Microbus-Actor"), "",
 		)
+	}
+
+	// A path argument cannot lead to another operation of the remote API
+	for _, petID := range []string{"..", ".", "%2e%2e"} {
+		received = nil
+		_, err = tester.Request(ctx, pub.POST("https://"+petstoreapi.Hostname+"/pet/"+petID+"/uploadImage"))
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+		assert.Nil(received)
 	}
 }

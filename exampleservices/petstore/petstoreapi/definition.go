@@ -15,7 +15,7 @@ const Hostname = "petstore.example"
 const Name = "Petstore"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 6
+const Version = 7
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Petstore delegates to the Swagger Petstore API.

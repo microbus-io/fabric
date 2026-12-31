@@ -93,8 +93,8 @@ Follow the `add-config` skill:
 #### Step 5: Add the Shared Request Helpers (Once)
 
 Add these helpers to `service.go` exactly once, not per endpoint. They are the only delegation logic;
-every handler becomes a single call into them. Add imports `bytes`, `context`, `encoding/json/v2`, `io`, `net/http`,
-`strings`, `errors`, `github.com/microbus-io/fabric/httpx`, and the `httpegressapi` package.
+every handler becomes a single call into them. Add imports `bytes`, `context`, `encoding/json/v2`, `io`, `mime`,
+`net/http`, `strings`, `errors`, `github.com/microbus-io/fabric/httpx`, and the `httpegressapi` package.
 
 ```go
 // remoteURL joins the configured base with an operation path, tolerating a configured base that
@@ -113,9 +113,25 @@ func (svc *Service) authenticate(req *http.Request) {
 	req.Header.Set("Authorization", "Bearer "+svc.BearerToken())
 }
 
+// newRemoteRequest creates a request to the remote API, without its credential. It refuses a path with a . or .. segment,
+// such as from a path argument, which the remote API could resolve to an operation that is not meant to be called.
+func (svc *Service) newRemoteRequest(method, rawURL string, body io.Reader) (req *http.Request, err error) {
+	req, err = http.NewRequest(method, rawURL, body)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	for segment := range strings.SplitSeq(req.URL.Path, "/") {
+		if segment == "." || segment == ".." {
+			return nil, errors.New("invalid path argument '%s'", segment, http.StatusBadRequest)
+		}
+	}
+	return req, nil
+}
+
 // makeFunctionRequest forwards a typed call to the remote API: it sends method+url with an optional
-// JSON-encoded in body, decodes a JSON response into out when out is non-nil, and returns the remote
-// status code unchanged.
+// JSON-encoded in body, decodes the JSON of a 2xx response into out when out is non-nil, and returns the
+// remote status code unchanged. The body of any other response is not of the type of out, and is dropped.
+// A 2xx response with a body that is not JSON is an error.
 func (svc *Service) makeFunctionRequest(ctx context.Context, method, rawURL string, in, out any) (status int, err error) {
 	var body io.Reader
 	if in != nil {
@@ -125,7 +141,7 @@ func (svc *Service) makeFunctionRequest(ctx context.Context, method, rawURL stri
 		}
 		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, rawURL, body)
+	req, err := svc.newRemoteRequest(method, rawURL, body)
 	if err != nil {
 		return 0, errors.Trace(err)
 	}
@@ -138,11 +154,23 @@ func (svc *Service) makeFunctionRequest(ctx context.Context, method, rawURL stri
 		return 0, errors.Trace(err)
 	}
 	defer resp.Body.Close()
-	if out != nil {
-		err = json.UnmarshalRead(resp.Body, out)
-		if err != nil {
-			return resp.StatusCode, errors.Trace(err)
-		}
+	if out == nil || resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return resp.StatusCode, nil
+	}
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return resp.StatusCode, errors.Trace(err)
+	}
+	if len(respBody) == 0 {
+		return resp.StatusCode, nil
+	}
+	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if mediaType != "application/json" && !strings.HasSuffix(mediaType, "+json") {
+		return 0, errors.New("the remote API responded with '%s' rather than JSON", mediaType, http.StatusBadGateway)
+	}
+	err = json.Unmarshal(respBody, out)
+	if err != nil {
+		return 0, errors.New("the remote API responded with JSON of another type: %w", err, http.StatusBadGateway)
 	}
 	return resp.StatusCode, nil
 }
@@ -158,7 +186,7 @@ var forwardedHeaders = []string{
 // response to w as it arrives from the egress proxy, which can have decompressed it. httpx.Copy transfers the body
 // buffer without copying its bytes.
 func (svc *Service) makeWebRequest(w http.ResponseWriter, r *http.Request, method, rawURL string) (err error) {
-	req, err := http.NewRequest(method, rawURL, r.Body)
+	req, err := svc.newRemoteRequest(method, rawURL, r.Body)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -367,10 +395,13 @@ func (svc *Service) RemoteWeb(w http.ResponseWriter, r *http.Request) (err error
 
 #### Step 11: Wire the HTTP Egress Proxy Into the App
 
-Ensure the HTTP egress proxy is in `main/main.go` (add the import and `app.Add` entry if missing). This
-skill generates no endpoint tests, so there is no test app to wire: a delegator's behavioral tests would
-only exercise the egress mock and assert a tautology. The `add-microservice` scaffold's `service_test.go`
-stays as generated (import guards only).
+Ensure the HTTP egress proxy is in `main/main.go` (add the import and `app.Add` entry if missing).
+
+Do not write a test for each endpoint: a test of one that only delegates exercises the mock of the egress, and proves
+nothing. Test the shared helpers instead, through one function and one web handler, with a mock of the egress. Check
+that a function returns the status of an error of the remote API whose body is plain text, with no result and no error,
+and that it returns a `502` for a `200` that is not JSON. If a path argument is a string, check that `..` is refused
+with a `400` and that the egress is not called. Remove the empty tests that `genservice` added for the other endpoints.
 
 #### Step 12: Housekeeping
 
