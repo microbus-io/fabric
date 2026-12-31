@@ -61,11 +61,16 @@ func NoQueue() Option {
 	}
 }
 
+// DefaultQueueName is the Queue of a subscription whose queue is named after the hostname of the microservice. The connector
+// replaces it with the hostname when it activates the subscription, since the hostname can change until then. It is not a
+// name that [Queue] accepts.
+const DefaultQueueName = "(default)"
+
 // DefaultQueue names the queue of this subscription after the hostname of the microservice, which is the default.
 // Requests are load-balanced among all instances of this microservice.
 func DefaultQueue() Option {
 	return func(sub *Subscription) error {
-		sub.Queue = sub.Host
+		sub.Queue = DefaultQueueName
 		return nil
 	}
 }

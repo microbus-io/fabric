@@ -2229,7 +2229,7 @@ func TestConnector_SubscribeDefaults(t *testing.T) {
 		assert.Equal(tc.port, s.Port)
 		assert.Equal(tc.route, s.Path)
 		assert.Equal("subscribe.defaults.connector", s.Host)
-		assert.Equal("subscribe.defaults.connector", s.Queue)
+		assert.Equal(sub.DefaultQueueName, s.Queue)
 	}
 }
 
@@ -4714,4 +4714,53 @@ func TestConnector_PrivatePortOfAnotherHost(t *testing.T) {
 	assert.NoError(con.SetHostname("renamed.private.port.connector"))
 	assert.NoError(con.Subscribe("Absolute", handler, sub.At("POST", "//renamed.private.port.connector:127/absolute"), sub.Web()))
 	assert.Error(con.SetHostname("private.port.of.another.host.connector")) // An absolute route does not move along
+}
+
+func TestConnector_RenamedDefaultQueue(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	// Two microservices that were created under the same hostname, and renamed after they subscribed
+	plane := utils.RandomIdentifier(12)
+	var counts [2]atomic.Int32
+	for i := range counts {
+		con := New("same.renamed.queue.connector")
+		con.SetDeployment(TESTING)
+		con.SetPlane(plane)
+		err := con.Subscribe("OnEvent", func(w http.ResponseWriter, r *http.Request) error {
+			counts[i].Add(1)
+			return nil
+		}, sub.At("POST", "//source.renamed.queue.connector:417/on-event"), sub.InboundEvent(struct{}{}, struct{}{}))
+		assert.NoError(err)
+		hostname := fmt.Sprintf("renamed%d.queue.connector", i)
+		err = con.SetHostname(hostname)
+		assert.NoError(err)
+		for _, s := range con.Subscriptions() {
+			assert.Equal(hostname, s.Queue)
+		}
+		err = con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer con.Shutdown(ctx)
+	}
+	source := New("source.renamed.queue.connector")
+	source.SetDeployment(TESTING)
+	source.SetPlane(plane)
+	err := source.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer source.Shutdown(ctx)
+
+	// Each of them gets every event
+	for range 10 {
+		for r := range source.Publish(ctx, pub.POST("https://source.renamed.queue.connector:417/on-event")) {
+			_, err := r.Get()
+			assert.NoError(err)
+		}
+	}
+	assert.Equal(int32(10), counts[0].Load())
+	assert.Equal(int32(10), counts[1].Load())
 }

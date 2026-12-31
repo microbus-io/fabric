@@ -94,7 +94,7 @@ only letters and digits, such as "MyEndpoint2". Exactly one feature option ([Fun
   - Method defaults to "ANY".
   - Route defaults to ":<port>/<kebab-name>" with the port determined by the feature type
     (443 for functions and webs, 417 for inbound events, 428 for tasks and workflows).
-  - Queue defaults to defaultHost.
+  - Queue defaults to [DefaultQueueName], which stands for the hostname of the microservice.
 */
 func NewSubscription(name string, defaultHost string, handler HTTPHandler, options ...Option) (*Subscription, error) {
 	if !utils.IsUpperCaseIdentifier(name) {
@@ -107,7 +107,7 @@ func NewSubscription(name string, defaultHost string, handler HTTPHandler, optio
 		Name:    name,
 		Handler: handler,
 		Host:    defaultHost,
-		Queue:   defaultHost,
+		Queue:   DefaultQueueName,
 	}
 	if err := s.Apply(options...); err != nil {
 		return nil, errors.Trace(err)

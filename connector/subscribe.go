@@ -177,6 +177,10 @@ func (c *Connector) Subscriptions() []SubscriptionInfo {
 		if s.RequiredClaims != nil {
 			requiredClaims = s.RequiredClaims.String()
 		}
+		queue := s.Queue
+		if queue == sub.DefaultQueueName {
+			queue = c.hostname // Not activated yet
+		}
 		out = append(out, SubscriptionInfo{
 			Name:           s.Name,
 			Description:    s.Description,
@@ -184,7 +188,7 @@ func (c *Connector) Subscriptions() []SubscriptionInfo {
 			Port:           s.Port,
 			Method:         s.Method,
 			Path:           s.Path,
-			Queue:          s.Queue,
+			Queue:          queue,
 			Type:           s.Type,
 			RequiredClaims: requiredClaims,
 			Tags:           tags,
@@ -587,6 +591,9 @@ func (c *Connector) activateSubs() (err error) {
 func (c *Connector) activateSub(s *sub.Subscription) (err error) {
 	if len(s.Subs) > 0 {
 		return nil
+	}
+	if s.Queue == sub.DefaultQueueName {
+		s.Queue = c.hostname
 	}
 	// Create the subscriptions, whose deliveries carry the number of this activation
 	activation := c.activations.Add(1)

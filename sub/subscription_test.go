@@ -120,7 +120,7 @@ func TestSub_Apply(t *testing.T) {
 
 	s, err := NewSubscription("Test", "www.example.com", noopHandler, Method("GET"), Route("/path"), Web())
 	assert.NoError(err)
-	assert.Equal("www.example.com", s.Queue)
+	assert.Equal(DefaultQueueName, s.Queue)
 	assert.Equal("GET", s.Method)
 
 	s.Apply(NoQueue())
@@ -128,11 +128,11 @@ func TestSub_Apply(t *testing.T) {
 	s.Apply(Queue("foo"))
 	assert.Equal("foo", s.Queue)
 	s.Apply(DefaultQueue())
-	assert.Equal("www.example.com", s.Queue)
+	assert.Equal(DefaultQueueName, s.Queue)
 	s.Apply(NoQueue())
 	assert.Equal("", s.Queue)
 	s.Apply(DefaultQueue())
-	assert.Equal("www.example.com", s.Queue)
+	assert.Equal(DefaultQueueName, s.Queue)
 
 	err = s.Apply(Queue(strings.Repeat("q", 1024)))
 	assert.NoError(err)

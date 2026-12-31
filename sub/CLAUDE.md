@@ -17,6 +17,9 @@ parsed-out `Host`, `Port`, and `Path` fields. The reason is `RefreshHostname`: w
 (e.g., testing scenarios that re-host a connector), the parsed triple can be recomputed from `specPath` against the new
 default host without re-running the user's options.
 
+The default queue is not resolved here either: `Queue` holds `DefaultQueueName` until the connector activates the
+subscription, so that a microservice that is renamed does not keep the queue of its former hostname.
+
 The connector's `SetHostname` calls it on the subscriptions made so far, which would otherwise hold a stale `Host`. It
 is not called once the connector starts, when the hostname cannot change, since request handlers and the OpenAPI
 handler read `Host` without a lock.
