@@ -24,7 +24,7 @@ import (
 	"text/template"
 )
 
-// generateMain returns the source of a tmp/main.go that, when `go run`,
+// generateMain returns the source of a main.go that, when `go run`,
 // writes one MMD file per workflow in the microservice being rendered.
 // Subgraph nodes always render as a pink placeholder box; expansion was
 // removed because a rendered subgraph could go silently stale when the

@@ -27,8 +27,10 @@ with this signature:
 
 	func (svc *Service) ProcessOrder(ctx context.Context) (graph *workflow.Graph, err error)
 
-To obtain the graphs, genworkflowmmd calls these methods from a program that it generates in the tmp subdirectory of the
-microservice, without starting up the microservice. It deletes the tmp subdirectory afterward, unless you set -keep-tmp.
+To obtain the graphs, genworkflowmmd calls these methods from a program that it generates, without starting up the
+microservice. It generates the program in a new subdirectory of the microservice, whose name starts with
+tmp-genworkflowmmd-, and deletes that subdirectory afterward. If you set -keep-tmp, it prints the path of the subdirectory
+instead.
 A workflow that runs as a subgraph is shown as a single node.
 */
 package main
@@ -44,7 +46,7 @@ import (
 func main() {
 	var (
 		path    = flag.String("path", ".", "directory containing the microservice source files")
-		keepTmp = flag.Bool("keep-tmp", false, "do not delete the generated tmp/ directory after running (for debugging)")
+		keepTmp = flag.Bool("keep-tmp", false, "do not delete the generated program after running, and print its path (for debugging)")
 	)
 	flag.Parse()
 
@@ -80,12 +82,14 @@ func run(path string, keepTmp bool) error {
 		return fmt.Errorf("resolve import path: %w", err)
 	}
 
-	tmpDir := filepath.Join(dir, "tmp")
-	err = os.MkdirAll(tmpDir, 0o755)
+	// Inside the microservice, so that the program builds in its module
+	tmpDir, err := os.MkdirTemp(dir, "tmp-genworkflowmmd-")
 	if err != nil {
 		return fmt.Errorf("create tmp dir: %w", err)
 	}
-	if !keepTmp {
+	if keepTmp {
+		fmt.Println("keeping", tmpDir)
+	} else {
 		defer os.RemoveAll(tmpDir)
 	}
 
@@ -96,7 +100,7 @@ func run(path string, keepTmp bool) error {
 	mainGo := filepath.Join(tmpDir, "main.go")
 	err = os.WriteFile(mainGo, src, 0o644)
 	if err != nil {
-		return fmt.Errorf("write tmp/main.go: %w", err)
+		return fmt.Errorf("write %s: %w", mainGo, err)
 	}
 
 	cmd := exec.Command("go", "run", mainGo)

@@ -21,6 +21,7 @@ nats.creds
 *.sqlite3
 
 # Other
+tmp-genworkflowmmd-*
 .claude/scheduled_tasks.lock
 /coreservices/venvpy/venv.py.core
 /main/venv.py.core

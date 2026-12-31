@@ -51,6 +51,7 @@ func TestGeninit_FreshScaffold(t *testing.T) {
 
 	gitignore := readFile(t, root, ".gitignore")
 	assert.Contains(gitignore, "*.local.*")
+	assert.Contains(gitignore, "tmp-genworkflowmmd-*")
 
 	agents := readFile(t, root, "AGENTS.md")
 	assert.Contains(agents, codexMarker)

@@ -74,6 +74,54 @@ func TestRun(t *testing.T) {
 	}
 	_, err = os.Stat(filepath.Join(dir, "HELPER.mmd"))
 	assert.True(os.IsNotExist(err), "a method that is not a graph builder must not be rendered")
-	_, err = os.Stat(filepath.Join(dir, "tmp"))
-	assert.True(os.IsNotExist(err), "the tmp directory must be removed")
+}
+
+// TestRun_LeavesOtherFiles runs on a copy of the fixture that has a tmp directory of its own.
+func TestRun_LeavesOtherFiles(t *testing.T) {
+	assert := testarossa.For(t)
+	dir, err := os.MkdirTemp("testdata", "case-") // Within the module, where the generated program builds
+	if !assert.NoError(err) {
+		return
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	source, err := os.ReadFile("testdata/flowsvc/service.go")
+	if !assert.NoError(err) {
+		return
+	}
+	err = os.Mkdir(filepath.Join(dir, "tmp"), 0o755)
+	if !assert.NoError(err) {
+		return
+	}
+	files := map[string]string{
+		"service.go":    string(source),
+		"tmp/main.go":   "package main // Not generated",
+		"tmp/notes.txt": "keep",
+	}
+	for name, content := range files {
+		err = os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644)
+		if !assert.NoError(err) {
+			return
+		}
+	}
+
+	err = run(dir, false)
+	if !assert.NoError(err) {
+		return
+	}
+	for name, content := range files {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if assert.NoError(err) {
+			assert.Equal(content, string(got), name)
+		}
+	}
+	leftovers, err := filepath.Glob(filepath.Join(dir, "tmp-genworkflowmmd-*"))
+	assert.NoError(err)
+	assert.Len(leftovers, 0)
+
+	// The directory of the program is kept only if asked for
+	err = run(dir, true)
+	assert.NoError(err)
+	kept, err := filepath.Glob(filepath.Join(dir, "tmp-genworkflowmmd-*", "main.go"))
+	assert.NoError(err)
+	assert.Len(kept, 1)
 }

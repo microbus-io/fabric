@@ -94,7 +94,7 @@ func (g *generator) envFiles() error {
 
 // gitIgnore appends the Microbus ignore block.
 func (g *generator) gitIgnore() error {
-	block := "# Microbus\n*.local.*\n/main/main\n/main/__debug_bin*\n.DS_Store\n"
+	block := "# Microbus\n*.local.*\n/main/main\n/main/__debug_bin*\ntmp-genworkflowmmd-*\n.DS_Store\n"
 	return g.appendIfMissing(".gitignore", block, "# Microbus")
 }
 
