@@ -94,8 +94,8 @@ func RequiredClaims(boolExp string) Option {
 	}
 }
 
-// Description sets a human-readable description for the subscription, which appears in the OpenAPI document of the
-// microservice.
+// Description sets a human-readable description for the subscription. It appears in the OpenAPI document of the
+// microservice if the endpoint does, which inbound events and endpoints on the private port 127 do not.
 func Description(text string) Option {
 	return func(sub *Subscription) error {
 		sub.Description = text
@@ -103,10 +103,12 @@ func Description(text string) Option {
 	}
 }
 
-// TimeBudget declares the maximum duration the endpoint's handler may run. The deadline of the request's context is
-// shortened to the smaller of the caller-provided budget and this declared budget. The handler has to return when its
-// context ends, since it is not stopped otherwise. A zero or negative duration declares no budget. The deadline binds
-// only this handler's own context: it does not change how long an upstream caller waits.
+// TimeBudget declares the most time that a request may take in the endpoint's handler. The budget of a request is the
+// smaller of the caller's budget and this one, and the handler's context ends slightly before it runs out, to leave time
+// for the reply to reach the caller. The handler has to return when its context ends, since it is not stopped otherwise.
+// A request whose budget is too small to leave that time fails with a 504 without reaching the handler. A zero or
+// negative duration declares no budget. The deadline binds only this handler's own context: it does not change how long
+// an upstream caller waits.
 func TimeBudget(d time.Duration) Option {
 	return func(sub *Subscription) error {
 		if d < 0 {
@@ -137,8 +139,8 @@ The port of the default route is 443 for a [Function] or [Web], 417 for an [Inbo
 [Workflow]. An empty route stands for the default route.
 
 If the route does not include a hostname, it is resolved relative to the microservice's default hostname.
-If the route does not specify a port, 443 is used, whatever the type of the subscription. Port 0 designates any port
-other than 127 and 666.
+If the route does not specify a port, 443 is used, or 80 if the route starts with http://, whatever the type of the
+subscription. Port 0 designates any port other than 127 and 666.
 The hostname * designates every hostname, so that the subscription receives the requests to a port of any microservice.
 Write such a route with a leading //*, since https://* is an error.
 Path arguments are designated by curly braces.

@@ -209,8 +209,9 @@ func (c *Cache) SetMaxMemory(bytes int) error {
 	return nil
 }
 
-// SetMaxMemoryMB limits the memory used by this replica's shard of the cache, in megabytes. It is otherwise the same as
-// [Cache.SetMaxMemory].
+// SetMaxMemoryMB limits the memory used by this replica's shard of the cache, in megabytes. An element larger than the
+// limit is not stored, and storing it returns no error. A limit of zero or less empties the shard and keeps it from
+// storing anything.
 func (c *Cache) SetMaxMemoryMB(megaBytes int) error {
 	err := c.SetMaxMemory(megaBytes << 20)
 	if err != nil {
@@ -414,10 +415,12 @@ func checkKey(key string) error {
 Store puts an element in the cache, at the replica that owns the key.
 
 The owner refuses a store while it is joining or leaving, or if this replica's view of the members is behind. Store then
-invalidates the key on every replica instead, as if the element had been evicted. If the owner does not answer, the
-outcome of the store is unknown, so Store resets the owner, which empties its shard and keeps the store from taking
-effect later. If the reset cannot be confirmed, Store returns an error with the status code 503, and the store may still
-take effect.
+invalidates the key on every replica instead, as if the element had been evicted.
+
+If the owner does not answer, the outcome of the store is unknown. Store then invalidates the key on every replica, and
+asks the owner to reset, which empties the owner's shard and keeps the store from taking effect later. If Store can
+confirm neither the reset nor that the owner has left or reset since, it returns an error with the status code 503, and
+the store may still take effect.
 */
 func (c *Cache) Store(ctx context.Context, key string, value []byte, options ...StoreOption) error {
 	err := checkKey(key)
@@ -469,8 +472,17 @@ func (c *Cache) store(ctx context.Context, key string, value []byte, run *comput
 	return nil
 }
 
-// Delete removes an element from the cache, at the replica that owns the key. Deleting a key that is not in the cache is
-// not an error. A delete that the owner refuses or does not answer is handled as a store is, by [Cache.Store].
+/*
+Delete removes an element from the cache, at the replica that owns the key. Deleting a key that is not in the cache is
+not an error.
+
+The owner refuses a delete while it is joining or leaving, or if this replica's view of the members is behind. Delete
+then invalidates the key on every replica instead, which removes the element wherever it is.
+
+If the owner does not answer, the outcome of the delete is unknown. Delete then invalidates the key on every replica, and
+asks the owner to reset, which empties the owner's shard. If Delete can confirm neither the reset nor that the owner has
+left or reset since, it returns an error with the status code 503, and the element may still be in the cache.
+*/
 func (c *Cache) Delete(ctx context.Context, key string) error {
 	err := checkKey(key)
 	if err != nil {
@@ -596,9 +608,10 @@ func (c *Cache) unanswered(ctx context.Context, key string, owner string, ownerA
 	return nil
 }
 
-// Load returns an element of the cache, from the replica that owns the key, and marks it as the most recently used
-// unless the options include [NoBump]. A key whose owner is joining, leaving, or not reachable, or whose owner disagrees
-// on the ownership, is a miss rather than an error.
+// Load returns an element of the cache, from the replica that owns the key. By default, it marks the element as the most
+// recently used, which [NoBump] prevents. A key whose owner is joining, leaving, or not reachable, or whose owner
+// disagrees on the ownership, is a miss rather than an error. Load returns an error if the owner takes the request but
+// does not answer it in time.
 func (c *Cache) Load(ctx context.Context, key string, options ...LoadOption) (value []byte, ok bool, err error) {
 	err = checkKey(key)
 	if err != nil {
@@ -985,7 +998,7 @@ ends first returns the error of that context.
 
 A value whose key is written while the maker runs, by any replica, is returned to the callers that were waiting
 for it but not cached, since the maker may have read what the write replaces. In contrast, a Store that follows a
-Load always applies, so prefer LoadOrCompute to the two when the key may be written in between. A value that is
+Load can overwrite a newer value, so prefer LoadOrCompute to the two when the key may be written in between. A value that is
 being stored at the moment of a [Cache.DeletePrefix] or [Cache.DeleteContains] may still be cached, for as long as the
 max age of the cache.
 */
@@ -1039,12 +1052,15 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 }
 
 /*
-GetOrCompute retrieves the value for key from the cache. On a miss, maker is called to produce the
-value, which is stored in the cache and returned. Concurrent callers in the same process for the
-same key share a single maker invocation, preventing cache stampede.
+GetOrCompute retrieves the element for key from the cache into value, which must be a pointer to []byte, string, or an
+object that can be unmarshaled from JSON. On a miss, maker is called to produce the element, which is stored in the cache
+and also unmarshaled into value. The maker returns the typed value to be marshaled and stored.
 
-The value parameter must be a pointer to []byte, string, or an object that can be unmarshaled from
-JSON. The maker returns the typed value to be marshaled and stored.
+Concurrent callers in the same process for the same key share a single maker invocation, preventing cache stampede. The
+callers that wait for it get the result as soon as it is ready, and only the caller that ran maker also waits for the
+result to be stored. A caller that misses after the key was written does not join a maker that began before the write,
+except while the replica that owns the key is not answering. Stampede protection is per-process: with N replicas, up to N
+concurrent maker invocations may occur on a cold key.
 
 If maker returns an error, the value is not cached, the error is returned to all waiters, and the
 next caller will retry. A value that cannot be stored, such as while its owner is unreachable, is returned
@@ -1054,8 +1070,9 @@ The shared maker runs with the context of the caller that first entered it. If t
 the value is ready, one of the waiters takes over with its own maker and context. A waiter whose own context
 ends first returns the error of that context.
 
-A value whose key is written while the maker runs is returned to the callers that were waiting for it but
-not cached, as with [Cache.LoadOrCompute].
+A value whose key is written while the maker runs, by any replica, is returned to the callers that were waiting
+for it but not cached, since the maker may have read what the write replaces. In contrast, a Set that follows a Get
+can overwrite a newer value, so prefer GetOrCompute to the two when the key may be written in between.
 */
 func (c *Cache) GetOrCompute(ctx context.Context, key string, value any, maker func(ctx context.Context) (any, error), options ...StoreOption) error {
 	if maker == nil {
