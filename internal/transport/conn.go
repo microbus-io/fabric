@@ -47,6 +47,7 @@ type refCountedNATSConn struct {
 	*nats.Conn
 	refCount int
 	cacheKey string
+	secure   bool // Connects only with TLS, also when it reconnects
 }
 
 // Logger is what the transport logs to, with the context that was given to [Conn.Open]. It must be safe for concurrent use.
@@ -118,9 +119,13 @@ even while it is reconnecting. Otherwise, Open does not retry a NATS server that
 credentials: it returns an error, and can be called again. Once connected, the transport never stops trying to reconnect.
 The ctx is only passed to the logger, which can be nil, and its end does not interrupt Open.
 
+With requireTLS, a tls:// URL, a ca.pem or a client certificate, NATS is used only with TLS: Open returns an error if the
+server does not offer it, and the transport does not reconnect to a server without it. Otherwise, whether a connection
+uses TLS is up to the server, each time that the transport connects. The short-circuit transport is not affected.
+
 Opening a transport that is already open does nothing, even with another hostname. Call [Conn.Close] to release it.
 */
-func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
+func (c *Conn) Open(ctx context.Context, hostname string, requireTLS bool, logger Logger) error {
 	c.lifecycleMu.Lock()
 	var deprecated []string
 	var logOpened func()
@@ -158,6 +163,9 @@ func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
 	hasher := sha256.New()
 	hasher.Write([]byte(u))
 	hasher.Write([]byte{'|'})
+	if requireTLS {
+		opts = append(opts, nats.Secure())
+	}
 
 	// Deprecated env-var auth. Kept functional for backward compatibility;
 	user := env.Get("MICROBUS_NATS_USER")
@@ -237,6 +245,9 @@ func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
 	}
 
 	cacheKey := hex.EncodeToString(hasher.Sum(nil))
+	if requireTLS {
+		cacheKey += " with TLS" // Apart from the hash, in which it could be taken for a credential
+	}
 	cached := acquireNATSConn(cacheKey, nil)
 	if cached != nil {
 		c.natsConn.Store(cached)
@@ -251,6 +262,9 @@ func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
 		if errors.As(err, &urlErr) {
 			// URL parser errors include the original input, which can contain credentials.
 			err = errors.New("invalid NATS server URL")
+		}
+		if errors.Is(err, nats.ErrSecureConnWanted) {
+			err = errors.New("refusing an insecure transport, NATS server does not offer TLS: %w", err)
 		}
 		return errors.Trace(err, "url", natsServerAddresses(u))
 	}
@@ -301,6 +315,7 @@ func acquireNATSConn(cacheKey string, candidate *nats.Conn) *refCountedNATSConn 
 		Conn:     candidate,
 		refCount: 1,
 		cacheKey: cacheKey,
+		secure:   candidate.Opts.Secure,
 	}
 	pool[cacheKey] = cached
 	return cached
@@ -359,15 +374,12 @@ func (c *Conn) MaxPayload() int64 {
 	}
 }
 
-// Secure reports whether the transport keeps messages off an unencrypted wire at the time of the call. The short-circuit
-// transport is always secure, since its messages do not leave the process. A NATS connection is secure only if it uses TLS.
+// Secure reports whether the transport keeps messages off an unencrypted wire. The short-circuit transport is always secure,
+// since its messages do not leave the process. NATS is secure only if the transport connects to it only with TLS. If TLS is
+// in use but up to the server, NATS is not secure, since the transport can reconnect without it.
 func (c *Conn) Secure() bool {
 	natsConn := c.natsConn.Load()
-	if natsConn == nil {
-		return true
-	}
-	_, err := natsConn.TLSConnectionState()
-	return err == nil
+	return natsConn == nil || natsConn.secure
 }
 
 // Publish sends a request to all the subscribers of a subject, or to one member of each queue group. It goes over NATS if

@@ -36,11 +36,12 @@ described in "A failed startup cleans up on a budget of its own" below.
 
 ### PROD refuses an unencrypted transport
 
-In PROD, `Startup` fails if the connector is attached to NATS without TLS, right after it connects and before it sends
-anything. In LAB it logs a warning, since a LAB often runs a plain NATS, as the framework's own tests do. The
-short-circuit transport is secure, since it does not leave the process. The rule is the same for every microservice, and
-does not depend on whether it defines a secret config: the configurator defines none, but sends every secret to its
-peers as it starts, and secrets aside, the access tokens of the actors cross the bus with the requests.
+In PROD, the connector has the transport use NATS only with TLS, so `Startup` fails before it presents its credentials
+to a server without it. In LAB it only logs a warning if TLS is not enforced, since a LAB often runs a plain NATS, as
+the framework's own tests do, and the HTTP ingress does not require TLS either. The short-circuit transport is secure,
+since it does not leave the process. The rule is the same for every microservice, and does not depend on whether it
+defines a secret config: the configurator defines none, but sends every secret to its peers as it starts, and secrets
+aside, the access tokens of the actors cross the bus with the requests.
 
 ### Subscription activation order during Startup
 

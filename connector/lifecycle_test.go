@@ -1356,33 +1356,24 @@ func TestConnector_RefuseInsecureTransport(t *testing.T) {
 	ctx := t.Context()
 	assert := testarossa.For(t)
 
-	for _, deployment := range []string{PROD, LAB, LOCAL, TESTING} {
-		con := New("refuse.insecure.transport.connector")
-		con.SetDeployment(deployment)
-		assert.NoError(con.refuseInsecureTransport(ctx, true), deployment)
-		err := con.refuseInsecureTransport(ctx, false)
-		assert.Equal(deployment == PROD, err != nil, deployment)
+	// LAB starts over the transport of the environment, whether or not it is secure
+	con := New("refuse.insecure.transport.connector")
+	con.SetDeployment(LAB)
+	con.SetPlane(utils.RandomIdentifier(12))
+	err := con.Startup(ctx)
+	if assert.NoError(err) {
+		con.Shutdown(ctx)
 	}
 
-	// Startup applies the policy to the transport of the environment, which is secure unless it is NATS without TLS
-	plane := utils.RandomIdentifier(12)
-	probe := New("probe.insecure.transport.connector")
-	probe.SetDeployment(LAB)
-	probe.SetPlane(plane)
-	err := probe.Startup(ctx)
-	if !assert.NoError(err) {
-		return
-	}
-	defer probe.Shutdown(ctx)
-	con := New("refuse.insecure.transport.connector")
+	// PROD starts only if it is secure, which it is unless it is NATS without TLS
+	con = New("refuse.insecure.transport.connector")
 	con.SetDeployment(PROD)
-	con.SetPlane(plane)
+	con.SetPlane(utils.RandomIdentifier(12))
 	err = con.Startup(ctx)
-	if probe.transportConn.Secure() {
-		if assert.NoError(err) {
-			con.Shutdown(ctx)
-		}
-	} else if assert.Error(err) {
+	if err == nil {
+		assert.True(con.transportConn.Secure())
+		con.Shutdown(ctx)
+	} else {
 		assert.Contains(err.Error(), "insecure transport")
 	}
 }

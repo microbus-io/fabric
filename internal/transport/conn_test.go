@@ -47,7 +47,7 @@ func TestTransport_OpenRedactsMalformedNATSURL(t *testing.T) {
 	t.Setenv("MICROBUS_NATS", "nats://fixture-user:"+password+"@[::1")
 
 	var c Conn
-	err := c.Open(t.Context(), "", nil)
+	err := c.Open(t.Context(), "", false, nil)
 	if assert.Error(err) {
 		assert.Contains(err.Error(), "invalid NATS server URL")
 		assert.False(strings.Contains(fmt.Sprintf("%+v", err), password))
@@ -186,7 +186,7 @@ func TestTransport_LingeringSubscriptions(t *testing.T) {
 
 	h := func(msg *Msg) {}
 	var c Conn
-	err := c.Open(ctx, "", nil)
+	err := c.Open(ctx, "", false, nil)
 	assert.NoError(err)
 
 	s1, err := c.Subscribe("s1.subject", h)
@@ -316,7 +316,7 @@ func TestTransport_Secure(t *testing.T) {
 	var c Conn
 	assert.True(c.Secure(), "an unopened transport has no wire and is secure")
 
-	err := c.Open(ctx, "", nil)
+	err := c.Open(ctx, "", false, nil)
 	assert.NoError(err)
 	defer c.Close()
 
@@ -324,8 +324,8 @@ func TestTransport_Secure(t *testing.T) {
 		// Short-circuit only (no MICROBUS_NATS): still secure.
 		assert.True(c.Secure(), "a short-circuit-only transport is secure by construction")
 	} else {
-		// Connected to NATS: Secure() must match the connection's real TLS state.
+		// Connected to NATS: not secure without TLS
 		_, tlsErr := nc.TLSConnectionState()
-		assert.Equal(tlsErr == nil, c.Secure(), "Secure() must reflect the NATS connection's TLS state")
+		assert.False(tlsErr != nil && c.Secure(), "a NATS connection without TLS is not secure")
 	}
 }

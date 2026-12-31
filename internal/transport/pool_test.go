@@ -80,7 +80,7 @@ func openPoolTestTransport(t *testing.T) *Conn {
 	t.Helper()
 	conn := &Conn{}
 	t.Cleanup(func() { _ = conn.Close() })
-	err := conn.Open(t.Context(), "", nil)
+	err := conn.Open(t.Context(), "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,8 +103,8 @@ func TestTransport_NATSPoolConcurrentOpen(t *testing.T) {
 		_ = second.Close()
 	})
 	results := make(chan error, 2)
-	go func() { results <- first.Open(t.Context(), "", nil) }()
-	go func() { results <- second.Open(t.Context(), "", nil) }()
+	go func() { results <- first.Open(t.Context(), "", false, nil) }()
+	go func() { results <- second.Open(t.Context(), "", false, nil) }()
 	for range 2 {
 		select {
 		case <-dialing:
@@ -152,7 +152,7 @@ func TestTransport_NATSPoolCloseEachOwnerOnce(t *testing.T) {
 		t.Fatal("transports did not share a NATS connection")
 	}
 
-	err := first.Open(t.Context(), "", nil)
+	err := first.Open(t.Context(), "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestTransport_NATSPoolCloseEachOwnerOnce(t *testing.T) {
 		t.Fatalf("closing one owner disabled a peer: %v", err)
 	}
 
-	err = first.Open(t.Context(), "", nil)
+	err = first.Open(t.Context(), "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,12 +214,12 @@ func TestTransport_OpenCanRetryAfterFailure(t *testing.T) {
 	var conn Conn
 	t.Cleanup(func() { _ = conn.Close() })
 
-	err := conn.Open(t.Context(), "", nil)
+	err := conn.Open(t.Context(), "", false, nil)
 	if err == nil || conn.shortCircuitEnabled.Load() || conn.natsConn.Load() != nil {
 		t.Fatal("failed broker open left the transport active")
 	}
 	t.Setenv("MICROBUS_NATS", "")
-	err = conn.Open(t.Context(), "", nil)
+	err = conn.Open(t.Context(), "", false, nil)
 	if err != nil || !conn.shortCircuitEnabled.Load() {
 		t.Fatalf("short-circuit open after failure: %v", err)
 	}
@@ -399,7 +399,7 @@ func TestTransport_ErrorsShareAMessage(t *testing.T) {
 	logged := make(errorRecorder, 2)
 	conn := &Conn{}
 	defer conn.Close()
-	err := conn.Open(t.Context(), "", logged)
+	err := conn.Open(t.Context(), "", false, logged)
 	if err != nil {
 		t.Fatal(err)
 	}

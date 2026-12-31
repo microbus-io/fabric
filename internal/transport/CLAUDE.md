@@ -55,6 +55,23 @@ same file or distinct files with identical contents - share a NATS connection, s
 the broker. Per-service identity isolation is enforced by the JWT contents at the broker, not by the framework's pool
 key.
 
+### TLS is required before connecting, or it is up to the server
+
+nats.go uses TLS when the server requires it, even if nothing in the options asks for it, but only for that one
+connection: at the next, it goes by what that server says, and connects in plaintext to one without TLS. An impostor
+that takes the place of the server would so get the messages. It is enforced on every connection only if it is asked for
+before the first: by `nats.Secure`, which `requireTLS` sets and the connector asks for in PROD, by a `tls://` URL, or by
+a `ca.pem` or a client certificate. nats.go then also refuses a server without TLS before it presents the credentials.
+
+Do not try to keep TLS on for a connection that turned out to use it. nats.go has no safe way to change `Opts.Secure` on
+a live connection, and to find out how a connection started, and then connect again, leaves gaps in which it drops and
+comes back without TLS. An operator who wants TLS enforced outside PROD uses a `tls://` URL. `Secure` therefore reports
+whether TLS is enforced, and not whether it is in use, and the connector warns in LAB if it is not.
+
+The flag is part of the pool key, since a transport that requires TLS must not borrow a plaintext connection, and stands
+apart from the hash, in which a credential could be taken for it. Despite its godoc, `nats.Secure` without a
+configuration verifies the certificate (`TestTransport_RequireTLS`).
+
 ### Env-var auth options are deprecated
 
 `MICROBUS_NATS_USER`, `MICROBUS_NATS_PASSWORD`, `MICROBUS_NATS_TOKEN`, `MICROBUS_NATS_USER_JWT`,

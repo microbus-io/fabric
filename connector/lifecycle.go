@@ -214,15 +214,12 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	c.LogInfo(ctx, "Startup")
 
 	// Connect to the transport.
-	err = c.transportConn.Open(ctx, c.hostname, c)
+	err = c.transportConn.Open(ctx, c.hostname, c.deployment == PROD, c)
 	if err != nil {
 		return errors.Trace(err)
 	}
-
-	// Refuse an unencrypted transport in PROD before sending anything over it
-	err = c.refuseInsecureTransport(ctx, c.transportConn.Secure())
-	if err != nil {
-		return errors.Trace(err)
+	if c.deployment == LAB && !c.transportConn.Secure() {
+		c.LogWarn(ctx, "Insecure transport, set MICROBUS_NATS to a tls:// URL to connect to NATS only with TLS")
 	}
 
 	c.maxFragmentSize = c.transportConn.MaxPayload() - headerReserve
@@ -302,20 +299,6 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 
 	c.startupTime = time.Now().UTC()
 	c.markStartedUp()
-	return nil
-}
-
-// refuseInsecureTransport returns an error in PROD if the transport is not secure, and logs a warning in LAB.
-func (c *Connector) refuseInsecureTransport(ctx context.Context, secure bool) error {
-	if secure {
-		return nil
-	}
-	switch c.deployment {
-	case PROD:
-		return errors.New("refusing to start over an insecure transport, connect to NATS with TLS", "deployment", c.deployment)
-	case LAB:
-		c.LogWarn(ctx, "Insecure transport, connect to NATS with TLS")
-	}
 	return nil
 }
 
