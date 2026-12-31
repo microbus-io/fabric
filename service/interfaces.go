@@ -56,9 +56,9 @@ type Subscriber interface {
 	// ActivateSubscription puts the named subscriptions on the bus, typically [sub.Manual] ones once the resource behind
 	// them is ready. It returns an error before OnStartup, and once shutdown begins.
 	ActivateSubscription(names ...string) error
-	// DeactivateSubscription takes the named subscriptions off the bus, leaving them registered. It returns once the
-	// requests in flight on them complete, or once ctx ends, in which case it returns an error with the subscriptions off
-	// the bus nonetheless.
+	// DeactivateSubscription takes the named subscriptions off the bus and waits for their in-flight requests. The
+	// subscriptions remain registered. It returns an error if the wait is interrupted or a subscription is
+	// reactivated while it waits. A handler must not call it on its own subscription.
 	DeactivateSubscription(ctx context.Context, names ...string) error
 }
 

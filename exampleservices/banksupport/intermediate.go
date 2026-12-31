@@ -85,17 +85,15 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Balance
 		banksupportapi.Balance.Name, svc.doBalance,
 		sub.At(banksupportapi.Balance.Method, banksupportapi.Balance.Route),
-		sub.Description(`Balance returns the current balance of the signed-in customer's account. It takes the customer from the claims of the
-actor and not from an argument, so that an LLM that calls it as a tool cannot read the account of anyone else.`),
+		sub.Description(`Balance returns the current account balance for the customer identified by the request's actor claims.`),
 		sub.RequiredClaims(banksupportapi.Balance.RequiredClaims),
 		sub.Function(banksupportapi.BalanceIn{}, banksupportapi.BalanceOut{}),
 	)
 	svc.Subscribe( // MARKER: Transactions
 		banksupportapi.Transactions.Name, svc.doTransactions,
 		sub.At(banksupportapi.Transactions.Method, banksupportapi.Transactions.Route),
-		sub.Description(`Transactions returns the transactions of the signed-in customer's account in a range of dates. Use it to analyze spending
-over time. It takes the customer from the claims of the actor and not from an argument, so that an LLM that calls it as a
-tool cannot read the account of anyone else.`),
+		sub.Description(`Transactions returns transactions in a date range for the customer identified by the request's actor claims. Use
+it to analyze spending over time.`),
 		sub.RequiredClaims(banksupportapi.Transactions.RequiredClaims),
 		sub.Function(banksupportapi.TransactionsIn{}, banksupportapi.TransactionsOut{}),
 	)

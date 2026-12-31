@@ -164,15 +164,15 @@ grows one element at a time, so a new index must equal the slice's length. An em
 keys are the indexes 0 to n-1, and a map otherwise. For example, x[0]=a&x[1]=b&x[2]=c decodes into an empty interface as
 []any{"a", "b", "c"}.
 
-A value is parsed by the type that it sets. Strings, numbers and bools are parsed directly. For any other type, and for a
-type with its own UnmarshalJSON, UnmarshalText or UnmarshalJSONFrom, the value is decoded by encoding/json/v2: true,
-false or a number as such if the type takes it, and anything else as a JSON string. A value that is itself a JSON object
-or list, such as {"a":1}, is therefore not parsed as one. Only the last value of a repeated argument is used.
+The destination type determines how each value is decoded. Strings, numbers and booleans without a custom decoder
+are parsed directly. Other types are decoded with encoding/json/v2, which tries a boolean or number as a JSON
+literal before trying it as a string. Use nested keys to populate nonempty objects and lists. For a repeated
+argument, the last value wins.
 
-The value null is the null of a JSON body, which sets a pointer, map, slice or interface to nil, and any other value to
-its zero value. In a string, which cannot be nil, it is the text "null". The word in double quotes, "null", is the text
-in any type that holds text. The values [] and {} are an empty list and object in a type that cannot hold text, and in an
-element of a list other than a string, where the text is in double quotes. No other value is stripped of its quotes.
+Unquoted null sets a pointer, map, slice or interface to nil and other values to zero. A string field instead gets
+the literal text null. Use "null" (with quotes) to pass that text to a text decoder or interface. The literals []
+and {} can set empty collections. An interface field receives them as strings unless it is a list element. Use
+"[]" or "{}" (with quotes) for the corresponding text in a list element.
 
 These are errors with status 400: a value that does not fit its type, an index that leaves a gap in a slice, keys that
 name the same field in different notations, a key for a field that another key nests into, a key of more than 64 levels,

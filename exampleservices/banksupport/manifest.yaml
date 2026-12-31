@@ -5,23 +5,20 @@ general:
   hostname: banksupport.example
   description: BankSupport is an LLM agent that answers a signed-in customer's questions about their bank account. Its tools read the balance and the transactions of that customer only.
   package: github.com/microbus-io/fabric/exampleservices/banksupport
-  modifiedAt: "2026-12-31T02:50:34Z"
+  modifiedAt: "2026-12-31T03:16:34Z"
 
 functions:
   Balance:
     signature: Balance() (balanceCents int, holder string)
-    description: |-
-      Balance returns the current balance of the signed-in customer's account. It takes the customer from the claims of the
-      actor and not from an argument, so that an LLM that calls it as a tool cannot read the account of anyone else.
+    description: Balance returns the current account balance for the customer identified by the request's actor claims.
     method: ANY
     route: /balance
     requiredClaims: roles->'customer'
   Transactions:
     signature: Transactions(fromDate string, toDate string) (transactions []TxnView)
     description: |-
-      Transactions returns the transactions of the signed-in customer's account in a range of dates. Use it to analyze spending
-      over time. It takes the customer from the claims of the actor and not from an argument, so that an LLM that calls it as a
-      tool cannot read the account of anyone else.
+      Transactions returns transactions in a date range for the customer identified by the request's actor claims. Use
+      it to analyze spending over time.
     method: ANY
     route: /transactions
     requiredClaims: roles->'customer'

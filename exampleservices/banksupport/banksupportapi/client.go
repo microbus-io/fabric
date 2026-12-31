@@ -288,8 +288,7 @@ func marshalSubgraph(flow *workflow.Flow, url string, in any, out any) (yield bo
 }
 
 /*
-Balance returns the current balance of the signed-in customer's account. It takes the customer from the claims of the
-actor and not from an argument, so that an LLM that calls it as a tool cannot read the account of anyone else.
+Balance returns the current account balance for the customer identified by the request's actor claims.
 */
 func (_c Client) Balance(ctx context.Context) (balanceCents int, holder string, err error) { // MARKER: Balance
 	_in := BalanceIn{}
@@ -308,8 +307,7 @@ func (_res *BalanceResponse) Get() (balanceCents int, holder string, err error) 
 }
 
 /*
-Balance returns the current balance of the signed-in customer's account. It takes the customer from the claims of the
-actor and not from an argument, so that an LLM that calls it as a tool cannot read the account of anyone else.
+Balance returns the current account balance for the customer identified by the request's actor claims.
 */
 func (_c MulticastClient) Balance(ctx context.Context) iter.Seq[*BalanceResponse] { // MARKER: Balance
 	_in := BalanceIn{}
@@ -327,9 +325,8 @@ func (_c MulticastClient) Balance(ctx context.Context) iter.Seq[*BalanceResponse
 }
 
 /*
-Transactions returns the transactions of the signed-in customer's account in a range of dates. Use it to analyze spending
-over time. It takes the customer from the claims of the actor and not from an argument, so that an LLM that calls it as a
-tool cannot read the account of anyone else.
+Transactions returns transactions in a date range for the customer identified by the request's actor claims. Use
+it to analyze spending over time.
 */
 func (_c Client) Transactions(ctx context.Context, fromDate string, toDate string) (transactions []TxnView, err error) { // MARKER: Transactions
 	_in := TransactionsIn{FromDate: fromDate, ToDate: toDate}
@@ -348,9 +345,8 @@ func (_res *TransactionsResponse) Get() (transactions []TxnView, err error) { //
 }
 
 /*
-Transactions returns the transactions of the signed-in customer's account in a range of dates. Use it to analyze spending
-over time. It takes the customer from the claims of the actor and not from an argument, so that an LLM that calls it as a
-tool cannot read the account of anyone else.
+Transactions returns transactions in a date range for the customer identified by the request's actor claims. Use
+it to analyze spending over time.
 */
 func (_c MulticastClient) Transactions(ctx context.Context, fromDate string, toDate string) iter.Seq[*TransactionsResponse] { // MARKER: Transactions
 	_in := TransactionsIn{FromDate: fromDate, ToDate: toDate}

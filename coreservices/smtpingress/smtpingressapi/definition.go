@@ -107,10 +107,9 @@ var Workers = define.Config{ // MARKER: Workers
 }
 
 /*
-MemoryLimit is the memory capacity used to hold the messages that are being received or processed, in megabytes, at
-least 1 and 256 by default. A message that does not fit in what remains of it is refused with a transient 452, and its
-sender retries it later. A message that is larger than all of it is refused for good, whatever the MaxSize. Only the
-size of the messages as they arrive is counted, and parsing them takes more memory.
+MemoryLimit caps the total raw message data held while the ingress receives or processes mail. It is at least 1 MB
+and defaults to 256 MB. A message that exceeds the available capacity receives a temporary 452. A message larger
+than the entire limit is rejected permanently, regardless of MaxSize. The limit counts raw message bytes only.
 */
 var MemoryLimit = define.Config{ // MARKER: MemoryLimit
 	Name:       "MemoryLimit",

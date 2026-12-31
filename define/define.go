@@ -30,11 +30,11 @@ For example:
 		Out: MultiplyOut{},
 	}
 
-cmd/genservice reads the declarations without running the code, so it refuses a setting given as a variable, a constant of
-your own or an expression. Write each one as a literal, or as a constant of this package, such as [None]. The exceptions
-are Host, which is the Hostname constant of the api package, and the Source of an InboundEvent, which is a var of another
-api package. In, Out and Value only convey a type, and their value is ignored: write a zero value, such as MultiplyIn{} or
-int(0). A duration is a string that time.ParseDuration accepts, such as "5s", and must be positive.
+cmd/genservice reads the declarations without running them. Use literals for settings, or the corresponding constant
+from this package, such as [None]. Set Host to the Hostname constant of the API package and the Source of an
+[InboundEvent] to the event variable in the source API package. Histogram bounds in [Metric.Buckets] can also use
+arithmetic on numeric literals. In, Out and Value convey a type, so use a zero value such as MultiplyIn{} or int(0).
+Write positive durations as strings that time.ParseDuration accepts, such as "5s".
 
 Every declaration sets Name to the name of its var, so that code can name the feature at run time, such as in
 svc.ActivateSubscription(myapi.Multiply.Name).

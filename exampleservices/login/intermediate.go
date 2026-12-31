@@ -94,7 +94,7 @@ to another site. The known users are admin@example.com, manager@example.com and 
 	svc.Subscribe( // MARKER: Logout
 		loginapi.Logout.Name, svc.Logout,
 		sub.At(loginapi.Logout.Method, loginapi.Logout.Route),
-		sub.Description(`Logout signs the user out by removing the cookie with the bearer token, and redirects to Login.`),
+		sub.Description(`Logout clears the browser's bearer-token cookie and redirects to Login. Clearing the cookie does not revoke the token.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Welcome

@@ -105,28 +105,21 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Chat
 		llmapi.Chat.Name, svc.doChat,
 		sub.At(llmapi.Chat.Method, llmapi.Chat.Route),
-		sub.Description(`Chat sends a conversation to an LLM and returns it with the reply added to its end. If the LLM calls any of the tools
-that it is offered, Chat runs them and sends back their results, until the LLM gives its final answer.
+		sub.Description(`Chat sends a conversation to an LLM, runs its requested function tools, and returns the conversation with the new
+turns appended. Tool failures become results for the model. In LAB and PROD, only 4xx errors keep their full
+message. When the tool-round limit is reached, Chat asks for one final answer without tools.
 
-The provider is the hostname of a provider microservice, e.g. claude.llm.core. If the provider is empty or "any", Chat
-picks one at random among the providers that have an API key and recognize the model, and fails with a 503 if there is
-none. The model is a tier (fast, default or smart), the alias of a provider for the latest model of a family (e.g.
-claude-opus-latest), or the name of a model. An empty model means default. To keep the same provider in the next call,
-pass the resolvedProvider that this one returns.
+Set provider to a provider hostname. An empty value or "any" selects a provider at random from those that report
+support for the model, or returns 503 if none do. The model can be a tier (fast, default or smart), an alias or a
+model name. An empty model uses the default tier. Pass resolvedProvider back to keep the same provider on a later call.
 
-Each of the toolURLs names a function by its method and URL, e.g. GET https://my.service/path, as the MethodURL of its
-definition returns them. Without a method, or with ANY, it is POST. Chat fails before it calls the LLM if a tool cannot
-be found, is not a function, or is not allowed by the claims of the caller. A workflow is refused with a 400: run the
-ChatLoop workflow to use one as a tool.
+Supply function toolURLs as method and URL pairs, as their definitions' MethodURL methods return them. A missing
+method or ANY means POST. Chat resolves the tools against the caller's claims before sending the conversation.
+Workflow tools return 400. Use ChatLoop to call them.
 
-A tool that fails does not fail Chat: the LLM is told of the error instead. Outside LOCAL and TESTING, it is given the
-message of a 4xx, but only the standard text of any other status. After the limit of tool rounds, the LLM is asked for
-its answer without tools.
-
-A reply that is cut off by the limit of tokens is a 507. A model that declines to answer is not an error, and its reply
-can be empty. An error comes without the items of the turns before it, so a retry starts the conversation over and runs
-its tools again. llmapi.RetryAfter tells whether the error is a rate limit or an overload that may pass, and how long
-to wait. Run the ChatLoop workflow for a conversation that must survive a failure.`),
+A truncated reply returns 507. A refusal can return an empty answer. On an error, Chat returns no partial
+conversation. Retrying can execute tools again. Use [RetryAfter] to check for a provider retry delay, or use ChatLoop
+to keep the conversation in a durable flow.`),
 		sub.Function(llmapi.ChatIn{}, llmapi.ChatOut{}),
 	)
 	svc.Subscribe( // MARKER: Turn
@@ -170,28 +163,17 @@ workflows. If the tool fails, its result tells the LLM so, and the conversation 
 	svc.Subscribe( // MARKER: ChatLoop
 		llmapi.ChatLoop.Name, svc.doChatLoop,
 		sub.At(llmapi.ChatLoop.Method, llmapi.ChatLoop.Route),
-		sub.Description(`ChatLoop is a workflow that sends a conversation to an LLM and runs the tools that the LLM calls, until it gives its
-final answer. Unlike the Chat function, it keeps the conversation when a microservice restarts, waits out the rate
-limits of the provider, and can run workflows as tools.
+		sub.Description(`ChatLoop runs a conversation and its function or workflow tools in a durable flow. It uses the same provider and
+model selection as Chat and retries provider errors that specify a retry delay. RateLimitHorizon limits the total
+retry backoff.
 
-The provider is the hostname of a provider microservice, e.g. claude.llm.core. If the provider is empty or "any",
-ChatLoop picks one at random among the providers that have an API key and recognize the model, and fails with a 503 if
-there is none. The model is a tier (fast, default or smart), the alias of a provider for the latest model of a family
-(e.g. claude-opus-latest), or the name of a model. An empty model means default.
+Supply toolURLs as method and URL pairs. A missing method or ANY means POST. ChatLoop resolves them against the
+flow actor's claims before the first turn. Tool failures become results for the model. In LAB and PROD, only 4xx
+errors keep their full message. After the tool-round limit, the model gets one final turn without tools. A truncated
+reply fails the flow with 507. A refusal can return an empty answer.
 
-Each of the toolURLs names a function or a workflow by its method and URL, e.g. GET https://my.service/path, as the
-MethodURL of its definition returns them. Without a method, or with ANY, it is POST. ChatLoop fails before it calls the
-LLM if a tool cannot be found, is neither of these, or is not allowed by the claims of the actor.
-
-A tool that fails does not fail the workflow: the LLM is told of the error instead. Outside LOCAL and TESTING, it is
-given the message of a 4xx, but only the standard text of any other status. After the limit of tool rounds, the LLM is
-asked for its answer without tools.
-
-A tool can run more than once for one call of the LLM, since the foreman runs a task again if it was cut off, such as by
-a shutdown. So expose an operation that must not be repeated as a workflow, whose tasks can key it by their step key.
-
-A reply that is cut off by the limit of tokens fails the workflow with a 507. A model that declines to answer does not
-fail it, and its reply can be empty.`),
+An interrupted dispatch can run again. Make tools with side effects idempotent. A workflow tool's tasks can use
+their step keys to deduplicate work when a step is dispatched again.`),
 		sub.Workflow(llmapi.ChatLoopIn{}, llmapi.ChatLoopOut{}),
 	)
 	svc.DescribeCounter(llmapi.LLMTokens.OTelName, `LLMTokens counts the tokens of each LLM turn. The direction is input, output, cacheRead or cacheWrite. The input

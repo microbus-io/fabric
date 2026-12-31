@@ -32,12 +32,12 @@ import (
 )
 
 /*
-ParseRequestBody parses the body of an incoming request into data, which is a pointer. The body is JSON or URL-encoded
-form data, by the Content-Type header. A body of any other type, or without a type, is ignored. Name the argument that
-each field of a struct is read from with a json tag.
+ParseRequestBody decodes the body of an incoming request into data, which must be a pointer. It reads application/json
+on any method and application/x-www-form-urlencoded on POST, PUT and PATCH. Use json tags to name the fields of a
+struct. Other content types and a missing Content-Type are ignored.
 
-A Content-Type header that is malformed is an error with status 400, and so is a body that cannot be decoded, including
-an empty one that is declared as JSON and a form larger than 10MB.
+A malformed Content-Type or a decoding failure returns 400. An empty JSON body is a decoding failure. Form decoding
+uses [http.Request.ParseForm], including its default 10 MB body limit when no other limit is set.
 */
 func ParseRequestBody(r *http.Request, data any) error {
 	contentType := r.Header.Get("Content-Type")

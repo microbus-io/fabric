@@ -122,9 +122,9 @@ soon after. It has an effect only in the PROD deployment, where a trace is other
 	svc.Subscribe( // MARKER: OpenAPI
 		controlapi.OpenAPI.Name, svc.doOpenAPI,
 		sub.At(controlapi.OpenAPI.Method, controlapi.OpenAPI.Route),
-		sub.Description(`OpenAPI returns the OpenAPI 3.1 document of the microservice. It describes the functions, web handlers, tasks and
-workflows that the caller's claims allow it to call, on all ports other than the private port 127. Leave out those on
-internal ports before showing the document to external clients.`),
+		sub.Description(`OpenAPI describes the active functions, web handlers, tasks and workflows that the caller can access, except those
+on private port 127. Inactive manual subscriptions are omitted. Filter out internal ports before sharing the
+OpenAPI 3.1 document with external clients.`),
 		sub.Function(controlapi.OpenAPIIn{}, controlapi.OpenAPIOut{}),
 	)
 	svc.Subscribe( // MARKER: Metrics

@@ -35,8 +35,8 @@ These directories contain microservices built using the framework. Treat them th
 
 ## The token minters are trust roots
 
-The `Mint` endpoints on `access.token.core` and `bearer.token.core` sit on port `:666` and sign whatever claims the
-caller supplies (only `iss`, `idp`, `iat`, `exp`, `jti` are stamped by the service). This is deliberate: it is what
+The `Mint` endpoints on `access.token.core` and `bearer.token.core` sit on port `:666` and sign claims supplied by the
+caller. Both services set `iss`, `iat`, `exp` and `jti`. The access-token service also sets `idp`. This is what
 makes claims enrichment and actor impersonation work. It also means any caller that can publish to `:666/mint` can
 mint any claims, including administrative roles.
 

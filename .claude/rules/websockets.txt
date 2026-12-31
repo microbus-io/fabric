@@ -161,8 +161,8 @@ What to know about the calls:
 
 - Each client that matches replies for itself. If none matches, there are no replies. That is also what you get if a replica
   of the ingress does not ack the event in time.
-- `Select` takes the names and values of labels in pairs, all of which a client has to match. A value can be a slice, of
-  which the client has any. At least one label is needed, so give the clients one in common to reach them all.
+- `Select` takes string name-value pairs. A client must match each distinct name. Repeat a name to let a client
+  match any of its supplied values. To reach every client, select a label they all share.
 - Events that are sent without waiting for the replies can arrive in another order, such as the parts of a text that an LLM writes. Number
   what depends on the order, or wait for the replies of one before you send the next.
 - `Select` fails the event before it is sent if a value is empty or not valid. If no one iterates over the replies, nothing tells. Check

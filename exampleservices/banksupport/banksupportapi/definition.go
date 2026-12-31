@@ -41,8 +41,7 @@ var Demo = define.Web{ // MARKER: Demo
 	RequiredClaims: "roles->'customer'",
 }
 
-// Balance returns the current balance of the signed-in customer's account. It takes the customer from the claims of the
-// actor and not from an argument, so that an LLM that calls it as a tool cannot read the account of anyone else.
+// Balance returns the current account balance for the customer identified by the request's actor claims.
 var Balance = define.Function{ // MARKER: Balance
 	Name: "Balance",
 	Host: Hostname, Method: "ANY", Route: "/balance",
@@ -61,9 +60,8 @@ type BalanceOut struct { // MARKER: Balance
 }
 
 /*
-Transactions returns the transactions of the signed-in customer's account in a range of dates. Use it to analyze spending
-over time. It takes the customer from the claims of the actor and not from an argument, so that an LLM that calls it as a
-tool cannot read the account of anyone else.
+Transactions returns transactions in a date range for the customer identified by the request's actor claims. Use
+it to analyze spending over time.
 */
 var Transactions = define.Function{ // MARKER: Transactions
 	Name: "Transactions",

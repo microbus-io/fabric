@@ -8,9 +8,9 @@ cover the decisions that are not obvious from the code.
 
 An LRU read is not read-only. The default `Load` bumps: it unlinks the entry and relinks it at the front of the
 recency list, and updates the hit/miss counters. All of that mutates shared state,
-so `Load` takes the plain `sync.Mutex` exclusively, exactly like `Store` and `Delete`. There is deliberately **no**
-`RWMutex`: an `RLock` on the read path would be wrong, since the read writes. Only a `NoBump()` load (used by
-`Exists`) is genuinely read-only, and it is the minority. Consequently the way to add read concurrency is not to
+so `Load` takes the plain `sync.Mutex` exclusively, exactly like `Store` and `Delete`. A `NoBump()` load, such as
+`Exists`, skips the recency update but still counts a hit or miss and can remove expired entries. Consequently the
+way to add read concurrency is not to
 swap in an `RWMutex` but to first stop mutating on most reads (e.g. probabilistic/lazy bump, or a CLOCK-style
 reference bit), which is a larger change and unnecessary at the volumes a roundtrip-saving cache actually sees - the
 single mutex sustains millions of loads/sec (see `BenchmarkLRU_LoadBumpParallel`), orders of magnitude above real

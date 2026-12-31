@@ -75,8 +75,8 @@ func NewConfigStore(values map[string]map[string]string) *ConfigStore {
 // word is lost without an error.
 //
 // Domains are trimmed and lowercased, and property names are trimmed. A domain written two ways, such as example.com and
-// EXAMPLE.COM, is an error, and so is a property name written two ways within a domain. A file with more than one YAML
-// document is an error too.
+// EXAMPLE.COM, is an error, and so is a property name written two ways within a domain. Extra YAML documents are
+// allowed only if they are empty.
 func LoadConfigStore(data []byte) (*ConfigStore, error) {
 	s := &ConfigStore{values: map[string]map[string]string{}}
 	err := s.load(data)

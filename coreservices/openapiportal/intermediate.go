@@ -99,8 +99,9 @@ endpoints, the call for all of them returns an error, rather than a document wit
 hostname, it lists the microservices, and may be up to 30 seconds out of date. With ?hostname=<host>, it shows the
 endpoints of that microservice. A hostname that is not valid is a 400, and one that no microservice has is a 404.
 
-The page covers the functions, web handlers and workflows on the port of the request, 443 by default, that the claims of
-the caller allow. A microservice that has none is not listed.`),
+The page covers the functions, web handlers and workflows on the request's port, 443 by default, that the caller can
+access. The list omits microservices with no eligible endpoints. If a microservice returns an error while describing
+its endpoints, the aggregate view returns an error.`),
 		sub.Web(),
 	)
 

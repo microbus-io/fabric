@@ -165,7 +165,7 @@ func (svc *Service) tokenCookie(token string, maxAge int) *http.Cookie {
 }
 
 /*
-Logout signs the user out by removing the cookie with the bearer token, and redirects to Login.
+Logout clears the browser's bearer-token cookie and redirects to Login. Clearing the cookie does not revoke the token.
 */
 func (svc *Service) Logout(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Logout
 	ctx := r.Context()

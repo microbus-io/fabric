@@ -89,8 +89,9 @@ The wildcard origin * and the null origin, which any sandboxed page sends, are n
 then act as the user.
 When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads,
 unless an endpoint sets CORS headers of its own. When either list is set, a request from an origin that neither names
-is refused with a 403, unless it comes from a page of the ingress's own origin. The ingress cannot recognize such a
-page if it is served over plain HTTP from anywhere but localhost, so list its origin too.
+is refused with a 403 unless the ingress recognizes it as same-origin. The ingress uses the browser's Sec-Fetch-Site
+header when present. Without it, a plain HTTP origin is recognized only for loopback requests to a loopback host in
+LOCAL. List any other plain HTTP origin explicitly if its clients omit the header.
 */
 var AllowedCredentialedOrigins = define.Config{ // MARKER: AllowedCredentialedOrigins
 	Name:     "AllowedCredentialedOrigins",
@@ -108,8 +109,9 @@ passes on all other cookies. An origin that is also listed in AllowedCredentiale
 not apply to pages of the ingress's own origin.
 When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads,
 unless an endpoint sets CORS headers of its own. When either list is set, a request from an origin that neither names
-is refused with a 403, unless it comes from a page of the ingress's own origin. The ingress cannot recognize such a
-page if it is served over plain HTTP from anywhere but localhost, so list its origin too.
+is refused with a 403 unless the ingress recognizes it as same-origin. The ingress uses the browser's Sec-Fetch-Site
+header when present. Without it, a plain HTTP origin is recognized only for loopback requests to a loopback host in
+LOCAL. List any other plain HTTP origin explicitly if its clients omit the header.
 */
 var AllowedUncredentialedOrigins = define.Config{ // MARKER: AllowedUncredentialedOrigins
 	Name:     "AllowedUncredentialedOrigins",
@@ -251,9 +253,9 @@ var BlockedPaths = define.Config{ // MARKER: BlockedPaths
 }
 
 /*
-WebSocketsEnabled lets clients open WebSockets to the ports on which the ingress listens. It is on by default, but a
-client can connect only if a microservice obtains an allocation for it from AllocateSocket. Turning it off prevents
-new connections, and closes the open ones after about a minute.
+WebSocketsEnabled lets clients with an allocation from AllocateSocket open WebSocket connections. It defaults to
+true. Disabling it rejects new connections and asks existing clients to replace their connections. The ingress
+drops a connection after one minute if its client has not acknowledged a replacement.
 */
 var WebSocketsEnabled = define.Config{ // MARKER: WebSocketsEnabled
 	Name:       "WebSocketsEnabled",
@@ -445,8 +447,8 @@ returned as an error, with its status and no fault code. The call can also fail 
     does not come back, so find the client's new connection, or another client.
   - severed, a 410: the connection closed after the request was sent and before the reply. The client may have done
     the work.
-  - undelivered, a 404: the replica of the ingress that holds the connection is gone, or did not acknowledge the
-    request in time. In rare cases, the request reached the client nonetheless.
+  - undelivered, a 404: the caller could not confirm delivery to the ingress replica. The replica may be gone,
+    or its acknowledgement may have been lost. The client may already have received the request.
   - A 504 with no fault code: the client did not reply in time. The client may have done the work.
   - A 431 with no fault code: the request has more than 32KB of headers.
 */

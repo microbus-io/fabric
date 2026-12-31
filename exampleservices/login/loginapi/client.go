@@ -125,7 +125,7 @@ func (_c MulticastClient) Login(ctx context.Context, method string, relativeURL 
 }
 
 /*
-Logout signs the user out by removing the cookie with the bearer token, and redirects to Login.
+Logout clears the browser's bearer-token cookie and redirects to Login. Clearing the cookie does not revoke the token.
 */
 func (_c Client) Logout(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Logout
 	if method == "" {
@@ -146,7 +146,7 @@ func (_c Client) Logout(ctx context.Context, method string, relativeURL string, 
 }
 
 /*
-Logout signs the user out by removing the cookie with the bearer token, and redirects to Login.
+Logout clears the browser's bearer-token cookie and redirects to Login. Clearing the cookie does not revoke the token.
 */
 func (_c MulticastClient) Logout(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Logout
 	if method == "" {

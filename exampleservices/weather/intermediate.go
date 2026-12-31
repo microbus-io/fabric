@@ -89,8 +89,7 @@ takes.`),
 	svc.Subscribe( // MARKER: Forecast
 		weatherapi.Forecast.Name, svc.doForecast,
 		sub.At(weatherapi.Forecast.Method, weatherapi.Forecast.Route),
-		sub.Description(`Forecast returns the weather forecast at a latitude and longitude. If you have only the name of the place, find its
-coordinates with LatLng first.`),
+		sub.Description(`Forecast returns a simulated forecast for a latitude and longitude. Supply coordinates in decimal degrees.`),
 		sub.Function(weatherapi.ForecastIn{}, weatherapi.ForecastOut{}),
 	)
 	svc.Subscribe( // MARKER: Ask

@@ -117,10 +117,10 @@ func (app *Application) Remove(services ...service.Service) {
 Startup starts the microservices of the app that are not running. Microservices that were added together start in
 parallel, and each group starts only after those added before it have started.
 
-Startup is all or nothing. It fails if a microservice fails to start, or if ctx is done before every microservice has
-started. It then starts no further groups, and shuts down the microservices that this call started, in reverse order.
-That shutdown has a time budget of 8 seconds, or the duration in the MICROBUS_SHUTDOWN_TIME_BUDGET environment variable
-if that is shorter. The returned error joins the errors of the startup with those of the shutdown.
+If a microservice fails to start or ctx ends before startup completes, Startup waits for the current group and skips
+the later groups. It shuts down the microservices that this call started, in reverse group order, using a fresh
+budget of 8 seconds or MICROBUS_SHUTDOWN_TIME_BUDGET if that is shorter. A connector that fails during startup can
+first do its own cleanup with a separate 8-second budget. The returned error joins startup and rollback errors.
 
 The deadline on ctx, if any, applies to the startup as a whole, but Startup waits for every OnStartup and OnShutdown
 callback to return, even past the deadline.
@@ -216,12 +216,8 @@ func (app *Application) WaitForInterrupt() {
 	<-app.sig
 }
 
-// Interrupt tells the app to shut down, as a SIGINT or SIGTERM does. It returns without waiting for the shutdown.
-//
-// If [Application.Run] is still starting up the microservices, Interrupt cancels the startup, and Run shuts down those
-// that started and returns an error. Otherwise, Run shuts the app down. Interrupt also ends
-// [Application.WaitForInterrupt]. If neither was called yet, the interrupt takes effect when one is. Calling Interrupt
-// again during the shutdown has no effect on it.
+// Interrupt asks [Application.Run] to cancel startup or begin shutdown. It also unblocks
+// [Application.WaitForInterrupt]. It returns immediately and can be called before either method starts listening.
 func (app *Application) Interrupt() {
 	select {
 	case app.sig <- syscall.SIGINT:
@@ -242,10 +238,8 @@ and the last group all of it.
 
 An interrupt during the startup cancels it, and Run returns an error once the microservices that started are shut down.
 
-A second SIGINT or SIGTERM ends the process at once, without completing the shutdown, with exit code 128 plus the number
-of the signal. One that arrives within a second of the first is ignored, since some process runners deliver the same
-interrupt twice. Only signals count: if Interrupt began the shutdown, the first signal does not end the process, but the
-second does.
+After the first SIGINT or SIGTERM, a signal received at least one second later ends the process immediately with
+exit code 128 plus its signal number. Calls to Interrupt do not count toward this rule.
 
 To control the startup and the shutdown yourself, use [Application.Startup] and [Application.Shutdown].
 */

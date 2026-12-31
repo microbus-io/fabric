@@ -5,7 +5,7 @@ general:
   hostname: weather.example
   description: Weather is an example of an LLM agent that answers questions about the weather. The LLM looks up the coordinates of a place, and then the forecast there.
   package: github.com/microbus-io/fabric/exampleservices/weather
-  modifiedAt: "2026-12-31T02:51:28Z"
+  modifiedAt: "2026-12-31T03:14:25Z"
 
 functions:
   LatLng:
@@ -17,9 +17,7 @@ functions:
     route: /lat-lng
   Forecast:
     signature: Forecast(lat float64, lng float64) (summary string, temperatureC float64, precipitationChance int)
-    description: |-
-      Forecast returns the weather forecast at a latitude and longitude. If you have only the name of the place, find its
-      coordinates with LatLng first.
+    description: Forecast returns a simulated forecast for a latitude and longitude. Supply coordinates in decimal degrees.
     method: ANY
     route: /forecast
   Ask:

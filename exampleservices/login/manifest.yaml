@@ -19,7 +19,7 @@ general:
   hostname: login.example
   description: The Login example signs users in with a bearer token, and shows pages that only users with certain roles can open.
   package: github.com/microbus-io/fabric/exampleservices/login
-  modifiedAt: "2026-12-31T02:51:30Z"
+  modifiedAt: "2026-12-31T03:16:34Z"
 
 webs:
   Login:
@@ -31,7 +31,7 @@ webs:
     method: ANY
     route: /login
   Logout:
-    description: Logout signs the user out by removing the cookie with the bearer token, and redirects to Login.
+    description: Logout clears the browser's bearer-token cookie and redirects to Login. Clearing the cookie does not revoke the token.
     method: ANY
     route: /logout
   Welcome:

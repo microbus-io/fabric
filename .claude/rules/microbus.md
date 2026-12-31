@@ -238,7 +238,7 @@ applicable, a `signature`. The YAML is self-describing; the non-obvious decode r
   (de-duplicating if already present), whereas the OTLP push path uses the name verbatim; so a counter named
   `app_requests` is queried in Prometheus as `app_requests_total`.
 - **`tickers`**: `interval` is the duration between iterations, the duration string as `definition.go` writes it.
-- **`inboundEvents`**: `package` is the import path of the event-source microservice.
+- **`inboundEvents`**: `package` is the import path of the event source's API package.
 
 ### Markers
 
@@ -649,11 +649,17 @@ func (svc *Service) LoadObject(ctx context.Context, category int, name string) (
 
 ### Exposing Endpoints as LLM Tools
 
-To let an LLM invoke endpoints from other microservices, pass a `[]string` of endpoints, each its method and URL (e.g. `calculatorapi.Arithmetic.MethodURL()`, which is `GET https://calculator.example/arithmetic`), as the `toolURLs` argument of `llmapi.NewClient(svc).Chat(ctx, provider, model, items, toolURLs, options)`. Endpoints from multiple services can be combined. The LLM service fetches each host's OpenAPI document, finds the matching operation, and converts it into a callable tool. See the godoc on `llmapi.Client.Chat` for a full example.
+To let an LLM invoke endpoints from other microservices, pass their method and URL pairs as the `toolURLs` argument
+of `llmapi.NewClient(svc).Chat(ctx, provider, model, items, toolURLs, options)`. For example, include
+`calculatorapi.Arithmetic.MethodURL()` to offer the calculator's arithmetic function. The client can offer tools
+from several microservices in one call. `llm.core` finds each operation in its host's OpenAPI document and builds
+its tool definition.
 
 Use `MethodURL()` rather than `URL()`: a URL without a method stands for `POST`, and fails the call if the endpoint takes another.
 
-Only functions can be `Chat` tools, and not web handlers, which have no typed input to describe to the LLM; a tool that names any other feature type, or an endpoint the caller's claims do not satisfy, fails the `Chat` call. A `FeatureWorkflow` endpoint can be a tool only of the `ChatLoop` workflow, which runs it as a dynamic subgraph: `Chat` is synchronous and rejects workflow tools with a `400`. The MCP portal exposes only functions. Each tool is named after its endpoint name and a hash of its method and URL (e.g. `Arithmetic_770e749299d7`), so same-named endpoints stay distinct; the endpoint's godoc is the tool's description.
+`Chat` accepts functions whose required claims the caller meets. Use `ChatLoop` for a workflow tool, which runs as a
+dynamic subgraph. The MCP portal exposes functions only. The tool name combines the endpoint name and a hash of its
+method and URL, and the endpoint's godoc supplies the tool description.
 
 The LLM sees the arguments of a function side by side, whether they are in its path, its query or the fields of its `httpRequestBody`.
 

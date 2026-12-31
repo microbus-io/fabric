@@ -39,8 +39,7 @@ type LatLngOut struct { // MARKER: LatLng
 	Lng float64 `json:"lng" jsonschema_description:"Lng is the longitude in decimal degrees"`
 }
 
-// Forecast returns the weather forecast at a latitude and longitude. If you have only the name of the place, find its
-// coordinates with LatLng first.
+// Forecast returns a simulated forecast for a latitude and longitude. Supply coordinates in decimal degrees.
 var Forecast = define.Function{ // MARKER: Forecast
 	Name: "Forecast",
 	Host: Hostname, Method: "ANY", Route: "/forecast",

@@ -720,8 +720,8 @@ returned as an error, with its status and no fault code. The call can also fail 
     does not come back, so find the client's new connection, or another client.
   - severed, a 410: the connection closed after the request was sent and before the reply. The client may have done
     the work.
-  - undelivered, a 404: the replica of the ingress that holds the connection is gone, or did not acknowledge the
-    request in time. In rare cases, the request reached the client nonetheless.
+  - undelivered, a 404: the caller could not confirm delivery to the ingress replica. The replica may be gone,
+    or its acknowledgement may have been lost. The client may already have received the request.
   - A 504 with no fault code: the client did not reply in time. The client may have done the work.
   - A 431 with no fault code: the request has more than 32KB of headers.
 */
@@ -757,8 +757,8 @@ returned as an error, with its status and no fault code. The call can also fail 
     does not come back, so find the client's new connection, or another client.
   - severed, a 410: the connection closed after the request was sent and before the reply. The client may have done
     the work.
-  - undelivered, a 404: the replica of the ingress that holds the connection is gone, or did not acknowledge the
-    request in time. In rare cases, the request reached the client nonetheless.
+  - undelivered, a 404: the caller could not confirm delivery to the ingress replica. The replica may be gone,
+    or its acknowledgement may have been lost. The client may already have received the request.
   - A 504 with no fault code: the client did not reply in time. The client may have done the work.
   - A 431 with no fault code: the request has more than 32KB of headers.
 */

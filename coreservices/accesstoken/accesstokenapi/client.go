@@ -167,8 +167,8 @@ signed. Mint then sets iss, idp, iat, exp and jti, whatever the caller or a tran
 of the claims that the caller gave, or their idp if they come from an access token, so that a token minted from the
 claims of the current actor keeps its identity provider.
 
-The token is valid for the time budget of the call to Mint, up to MaxTokenLifetime, and for 5 more seconds to allow for
-clock skew. The time budget is the time left until the deadline of the caller's context, or 15 minutes if it has none.
+The token expires after the smaller of the request's time budget and MaxTokenLifetime, plus five seconds for clock
+skew. A direct call without a request time budget uses MaxTokenLifetime.
 
 Claims that are not a JSON object are refused with a 400, and so is a claim that holds a number of magnitude 2^53 or
 more, which a reader of the token would round. Write such a number as a string.
@@ -201,8 +201,8 @@ signed. Mint then sets iss, idp, iat, exp and jti, whatever the caller or a tran
 of the claims that the caller gave, or their idp if they come from an access token, so that a token minted from the
 claims of the current actor keeps its identity provider.
 
-The token is valid for the time budget of the call to Mint, up to MaxTokenLifetime, and for 5 more seconds to allow for
-clock skew. The time budget is the time left until the deadline of the caller's context, or 15 minutes if it has none.
+The token expires after the smaller of the request's time budget and MaxTokenLifetime, plus five seconds for clock
+skew. A direct call without a request time budget uses MaxTokenLifetime.
 
 Claims that are not a JSON object are refused with a 400, and so is a claim that holds a number of magnitude 2^53 or
 more, which a reader of the token would round. Write such a number as a string.

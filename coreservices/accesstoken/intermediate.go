@@ -109,8 +109,8 @@ signed. Mint then sets iss, idp, iat, exp and jti, whatever the caller or a tran
 of the claims that the caller gave, or their idp if they come from an access token, so that a token minted from the
 claims of the current actor keeps its identity provider.
 
-The token is valid for the time budget of the call to Mint, up to MaxTokenLifetime, and for 5 more seconds to allow for
-clock skew. The time budget is the time left until the deadline of the caller's context, or 15 minutes if it has none.
+The token expires after the smaller of the request's time budget and MaxTokenLifetime, plus five seconds for clock
+skew. A direct call without a request time budget uses MaxTokenLifetime.
 
 Claims that are not a JSON object are refused with a 400, and so is a claim that holds a number of magnitude 2^53 or
 more, which a reader of the token would round. Write such a number as a string.`),
@@ -153,8 +153,8 @@ key signed stay valid until they expire.`),
 	)
 	svc.DefineConfig( // MARKER: MaxTokenLifetime
 		accesstokenapi.MaxTokenLifetime.Name,
-		cfg.Description(`MaxTokenLifetime is the most time that a token is valid for, even if the time budget of the call to Mint is longer. A
-request that goes on for longer than its token is valid fails with a 401 when it calls another microservice.`),
+		cfg.Description(`MaxTokenLifetime caps the lifetime Mint grants before adding its five-second allowance for clock skew. A downstream
+call that presents an expired token can fail with 401.`),
 		cfg.DefaultValue(accesstokenapi.MaxTokenLifetime.Default),
 		cfg.Validation(accesstokenapi.MaxTokenLifetime.Validation),
 	)
@@ -268,8 +268,8 @@ func (svc *Intermediate) SetKeyRotationInterval(value time.Duration) (err error)
 }
 
 /*
-MaxTokenLifetime is the most time that a token is valid for, even if the time budget of the call to Mint is longer. A
-request that goes on for longer than its token is valid fails with a 401 when it calls another microservice.
+MaxTokenLifetime caps the lifetime Mint grants before adding its five-second allowance for clock skew. A downstream
+call that presents an expired token can fail with 401.
 */
 func (svc *Intermediate) MaxTokenLifetime() (value time.Duration) { // MARKER: MaxTokenLifetime
 	_val := svc.Config(accesstokenapi.MaxTokenLifetime.Name)

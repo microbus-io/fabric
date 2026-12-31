@@ -327,8 +327,7 @@ func (_c MulticastClient) LatLng(ctx context.Context, location string) iter.Seq[
 }
 
 /*
-Forecast returns the weather forecast at a latitude and longitude. If you have only the name of the place, find its
-coordinates with LatLng first.
+Forecast returns a simulated forecast for a latitude and longitude. Supply coordinates in decimal degrees.
 */
 func (_c Client) Forecast(ctx context.Context, lat float64, lng float64) (summary string, temperatureC float64, precipitationChance int, err error) { // MARKER: Forecast
 	_in := ForecastIn{Lat: lat, Lng: lng}
@@ -347,8 +346,7 @@ func (_res *ForecastResponse) Get() (summary string, temperatureC float64, preci
 }
 
 /*
-Forecast returns the weather forecast at a latitude and longitude. If you have only the name of the place, find its
-coordinates with LatLng first.
+Forecast returns a simulated forecast for a latitude and longitude. Supply coordinates in decimal degrees.
 */
 func (_c MulticastClient) Forecast(ctx context.Context, lat float64, lng float64) iter.Seq[*ForecastResponse] { // MARKER: Forecast
 	_in := ForecastIn{Lat: lat, Lng: lng}

@@ -30,9 +30,9 @@ valid only on the given plane, "microbus" by default, which must be the plane th
 expire unless you set --expiration. Each run gives every microservice a new user NKey. To keep the same ones between runs,
 set --persist-user-nkeys to a directory to store them in.
 
-A warning on stderr names each call that gencreds cannot grant exactly. If the code does not show in full what is called,
-the call is granted broadly, other than on port 666. If the code does not show which microservice makes the call, it is
-not granted at all.
+Review the warnings on stderr before using the credentials. They identify code the tool could not resolve and
+permissions it could not grant as written. Depending on what it can resolve, gencreds may grant a broader
+permission or omit the grant. Port 666 requires a specific grant.
 
 With --check, gencreds writes nothing and needs no signing key, and exits with a nonzero code if there are warnings. In
 either mode, it fails if the permissions of a microservice are too large for a JWT that NATS accepts by default.

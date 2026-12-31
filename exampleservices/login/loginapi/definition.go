@@ -47,7 +47,7 @@ var Login = define.Web{ // MARKER: Login
 	Host: Hostname, Method: "ANY", Route: "/login",
 }
 
-// Logout signs the user out by removing the cookie with the bearer token, and redirects to Login.
+// Logout clears the browser's bearer-token cookie and redirects to Login. Clearing the cookie does not revoke the token.
 var Logout = define.Web{ // MARKER: Logout
 	Name: "Logout",
 	Host: Hostname, Method: "ANY", Route: "/logout",

@@ -23,8 +23,8 @@ Usage:
 	genopenapispecs [-base-url URL] < openapi.json > openapispecs.json
 
 The result holds the operations of the API, each marked as a function or a web handler, its types, its base URL and its
-authentication scheme. Cookie parameters are left out. An operation is a web handler if the body of its request or
-response is not JSON.
+authentication scheme. Cookie parameters are left out. An operation is a web handler if its request or response declares
+a body without a usable JSON schema.
 
 The base URL is that of the first server of the document, unless you set -base-url. If the base URL is not absolute,
 genopenapispecs prints a warning to stderr, and you should run it again with -base-url. A document that declares no

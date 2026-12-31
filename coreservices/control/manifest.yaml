@@ -21,7 +21,7 @@ general:
     Control declares the management endpoints that every microservice serves on port 888, so that there is a client to
     call them with. The microservice itself does nothing, and cannot be included in an application.
   package: github.com/microbus-io/fabric/coreservices/control
-  modifiedAt: "2026-12-31T02:50:45Z"
+  modifiedAt: "2026-12-31T03:14:25Z"
 
 outboundEvents:
   OnNewSubs:
@@ -61,9 +61,9 @@ functions:
   OpenAPI:
     signature: OpenAPI() (httpResponseBody *Document, httpStatusCode int)
     description: |-
-      OpenAPI returns the OpenAPI 3.1 document of the microservice. It describes the functions, web handlers, tasks and
-      workflows that the caller's claims allow it to call, on all ports other than the private port 127. Leave out those on
-      internal ports before showing the document to external clients.
+      OpenAPI describes the active functions, web handlers, tasks and workflows that the caller can access, except those
+      on private port 127. Inactive manual subscriptions are omitted. Filter out internal ports before sharing the
+      OpenAPI 3.1 document with external clients.
     method: GET
     route: :888/openapi.json
 

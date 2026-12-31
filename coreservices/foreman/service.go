@@ -191,10 +191,13 @@ func (svc *Service) Fingerprint(ctx context.Context, flowKey string) (fingerprin
 }
 
 /*
-Resume continues an interrupted flow, delivering resumeData to the task that called flow.Interrupt, which then runs again
-from the top. The data is not written to the state of the flow. If more than one interrupt is pending, each call resolves
-one, the one that Snapshot reports. The flowKey must be that of the root flow, even if the interrupt is in a subgraph. A
-flow that is not interrupted, or that is being terminated, is a 409.
+Resume resolves the interrupt reported by Snapshot. After all pending interrupts are resolved, the flow can run
+again. The interrupted task starts from the top and receives resumeData from its call to flow.Interrupt. To keep
+that data in the flow's state, the task must write it there.
+
+Use the root flow key even when the interrupt is in a subgraph. A flow that is not interrupted or is being
+terminated returns 409. If Resume returns 504, check the flow before retrying. The first call may have resolved its
+interrupt and a second call may resolve the next one.
 
 An integer of 2^53 or more in resumeData is rounded, even if it comes from an int64 field. Pass an ID that can be
 that large as a string.
@@ -204,28 +207,27 @@ func (svc *Service) Resume(ctx context.Context, flowKey string, resumeData any) 
 }
 
 /*
-Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A
-task already running finishes, and each step that would start after the call receives the cancellation on its onError
-transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive
-it. A flow whose last step is running completes.
+Cancel requests graceful cancellation of a root flow. It returns when the request is recorded. Use Await to wait for
+the outcome.
 
-If the steps have no onError transition, the flow ends cancelled, or failed if another of its steps failed. A workflow
-that handles the cancellation may carry on, and cancelling it again does nothing: use Terminate to stop it. Cancelling a
-closed flow does nothing either. The flowKey must be that of the root flow, and not of a subgraph.
+Tasks already running may finish. Affected steps that have yet to run, including ones waiting on a timer or an
+interrupt, take their onError transition with a cancellation error. A handler that catches the cancellation can
+continue the flow. If no handler recovers an affected step, the flow ends cancelled unless an unrecovered task
+failure makes it fail.
+
+Cancelling a closed flow or calling Cancel again has no effect. Use Terminate to stop a flow that continued after
+cancellation.
 */
 func (svc *Service) Cancel(ctx context.Context, flowKey string, reason string) (err error) { // MARKER: Cancel
 	return svc.engine.Cancel(ctx, flowKey, reason)
 }
 
 /*
-Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from
-there. Use it to recover a flow that failed. Each field in the optional stateOverrides replaces that field of the step's
-state, and a null deletes it. The original flow is never modified. The fork point may be any recorded step, including one
-inside a subgraph. The fork holds only what re-executing the step needs, so its history starts there, and the earlier
-steps stay in the original. A flow that is not closed is a 409.
-
-A fork from a step inside a fan-out branch keeps the other branches as the original ended them, so one that failed is
-still lost. To run all the branches again, fork at the step that fans out.
+Fork starts a new flow at a recorded step of a closed flow, using the graphs stored with the original. The step can
+be inside a subgraph. Entries in stateOverrides replace fields of the step's input, and null deletes a field.
+The original flow retains its state and history.
+The fork's history begins at the selected step. Its siblings in a fan-out retain their original outcomes, including
+failures. To rerun every branch, fork at the step that fans out.
 
 The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
 of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
@@ -233,6 +235,9 @@ unless one is set.
 
 An integer of 2^53 or more in stateOverrides is rounded, even if it comes from an int64 field. Pass an ID that can be
 that large as a string.
+
+An open flow or a flow scheduled for deletion returns 409. On a 504 the fork may already exist, and retrying can
+create another one.
 */
 func (svc *Service) Fork(ctx context.Context, stepKey string, stateOverrides any, opts *workflow.FlowOptions) (newFlowKey string, err error) { // MARKER: Fork
 	ro, err := svc.resolveOptions(opts)
@@ -344,13 +349,12 @@ func (svc *Service) Poll(ctx context.Context, flowKey string) (outcome *workflow
 }
 
 /*
-Run creates a new flow, starts it, and blocks until it stops. Returns the outcome, which is that of a closed flow or of
-an interrupted one. A workflow that fails is not an error of Run: check the status of the outcome. The flow's tasks run as
-the caller's actor, or with no actor if the caller has none.
+Run starts a new flow and waits until it closes or is interrupted. Check the status of the returned outcome for a
+workflow failure. The flow's tasks run as the caller's actor, if any.
 
-Run is a convenience for tests and for short flows. If the time budget of the request runs out first, Run fails with a 408
-and the flow keeps running, with no key by which to await or cancel it, and running it again starts a second flow. In
-production, use Create, keep the key that it returns, and wait for the flow with Await.
+If the wait expires, Run returns 408 and the flow can continue. A 503 during shutdown or a 504 can also leave a flow
+behind. Run returns no flow key on these errors, and retrying may start a second flow. To keep a handle once creation
+succeeds, call Create, save its key and wait with Await or Poll.
 
 An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
 that large as a string.
@@ -368,10 +372,10 @@ func (svc *Service) Run(ctx context.Context, workflowURL string, initialState an
 }
 
 /*
-Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with
-additional state folded in through the graph's reducers. Use it for the next turn of a conversation. Continuing one flow
-twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A flow that is not
-completed, or that is about to be deleted, such as for its DeleteOnCompletion option, is a 409.
+Continue starts a new flow with the stored graph and final state of the completed root flow. It folds additionalState
+into that state using the graph's reducers. Save the returned key to continue a chain of flows. Repeating a call,
+including after a 504, can create another successor. A flow that has not completed or is scheduled for deletion
+returns 409.
 
 The new flow runs as the actor of the flow that it continues, whoever calls Continue. An option that is left unset, or nil
 opts, keeps that of the flow that it continues, except that DeleteOnCompletion is never kept, and that another FairnessKey

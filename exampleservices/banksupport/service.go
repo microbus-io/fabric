@@ -149,8 +149,7 @@ func (svc *Service) accountFor(ctx context.Context) (*demoAccount, error) {
 }
 
 /*
-Balance returns the current balance of the signed-in customer's account. It takes the customer from the claims of the
-actor and not from an argument, so that an LLM that calls it as a tool cannot read the account of anyone else.
+Balance returns the current account balance for the customer identified by the request's actor claims.
 */
 func (svc *Service) Balance(ctx context.Context) (balanceCents int, holder string, err error) { // MARKER: Balance
 	acct, err := svc.accountFor(ctx)
@@ -161,9 +160,8 @@ func (svc *Service) Balance(ctx context.Context) (balanceCents int, holder strin
 }
 
 /*
-Transactions returns the transactions of the signed-in customer's account in a range of dates. Use it to analyze spending
-over time. It takes the customer from the claims of the actor and not from an argument, so that an LLM that calls it as a
-tool cannot read the account of anyone else.
+Transactions returns transactions in a date range for the customer identified by the request's actor claims. Use
+it to analyze spending over time.
 */
 func (svc *Service) Transactions(ctx context.Context, fromDate string, toDate string) (transactions []banksupportapi.TxnView, err error) { // MARKER: Transactions
 	acct, err := svc.accountFor(ctx)

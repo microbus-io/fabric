@@ -29,9 +29,9 @@ Copy writes a response to an [http.ResponseWriter]. It adds the headers to those
 code, and appends the body. Like [io.Copy], it writes the body from its current read position to its end. It does not
 close the body.
 
-Do not use the response after Copy, nor modify the bytes of its body. If the body is a [BodyReader] and the writer is a
-[ResponseRecorder] or a [MultiResponseRecorder], the writer may take over the header map and the bytes of the response
-rather than copy them.
+If the body is a [BodyReader] and the writer is a [ResponseRecorder] or [MultiResponseRecorder], the writer may share
+the response's header map and unread body bytes. In that case, treat the response headers and bytes as read-only after
+the call.
 */
 func Copy(w http.ResponseWriter, res *http.Response) error {
 	// Optimize for ResponseRecorder and BodyReader

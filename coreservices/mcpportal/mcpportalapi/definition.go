@@ -48,9 +48,9 @@ and tools/call, and for older clients initialize and ping. The endpoint serves c
 protocol, whose requests each name their protocol version, and of 2025-11-25 and 2025-06-18, which start with
 initialize. A message without an id is a notification, which is acknowledged with a 202 and no body, and has no effect.
 
-A tool that fails is not an HTTP error: the result has isError set, and a text with the status code and the message of
-the error. An HTTP method other than POST is answered with a 405, and a bearer token that is not accepted, such as one
-that expired, with a 401.
+A failed tool invocation returns a result with isError set and the status code and message in text. In LAB and PROD,
+errors outside the 4xx range use the standard status text. An HTTP method other than POST returns 405, and a rejected
+bearer token, such as an expired one, returns 401.
 */
 var MCP = define.Web{ // MARKER: MCP
 	Name: "MCP",

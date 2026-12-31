@@ -376,14 +376,15 @@ adopts the conversation result on re-entry. The five input arguments are the `Ch
 
 - `provider string` - target provider hostname (e.g. `claudellmapi.Hostname`), or `llmapi.ProviderAny` to
   auto-select a configured provider.
-- `model string` - a tier alias (`llmapi.ModelDefault`, ...), a provider family alias, or a concrete model name
-  from the provider's `*api` constants. Typed constants make a typo a compile error.
+- `model string` - a tier alias such as `llmapi.ModelDefault`, a provider family alias, or a concrete model name
+  accepted by the provider.
 - `items []llmapi.Item` - the initial conversation (system prompt + user turn + any prior history the workflow
   is replaying), built with `llmapi.NewMessage(role, content).AsItem()`.
 - `toolURLs []string` - Microbus endpoints the LLM may call, each its method and URL (see "Exposing Tools" below). Empty or
   nil disables tool calling. `InitChat` resolves each URL to a tool schema by fetching its host's OpenAPI
   document at the start of the conversation.
-- `options *llmapi.ChatOptions` - optional `MaxTokens`, `Temperature`, `MaxToolRounds`. `nil` accepts defaults.
+- `options *llmapi.ChatOptions` - optional `MaxTokens`, `Temperature`, `Effort` and `MaxToolRounds`. Pass `nil` for
+  defaults.
 
 ```go
 func (svc *Service) RunChat(ctx context.Context, flow *workflow.Flow, userQuestion string) (
@@ -427,7 +428,7 @@ func (svc *Service) HandleResponse(ctx context.Context, flow *workflow.Flow,
 ) (answer string, totalTokens int, err error) { // MARKER: HandleResponse
     answer = llmapi.LastAssistantMessage(items)
     if answer == "" {
-        // The loop exited mid-conversation (round limit hit, etc.); decide policy.
+        // The model may have declined to answer. Handle that according to the workflow's policy.
         return "", 0, errors.New("conversation did not end with an assistant message")
     }
     return answer, usage.InputTokens + usage.OutputTokens, nil
@@ -614,7 +615,9 @@ A separate "kick off the job" task should run before the polling task in the gra
 
 **To call another unit of work from inside a task body, use a subgraph, not the foreman.** `otherapi.NewSubgraph(flow).OtherWorkflow(ctx, args...)` embeds a whole workflow as a child flow (or the raw `flow.Subgraph` for dynamic dispatch). A bare task is not independently invocable; to run one unit of work in isolation, declare a one-node workflow and subgraph it. Do **not** call `foremanapi.NewClient(svc).Run`, nor the **test-only** `Executor`, from a task body: that spawns a separate flow and forfeits re-entry, single-flow audit trail, cascading cancellation, and interrupt propagation. (The `Executor` carries a `service.Publisher` and exists only to drive endpoints from tests.)
 
-**Whoever launches a workflow must expect it to outlive a synchronous operation.** A flow's timeline is open-ended - parks, retries, sleeps, human-in-the-loop - so a launcher that `Await`s completion must handle the await timing out while the flow keeps running detached: return a "still running" handle to poll later, an error, or issue a compensating cancel; never assume in-budget completion. The foreman fires no stop-notification event; the two ways to learn a flow's outcome (block on `Await`, or compose the follow-up as durable tasks in the workflow) are covered in Detecting Flow Completion below.
+**A flow can outlive the request that launched it.** Save the flow key if the caller needs to check its outcome later.
+Use `Await` or `Poll` for a caller waiting on the outcome. Put follow-up work that must survive caller disconnects
+in the workflow itself.
 
 ## Running Workflows
 
@@ -724,16 +727,9 @@ budget of each step, which a flow can override; a task may declare a shorter `su
 
 ## Detecting Flow Completion
 
-The foreman has **no stop-notification event** - there is no `NotifyOnStop` option and no `OnFlowStopped` event
-to subscribe to (both removed). A stopped flow is not pushed anywhere; there are two ways to learn its outcome,
-suited to different situations:
-
-1. **`Await`** - block a live caller until the flow stops, then read the outcome.
-2. **Orchestration** - model the follow-up work as tasks inside a workflow that calls the real work as a
-   subgraph, so the reaction to success or failure is itself a durable, retryable step.
-
-Pick `Await` when a caller is standing by for the result. Pick orchestration when the reaction must happen
-reliably regardless of who is (or isn't) waiting: a push notification, a downstream call, a compensation.
+Use `Await` for a caller that can wait until the flow stops. Use `Poll` for a caller with a shorter request budget
+that needs to return the current outcome and can ask again later. For durable follow-up such as a notification or
+compensation, make it a separate step in a workflow. The foreman emits no stop-notification event.
 
 ### Await
 
@@ -742,8 +738,8 @@ outcome, err := foremanapi.NewClient(svc).Await(ctx, flowKey)
 ```
 
 `Await` blocks until the flow stops (`completed`/`failed`/`cancelled`/`terminated`/`interrupted`) and returns the
-`*workflow.FlowOutcome`. It wakes on a status-change signal, not polling. An interrupted flow that is being cancelled
-or terminated has not stopped yet: `outcome.Stopped()` is false, and `Await` waits on.
+`*workflow.FlowOutcome`. An interrupted flow that is being cancelled or terminated has not stopped yet,
+so `Await` keeps waiting.
 
 Good for a request/response caller that holds the flowKey and can wait, tests, and short flows. Its limits are
 inherent to bridging an open-ended flow to a synchronous caller:
@@ -753,6 +749,12 @@ inherent to bridging an open-ended flow to a synchronous caller:
   Long-running or human-in-the-loop flows routinely outlive a request context.
 - It does not survive the caller process restarting - there is no durable "call me back".
 - It is a poor fit for fire-and-forget submissions, where nobody waits.
+
+### Poll
+
+`Poll` waits for the flow to stop for about 80% of the request budget. When that wait expires it returns the
+current outcome, with `Stopped()` false if the flow is still active. Save the key and call `Poll` again to continue
+waiting.
 
 ### Orchestration (recommended for reliable follow-up)
 

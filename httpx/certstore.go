@@ -119,21 +119,14 @@ on that port, as 443-cert.pem and httpingress-443-cert.pem are for port 443. The
 default of all listeners. Server names are matched with the DNS names in the certificate (SAN) and not with the name of
 the file, so a misnamed file cannot cause the wrong certificate to be served.
 
-The certificate of a handshake is the first of these:
+The store first looks for a certificate that matches the server name, preferring an exact match over a wildcard.
+If no matching certificate is currently valid, it serves an expired match if it has one. If neither is available, it
+looks for a default certificate, preferring the listener's default over the shared default. A currently valid default
+takes precedence over an expired default. Within each preference, the store selects the certificate with the latest
+start date. The handshake fails if the store has no certificate to serve.
 
- 1. One with the exact server name.
- 2. One with a wildcard that matches the server name.
- 3. The default of the listener's port.
- 4. The default of all listeners.
-
-If there is none, the handshake fails. If several certificates match equally, the one whose validity started last is
-served.
-
-Dates are checked on every handshake. A certificate is not served before it is valid, so you can install the next one
-ahead of time, under file names of its own. If you write it over the files of the current one, the store has neither
-until the next one is valid. An expired exact match gives way to a valid wildcard match, and an expired default of the
-port to a valid default of all listeners. If all the certificates that match the server name have expired, an expired
-one is served, rather than a default.
+Dates are checked at each handshake. A certificate is never served before its start date. Install a replacement under
+its own file names to keep the existing certificate available until the replacement becomes valid.
 
 [CertStore.Watch] checks the directory periodically, once a minute by default, and reloads it when the contents of the
 files changed. This picks up any kind of rotation: a rewritten file, a new file renamed over an old one, or a swap of a

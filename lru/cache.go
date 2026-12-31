@@ -239,15 +239,14 @@ func (c *Cache[K, V]) load(key K, opts cacheOptions, now time.Time) (value V, ok
 	return nd.value, true
 }
 
-// LoadOrStore returns an element of the cache, and whether it was found. If the element is not found, the new value is
-// stored and returned. A new value that weighs more than the cache's weight limit is returned without being stored.
+// LoadOrStore returns the cached value and true on a hit. On a miss it returns newValue and false. It stores newValue
+// if both cache limits are positive and the value fits within the weight limit.
 func (c *Cache[K, V]) LoadOrStore(key K, newValue V, options ...Option) (value V, found bool) {
 	return c.LoadOrStoreFunc(key, func() V { return newValue }, options...)
 }
 
-// LoadOrStoreFunc returns an element of the cache, and whether it was found. If the element is not found, newValue is
-// called to create the value, which is stored and returned. A new value that weighs more than the cache's weight limit is
-// returned without being stored.
+// LoadOrStoreFunc returns the cached value and true on a hit. On a miss it calls newValue and returns its result and
+// false. It stores the result if both cache limits are positive and the value fits within the weight limit.
 //
 // The cache is locked while newValue runs, so all other operations on the cache wait for it to return. It must not use the
 // cache itself, which would deadlock.
