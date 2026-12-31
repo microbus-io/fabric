@@ -31,7 +31,7 @@ const Hostname = "calculator.example"
 const Name = "Calculator"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 356
+const Version = 357
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Calculator microservice performs simple mathematical operations.`

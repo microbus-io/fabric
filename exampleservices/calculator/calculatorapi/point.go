@@ -18,6 +18,6 @@ package calculatorapi
 
 // Point is a 2D (X,Y) coordinate.
 type Point struct {
-	X float64 `json:"x,omitzero" jsonschema_description:"X coordinate" jsonschema:"example=6"`
-	Y float64 `json:"y,omitzero" jsonschema_description:"Y coordinate" jsonschema:"example=8"`
+	X float64 `json:"x" jsonschema_description:"X coordinate" jsonschema:"example=6"`
+	Y float64 `json:"y" jsonschema_description:"Y coordinate" jsonschema:"example=8"`
 }

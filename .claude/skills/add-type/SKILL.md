@@ -40,7 +40,8 @@ struct have no `omitzero`, other than a pointer:
 1. **`json`** (required): camelCase name with the `omitzero` option, e.g. `json:"fooField,omitzero"`. Microbus matches
    the name exactly, case included, so a client that writes `FooField` does not fill the field. Add `case:ignore` for
    clients that write it otherwise, e.g. `json:"fooField,omitzero,case:ignore"`. A field that is zero is left out of the
-   JSON, so leave out `omitzero` where a reader, such as an LLM, must see a zero, e.g. the balance of an account.
+   JSON, so leave out `omitzero` where a reader, such as an LLM, must see a zero, e.g. the balance of an account. The
+   OpenAPI document lists a field without `omitzero` as required, so keep it on an input that may be left out.
 2. **`jsonschema_description`** (recommended): a short description of the field. It enriches the OpenAPI
    document and improves LLM tool-calling accuracy. Use this dedicated tag, not the `jsonschema:"description=..."`
    subtag form, which truncates at the first comma.

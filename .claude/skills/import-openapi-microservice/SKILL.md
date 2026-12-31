@@ -203,11 +203,33 @@ Skip endpoints already scaffolded (their `// MARKER` comment, keyed by the endpo
 For every type a selected endpoint references via `$ref: 'Name'` in its `params`, `requestBody`, or
 `response`, define a Go struct from `types['Name']` in the specs (a `$ref` value is the bare type name and
 keys the `types` map directly; nested `$ref`s inside a type schema work the same way). Follow the
-`add-function` skill's "Define Complex Types" conventions (one file per type under `myserviceapi/`, `omitzero`,
+`add-function` skill's "Define Complex Types" conventions (one file per type under `myserviceapi/`,
 `jsonschema_description:"..."` from the schema's `description`) for the Go mapping, except that each `json` tag is the
 schema's property name as it is written, since a name matches its field only exactly, case included. For
 `oneOf`/`anyOf`/`allOf` or free-form objects with no `properties`, fall back to `jsontext.Value`, of
 `encoding/json/jsontext`, and note the fallback in the type's godoc.
+
+The remote API can tell a zero from a property that is missing, so follow the `required` list of the schema:
+
+- **A required property** has no `omitzero`. With it, a 0, a `false` or a nil list would be left out, and the remote API
+  could refuse the request.
+- **An optional number or boolean** is a pointer with `omitzero`, so that a caller can send a 0 or a `false`, such as to
+  turn a setting off. Where a zero is never a real value, such as in an ID, it is a plain field with `omitzero`.
+- **An optional string** is a plain field with `omitzero`, or a pointer with `omitzero` if an empty string means something
+  to the remote API, such as to clear a value in a `PATCH`.
+- **An optional object** is a pointer with `omitzero`.
+- **An optional list or map** is a plain field with `omitzero`, which leaves out a nil and sends an empty one.
+
+```go
+// Thing is a thing of the remote API.
+type Thing struct {
+	Name     string   `json:"name" jsonschema_description:"Name is the name of the thing"`             // Required
+	Quantity int      `json:"quantity" jsonschema_description:"Quantity is the number in stock"`       // Required
+	Enabled  *bool    `json:"enabled,omitzero" jsonschema_description:"Enabled is whether it is sold"` // Optional
+	Note     string   `json:"note,omitzero" jsonschema_description:"Note is a remark"`                 // Optional
+	Tags     []string `json:"tags,omitzero" jsonschema_description:"Tags are the labels of the thing"` // Optional
+}
+```
 
 #### Step 8: Declare the Endpoints in `definition.go`
 
@@ -240,7 +262,8 @@ to authorize access to each endpoint that uses it. Choose the port using the Por
 var and its In/Out structs. The In struct holds one field per `params` entry (path, query, header alike;
 spec name, first letter uppercased for the Go field, camelCase `json` tag) typed from the param's `goType`
 when present, else its `schema` mapped per `add-function` conventions; a path-arg field's `json` tag matches
-its `{arg}` segment. The Out struct returns `httpResponseBody` of the response type plus `httpStatusCode`.
+its `{arg}` segment. Make an optional number or boolean a pointer, as in Step 7. The Out struct returns
+`httpResponseBody` of the response type plus `httpStatusCode`.
 Put per-argument descriptions on the In/Out fields as `jsonschema_description:"..."` tags (from the spec
 param/property `description`). The magic Go field names `HTTPRequestBody`, `HTTPResponseBody`,
 `HTTPStatusCode` are matched by reflection; renaming them silently disables the magic, and each takes a
@@ -260,6 +283,7 @@ var RemoteFunction = define.Function{ // MARKER: RemoteFunction
 type RemoteFunctionIn struct { // MARKER: RemoteFunction
 	ID     int64  `json:"id,omitzero" jsonschema_description:"ID is the thing identifier"`
 	Status string `json:"status,omitzero" jsonschema_description:"Status filters the result"`
+	Limit  *int   `json:"limit,omitzero" jsonschema_description:"Limit is the most things to return"`
 }
 
 // RemoteFunctionOut are the output arguments of RemoteFunction.
@@ -307,18 +331,24 @@ Leave the generated signature and godoc as they are: they are the contract from 
 signature is wrong, fix `definition.go` and regenerate rather than editing `service.go`.
 
 **Function handlers**: fill with a single `makeFunctionRequest` call. Build the URL with `svc.remoteURL(...)`,
-the route with path arguments substituted, and any query parameters. Pass `httpRequestBody` as the `in`
-argument for a body-bearing operation, or `nil` when there is none, and `nil` for `out` when there is no
-typed response:
+the route with path arguments substituted, and any query parameters. Set a required query parameter always, and an
+optional one only if it was given, since the remote API can take `status=` or `limit=0` for a value. Pass
+`httpRequestBody` as the `in` argument for a body-bearing operation, or `nil` when there is none, and `nil` for `out`
+when there is no typed response:
 
 ```go
-func (svc *Service) RemoteFunction(ctx context.Context, id int64, status string) (httpResponseBody []myserviceapi.Thing, httpStatusCode int, err error) { // MARKER: RemoteFunction
+func (svc *Service) RemoteFunction(ctx context.Context, id int64, status string, limit *int) (httpResponseBody []myserviceapi.Thing, httpStatusCode int, err error) { // MARKER: RemoteFunction
 	u, err := url.Parse(svc.remoteURL("/things/" + url.PathEscape(fmt.Sprint(id))))
 	if err != nil {
 		return nil, 0, errors.Trace(err)
 	}
 	q := u.Query()
-	q.Set("status", status) // one line per query parameter
+	if status != "" {
+		q.Set("status", status)
+	}
+	if limit != nil {
+		q.Set("limit", strconv.Itoa(*limit))
+	}
 	u.RawQuery = q.Encode()
 
 	httpStatusCode, err = svc.makeFunctionRequest(ctx, "GET", u.String(), nil, &httpResponseBody)

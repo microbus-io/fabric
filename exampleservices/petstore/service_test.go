@@ -180,7 +180,7 @@ func TestPetstore_GetPetById(t *testing.T) { // MARKER: GetPetById
 		status int
 		pet    *petstoreapi.Pet
 	}{
-		{http.StatusOK, &petstoreapi.Pet{ID: 200, Name: "Lavender"}},
+		{http.StatusOK, &petstoreapi.Pet{ID: 200, Name: "Lavender", PhotoURLs: []string{}}},
 		{http.StatusNoContent, nil},
 		{http.StatusBadRequest, nil},
 		{http.StatusNotFound, nil},
