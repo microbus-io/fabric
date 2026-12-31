@@ -14,10 +14,20 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// geninit scaffolds the boilerplate of a new Microbus project: the main package,
-// config and env files, the agent and editor files, and a freshly generated
-// Ed25519 token-signing key. It is idempotent - existing files are left intact -
-// so it is safe to re-run on an established project. The init-project skill invokes it.
+/*
+Geninit scaffolds a new Microbus project: the main package, the config and env files, the settings of Claude Code, Codex
+and VS Code, and a new Ed25519 key for signing bearer tokens, which goes in the git-ignored config.local.yaml.
+
+Usage:
+
+	geninit [-dir <project root>]
+
+The project root is the current directory by default. You can run geninit again on an established project. It creates the
+files that are missing, and never replaces the signing key. It keeps the content of the files that exist, but adds what
+Microbus needs to CLAUDE.md, AGENTS.md, .gitignore, main/env.yaml, config.local.yaml and .claude/settings.json if it is
+missing from them. A warning on stderr tells you what to add by hand to a .vscode/launch.json or .claude/settings.json that
+geninit cannot complete.
+*/
 package main
 
 import (

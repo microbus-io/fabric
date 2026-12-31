@@ -14,8 +14,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package fabric is the module root of the Microbus framework. It declares no
-// public API of its own; the framework is consumed through its subpackages such
-// as connector, service, application, and httpx. This file exists so the module
-// root resolves to a buildable package for tooling that lists it.
+// Package fabric is the root of the Microbus framework. It declares nothing itself. Import the packages under it instead,
+// such as application, connector, httpx and service.
 package fabric

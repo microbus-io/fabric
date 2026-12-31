@@ -23,18 +23,19 @@ import (
 	"github.com/microbus-io/errors"
 )
 
-// PortsStr is the value of the Ports config: a comma-separated list of ports, each optionally followed by a "tls"
-// marker, e.g. "25, 587 tls".
+// PortsStr is the value of the Ports config: a comma-separated list of ports, each optionally followed by " tls", such as
+// "25, 587 tls".
 type PortsStr string
 
-// PortEntry is a port of the Ports config, and whether the config marks it "tls".
+// PortEntry is a port of the Ports config, and whether the config marks it "tls", which offers STARTTLS on it.
 type PortEntry struct {
 	Port int
 	TLS  bool
 }
 
-// Entries parses the ports. Each is a number from 1 to 65535, written plainly, such as 587 but not 0587, optionally
-// followed by " tls", and listed once.
+// Entries returns the ports, in the order that they are listed. A port must be a number from 1 to 65535, written plainly,
+// such as 587 but not 0587, optionally followed by " tls" in any case, and listed once, or else Entries returns an error.
+// Empty entries are skipped.
 func (p PortsStr) Entries() (entries []PortEntry, err error) {
 	listed := map[int]bool{}
 	for entry := range strings.SplitSeq(string(p), ",") {

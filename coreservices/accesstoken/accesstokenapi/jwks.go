@@ -16,7 +16,7 @@ limitations under the License.
 
 package accesstokenapi
 
-// JWK represents a JSON Web Key.
+// JWK is the public key of an access token, as a JSON Web Key.
 type JWK struct {
 	KTY string `json:"kty"`          // "OKP"
 	CRV string `json:"crv"`          // "Ed25519"
@@ -24,5 +24,8 @@ type JWK struct {
 	KID string `json:"kid"`          // key ID
 	Use string `json:"use,omitzero"` // "sig"
 	ALG string `json:"alg,omitzero"` // "EdDSA"
-	EXP int64  `json:"exp,omitzero"` // Unix time that the key expires, if it is of another replica than the one that returns it
+
+	// EXP is the Unix time in seconds at which the replica that returned the key stops returning it, or 0 if the key is that
+	// replica's own. It does not tell how long to trust the key, which the max age of the response does.
+	EXP int64 `json:"exp,omitzero"`
 }

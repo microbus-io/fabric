@@ -22,7 +22,7 @@ import (
 	"strings"
 )
 
-// IsNil returns true if x is nil or holds a nil value, such as a nil pointer, map or slice, which a comparison with nil
+// IsNil reports whether x is nil or holds a nil value, such as a nil pointer, map or slice, which a comparison with nil
 // does not catch once x is held in an interface.
 func IsNil(x any) bool {
 	if x == nil {
@@ -36,7 +36,9 @@ func IsNil(x any) bool {
 	return false
 }
 
-// Testing indicates if the code is running inside a unit test, and if so, the test function name as well.
+// Testing reports whether a test or a benchmark is on the call stack of the caller, and if so, the full name of the test
+// function, including its package path. It does not detect a test from a goroutine that the test launched, nor from
+// TestMain. The name is empty in a fuzz test or an example.
 func Testing() (testFuncName string, underTest bool) {
 	for lvl := 1; true; lvl++ {
 		pc, _, _, ok := runtime.Caller(lvl)

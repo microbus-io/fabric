@@ -27,18 +27,19 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Span implements the span interface.
+// Span is a tracing span, as returned by Connector.StartSpan and Connector.Span. The methods of a Span that wraps no
+// OpenTelemetry span, such as the zero value, do nothing.
 type Span struct {
 	internal trace.Span
 }
 
-// NewSpan creates a new span.
+// NewSpan wraps an OpenTelemetry span. If ts is nil, the methods of the returned Span do nothing. To start a new span, call
+// Connector.StartSpan instead.
 func NewSpan(ts trace.Span) Span {
 	return Span{internal: ts}
 }
 
-// End completes the span.
-// Updates to the span are not allowed after this method has been called.
+// End completes the span. Updates to the span after that are ignored.
 func (s Span) End() {
 	if s.internal == nil {
 		return
@@ -46,7 +47,8 @@ func (s Span) End() {
 	s.internal.End()
 }
 
-// SetError sets the status of the span to error.
+// SetError records the error on the span along with its stack trace, and sets the status of the span to error, and its
+// http.status_code attribute to the status code of the error. The error must not be nil.
 func (s Span) SetError(err error) {
 	if s.internal == nil {
 		return
@@ -60,7 +62,8 @@ func (s Span) SetError(err error) {
 	s.internal.SetAttributes(attribute.Int("http.status_code", sc))
 }
 
-// SetOK sets the status of the span to OK, with the indicated response status code.
+// SetOK sets the status of the span to OK, and its http.status_code attribute to the given status code. The OK status is
+// final: a later SetError does not change it.
 func (s Span) SetOK(statusCode int) {
 	if s.internal == nil {
 		return
@@ -137,29 +140,30 @@ func (s Span) log(severity string, msg string, args ...any) {
 	s.internal.AddEvent("log", trace.WithAttributes(attrs...))
 }
 
-// LogDebug records a debug log event on the span.
+// LogDebug records a debug log event on the span. The arguments follow the standard slog name=value pairs pattern.
 func (s Span) LogDebug(msg string, args ...any) {
 	s.log("debug", msg, args...)
 }
 
-// LogInfo records an info log event on the span.
+// LogInfo records an info log event on the span. The arguments follow the standard slog name=value pairs pattern.
 func (s Span) LogInfo(msg string, args ...any) {
 	s.log("info", msg, args...)
 }
 
-// LogWarn records a warning log event on the span.
+// LogWarn records a warning log event on the span. The arguments follow the standard slog name=value pairs pattern.
 func (s Span) LogWarn(msg string, args ...any) {
 	s.log("warn", msg, args...)
 }
 
-// LogError records an error log event on the span.
+// LogError records an error log event on the span. The arguments follow the standard slog name=value pairs pattern. It does
+// not set the status of the span to error, which [Span.SetError] does.
 func (s Span) LogError(msg string, args ...any) {
 	s.log("error", msg, args...)
 }
 
 /*
-SetAttributes tags the span during its creation.
-The arguments are expected in the standard slog name=value pairs pattern.
+SetAttributes sets attributes of the span. The arguments follow the standard slog name=value pairs pattern. An attribute
+that is already set is overwritten.
 
 	span.SetAttributes("string", s, "bool", false)
 */
@@ -208,8 +212,8 @@ func (s Span) SetAttributes(args ...any) {
 	}
 }
 
-// SetClientIP tags the span with the IP address of the client, and its port number if given, such as 192.0.2.1,
-// 192.0.2.1:52345, 2001:db8::1 or [2001:db8::1]:52345.
+// SetClientIP sets attributes of the span to the IP address of the client, and its port number if given, such as 192.0.2.1,
+// 192.0.2.1:52345, 2001:db8::1 or [2001:db8::1]:52345. An empty address sets none.
 func (s Span) SetClientIP(ip string) {
 	if s.internal == nil {
 		return
@@ -220,12 +224,14 @@ func (s Span) SetClientIP(ip string) {
 	}
 }
 
-// IsEmpty indicates if the span is not initialized.
+// IsEmpty reports whether the Span wraps no OpenTelemetry span. If tracing is not configured, the Span that
+// Connector.StartSpan returns is empty.
 func (s Span) IsEmpty() bool {
 	return s.internal == nil
 }
 
-// TraceID is an identifier that groups related spans together.
+// TraceID returns the identifier of the trace that the span belongs to, which groups related spans together. It is empty if
+// [Span.IsEmpty] is true.
 func (s Span) TraceID() string {
 	if s.internal == nil {
 		return ""

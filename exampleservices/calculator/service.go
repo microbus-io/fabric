@@ -63,11 +63,12 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-Arithmetic performs an arithmetic operation between two integers x and y given an operator op.
+Arithmetic adds, subtracts, multiplies or divides two integers. The result of a division is an integer too, without the
+fraction, so 7 / 2 is 3. Dividing by zero is an error, and so is an operator other than + - * /.
 */
 func (svc *Service) Arithmetic(ctx context.Context, x int, op string, y int) (xEcho int, opEcho string, yEcho int, result int, err error) { // MARKER: Arithmetic
 	if op == " " {
-		op = "+" // + is interpreted as a space in URLs
+		op = "+" // A + in the query of a URL is read as a space
 	}
 	// Perform the arithmetic operation
 	switch op {
@@ -81,7 +82,7 @@ func (svc *Service) Arithmetic(ctx context.Context, x int, op string, y int) (xE
 		result = x * y
 		svc.sumMultiply.Add(int64(result))
 	case "/":
-		result = x / y // Intentional: division by zero panics; the platform recovers it as a 500 error
+		result = x / y // Dividing by zero panics, which the framework turns into a 500 error
 		svc.sumDivide.Add(int64(result))
 	default:
 		return x, op, y, result, errors.New("invalid operator '%s'", op, http.StatusBadRequest)
@@ -99,7 +100,7 @@ func (svc *Service) Square(ctx context.Context, x int) (xEcho int, result int, e
 }
 
 /*
-Distance calculates the distance between two points. It demonstrates the use of the defined type Point.
+Distance calculates the length of the straight line between two points.
 */
 func (svc *Service) Distance(ctx context.Context, p1 calculatorapi.Point, p2 calculatorapi.Point) (d float64, err error) { // MARKER: Distance
 	dx := p1.X - p2.X
@@ -110,7 +111,7 @@ func (svc *Service) Distance(ctx context.Context, p1 calculatorapi.Point, p2 cal
 /*
 OnObserveSumOperations emits the observed value of the SumOperations metric.
 
-SumOperations tracks the total sum of the results of all operators.
+SumOperations is the running sum of the results of Arithmetic, by operator.
 */
 func (svc *Service) OnObserveSumOperations(ctx context.Context) (err error) { // MARKER: SumOperations
 	svc.RecordSumOperations(ctx, int(svc.sumAdd.Load()), "+")

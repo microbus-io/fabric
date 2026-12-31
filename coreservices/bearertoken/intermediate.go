@@ -99,38 +99,58 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Mint
 		bearertokenapi.Mint.Name, svc.doMint,
 		sub.At(bearertokenapi.Mint.Method, bearertokenapi.Mint.Route),
-		sub.Description(`Mint signs a JWT with the given claims.
-Claims with a number of magnitude 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.`),
+		sub.Description(`Mint signs a bearer token, a long-lived JWT with which a user or another external actor authenticates to the application,
+with the claims that the caller gives it. Call it from the microservice that signs users in, once it has validated their
+credentials, and return the token to the client. The client sends the token to the HTTP ingress in the header
+Authorization: Bearer, or in a cookie named Authorization.
+
+Mint does not check who the caller is or whether the claims are true: any microservice that can reach it on port :666
+can sign in as any user with any role. The claims transformers of the application can change the claims before they are
+signed. Mint then sets iss, iat, exp and jti, whatever the caller or a transformer set them to. The token is valid for
+AuthTokenTTL, 30 days by default, and for 5 more minutes to allow for clock skew.
+
+Claims that are not a JSON object are refused with a 400, and so is a claim that holds a number of magnitude 2^53 or
+more, which a reader of the token would round. Write such a number as a string. Mint fails with a 503 if PrivateKey is
+not set, or if it is known to be compromised.`),
 		sub.Function(bearertokenapi.MintIn{}, bearertokenapi.MintOut{}),
 	)
 	svc.Subscribe( // MARKER: JWKS
 		bearertokenapi.JWKS.Name, svc.doJWKS,
 		sub.At(bearertokenapi.JWKS.Method, bearertokenapi.JWKS.Route),
-		sub.Description(`JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
-A replica returns its own keys and those that it last collected from the others, which differ only while a change of
-the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
-the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
-must not trust it longer unless a later response renews it. It must refuse a key that is marked as compromised at once and
-for that long, also if another replica returns the key without the mark.`),
+		sub.Description(`JWKS returns the public keys that bearer tokens are signed with, in JWKS format, and the number of seconds that a caller
+may trust them. The HTTP ingress verifies the bearer tokens of requests by itself, so call JWKS only to verify a token in
+your own code.
+
+The replica that responds returns its own keys and those that it last collected from the others, which differ only while
+a change of the keys rolls out. Name the key that you need, from the kid header of the token, and the replica collects
+the keys again before it responds if it does not hold that one.
+
+You may trust a key for the returned max age, counted from when you sent the request, and no longer unless a later
+response returns the key again. Refuse a key that is marked as compromised at once and for that long, even if another
+response returns the key without the mark.`),
 		sub.Function(bearertokenapi.JWKSIn{}, bearertokenapi.JWKSOut{}),
 	)
 	svc.Subscribe( // MARKER: LocalKeys
 		bearertokenapi.LocalKeys.Name, svc.doLocalKeys,
 		sub.At(bearertokenapi.LocalKeys.Method, bearertokenapi.LocalKeys.Route),
-		sub.Description(`LocalKeys returns the public keys of this replica alone, in JWKS format, and the key that its config declares compromised.`),
+		sub.Description(`LocalKeys returns the public keys of this replica alone, in JWKS format, and the key that its config declares compromised.
+The replicas call it to share their keys, and no other microservice can: call JWKS instead.`),
 		sub.NoQueue(),
 		sub.Function(bearertokenapi.LocalKeysIn{}, bearertokenapi.LocalKeysOut{}),
 	)
 	svc.StartTicker(bearertokenapi.SyncKeys.Name, time.Minute, svc.SyncKeys) // MARKER: SyncKeys
 	svc.DefineConfig(                                                        // MARKER: AuthTokenTTL
 		bearertokenapi.AuthTokenTTL.Name,
-		cfg.Description(`AuthTokenTTL sets the TTL of the JWT.`),
+		cfg.Description(`AuthTokenTTL is how long a token is valid after it is minted. A change applies only to tokens that are minted after it.`),
 		cfg.DefaultValue(bearertokenapi.AuthTokenTTL.Default),
 		cfg.Validation(bearertokenapi.AuthTokenTTL.Validation),
 	)
 	svc.DefineConfig( // MARKER: PrivateKey
 		bearertokenapi.PrivateKey.Name,
-		cfg.Description(`PrivateKey is the Ed25519 private key used to sign JWTs, in PEM or raw base64 format.`),
+		cfg.Description(`PrivateKey is the Ed25519 private key that signs the tokens, in PKCS #8 format, either as PEM or as the base64 of the PEM
+without its header and footer. If it is not set at startup, each replica generates a key of its own in the LOCAL and
+TESTING deployments, and the tokens that it signed are no longer accepted after a restart. In other deployments, Mint
+fails with a 503 without a key.`),
 		cfg.Secret(),
 		cfg.OnChanged(svc.OnChangedPrivateKey),
 		cfg.Validator(func(ctx context.Context, _value string) error {
@@ -140,9 +160,10 @@ for that long, also if another replica returns the key without the mark.`),
 	)
 	svc.DefineConfig( // MARKER: AltPrivateKey
 		bearertokenapi.AltPrivateKey.Name,
-		cfg.Description(`AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
-JWKS publishes it beside PrivateKey. To rotate keys, set PrivateKey to the new key and this one to the old key
-together, then remove the old key once its tokens expire.`),
+		cfg.Description(`AltPrivateKey is another Ed25519 private key whose tokens are accepted, in the same format as PrivateKey. It is used to
+rotate keys without signing out users. Set PrivateKey to the new key and AltPrivateKey to the old key together. A
+running replica goes on signing with the old key for 10 seconds after it applies the change. Remove the old key once its
+tokens expire, which is AuthTokenTTL and 10 minutes after the last replica applied the change.`),
 		cfg.Secret(),
 		cfg.OnChanged(svc.OnChangedAltPrivateKey),
 		cfg.Validator(func(ctx context.Context, _value string) error {
@@ -152,10 +173,10 @@ together, then remove the old key once its tokens expire.`),
 	)
 	svc.DefineConfig( // MARKER: CompromisedPrivateKey
 		bearertokenapi.CompromisedPrivateKey.Name,
-		cfg.Description(`CompromisedPrivateKey is an Ed25519 private key whose tokens must be refused, in PEM or raw base64 format. To replace a
-compromised key, move it here from PrivateKey or AltPrivateKey and set PrivateKey to a new key, together, which signs out
-the users that hold its tokens. Leave it here for 30 minutes after the last replica applied the change, or for JWKSMaxAge
-if that is longer.`),
+		cfg.Description(`CompromisedPrivateKey is an Ed25519 private key whose tokens must be refused, in the same format as PrivateKey. To replace
+a compromised key, move it here from PrivateKey or AltPrivateKey and set PrivateKey to a new key, together, which signs out
+the users that hold its tokens, within JWKSMaxAge after the last replica applied the change. Leave it here for 30 minutes
+after that replica applied the change, or for JWKSMaxAge if that is longer.`),
 		cfg.Secret(),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			v := bearertokenapi.PrivateKeyStr(_value)
@@ -164,7 +185,8 @@ if that is longer.`),
 	)
 	svc.DefineConfig( // MARKER: JWKSMaxAge
 		bearertokenapi.JWKSMaxAge.Name,
-		cfg.Description(`JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.`),
+		cfg.Description(`JWKSMaxAge is how long a caller may trust a key that JWKS returns, unless a later response returns the key again. It
+bounds how long the tokens of a compromised key are still accepted.`),
 		cfg.DefaultValue(bearertokenapi.JWKSMaxAge.Default),
 		cfg.Validation(bearertokenapi.JWKSMaxAge.Validation),
 	)
@@ -255,7 +277,7 @@ func (svc *Intermediate) doLocalKeys(w http.ResponseWriter, r *http.Request) (er
 }
 
 /*
-AuthTokenTTL sets the TTL of the JWT.
+AuthTokenTTL is how long a token is valid after it is minted. A change applies only to tokens that are minted after it.
 */
 func (svc *Intermediate) AuthTokenTTL() (value time.Duration) { // MARKER: AuthTokenTTL
 	_val := svc.Config(bearertokenapi.AuthTokenTTL.Name)
@@ -269,7 +291,10 @@ func (svc *Intermediate) SetAuthTokenTTL(value time.Duration) (err error) { // M
 }
 
 /*
-PrivateKey is the Ed25519 private key used to sign JWTs, in PEM or raw base64 format.
+PrivateKey is the Ed25519 private key that signs the tokens, in PKCS #8 format, either as PEM or as the base64 of the PEM
+without its header and footer. If it is not set at startup, each replica generates a key of its own in the LOCAL and
+TESTING deployments, and the tokens that it signed are no longer accepted after a restart. In other deployments, Mint
+fails with a 503 without a key.
 */
 func (svc *Intermediate) PrivateKey() (value bearertokenapi.PrivateKeyStr) { // MARKER: PrivateKey
 	return bearertokenapi.PrivateKeyStr(svc.Config(bearertokenapi.PrivateKey.Name))
@@ -281,9 +306,10 @@ func (svc *Intermediate) SetPrivateKey(value bearertokenapi.PrivateKeyStr) (err 
 }
 
 /*
-AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
-JWKS publishes it beside PrivateKey. To rotate keys, set PrivateKey to the new key and this one to the old key
-together, then remove the old key once its tokens expire.
+AltPrivateKey is another Ed25519 private key whose tokens are accepted, in the same format as PrivateKey. It is used to
+rotate keys without signing out users. Set PrivateKey to the new key and AltPrivateKey to the old key together. A
+running replica goes on signing with the old key for 10 seconds after it applies the change. Remove the old key once its
+tokens expire, which is AuthTokenTTL and 10 minutes after the last replica applied the change.
 */
 func (svc *Intermediate) AltPrivateKey() (value bearertokenapi.PrivateKeyStr) { // MARKER: AltPrivateKey
 	return bearertokenapi.PrivateKeyStr(svc.Config(bearertokenapi.AltPrivateKey.Name))
@@ -295,10 +321,10 @@ func (svc *Intermediate) SetAltPrivateKey(value bearertokenapi.PrivateKeyStr) (e
 }
 
 /*
-CompromisedPrivateKey is an Ed25519 private key whose tokens must be refused, in PEM or raw base64 format. To replace a
-compromised key, move it here from PrivateKey or AltPrivateKey and set PrivateKey to a new key, together, which signs out
-the users that hold its tokens. Leave it here for 30 minutes after the last replica applied the change, or for JWKSMaxAge
-if that is longer.
+CompromisedPrivateKey is an Ed25519 private key whose tokens must be refused, in the same format as PrivateKey. To replace
+a compromised key, move it here from PrivateKey or AltPrivateKey and set PrivateKey to a new key, together, which signs out
+the users that hold its tokens, within JWKSMaxAge after the last replica applied the change. Leave it here for 30 minutes
+after that replica applied the change, or for JWKSMaxAge if that is longer.
 */
 func (svc *Intermediate) CompromisedPrivateKey() (value bearertokenapi.PrivateKeyStr) { // MARKER: CompromisedPrivateKey
 	return bearertokenapi.PrivateKeyStr(svc.Config(bearertokenapi.CompromisedPrivateKey.Name))
@@ -310,7 +336,8 @@ func (svc *Intermediate) SetCompromisedPrivateKey(value bearertokenapi.PrivateKe
 }
 
 /*
-JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
+JWKSMaxAge is how long a caller may trust a key that JWKS returns, unless a later response returns the key again. It
+bounds how long the tokens of a compromised key are still accepted.
 */
 func (svc *Intermediate) JWKSMaxAge() (value time.Duration) { // MARKER: JWKSMaxAge
 	_val := svc.Config(bearertokenapi.JWKSMaxAge.Name)

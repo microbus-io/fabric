@@ -14,14 +14,22 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// gentopology renders the application's topology diagram (a Mermaid graph)
-// from source. For each service in the bundle, it detects: the *api
-// dependencies on other services, event-source subscriptions, SQL usage
-// (database/sql, sequel, or dwarf engine), HTTP egress + the external host(s) targeted, and the
-// functions that remote clients serve over a WebSocket.
-// The resulting graph captures the runtime relationships an operator needs
-// to see - what depends on what, what touches a database, what calls out
-// to external clouds, and where requests come in.
+/*
+Gentopology draws the topology of an application as a Mermaid diagram, which it derives from the code of the application.
+The diagram shows which microservices call each other or listen to each other's events, which use a SQL database or Python,
+which call external hosts, and where requests enter the application. It highlights the microservices that have endpoints on
+port 666, the trust roots.
+
+Usage:
+
+	gentopology --bundle main/main.go [--out <file>] [--check]
+
+The diagram is written to topology.mmd in the directory of main.go, unless you set --out. With --check, gentopology writes
+nothing, and exits with code 2 if the file is missing or out of date, which suits CI. It exits with code 1 on an error.
+
+The diagram names the external host that a microservice calls only if its code has the URLs of exactly one. Otherwise, it
+says "various".
+*/
 package main
 
 import (

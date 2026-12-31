@@ -28,8 +28,9 @@ import (
 )
 
 // Hosts returns a middleware that refuses with a 421 a request addressed to a host that isAllowed does not allow.
-// The host passed to isAllowed is the request's Host, port included. The hostname of an allowed host, without a
-// trailing dot, is recorded as the server address of the request's trace span.
+// The host passed to isAllowed is the request's Host as the client wrote it, port included. It is empty if the request
+// has none. The hostname of an allowed host, without a trailing dot, is recorded as the server address of the request's
+// trace span.
 func Hosts(isAllowed func(host string) bool) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) error {

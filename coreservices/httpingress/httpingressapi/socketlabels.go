@@ -25,22 +25,23 @@ import (
 )
 
 /*
-SocketLabels are the labels of a WebSocket connection, by which a [SocketSelector] finds it. A label has a name and one or more values.
+SocketLabels are the labels of a WebSocket connection, by which a [SocketSelector] finds it. A label has a name and one or
+more values.
 
 	httpingressapi.SocketLabels{"room": {room}, "user": {userID}}
 	httpingressapi.SocketLabels{"room": {"lobby", "annex"}} // In both rooms
 	httpingressapi.SocketLabels{"room": {}}                 // In no room any more, where labels are set
 
-A name is made of letters, digits, hyphens, underscores and periods. A value is text in UTF-8, not empty, without control
-characters. Values match byte for byte, so normalize text that users type, which can write an accented letter in more than
-one way, and write a number in one way, such as with [strconv.Itoa].
+A name is made of ASCII letters, digits, hyphens, underscores and periods. A value is text in UTF-8, not empty, without
+control characters. Values match byte for byte, so normalize text that users type, since an accented letter can be written
+in more than one way, and always write a number in the same way, such as with [strconv.Itoa].
 
-Every microservice can give, change and select every label. Name one that is of a single microservice after its hostname, such as
-chatroom.example.room, so that it is not mistaken for the room of another one.
+Every microservice can give, change and select every label. If a label belongs to a single microservice, start its name
+with the hostname, such as chatroom.example.room, so that it is not mistaken for the room of another microservice.
 */
 type SocketLabels map[string][]string
 
-// Validate checks the names and the values of the labels.
+// Validate returns an error with a 400 status if a name or a value is not valid. A label without values is valid.
 func (l SocketLabels) Validate() error {
 	return errors.Trace(validateLabels(l))
 }
@@ -52,11 +53,13 @@ one of the values that are given for it.
 	httpingressapi.SocketSelector{"room": {"lobby"}, "role": {"admin"}} // In the lobby, and an admin
 	httpingressapi.SocketSelector{"room": {"lobby", "annex"}}           // In the lobby, or in the annex
 
-Labels are a means to find a connection, and not a security boundary.
+Labels are a means to find a connection, and not a security boundary. A connection can keep a label after its user lost
+access to what the label stands for.
 */
 type SocketSelector map[string][]string
 
-// Validate checks the names and the values of the selector, which must name at least one label, each with a value.
+// Validate returns an error with a 400 status if a name or a value is not valid, if the selector names no label, or if a
+// label has no values.
 func (s SocketSelector) Validate() error {
 	if len(s) == 0 {
 		return errors.New("a WebSocket selector must name at least one label", http.StatusBadRequest)

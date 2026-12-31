@@ -35,9 +35,10 @@ const Name = "GeminiLLM"
 const Version = 18
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `The Gemini LLM provider microservice implements the Turn endpoint for the Google Gemini API.`
+const Description = `The Gemini LLM provider microservice lets llm.core converse with the Gemini models of Google, through the Gemini API.`
 
-// ModelsURL is the base URL of the Gemini models endpoint; the model and action (generateContent, countTokens) are appended per request.
+// ModelsURL is the base URL of the models of the Gemini API. It lists the current models, and the name of a model and
+// an action, such as generateContent, are appended to it to call the model.
 var ModelsURL = define.Config{ // MARKER: ModelsURL
 	Name:       "ModelsURL",
 	Value:      string(""),
@@ -45,26 +46,36 @@ var ModelsURL = define.Config{ // MARKER: ModelsURL
 	Validation: "url",
 }
 
-// APIKey is the API key for the Gemini API.
+// APIKey is the API key for the Gemini API. Without a key, llm.core uses this provider only for a call that names it.
 var APIKey = define.Config{ // MARKER: APIKey
 	Name:   "APIKey",
 	Value:  string(""),
 	Secret: true,
 }
 
-// RefreshModels periodically repopulates the model alias table from the Gemini models-list API.
+// RefreshModels periodically updates the models that the tiers stand for from the list of models of the Gemini API. If
+// that fails, the earlier ones stay in use.
 var RefreshModels = define.Ticker{ // MARKER: RefreshModels
 	Name:     "RefreshModels",
 	Interval: "6h",
 }
 
-// OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. This provider answers ok=true when it holds an API key and its catalog recognizes the model.
+/*
+OnResolveProvider is fired by llm.core to find a provider for a model, if the call does not name one. This provider
+answers ok=true if it has an API key and recognizes the model, which is a tier (fast, default or smart), or any name
+that starts with gemini-, e.g. gemini-pro-latest. A tier is recognized only if Google lists a model for it. To use any
+other model, name this provider in the call.
+*/
 var OnResolveProvider = define.InboundEvent{ // MARKER: OnResolveProvider
 	Name:   "OnResolveProvider",
 	Source: llmapi.OnResolveProvider,
 }
 
-// Turn executes a single LLM turn using the Gemini provider.
+/*
+Turn sends a conversation to a Gemini model for a single reply, without running the tools that the model calls. It is
+meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too. Images and other media that
+the model produces are left out of the reply.
+*/
 var Turn = define.Function{ // MARKER: Turn
 	Name: "Turn",
 	Host: Hostname, Method: "POST", Route: ":444/turn",

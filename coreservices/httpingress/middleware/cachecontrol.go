@@ -22,7 +22,7 @@ import (
 	"github.com/microbus-io/fabric/connector"
 )
 
-// CacheControl returns a middleware that sets the Cache-Control header if not otherwise specified.
+// CacheControl returns a middleware that sets the Cache-Control header of a response that does not have one.
 func CacheControl(defaultValue string) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) (err error) {

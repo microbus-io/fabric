@@ -21,7 +21,7 @@ import (
 )
 
 // NoOp returns a middleware that delegates to the next middleware in the chain without taking any action.
-// It can be used to mark a position in the chain.
+// Use it to mark a position in the chain at which to insert other middleware.
 func NoOp() Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return next

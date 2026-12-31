@@ -128,18 +128,23 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: AllocateSocket
 		httpingressapi.AllocateSocket.Name, svc.doAllocateSocket,
 		sub.At(httpingressapi.AllocateSocket.Method, httpingressapi.AllocateSocket.Route),
-		sub.Description(`AllocateSocket allocates a WebSocket connection to a client that acts as a microservice at the hostname, and returns the allocation,
-with which the client opens it at /sockets/connect?alloc=. The allocation opens the connection once, and within 30 seconds, for
-whoever has it, so return it to the client only. The client gets the events of that hostname, which is that of the microservice that
-defines them. The connection has no labels until the application gives it some. If the call has an actor, the connection is labeled for
-that one only, by the claim sub.`),
+		sub.Description(`AllocateSocket allocates a WebSocket connection to a client outside the application, such as a browser, and returns
+the allocation, with which the client opens the connection at /sockets/connect?alloc=. Call it from the function of
+your microservice that accepts the client. Whoever has the allocation can open the connection, once and within 30
+seconds, so return it to the client only.
+
+The client acts as a microservice at the hostname, and gets only the events of that hostname, which is that of the
+microservice that defines them. The connection has no labels until the application gives it some. If the actor of the
+call has a sub claim that is a string, LabelSocket labels the connection only for an actor with the same one. The call
+fails with a 503 while the config WebSocketsEnabled is off.`),
 		sub.Function(httpingressapi.AllocateSocketIn{}, httpingressapi.AllocateSocketOut{}),
 	)
 	svc.Subscribe( // MARKER: ClaimSocket
 		httpingressapi.ClaimSocket.Name, svc.doClaimSocket,
 		sub.At(httpingressapi.ClaimSocket.Method, httpingressapi.ClaimSocket.Route),
-		sub.Description(`ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the hostname that the client
-acts as, and the sub of the actor to whom it was allocated, if any. The replica to which a client connects calls it.
+		sub.Description(`ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the hostname
+that the client acts as, and the sub claim of the actor to whom it was allocated, if any. The replica to which a
+client connects calls it. An allocation that was already claimed, or that is too old, is a 404.
 
 It is private to the replicas of the ingress.`),
 		sub.Manual(),
@@ -148,10 +153,12 @@ It is private to the replicas of the ingress.`),
 	svc.Subscribe( // MARKER: HandOverSocketLabels
 		httpingressapi.HandOverSocketLabels.Name, svc.doHandOverSocketLabels,
 		sub.At(httpingressapi.HandOverSocketLabels.Method, httpingressapi.HandOverSocketLabels.Route),
-		sub.Description(`HandOverSocketLabels has the WebSocket connection at the address give its labels to the connection at the successor address, which its
-client is opening in its place. It returns once that one has them. From then on, it gets changes of them too. The sub is the subject of
-the actor of the successor. The call fails with a 403 if it is not that of the connection. The replica to which a client connects calls
-it. The connection goes on as before, until its client gives it up.
+		sub.Description(`HandOverSocketLabels gives the labels of the WebSocket connection at the address to the connection at the successor
+address, which its client is opening in its place. It returns once the successor has the labels. From then on, the
+successor gets changes of them too. The connection goes on as before, until its client gives it up.
+
+The sub is that of the actor to whom the successor was allocated. The call fails with a 403 if it is not the same as
+that of the connection. The replica to which a client connects calls it.
 
 It is private to the replicas of the ingress.`),
 		sub.Manual(),
@@ -160,8 +167,9 @@ It is private to the replicas of the ingress.`),
 	svc.Subscribe( // MARKER: InheritSocketLabels
 		httpingressapi.InheritSocketLabels.Name, svc.doInheritSocketLabels,
 		sub.At(httpingressapi.InheritSocketLabels.Method, httpingressapi.InheritSocketLabels.Route),
-		sub.Description(`InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
-They take the place of those that it has. The replica that holds the other one calls it.
+		sub.Description(`InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the connection
+that it is to replace. They take the place of any labels that it has. The replica that holds the connection to replace
+calls it.
 
 It is private to the replicas of the ingress.`),
 		sub.Manual(),
@@ -170,9 +178,10 @@ It is private to the replicas of the ingress.`),
 	svc.Subscribe( // MARKER: RelabelSockets
 		httpingressapi.RelabelSockets.Name, svc.doRelabelSockets,
 		sub.At(httpingressapi.RelabelSockets.Method, httpingressapi.RelabelSockets.Route),
-		sub.Description(`RelabelSockets changes labels of the WebSocket connections whose labels match the selector, of those of this replica that have the
-labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
-that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
+		sub.Description(`RelabelSockets changes labels of the WebSocket connections to this replica that match the selector, and that have the
+labels of a connection to the replica that calls. The change is add, set or remove. A replica that is told to change
+labels calls it on the replicas that hold the connections that are taking the place of its own, since the change may
+have reached those replicas before the connections had their labels.
 
 It is private to the replicas of the ingress.`),
 		sub.Manual(),
@@ -181,23 +190,27 @@ It is private to the replicas of the ingress.`),
 	svc.Subscribe( // MARKER: LabelSocket
 		httpingressapi.LabelSocket.Name, svc.doLabelSocket,
 		sub.At(httpingressapi.LabelSocket.Method, httpingressapi.LabelSocket.Route),
-		sub.Description(`LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
-a page joins a room. A label that is given an empty list is removed. The other labels stay. The ingress tells a client the address of
-its connection when it opens, and the client passes it to the function of the application that labels it. Any replica takes the call,
-and has the one that holds the connection label it.
+		sub.Description(`LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such
+as when a page joins a room. A label that is given an empty list is removed. The other labels stay. The ingress tells
+a client the address of its connection when it opens, and the client passes the address to the function of the
+application that labels it.
 
-The connection of a user who is signed in is labeled only for that user, whom the claim sub tells: a call with another actor, or
-with none, fails with a 403. If the client is replacing the connection, the call labels the new one too. If the connection is closed, or
-was replaced a while ago, the call fails with a 410 and the fault code socket_gone.`),
+The connection of a user who is signed in is labeled only for that user, by the sub claim: a call with another actor,
+or with none, fails with a 403. If the client is replacing the connection, the call labels the new one too. It fails
+with a 503 if the new one may not have been labeled, and can be made again. If the connection is closed, or was
+replaced more than a few seconds ago, the call fails with a 410 and the fault code socket_gone.`),
 		sub.Manual(),
 		sub.Function(httpingressapi.LabelSocketIn{}, httpingressapi.LabelSocketOut{}),
 	)
 	svc.Subscribe( // MARKER: FindSockets
 		httpingressapi.FindSockets.Name, svc.doFindSockets,
 		sub.At(httpingressapi.FindSockets.Method, httpingressapi.FindSockets.Route),
-		sub.Description(`FindSockets finds the connections of this replica whose labels match the selector. A connection that is draining is found for
-the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
-replica.`),
+		sub.Description(`FindSockets returns the WebSocket connections whose labels match the selector, whatever hostname their clients act as.
+Each replica of the ingress returns its own connections, so call it with the multicast client, and range over the
+responses, to search every replica. A replica that does not acknowledge the call in time is left out without an error.
+
+A connection that its client was asked to replace is still found, marked as draining, for as long as it takes new
+calls: until shortly after the client has replaced it, or for about a minute if the client does not.`),
 		sub.NoQueue(),
 		sub.Manual(),
 		sub.Function(httpingressapi.FindSocketsIn{}, httpingressapi.FindSocketsOut{}),
@@ -205,8 +218,10 @@ replica.`),
 	svc.Subscribe( // MARKER: AddSocketLabels
 		httpingressapi.AddSocketLabels.Name, svc.doAddSocketLabels,
 		sub.At(httpingressapi.AddSocketLabels.Method, httpingressapi.AddSocketLabels.Route),
-		sub.Description(`AddSocketLabels adds labels to the connections of every replica whose labels match the selector, whatever hostname their clients act as.
-Call it with the multicast client to wait for every replica.`),
+		sub.Description(`AddSocketLabels adds values to the labels of the WebSocket connections whose labels match the selector, whatever
+hostname their clients act as. The values that they have already stay. Every replica of the ingress acts on its own
+connections, so call it with the multicast client, and range over the responses, to wait for all of them. A 503 means
+that a connection that was being replaced may have missed the change: make the call again.`),
 		sub.NoQueue(),
 		sub.Manual(),
 		sub.Function(httpingressapi.AddSocketLabelsIn{}, httpingressapi.AddSocketLabelsOut{}),
@@ -214,9 +229,12 @@ Call it with the multicast client to wait for every replica.`),
 	svc.Subscribe( // MARKER: SetSocketLabels
 		httpingressapi.SetSocketLabels.Name, svc.doSetSocketLabels,
 		sub.At(httpingressapi.SetSocketLabels.Method, httpingressapi.SetSocketLabels.Route),
-		sub.Description(`SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
-they have for these labels, such as to move a page from one room to another. A label that is given an empty list is removed. Their
-other labels stay. Call it with the multicast client to wait for every replica.`),
+		sub.Description(`SetSocketLabels sets labels of the WebSocket connections whose labels match the selector, whatever hostname their
+clients act as. The new values take the place of those that the connections have for these labels, such as to move a
+page from one room to another. A label that is given an empty list is removed. Their other labels stay. Every replica
+of the ingress acts on its own connections, so call it with the multicast client, and range over the responses, to
+wait for all of them. A 503 means that a connection that was being replaced may have missed the change: make the call
+again.`),
 		sub.NoQueue(),
 		sub.Manual(),
 		sub.Function(httpingressapi.SetSocketLabelsIn{}, httpingressapi.SetSocketLabelsOut{}),
@@ -224,8 +242,12 @@ other labels stay. Call it with the multicast client to wait for every replica.`
 	svc.Subscribe( // MARKER: RemoveSocketLabels
 		httpingressapi.RemoveSocketLabels.Name, svc.doRemoveSocketLabels,
 		sub.At(httpingressapi.RemoveSocketLabels.Method, httpingressapi.RemoveSocketLabels.Route),
-		sub.Description(`RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. Call it with the multicast
-client to wait for every replica.`),
+		sub.Description(`RemoveSocketLabels removes the given values from the labels of the WebSocket connections whose labels match the
+selector, whatever hostname their clients act as. A label that is left without values is removed, and one that is
+given an empty list stays as it is. To remove a label whatever its values, use SetSocketLabels with an empty list.
+Every replica of the ingress acts on its own connections, so call it with the multicast client, and range over the
+responses, to wait for all of them. A 503 means that a connection that was being replaced may have missed the change:
+make the call again.`),
 		sub.NoQueue(),
 		sub.Manual(),
 		sub.Function(httpingressapi.RemoveSocketLabelsIn{}, httpingressapi.RemoveSocketLabelsOut{}),
@@ -233,10 +255,13 @@ client to wait for every replica.`),
 	svc.Subscribe( // MARKER: KillSockets
 		httpingressapi.KillSockets.Name, svc.doKillSockets,
 		sub.At(httpingressapi.KillSockets.Method, httpingressapi.KillSockets.Route),
-		sub.Description(`KillSockets drops the connections of every replica whose labels match the selector, at once, along with the calls that are pending
-on them. A client that is still there connects again, for which the application has to accept it anew. It misses a connection that is
-just being opened, such as that of a client that replaces its own. If the clients are to stay away, or to do anything first, call them
-with an event instead. Call KillSockets with the multicast client to wait for every replica.`),
+		sub.Description(`KillSockets drops the WebSocket connections whose labels match the selector, whatever hostname their clients act as,
+at once, along with the calls that are pending on them. Every replica of the ingress acts on its own connections, so
+call it with the multicast client, and range over the responses, to wait for all of them.
+
+A client that is still there connects again, for which the application has to accept it anew. If the clients are to
+stay away, or to do anything first, call them with an event instead. KillSockets misses a connection that is just
+being opened, such as that of a client that replaces its own.`),
 		sub.NoQueue(),
 		sub.Manual(),
 		sub.Function(httpingressapi.KillSocketsIn{}, httpingressapi.KillSocketsOut{}),
@@ -244,9 +269,9 @@ with an event instead. Call KillSockets with the multicast client to wait for ev
 	svc.Subscribe( // MARKER: ClientJS
 		httpingressapi.ClientJS.Name, svc.ClientJS,
 		sub.At(httpingressapi.ClientJS.Method, httpingressapi.ClientJS.Route),
-		sub.Description(`ClientJS serves the JavaScript client with which a page connects to the ingress over a WebSocket, and serves the functions that
-microservices call. It is an ES module, which a page imports from /sockets/client.js. It is not found while WebSocketsEnabled is
-off.`),
+		sub.Description(`ClientJS serves the JavaScript client with which a page connects to the ingress over a WebSocket, and serves the
+functions that microservices call. It is an ES module, which a page imports from /sockets/client.js. It is answered
+with a 404 while the config WebSocketsEnabled is off.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: RelayToSocket
@@ -254,41 +279,49 @@ off.`),
 		sub.At(httpingressapi.RelayToSocket.Method, httpingressapi.RelayToSocket.Route),
 		sub.Description(`RelayToSocket relays the requests to port :435 of every host to remote clients, over their WebSocket connections, and
 returns their replies.
-An event that a microservice defines on port :435 and fires with the option Select goes to every client that acts as its host and
-whose labels match. That is how to reach clients by who they are, rather than to call this endpoint. An event without the option, or
-without any labels in it, is refused with a 400.
-A request to the Address of a Socket, which ForHost sets, goes to that connection alone.
 
-An error that the client replies with is returned as an error, with its status and no fault code.
-A call to a connection that the client does not answer fails with one of these:
-- socket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The address does
-not come back, so find the client's new connection, or another client.
-- severed, a 410: the connection closed after the request was sent and before the reply. The client may have done the work.
-- a 504: the client did not reply in time.
-A request with more than 32KB of headers fails with a 431.
-If the replica of the ingress that holds the connection is gone, the call fails with the fault code undelivered of any
-request that no microservice takes. As with any, an ack that is lost can hide that the request reached the client.`),
+To reach clients by who they are, do not call this endpoint: define an event on port :435 and fire it with the option
+Select. It goes to every client that acts as the host of the event and whose labels match. An event without the
+option, or without any labels in it, is refused with a 400.
+
+To reach a single connection, set the Address of its Socket with ForHost. An error that the client replies with is
+returned as an error, with its status and no fault code. The call can also fail with one of these errors:
+  - socket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The address
+    does not come back, so find the client's new connection, or another client.
+  - severed, a 410: the connection closed after the request was sent and before the reply. The client may have done
+    the work.
+  - undelivered, a 404: the replica of the ingress that holds the connection is gone, or did not acknowledge the
+    request in time. In rare cases, the request reached the client nonetheless.
+  - A 504 with no fault code: the client did not reply in time. The client may have done the work.
+  - A 431 with no fault code: the request has more than 32KB of headers.`),
 		sub.NoQueue(),
 		sub.Manual(),
 		sub.Web(),
 	)
-	svc.DescribeGauge(httpingressapi.OpenSockets.OTelName, `OpenSockets is the number of WebSocket connections that are open, by the hostname that their clients act as. A client has two for a
-moment while one replaces the other.`, mtr.OnObserve(svc.OnObserveOpenSockets)) // MARKER: OpenSockets
-	svc.DescribeCounter(httpingressapi.ClosedSockets.OTelName, `ClosedSockets counts the WebSocket connections that closed, by the hostname that their clients act as, and the reason: "replaced" if
-the client had moved to another connection, as it does about once an hour; "not_replaced" if it was asked to and did not; "closed" if
-the client closed it, or it dropped; "heartbeat" if the client did not answer; "write_failed" if a message could not be written;
-"killed" by KillSockets; and "shutdown" if it was still open at the deadline of a shutdown.`) // MARKER: ClosedSockets
+	svc.DescribeGauge(httpingressapi.OpenSockets.OTelName, `OpenSockets is the number of WebSocket connections that are open, by the hostname that their clients act as. A client
+has two for a moment while one replaces the other.`, mtr.OnObserve(svc.OnObserveOpenSockets)) // MARKER: OpenSockets
+	svc.DescribeCounter(httpingressapi.ClosedSockets.OTelName, `ClosedSockets counts the WebSocket connections that closed, by the hostname that their clients act as, and the reason:
+"replaced" if the client had moved to another connection, as it does at the end of each WebSocketMaxLifetime;
+"not_replaced" if it was asked to and did not in time; "closed" if the client closed it, or it dropped; "heartbeat" if
+the client did not answer a ping; "write_failed" if a message could not be written; "killed" by KillSockets; and
+"shutdown" if it was still open at the deadline of a shutdown.`) // MARKER: ClosedSockets
 	svc.DefineConfig( // MARKER: TimeBudget
 		httpingressapi.TimeBudget.Name,
-		cfg.Description(`TimeBudget specifies the timeout for handling a request, after it has been read.`),
+		cfg.Description(`TimeBudget is the most time that the application may take to respond to a request, once the ingress has read the
+request in full. It is 20 seconds by default, and 15 minutes at most. A request that runs out of time is answered with
+a 504, though the microservice that took it may still complete the work.`),
 		cfg.DefaultValue(httpingressapi.TimeBudget.Default),
 		cfg.Validation(httpingressapi.TimeBudget.Validation),
 	)
 	svc.DefineConfig( // MARKER: Ports
 		httpingressapi.Ports.Name,
-		cfg.Description(`Ports is a comma-separated list of HTTP ports on which to listen for requests, each a plain number listed once. A port
-followed by " tls", e.g. "80, 443 tls, 8080", terminates TLS using the certificates in the working directory, and does
-not start without one; a port without it is plain HTTP. Port 80 is always plaintext.`),
+		cfg.Description(`Ports is a comma-separated list of the TCP ports on which the ingress listens for HTTP requests, 8080 by default. Each
+is a plain number, listed once. A port followed by " tls" serves HTTPS, and any other port serves plain HTTP, e.g.
+"80, 443 tls, 8080". Port 80 cannot be marked "tls".
+The TLS certificates are pairs of files in the working directory, such as app-cert.pem and app-key.pem, or cert.pem
+and key.pem. A port that is marked "tls" does not start without a certificate.
+The ingress fails to start if it cannot listen on one of the ports. If the config changes while the ingress is
+running, the other ports start, and the ingress keeps trying those that failed.`),
 		cfg.DefaultValue(httpingressapi.Ports.Default),
 		cfg.OnChanged(svc.OnChangedPorts),
 		cfg.Validator(func(ctx context.Context, _value string) error {
@@ -298,23 +331,26 @@ not start without one; a port without it is plain HTTP. Port 80 is always plaint
 	)
 	svc.DefineConfig( // MARKER: RequestMemoryLimit
 		httpingressapi.RequestMemoryLimit.Name,
-		cfg.Description(`RequestMemoryLimit is the memory capacity used to forward requests, in megabytes. The bodies of the requests in flight may
-together take a quarter of it, since forwarding a body takes up to four times its size. A request that does not fit is
-refused with a 413. The default of 0 stands for a quarter of the memory that the process may use: its GOMEMLIMIT, if set,
-or on Linux the limit of its container or the memory of the machine. Where that is not known, it is 4096.`),
+		cfg.Description(`RequestMemoryLimit is the memory capacity used to forward requests, in megabytes. The bodies of the requests in flight
+may together take a quarter of it, since forwarding a body takes up to four times its size. A request that does not
+fit is refused with a 413. The default of 0 stands for a quarter of the memory that the process may use: its
+GOMEMLIMIT, if set, or on Linux the limit of its container or the memory of the machine. Where that is not known, it
+is 4096.`),
 		cfg.DefaultValue(httpingressapi.RequestMemoryLimit.Default),
 		cfg.Validation(httpingressapi.RequestMemoryLimit.Validation),
 	)
 	svc.DefineConfig( // MARKER: AllowedCredentialedOrigins
 		httpingressapi.AllowedCredentialedOrigins.Name,
-		cfg.Description(`AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests, each an
-http or https scheme and a host with an optional port, such as https://app.example.
-A listed origin is reflected in Access-Control-Allow-Origin along with Access-Control-Allow-Credentials: true,
-permitting the browser to send and read authenticated (cookie-bearing) requests cross-origin.
-The wildcard origin and the null origin are rejected: combining any-origin, or the origin that any sandboxed page
-sends, with credentials is the classic CORS vulnerability, and this config exists to make it inexpressible.
-When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
-When either list is set, an origin that neither names is refused, except a page's own.`),
+		cfg.Description(`AllowedCredentialedOrigins is a comma-separated list of the CORS origins that are trusted to make credentialed
+requests, each an http or https scheme and a host with an optional port, such as https://app.example. Pages of a
+listed origin can send requests that carry the user's cookies, and read the responses. The ingress answers them with
+their origin in Access-Control-Allow-Origin, and with Access-Control-Allow-Credentials: true.
+The wildcard origin * and the null origin, which any sandboxed page sends, are not valid here, since any site could
+then act as the user.
+When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads,
+unless an endpoint sets CORS headers of its own. When either list is set, a request from an origin that neither names
+is refused with a 403, unless it comes from a page of the ingress's own origin. The ingress cannot recognize such a
+page if it is served over plain HTTP from anywhere but localhost, so list its origin too.`),
 		cfg.OnChanged(svc.OnChangedAllowedCredentialedOrigins),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			v := httpingressapi.AllowedCredentialedOriginsStr(_value)
@@ -323,14 +359,17 @@ When either list is set, an origin that neither names is refused, except a page'
 	)
 	svc.DefineConfig( // MARKER: AllowedUncredentialedOrigins
 		httpingressapi.AllowedUncredentialedOrigins.Name,
-		cfg.Description(`AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
+		cfg.Description(`AllowedUncredentialedOrigins is a comma-separated list of the CORS origins that are allowed to make uncredentialed
 requests, each an http or https scheme and a host with an optional port, such as https://app.example, or * to allow
-all origins. Their pages can read only responses to requests made without cookies, which is the correct semantics for a
-public API. The browser can still attach cookies to a form that they post. The ingress ignores the Authorization cookie
-of their requests, and passes on all other cookies. An origin listed in AllowedCredentialedOrigins takes precedence, and
-so does a page's own.
-When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
-When either list is set, an origin that neither names is refused, except a page's own.`),
+all origins. Use it for a public API.
+Pages of these origins can read only the responses to requests that are made without cookies. The browser can still
+attach cookies to a form that they post, so the ingress removes the Authorization cookie from their requests. It
+passes on all other cookies. An origin that is also listed in AllowedCredentialedOrigins is credentialed, and * does
+not apply to pages of the ingress's own origin.
+When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads,
+unless an endpoint sets CORS headers of its own. When either list is set, a request from an origin that neither names
+is refused with a 403, unless it comes from a page of the ingress's own origin. The ingress cannot recognize such a
+page if it is served over plain HTTP from anywhere but localhost, so list its origin too.`),
 		cfg.OnChanged(svc.OnChangedAllowedUncredentialedOrigins),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			v := httpingressapi.AllowedUncredentialedOriginsStr(_value)
@@ -339,35 +378,35 @@ When either list is set, an origin that neither names is refused, except a page'
 	)
 	svc.DefineConfig( // MARKER: AllowedHosts
 		httpingressapi.AllowedHosts.Name,
-		cfg.Description(`AllowedHosts is a list of the hostnames the ingress serves, separated by commas or whitespace, such as
-app.example.com or *.example.com, or * for any hostname. A request addressed to another hostname is refused with 421.
-A request addressed to an IP address, or with no Host, is always allowed. It is required in the LAB and PROD
-deployments, where the ingress refuses to start without a usable entry, and an empty value applied while running
-serves no hostname, only IP addresses. When empty, the ingress serves only localhost and *.localhost in LOCAL, and
-any hostname in TESTING. A scheme, port or path in an entry is ignored, and an entry that names no hostname is
-skipped with a warning.`),
+		cfg.Description(`AllowedHosts is a list of the hostnames that the ingress serves, separated by commas or whitespace. An entry is a
+hostname such as app.example.com, a wildcard such as *.example.com, which covers all names under example.com but not
+example.com itself, or * for any hostname. A request addressed to another hostname is refused with a 421. A request
+addressed to an IP address, or with no Host, is always allowed.
+In the LAB and PROD deployments, AllowedHosts is required: the ingress refuses to start without a usable entry. If the
+value is emptied while the ingress is running there, no hostname is served, only IP addresses. When empty in other
+deployments, the ingress serves only localhost and *.localhost in LOCAL, and any hostname in TESTING.
+A scheme, port or path in an entry is ignored, and an entry that names no hostname is skipped with a warning.`),
 		cfg.OnChanged(svc.OnChangedAllowedHosts),
 	)
 	svc.DefineConfig( // MARKER: TrustedProxies
 		httpingressapi.TrustedProxies.Name,
-		cfg.Description(`TrustedProxies is a list of the IP addresses and CIDR ranges of the reverse proxies (CDN, load balancer) in front of
-the ingress, separated by commas or whitespace, such as 203.0.113.7 or 10.0.0.0/24. It is used only to attribute a
-request to its client IP. A request from a listed proxy is attributed to the first address in its X-Forwarded-For,
-read from the right, that is not listed, or to no client when none can be verified. Any other request is attributed
-to the address that connected to the ingress. Each listed proxy must append the address it observed to
-X-Forwarded-For. An entry that is neither an IP address nor a CIDR range, or that names an IPv6 zone, is skipped with
-a warning.`),
+		cfg.Description(`TrustedProxies is a list of the IP addresses and CIDR ranges of the reverse proxies in front of the ingress, such as a
+CDN or a load balancer, separated by commas or whitespace, e.g. "203.0.113.7, 10.0.0.0/24". It is empty by default. It
+is used only to tell the IP address of the client of a request, such as for traces.
+A request that comes from a listed proxy is attributed to the first address in its X-Forwarded-For, read from the
+right, that is not listed, or to no client when none can be verified. Any other request is attributed to the address
+that connected to the ingress. Each listed proxy must append the address that it observed to X-Forwarded-For.
+An entry that is neither an IP address nor a CIDR range, or that names an IPv6 zone, is skipped with a warning.`),
 		cfg.OnChanged(svc.OnChangedTrustedProxies),
 	)
 	svc.DefineConfig( // MARKER: AllowedInternalPorts
 		httpingressapi.AllowedInternalPorts.Name,
-		cfg.Description(`AllowedInternalPorts is the operator-tunable allowlist of internal destination ports the
-ingress is willing to forward to, in addition to the implicitly-allowed :443. Entries are
-comma-separated and may be a single port or an inclusive range "N-M", e.g. "1234, 10000-11000".
-All entries must satisfy 1024 <= port <= 65535; the microservice refuses to start otherwise.
-Ports :127, :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
-deployment the firewall does not consult this config, though its value is still validated, and every port except those
-is reachable.`),
+		cfg.Description(`AllowedInternalPorts is a comma-separated list of the internal ports to which the ingress forwards requests, in
+addition to port 443, which is always allowed. Each entry is a port or an inclusive range, e.g. "1234, 10000-11000",
+from 1024 to 65535. The ingress does not start with any other value. It is empty by default. A request for a port that
+is not allowed is answered with a 404.
+Ports 127, 666 and 888 are blocked in every deployment and cannot be allowed. In the LOCAL deployment, all other ports
+are allowed, whatever the value, though it still has to be valid.`),
 		cfg.OnChanged(svc.OnChangedAllowedInternalPorts),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			v := httpingressapi.AllowedInternalPortsStr(_value)
@@ -376,51 +415,61 @@ is reachable.`),
 	)
 	svc.DefineConfig( // MARKER: ReadTimeout
 		httpingressapi.ReadTimeout.Name,
-		cfg.Description(`ReadTimeout specifies the timeout for fully reading a request.`),
+		cfg.Description(`ReadTimeout is the most time that the ingress takes to read a request in full, header and body, at least 1 second and
+5 minutes by default. A request whose body is still arriving by then is refused with a 408.`),
 		cfg.DefaultValue(httpingressapi.ReadTimeout.Default),
 		cfg.Validation(httpingressapi.ReadTimeout.Validation),
 		cfg.OnChanged(svc.OnChangedReadTimeout),
 	)
 	svc.DefineConfig( // MARKER: WriteTimeout
 		httpingressapi.WriteTimeout.Name,
-		cfg.Description(`WriteTimeout specifies the timeout for fully writing the response to a request. It runs from before the body of the
-request is read, so it should be at least the ReadTimeout plus the longest time budget of any route.`),
+		cfg.Description(`WriteTimeout is the most time until the response to a request is written in full, at least 1 second and 5m20s by
+default. It starts before the body of the request is read, so set it to at least the ReadTimeout plus the longest time
+budget of any route. When it runs out, the client may not get the response, though the microservice may have done the
+work.`),
 		cfg.DefaultValue(httpingressapi.WriteTimeout.Default),
 		cfg.Validation(httpingressapi.WriteTimeout.Validation),
 		cfg.OnChanged(svc.OnChangedWriteTimeout),
 	)
 	svc.DefineConfig( // MARKER: ReadHeaderTimeout
 		httpingressapi.ReadHeaderTimeout.Name,
-		cfg.Description(`ReadHeaderTimeout specifies the timeout for fully reading the header of a request.`),
+		cfg.Description(`ReadHeaderTimeout is the most time that the ingress takes to read the header of a request, at least 1 second and 20
+seconds by default. The connection of a client that takes longer is closed.`),
 		cfg.DefaultValue(httpingressapi.ReadHeaderTimeout.Default),
 		cfg.Validation(httpingressapi.ReadHeaderTimeout.Validation),
 		cfg.OnChanged(svc.OnChangedReadHeaderTimeout),
 	)
 	svc.DefineConfig( // MARKER: BlockedPaths
 		httpingressapi.BlockedPaths.Name,
-		cfg.Description(`BlockedPaths is a newline-separated list of paths or extensions to block with a 404.
-Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
-/.git/*. An entry of just /* blocks everything.
-Extensions are specified with "*.ext" and are matched against the extension of the path only.
-The default stops common probes for vulnerabilities early. This is not access control: an endpoint whose path is blocked can
-still be reached in other ways, such as a function that is a tool of the MCP portal. Use required claims to protect one.`),
+		cfg.Description(`BlockedPaths is a newline-separated list of paths and extensions to block with a 404.
+A path is matched exactly, or as a prefix if it ends with /*: /.git/* blocks /.git and everything under it, and an
+entry of just /* blocks everything. Leave out query arguments. An extension is written as *.ext, such as *.php, and is
+matched against the extension of the path only.
+The default stops common probes for vulnerabilities early. A value that you set replaces the default list.
+This is not access control: an endpoint whose path is blocked can still be reached in other ways, such as a function
+that is a tool of the MCP portal. Use required claims to protect an endpoint.`),
 		cfg.DefaultValue(httpingressapi.BlockedPaths.Default),
 		cfg.OnChanged(svc.OnChangedBlockedPaths),
 	)
 	svc.DefineConfig( // MARKER: WebSocketsEnabled
 		httpingressapi.WebSocketsEnabled.Name,
-		cfg.Description(`WebSocketsEnabled lets clients open WebSockets to the HTTP listeners. Each takes an allocation, which only a microservice that calls
-AllocateSocket gives. Turning it off drains the open connections.`),
+		cfg.Description(`WebSocketsEnabled lets clients open WebSockets to the ports on which the ingress listens. It is on by default, but a
+client can connect only if a microservice obtains an allocation for it from AllocateSocket. Turning it off prevents
+new connections, and closes the open ones after about a minute.`),
 		cfg.DefaultValue(httpingressapi.WebSocketsEnabled.Default),
 		cfg.Validation(httpingressapi.WebSocketsEnabled.Validation),
 		cfg.OnChanged(svc.OnChangedWebSocketsEnabled),
 	)
 	svc.DefineConfig( // MARKER: WebSocketMaxLifetime
 		httpingressapi.WebSocketMaxLifetime.Name,
-		cfg.Description(`WebSocketMaxLifetime is the longest a WebSocket connection stays open, from 1 second to 24 hours, and at least a minute
-outside the LOCAL and TESTING deployments. At its end, the ingress asks the client to reconnect. It closes the connection
-once the client has and the calls pending on it complete, or after a minute if the client has not. Each connection's lifetime is shortened by up to a tenth at random, so connections
-opened together do not reconnect together. Clients that reconnect now and then spread over the replicas of the ingress.`),
+		cfg.Description(`WebSocketMaxLifetime is the longest that a client keeps a WebSocket connection before it has to replace it, from 1
+second to 24 hours, and 1 hour by default. Outside the LOCAL and TESTING deployments, a value of less than a minute
+counts as a minute. A change applies to new connections only.
+At the end of the lifetime, the ingress asks the client to open another connection. Once the client has, the ingress
+closes the old connection as soon as the calls that are pending on it complete. If the client has not after a minute,
+the ingress closes the connection, and the pending calls fail.
+Each connection's lifetime is shortened by up to a tenth at random, so that connections that were opened together are
+not replaced together. As they are replaced, connections spread over the replicas of the ingress.`),
 		cfg.DefaultValue(httpingressapi.WebSocketMaxLifetime.Default),
 		cfg.Validation(httpingressapi.WebSocketMaxLifetime.Validation),
 	)
@@ -599,8 +648,8 @@ func (svc *Intermediate) doKillSockets(w http.ResponseWriter, r *http.Request) (
 }
 
 /*
-OpenSockets is the number of WebSocket connections that are open, by the hostname that their clients act as. A client has two for a
-moment while one replaces the other.
+OpenSockets is the number of WebSocket connections that are open, by the hostname that their clients act as. A client
+has two for a moment while one replaces the other.
 */
 func (svc *Intermediate) RecordOpenSockets(ctx context.Context, value int, hostname string) (err error) { // MARKER: OpenSockets
 	return svc.RecordGauge(ctx, httpingressapi.OpenSockets.OTelName, float64(value),
@@ -609,10 +658,11 @@ func (svc *Intermediate) RecordOpenSockets(ctx context.Context, value int, hostn
 }
 
 /*
-ClosedSockets counts the WebSocket connections that closed, by the hostname that their clients act as, and the reason: "replaced" if
-the client had moved to another connection, as it does about once an hour; "not_replaced" if it was asked to and did not; "closed" if
-the client closed it, or it dropped; "heartbeat" if the client did not answer; "write_failed" if a message could not be written;
-"killed" by KillSockets; and "shutdown" if it was still open at the deadline of a shutdown.
+ClosedSockets counts the WebSocket connections that closed, by the hostname that their clients act as, and the reason:
+"replaced" if the client had moved to another connection, as it does at the end of each WebSocketMaxLifetime;
+"not_replaced" if it was asked to and did not in time; "closed" if the client closed it, or it dropped; "heartbeat" if
+the client did not answer a ping; "write_failed" if a message could not be written; "killed" by KillSockets; and
+"shutdown" if it was still open at the deadline of a shutdown.
 */
 func (svc *Intermediate) IncrementClosedSockets(ctx context.Context, value int, hostname string, reason string) (err error) { // MARKER: ClosedSockets
 	return svc.IncrementCounter(ctx, httpingressapi.ClosedSockets.OTelName, float64(value),
@@ -622,7 +672,9 @@ func (svc *Intermediate) IncrementClosedSockets(ctx context.Context, value int, 
 }
 
 /*
-TimeBudget specifies the timeout for handling a request, after it has been read.
+TimeBudget is the most time that the application may take to respond to a request, once the ingress has read the
+request in full. It is 20 seconds by default, and 15 minutes at most. A request that runs out of time is answered with
+a 504, though the microservice that took it may still complete the work.
 */
 func (svc *Intermediate) TimeBudget() (value time.Duration) { // MARKER: TimeBudget
 	_val := svc.Config(httpingressapi.TimeBudget.Name)
@@ -636,9 +688,13 @@ func (svc *Intermediate) SetTimeBudget(value time.Duration) (err error) { // MAR
 }
 
 /*
-Ports is a comma-separated list of HTTP ports on which to listen for requests, each a plain number listed once. A port
-followed by " tls", e.g. "80, 443 tls, 8080", terminates TLS using the certificates in the working directory, and does
-not start without one; a port without it is plain HTTP. Port 80 is always plaintext.
+Ports is a comma-separated list of the TCP ports on which the ingress listens for HTTP requests, 8080 by default. Each
+is a plain number, listed once. A port followed by " tls" serves HTTPS, and any other port serves plain HTTP, e.g.
+"80, 443 tls, 8080". Port 80 cannot be marked "tls".
+The TLS certificates are pairs of files in the working directory, such as app-cert.pem and app-key.pem, or cert.pem
+and key.pem. A port that is marked "tls" does not start without a certificate.
+The ingress fails to start if it cannot listen on one of the ports. If the config changes while the ingress is
+running, the other ports start, and the ingress keeps trying those that failed.
 */
 func (svc *Intermediate) Ports() (value httpingressapi.PortsStr) { // MARKER: Ports
 	return httpingressapi.PortsStr(svc.Config(httpingressapi.Ports.Name))
@@ -650,10 +706,11 @@ func (svc *Intermediate) SetPorts(value httpingressapi.PortsStr) (err error) { /
 }
 
 /*
-RequestMemoryLimit is the memory capacity used to forward requests, in megabytes. The bodies of the requests in flight may
-together take a quarter of it, since forwarding a body takes up to four times its size. A request that does not fit is
-refused with a 413. The default of 0 stands for a quarter of the memory that the process may use: its GOMEMLIMIT, if set,
-or on Linux the limit of its container or the memory of the machine. Where that is not known, it is 4096.
+RequestMemoryLimit is the memory capacity used to forward requests, in megabytes. The bodies of the requests in flight
+may together take a quarter of it, since forwarding a body takes up to four times its size. A request that does not
+fit is refused with a 413. The default of 0 stands for a quarter of the memory that the process may use: its
+GOMEMLIMIT, if set, or on Linux the limit of its container or the memory of the machine. Where that is not known, it
+is 4096.
 */
 func (svc *Intermediate) RequestMemoryLimit() (value int) { // MARKER: RequestMemoryLimit
 	_val := svc.Config(httpingressapi.RequestMemoryLimit.Name)
@@ -667,14 +724,16 @@ func (svc *Intermediate) SetRequestMemoryLimit(value int) (err error) { // MARKE
 }
 
 /*
-AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests, each an
-http or https scheme and a host with an optional port, such as https://app.example.
-A listed origin is reflected in Access-Control-Allow-Origin along with Access-Control-Allow-Credentials: true,
-permitting the browser to send and read authenticated (cookie-bearing) requests cross-origin.
-The wildcard origin and the null origin are rejected: combining any-origin, or the origin that any sandboxed page
-sends, with credentials is the classic CORS vulnerability, and this config exists to make it inexpressible.
-When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
-When either list is set, an origin that neither names is refused, except a page's own.
+AllowedCredentialedOrigins is a comma-separated list of the CORS origins that are trusted to make credentialed
+requests, each an http or https scheme and a host with an optional port, such as https://app.example. Pages of a
+listed origin can send requests that carry the user's cookies, and read the responses. The ingress answers them with
+their origin in Access-Control-Allow-Origin, and with Access-Control-Allow-Credentials: true.
+The wildcard origin * and the null origin, which any sandboxed page sends, are not valid here, since any site could
+then act as the user.
+When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads,
+unless an endpoint sets CORS headers of its own. When either list is set, a request from an origin that neither names
+is refused with a 403, unless it comes from a page of the ingress's own origin. The ingress cannot recognize such a
+page if it is served over plain HTTP from anywhere but localhost, so list its origin too.
 */
 func (svc *Intermediate) AllowedCredentialedOrigins() (value httpingressapi.AllowedCredentialedOriginsStr) { // MARKER: AllowedCredentialedOrigins
 	return httpingressapi.AllowedCredentialedOriginsStr(svc.Config(httpingressapi.AllowedCredentialedOrigins.Name))
@@ -686,14 +745,17 @@ func (svc *Intermediate) SetAllowedCredentialedOrigins(value httpingressapi.Allo
 }
 
 /*
-AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
+AllowedUncredentialedOrigins is a comma-separated list of the CORS origins that are allowed to make uncredentialed
 requests, each an http or https scheme and a host with an optional port, such as https://app.example, or * to allow
-all origins. Their pages can read only responses to requests made without cookies, which is the correct semantics for a
-public API. The browser can still attach cookies to a form that they post. The ingress ignores the Authorization cookie
-of their requests, and passes on all other cookies. An origin listed in AllowedCredentialedOrigins takes precedence, and
-so does a page's own.
-When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
-When either list is set, an origin that neither names is refused, except a page's own.
+all origins. Use it for a public API.
+Pages of these origins can read only the responses to requests that are made without cookies. The browser can still
+attach cookies to a form that they post, so the ingress removes the Authorization cookie from their requests. It
+passes on all other cookies. An origin that is also listed in AllowedCredentialedOrigins is credentialed, and * does
+not apply to pages of the ingress's own origin.
+When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads,
+unless an endpoint sets CORS headers of its own. When either list is set, a request from an origin that neither names
+is refused with a 403, unless it comes from a page of the ingress's own origin. The ingress cannot recognize such a
+page if it is served over plain HTTP from anywhere but localhost, so list its origin too.
 */
 func (svc *Intermediate) AllowedUncredentialedOrigins() (value httpingressapi.AllowedUncredentialedOriginsStr) { // MARKER: AllowedUncredentialedOrigins
 	return httpingressapi.AllowedUncredentialedOriginsStr(svc.Config(httpingressapi.AllowedUncredentialedOrigins.Name))
@@ -705,13 +767,14 @@ func (svc *Intermediate) SetAllowedUncredentialedOrigins(value httpingressapi.Al
 }
 
 /*
-AllowedHosts is a list of the hostnames the ingress serves, separated by commas or whitespace, such as
-app.example.com or *.example.com, or * for any hostname. A request addressed to another hostname is refused with 421.
-A request addressed to an IP address, or with no Host, is always allowed. It is required in the LAB and PROD
-deployments, where the ingress refuses to start without a usable entry, and an empty value applied while running
-serves no hostname, only IP addresses. When empty, the ingress serves only localhost and *.localhost in LOCAL, and
-any hostname in TESTING. A scheme, port or path in an entry is ignored, and an entry that names no hostname is
-skipped with a warning.
+AllowedHosts is a list of the hostnames that the ingress serves, separated by commas or whitespace. An entry is a
+hostname such as app.example.com, a wildcard such as *.example.com, which covers all names under example.com but not
+example.com itself, or * for any hostname. A request addressed to another hostname is refused with a 421. A request
+addressed to an IP address, or with no Host, is always allowed.
+In the LAB and PROD deployments, AllowedHosts is required: the ingress refuses to start without a usable entry. If the
+value is emptied while the ingress is running there, no hostname is served, only IP addresses. When empty in other
+deployments, the ingress serves only localhost and *.localhost in LOCAL, and any hostname in TESTING.
+A scheme, port or path in an entry is ignored, and an entry that names no hostname is skipped with a warning.
 */
 func (svc *Intermediate) AllowedHosts() (value string) { // MARKER: AllowedHosts
 	return svc.Config(httpingressapi.AllowedHosts.Name)
@@ -723,13 +786,13 @@ func (svc *Intermediate) SetAllowedHosts(value string) (err error) { // MARKER: 
 }
 
 /*
-TrustedProxies is a list of the IP addresses and CIDR ranges of the reverse proxies (CDN, load balancer) in front of
-the ingress, separated by commas or whitespace, such as 203.0.113.7 or 10.0.0.0/24. It is used only to attribute a
-request to its client IP. A request from a listed proxy is attributed to the first address in its X-Forwarded-For,
-read from the right, that is not listed, or to no client when none can be verified. Any other request is attributed
-to the address that connected to the ingress. Each listed proxy must append the address it observed to
-X-Forwarded-For. An entry that is neither an IP address nor a CIDR range, or that names an IPv6 zone, is skipped with
-a warning.
+TrustedProxies is a list of the IP addresses and CIDR ranges of the reverse proxies in front of the ingress, such as a
+CDN or a load balancer, separated by commas or whitespace, e.g. "203.0.113.7, 10.0.0.0/24". It is empty by default. It
+is used only to tell the IP address of the client of a request, such as for traces.
+A request that comes from a listed proxy is attributed to the first address in its X-Forwarded-For, read from the
+right, that is not listed, or to no client when none can be verified. Any other request is attributed to the address
+that connected to the ingress. Each listed proxy must append the address that it observed to X-Forwarded-For.
+An entry that is neither an IP address nor a CIDR range, or that names an IPv6 zone, is skipped with a warning.
 */
 func (svc *Intermediate) TrustedProxies() (value string) { // MARKER: TrustedProxies
 	return svc.Config(httpingressapi.TrustedProxies.Name)
@@ -741,13 +804,12 @@ func (svc *Intermediate) SetTrustedProxies(value string) (err error) { // MARKER
 }
 
 /*
-AllowedInternalPorts is the operator-tunable allowlist of internal destination ports the
-ingress is willing to forward to, in addition to the implicitly-allowed :443. Entries are
-comma-separated and may be a single port or an inclusive range "N-M", e.g. "1234, 10000-11000".
-All entries must satisfy 1024 <= port <= 65535; the microservice refuses to start otherwise.
-Ports :127, :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
-deployment the firewall does not consult this config, though its value is still validated, and every port except those
-is reachable.
+AllowedInternalPorts is a comma-separated list of the internal ports to which the ingress forwards requests, in
+addition to port 443, which is always allowed. Each entry is a port or an inclusive range, e.g. "1234, 10000-11000",
+from 1024 to 65535. The ingress does not start with any other value. It is empty by default. A request for a port that
+is not allowed is answered with a 404.
+Ports 127, 666 and 888 are blocked in every deployment and cannot be allowed. In the LOCAL deployment, all other ports
+are allowed, whatever the value, though it still has to be valid.
 */
 func (svc *Intermediate) AllowedInternalPorts() (value httpingressapi.AllowedInternalPortsStr) { // MARKER: AllowedInternalPorts
 	return httpingressapi.AllowedInternalPortsStr(svc.Config(httpingressapi.AllowedInternalPorts.Name))
@@ -759,7 +821,8 @@ func (svc *Intermediate) SetAllowedInternalPorts(value httpingressapi.AllowedInt
 }
 
 /*
-ReadTimeout specifies the timeout for fully reading a request.
+ReadTimeout is the most time that the ingress takes to read a request in full, header and body, at least 1 second and
+5 minutes by default. A request whose body is still arriving by then is refused with a 408.
 */
 func (svc *Intermediate) ReadTimeout() (value time.Duration) { // MARKER: ReadTimeout
 	_val := svc.Config(httpingressapi.ReadTimeout.Name)
@@ -773,8 +836,10 @@ func (svc *Intermediate) SetReadTimeout(value time.Duration) (err error) { // MA
 }
 
 /*
-WriteTimeout specifies the timeout for fully writing the response to a request. It runs from before the body of the
-request is read, so it should be at least the ReadTimeout plus the longest time budget of any route.
+WriteTimeout is the most time until the response to a request is written in full, at least 1 second and 5m20s by
+default. It starts before the body of the request is read, so set it to at least the ReadTimeout plus the longest time
+budget of any route. When it runs out, the client may not get the response, though the microservice may have done the
+work.
 */
 func (svc *Intermediate) WriteTimeout() (value time.Duration) { // MARKER: WriteTimeout
 	_val := svc.Config(httpingressapi.WriteTimeout.Name)
@@ -788,7 +853,8 @@ func (svc *Intermediate) SetWriteTimeout(value time.Duration) (err error) { // M
 }
 
 /*
-ReadHeaderTimeout specifies the timeout for fully reading the header of a request.
+ReadHeaderTimeout is the most time that the ingress takes to read the header of a request, at least 1 second and 20
+seconds by default. The connection of a client that takes longer is closed.
 */
 func (svc *Intermediate) ReadHeaderTimeout() (value time.Duration) { // MARKER: ReadHeaderTimeout
 	_val := svc.Config(httpingressapi.ReadHeaderTimeout.Name)
@@ -802,12 +868,13 @@ func (svc *Intermediate) SetReadHeaderTimeout(value time.Duration) (err error) {
 }
 
 /*
-BlockedPaths is a newline-separated list of paths or extensions to block with a 404.
-Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
-/.git/*. An entry of just /* blocks everything.
-Extensions are specified with "*.ext" and are matched against the extension of the path only.
-The default stops common probes for vulnerabilities early. This is not access control: an endpoint whose path is blocked can
-still be reached in other ways, such as a function that is a tool of the MCP portal. Use required claims to protect one.
+BlockedPaths is a newline-separated list of paths and extensions to block with a 404.
+A path is matched exactly, or as a prefix if it ends with /*: /.git/* blocks /.git and everything under it, and an
+entry of just /* blocks everything. Leave out query arguments. An extension is written as *.ext, such as *.php, and is
+matched against the extension of the path only.
+The default stops common probes for vulnerabilities early. A value that you set replaces the default list.
+This is not access control: an endpoint whose path is blocked can still be reached in other ways, such as a function
+that is a tool of the MCP portal. Use required claims to protect an endpoint.
 */
 func (svc *Intermediate) BlockedPaths() (value string) { // MARKER: BlockedPaths
 	return svc.Config(httpingressapi.BlockedPaths.Name)
@@ -819,8 +886,9 @@ func (svc *Intermediate) SetBlockedPaths(value string) (err error) { // MARKER: 
 }
 
 /*
-WebSocketsEnabled lets clients open WebSockets to the HTTP listeners. Each takes an allocation, which only a microservice that calls
-AllocateSocket gives. Turning it off drains the open connections.
+WebSocketsEnabled lets clients open WebSockets to the ports on which the ingress listens. It is on by default, but a
+client can connect only if a microservice obtains an allocation for it from AllocateSocket. Turning it off prevents
+new connections, and closes the open ones after about a minute.
 */
 func (svc *Intermediate) WebSocketsEnabled() (value bool) { // MARKER: WebSocketsEnabled
 	_val := svc.Config(httpingressapi.WebSocketsEnabled.Name)
@@ -834,10 +902,14 @@ func (svc *Intermediate) SetWebSocketsEnabled(value bool) (err error) { // MARKE
 }
 
 /*
-WebSocketMaxLifetime is the longest a WebSocket connection stays open, from 1 second to 24 hours, and at least a minute
-outside the LOCAL and TESTING deployments. At its end, the ingress asks the client to reconnect. It closes the connection
-once the client has and the calls pending on it complete, or after a minute if the client has not. Each connection's lifetime is shortened by up to a tenth at random, so connections
-opened together do not reconnect together. Clients that reconnect now and then spread over the replicas of the ingress.
+WebSocketMaxLifetime is the longest that a client keeps a WebSocket connection before it has to replace it, from 1
+second to 24 hours, and 1 hour by default. Outside the LOCAL and TESTING deployments, a value of less than a minute
+counts as a minute. A change applies to new connections only.
+At the end of the lifetime, the ingress asks the client to open another connection. Once the client has, the ingress
+closes the old connection as soon as the calls that are pending on it complete. If the client has not after a minute,
+the ingress closes the connection, and the pending calls fail.
+Each connection's lifetime is shortened by up to a tenth at random, so that connections that were opened together are
+not replaced together. As they are replaced, connections spread over the replicas of the ingress.
 */
 func (svc *Intermediate) WebSocketMaxLifetime() (value time.Duration) { // MARKER: WebSocketMaxLifetime
 	_val := svc.Config(httpingressapi.WebSocketMaxLifetime.Name)

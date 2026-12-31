@@ -42,11 +42,9 @@ var (
 /*
 Service implements the embedder.example microservice.
 
-Embedder loads a sentence-transformers model in a local Python subprocess via
-the [github.com/microbus-io/pyvenv] module and exposes two typed Go endpoints that delegate
-to it: Embed returns the vector for one string; Similarity returns the cosine similarity
-between two strings. The model loads on first Start of the venv and stays warm for subsequent
-calls.
+It runs a sentence-transformers model in a local Python subprocess, with the [github.com/microbus-io/pyvenv] module.
+Its Embed and Similarity endpoints call the model and are available once Python is initialized on the demo page.
+The model is loaded when Python starts, and stays in memory for the calls that follow.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -58,10 +56,9 @@ type Service struct {
 	initError  string
 }
 
-// OnStartup is called when the microservice is started up. The Python venv is constructed
-// but not started; the demo page's "Initialize Python VM" button triggers the actual Start
-// in the background so the multi-second pip install + model download is visible to the user
-// rather than buried in the startup banner.
+// OnStartup is called when the microservice is started up. It prepares the Python venv but does not start it, so that you
+// can watch the installation on the demo page. A microservice that always needs Python also starts the venv here, in the
+// background.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
 		return errors.New("this example runs only in LOCAL deployment", "deployment", svc.Deployment())
@@ -149,7 +146,9 @@ func (svc *Service) setInitStatus(status, msg string) {
 }
 
 /*
-Embed returns the sentence-embedding vector for the input text.
+Embed returns the sentence embedding of a text, a vector that represents its meaning. Use it to search or group texts
+by meaning. To compare two texts, use Similarity instead. Embed is available once Python is initialized on the demo
+page.
 */
 func (svc *Service) Embed(ctx context.Context, text string) (vector []float64, err error) { // MARKER: Embed
 	if svc.venv == nil || !svc.venv.Ready() {
@@ -167,7 +166,8 @@ func (svc *Service) Embed(ctx context.Context, text string) (vector []float64, e
 }
 
 /*
-Similarity returns the cosine similarity between the embeddings of strings a and b.
+Similarity returns how close two texts are in meaning, as the cosine similarity of their embeddings. A higher score
+means that they are closer. Similarity is available once Python is initialized on the demo page.
 */
 func (svc *Service) Similarity(ctx context.Context, a string, b string) (score float64, err error) { // MARKER: Similarity
 	if svc.venv == nil || !svc.venv.Ready() {
@@ -186,7 +186,7 @@ func (svc *Service) Similarity(ctx context.Context, a string, b string) (score f
 }
 
 /*
-Demo serves the interactive demo page for the embedder.
+Demo serves a web page on which to initialize Python and try out Embed and Similarity.
 */
 func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Demo
 	err = svc.WriteResTemplate(w, "demo.html", nil)
@@ -194,8 +194,9 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 }
 
 /*
-DemoInit kicks off Python venv allocation in the background. It is idempotent: a second call while
-initialization is pending or already ready returns the current status without restarting.
+DemoInit starts Python in the background and responds with the status, without waiting for Python to be ready. If
+Python is starting or ready already, DemoInit only responds with the status. Call it again to retry a start that
+failed.
 */
 func (svc *Service) DemoInit(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: DemoInit
 	svc.initMu.Lock()
@@ -217,15 +218,9 @@ func (svc *Service) DemoInit(w http.ResponseWriter, r *http.Request) (err error)
 }
 
 /*
-DemoStatus is a long-poll endpoint reporting venv initialization status and tailed logs. The client
-passes its last-seen ETag via If-None-Match; the server snapshots the current status and logs, hashes
-them into an ETag, and:
-  - returns 200 with the new ETag and body if the snapshot differs;
-  - holds the connection (polling every 500ms) until the snapshot changes;
-  - returns 204 No Content when the request is within ~1s of its deadline without any change, so the
-    client can immediately re-issue the request with the same ETag.
-
-A fresh client (no If-None-Match) gets the current snapshot back on the first iteration.
+DemoStatus reports the status of Python and its latest output, as a long poll. Send the ETag of the last response in
+the If-None-Match header, and DemoStatus waits for a change before it responds. If nothing changes, it responds with
+a 204 shortly before the request times out, and the client can ask again. Without the header, it responds at once.
 */
 func (svc *Service) DemoStatus(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: DemoStatus
 	clientETag := r.Header.Get("If-None-Match")

@@ -109,7 +109,7 @@ func errorDetailAttrs(h http.Header, body []byte) []any {
 /*
 Service implements the gemini.llm.core microservice.
 
-The Gemini LLM provider microservice implements the Turn endpoint for the Google Gemini API.
+The Gemini LLM provider microservice lets llm.core converse with the Gemini models of Google, through the Gemini API.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -221,7 +221,10 @@ func (svc *Service) ensureAliases(ctx context.Context) error {
 }
 
 /*
-OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. This provider answers ok=true when it holds an API key and its catalog recognizes the model.
+OnResolveProvider is fired by llm.core to find a provider for a model, if the call does not name one. This provider
+answers ok=true if it has an API key and recognizes the model, which is a tier (fast, default or smart), or any name
+that starts with gemini-, e.g. gemini-pro-latest. A tier is recognized only if Google lists a model for it. To use any
+other model, name this provider in the call.
 */
 func (svc *Service) OnResolveProvider(ctx context.Context, model string) (ok bool, err error) { // MARKER: OnResolveProvider
 	if svc.APIKey() == "" {
@@ -248,7 +251,8 @@ var geminiNonTextDeny = []string{
 }
 
 /*
-RefreshModels periodically repopulates the model alias table from the Gemini models-list API.
+RefreshModels periodically updates the models that the tiers stand for from the list of models of the Gemini API. If
+that fails, the earlier ones stay in use.
 */
 func (svc *Service) RefreshModels(ctx context.Context) (err error) { // MARKER: RefreshModels
 	if svc.APIKey() == "" {
@@ -344,7 +348,9 @@ func geminiTextModelIDs(models []listedModel) []string {
 }
 
 /*
-Turn executes a single LLM turn using the Gemini provider.
+Turn sends a conversation to a Gemini model for a single reply, without running the tools that the model calls. It is
+meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too. Images and other media that
+the model produces are left out of the reply.
 */
 func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) { // MARKER: Turn
 	if model == "" {

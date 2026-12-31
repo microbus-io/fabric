@@ -85,36 +85,36 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Home
 		messagingapi.Home.Name, svc.Home,
 		sub.At(messagingapi.Home.Method, messagingapi.Home.Route),
-		sub.Description(`Home demonstrates making requests using multicast and unicast request/response patterns.`),
+		sub.Description(`Home makes unicast and multicast requests to the other endpoints of this microservice, and prints which instance
+responded to each.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: NoQueue
 		messagingapi.NoQueue.Name, svc.NoQueue,
 		sub.At(messagingapi.NoQueue.Method, messagingapi.NoQueue.Route),
-		sub.Description(`NoQueue demonstrates how the NoQueue subscription option is used to create
-a multicast request/response communication pattern.
-All instances of this microservice will respond to each request.`),
+		sub.Description(`NoQueue demonstrates an endpoint for multicast requests. It has no load balancing, so all instances of this
+microservice respond to each request.`),
 		sub.NoQueue(),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: DefaultQueue
 		messagingapi.DefaultQueue.Name, svc.DefaultQueue,
 		sub.At(messagingapi.DefaultQueue.Method, messagingapi.DefaultQueue.Route),
-		sub.Description(`DefaultQueue demonstrates how the DefaultQueue subscription option is used to create
-a unicast request/response communication pattern.
-Only one of the instances of this microservice will respond to each request.`),
+		sub.Description(`DefaultQueue demonstrates an endpoint for unicast requests. It has the default load balancing, so only one of the
+instances of this microservice responds to each request.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: CacheLoad
 		messagingapi.CacheLoad.Name, svc.CacheLoad,
 		sub.At(messagingapi.CacheLoad.Method, messagingapi.CacheLoad.Route),
-		sub.Description(`CacheLoad looks up an element in the distributed cache of the microservice.`),
+		sub.Description(`CacheLoad looks up the key query argument in the distributed cache. It finds an element also if another instance of
+this microservice stored it.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: CacheStore
 		messagingapi.CacheStore.Name, svc.CacheStore,
 		sub.At(messagingapi.CacheStore.Method, messagingapi.CacheStore.Route),
-		sub.Description(`CacheStore stores an element in the distributed cache of the microservice.`),
+		sub.Description(`CacheStore stores the value query argument in the distributed cache, under the key query argument.`),
 		sub.Web(),
 	)
 

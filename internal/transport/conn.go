@@ -49,13 +49,16 @@ type refCountedNATSConn struct {
 	cacheKey string
 }
 
-// Logger is used by the transport to log messages in the caller's context.
+// Logger is what the transport logs to, with the context that was given to [Conn.Open]. It must be safe for concurrent use.
+// Transports with the same NATS configuration share a connection, whose events go to the logger of the one that made the
+// connection, even after that one closes.
 type Logger interface {
 	LogInfo(ctx context.Context, msg string, args ...any)
 	LogError(ctx context.Context, msg string, args ...any)
 }
 
-// Conn abstracts the connection to the transport.
+// Conn is a microservice's connection to the transport. The zero value is ready for [Conn.Open]. All methods are safe to
+// call concurrently, but send only once Open has returned. Do not copy a Conn after its first use.
 type Conn struct {
 	natsConn            atomic.Pointer[refCountedNATSConn]
 	shortCircuitEnabled atomic.Bool
@@ -100,8 +103,23 @@ func natsServerAddresses(raw string) string {
 	return strings.Join(addresses, ", ")
 }
 
-// Open opens the transport. hostname drives per-service auth-artifact lookup (pass "" to skip).
-// Repeated opens keep the current transport until Close. A failed open can be retried.
+/*
+Open connects to the transports that the environment selects. MICROBUS_NATS is the URL of the NATS server, and the
+short-circuit transport is on unless MICROBUS_SHORT_CIRCUIT is 0 or false. If MICROBUS_NATS is not set, only the
+short-circuit transport is used, or if that is off, NATS at nats://127.0.0.1:4222.
+
+The credentials for NATS are read from the files nats.creds, ca.pem, cert.pem and key.pem in the current directory. A
+file whose name is prefixed with the hostname and an underscore, such as my.service_nats.creds, is used in place of the
+shared one. An empty hostname looks only for the shared files. A client certificate is used only if both of its files
+exist.
+
+Transports in the process with the same URL and credentials share one connection to NATS, and Open takes one that exists
+even while it is reconnecting. Otherwise, Open does not retry a NATS server that it cannot reach or that refuses the
+credentials: it returns an error, and can be called again. Once connected, the transport never stops trying to reconnect.
+The ctx is only passed to the logger, which can be nil, and its end does not interrupt Open.
+
+Opening a transport that is already open does nothing, even with another hostname. Call [Conn.Close] to release it.
+*/
 func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
 	c.lifecycleMu.Lock()
 	var deprecated []string
@@ -288,9 +306,11 @@ func acquireNATSConn(cacheKey string, candidate *nats.Conn) *refCountedNATSConn 
 	return cached
 }
 
-// Close closes the transport and releases its NATS reference, if any.
-// The underlying NATS connection closes when its last reference is released. Close returns any error NATS reported
-// for a lingering subscription.
+// Close removes the subscriptions that are left and disconnects from the transport. Transports with the same NATS
+// configuration share a connection, which stays open until the last of them closes. The messages that NATS delivered
+// and that no handler took yet are then dropped, while on a connection that stays open, handlers can still be called for
+// them after Close returns. Close completes even if it returns an error, which is one that NATS reported for a
+// subscription. The transport can be opened again. Closing one that is not open does nothing.
 func (c *Conn) Close() error {
 	c.lifecycleMu.Lock()
 	defer c.lifecycleMu.Unlock()
@@ -327,8 +347,9 @@ func (c *Conn) Close() error {
 	return errors.Join(unsubErrs...)
 }
 
-// MaxPayload returns the size limit that a message payload can have.
-// In NATS's case, this is set by the server configuration and delivered to the client upon connect.
+// MaxPayload returns the largest size of a message in bytes, headers included, which the NATS server sets in its
+// configuration. Sending a larger one over NATS is an error. Without a NATS connection it returns 1MB, which the
+// short-circuit transport does not enforce.
 func (c *Conn) MaxPayload() int64 {
 	natsConn := c.natsConn.Load()
 	if natsConn != nil {
@@ -338,10 +359,8 @@ func (c *Conn) MaxPayload() int64 {
 	}
 }
 
-// Secure reports whether the transport carries messages over an encrypted path.
-// The in-process short-circuit transport never touches a wire, so a short-circuit-only
-// deployment (no NATS connection) is secure by construction. A NATS connection is secure
-// only when it is TLS.
+// Secure reports whether the transport keeps messages off an unencrypted wire at the time of the call. The short-circuit
+// transport is always secure, since its messages do not leave the process. A NATS connection is secure only if it uses TLS.
 func (c *Conn) Secure() bool {
 	natsConn := c.natsConn.Load()
 	if natsConn == nil {
@@ -351,7 +370,12 @@ func (c *Conn) Secure() bool {
 	return err == nil
 }
 
-// Publish sends data to a subject, allowing for multiple recipients.
+// Publish sends a request to all the subscribers of a subject, or to one member of each queue group. It goes over NATS if
+// connected, and otherwise over the short-circuit transport.
+//
+// A nil error does not mean that anyone received the request, and there is none if the subject has no subscribers. An
+// error is returned if the transport is not open, or if the request cannot be serialized or is larger than
+// [Conn.MaxPayload]. Do not use httpReq again after the call: a handler in the process may have received the object itself.
 func (c *Conn) Publish(subject string, httpReq *http.Request) (err error) {
 	natsConn := c.natsConn.Load()
 	shortCircuitEnabled := c.shortCircuitEnabled.Load()
@@ -387,7 +411,13 @@ func (c *Conn) Publish(subject string, httpReq *http.Request) (err error) {
 	return nil
 }
 
-// Request sends data to a subject, targeting only a single recipient.
+// Request sends a request to a subject that a single recipient, or a single queue group, is expected to subscribe to. It
+// goes over the short-circuit transport, if on, to the subscribers in the process, and over NATS only if there are none, so
+// subscribers in other processes do not hear a request that has one here. Use [Conn.Publish] to reach them all.
+//
+// A nil error does not mean that anyone received the request, and there is none if the subject has no subscribers. An
+// error is returned if the transport is not open, or if the request cannot be serialized or, over NATS, is larger than
+// [Conn.MaxPayload]. Do not use httpReq again after the call: a handler in the process may have received the object itself.
 func (c *Conn) Request(subject string, httpReq *http.Request) (err error) {
 	natsConn := c.natsConn.Load()
 	shortCircuitEnabled := c.shortCircuitEnabled.Load()
@@ -427,7 +457,12 @@ func (c *Conn) Request(subject string, httpReq *http.Request) (err error) {
 	return nil
 }
 
-// Response sends a response to a subject, targeting only a single recipient.
+// Response sends a response to the subject on which the sender of the request listens for it. It goes over the
+// short-circuit transport if it is on and that sender is in the process, and over NATS if not.
+//
+// A nil error does not mean that anyone received the response, and there is none if the subject has no subscribers. An
+// error is returned if the transport is not open, or if the response cannot be serialized or, over NATS, is larger than
+// [Conn.MaxPayload]. Do not use httpRes again after the call: a handler in the process may have received the object itself.
 func (c *Conn) Response(subject string, httpRes *http.Response) (err error) {
 	natsConn := c.natsConn.Load()
 	shortCircuitEnabled := c.shortCircuitEnabled.Load()
@@ -509,13 +544,18 @@ func (c *Conn) deliverWithShortCircuit(subject string, msg *Msg) (delivered bool
 	return false, errors.New("malformed msg")
 }
 
-// QueueSubscribe expresses interest in a subject, which may contain wildcards.
-// All subscribers with the same queue name form the queue group and only one member
-// of the group is selected to receive any given message.
-// The asterisk wildcard matches a single segment of the subject,
-// e.g. america.usa.* will match america.usa.ca but not america.usa.ca.sfo.
-// The gt wildcard must come at the end of the subject and matches any number of segments, e.g.
-// e.g. america.usa.> will match america.usa.ca and america.usa.ca.sfo.
+/*
+QueueSubscribe expresses interest in a subject, which may contain wildcards, as a member of a queue group. The
+subscriptions with the same queue name whose subjects match a message form the group, even if their subjects differ, and
+only one of them receives the message. An empty queue name is the same as [Conn.Subscribe].
+
+The asterisk wildcard matches a single segment of the subject: america.usa.* matches america.usa.ca but not
+america.usa.ca.sfo. The > wildcard must come at the end of the subject and matches one or more segments: america.usa.>
+matches america.usa.ca and america.usa.ca.sfo, but not america.usa.
+
+Subscribe after [Conn.Open]. Over NATS, the subscription takes effect a moment after the call returns: use
+[Conn.WaitForSub] to wait for the server to register it. A subject that NATS does not accept is an error.
+*/
 func (c *Conn) QueueSubscribe(subject string, queue string, handler MsgHandler) (sub *Subscription, err error) {
 	// Serialized with Close
 	c.lifecycleMu.Lock()
@@ -552,12 +592,17 @@ func (c *Conn) QueueSubscribe(subject string, queue string, handler MsgHandler) 
 	return sub, nil
 }
 
-// Subscribe expresses interest in a subject, which may contain wildcards.
-// All subscribers receive all messages.
-// The asterisk wildcard matches a single segment of the subject,
-// e.g. america.usa.* will match america.usa.ca but not america.usa.ca.sfo.
-// The gt wildcard must come at the end of the subject and matches any number of segments, e.g.
-// e.g. america.usa.> will match america.usa.ca and america.usa.ca.sfo.
+/*
+Subscribe expresses interest in a subject, which may contain wildcards. Every such subscription whose subject matches a
+message receives it, unlike the members of a queue group, of which one does.
+
+The asterisk wildcard matches a single segment of the subject: america.usa.* matches america.usa.ca but not
+america.usa.ca.sfo. The > wildcard must come at the end of the subject and matches one or more segments: america.usa.>
+matches america.usa.ca and america.usa.ca.sfo, but not america.usa.
+
+Subscribe after [Conn.Open]. Over NATS, the subscription takes effect a moment after the call returns: use
+[Conn.WaitForSub] to wait for the server to register it. A subject that NATS does not accept is an error.
+*/
 func (c *Conn) Subscribe(subject string, handler MsgHandler) (sub *Subscription, err error) {
 	// Serialized with Close
 	c.lifecycleMu.Lock()
@@ -594,7 +639,7 @@ func (c *Conn) Subscribe(subject string, handler MsgHandler) (sub *Subscription,
 	return sub, nil
 }
 
-// NumSubscriptions returns the number of subscriptions the transport holds.
+// NumSubscriptions returns the number of subscriptions that were made with this transport and not removed yet.
 func (c *Conn) NumSubscriptions() int {
 	c.mux.Lock()
 	defer c.mux.Unlock()
@@ -608,9 +653,10 @@ func (c *Conn) NumSubscriptions() int {
 // waitForSubTimeout bounds how long WaitForSub waits for the NATS server to confirm.
 const waitForSubTimeout = time.Second
 
-// WaitForSub waits until the NATS server confirms it has processed the subscription changes made so far.
-// It returns an error if the confirmation does not arrive in time, which is a second at most and no later than
-// the deadline of ctx. It is a no op if NATS is not enabled.
+// WaitForSub waits until the NATS server confirms that it has processed the subscription changes made so far. In a NATS
+// cluster, only the server that the transport is connected to confirms, and the others may learn of them later.
+// It returns an error if the confirmation does not arrive within a second, or before ctx ends. The subscriptions stay in
+// place nonetheless, and are registered when the connection comes back. Without a NATS connection it does nothing.
 func (c *Conn) WaitForSub(ctx context.Context) error {
 	natsConn := c.natsConn.Load()
 	if natsConn == nil {
@@ -668,7 +714,10 @@ func (c *Conn) unsubscribe(sub *Subscription) (err error) {
 	return errors.Trace(err)
 }
 
-// Latency returns an estimate of the max roundtrip time between any publisher and subscriber.
+// Latency returns an estimate of the longest roundtrip between any publisher and subscriber, from which the connector sets
+// its ack timeout. It is 10ms for the short-circuit transport alone. With a single NATS server, each call measures the
+// roundtrip to it, which can block for up to 10 seconds, and returns twice that with a margin, at least 100ms, or 250ms if
+// the measurement fails. With several NATS servers, it is 300ms.
 func (c *Conn) Latency() time.Duration {
 	natsConn := c.natsConn.Load()
 	if natsConn != nil {

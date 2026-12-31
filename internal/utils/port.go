@@ -23,8 +23,8 @@ const (
 	TrustRootPort = "666"
 )
 
-// TrustOfPort returns the segment that a port has in the subjects of requests, which sets apart the ports that a
-// permission for any port does not include: "private" for PrivatePort, "danger" for TrustRootPort, and "safe" for all others.
+// TrustOfPort returns the segment that a port has in the NATS subjects of requests: "private" for [PrivatePort], "danger"
+// for [TrustRootPort], and "safe" for all others. The segment keeps a permission for any port from including the first two.
 func TrustOfPort(port string) string {
 	switch port {
 	case PrivatePort:
@@ -36,7 +36,8 @@ func TrustOfPort(port string) string {
 	}
 }
 
-// IsOrdinaryPort indicates if port 0, which stands for any port, includes the port.
+// IsOrdinaryPort reports whether port 0, which stands for any port in a route, includes the port. It includes all but
+// [PrivatePort] and [TrustRootPort].
 func IsOrdinaryPort(port string) bool {
 	return TrustOfPort(port) == "safe"
 }

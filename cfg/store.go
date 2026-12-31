@@ -32,8 +32,9 @@ import (
 
 /*
 ConfigStore holds the values of config properties by domain, and then by property name. A domain is "all", which
-applies to every host, a domain such as "example.com", which applies to its subdomains, or a hostname. A store is not
-modified once built.
+applies to every host, or a hostname such as "my.example", which applies to that host and to its subdomains. A store is
+not modified once built, so it is safe for concurrent use. ConfigStore is meant for the framework. A microservice reads
+its configs with their getters, or with Connector.Config.
 
 The YAML a store loads has the same shape:
 
@@ -51,8 +52,9 @@ type ConfigStore struct {
 	values map[string]map[string]string
 }
 
-// NewConfigStore creates a store holding a copy of the values, by domain and then by property name. The domains must be
-// in lowercase, and neither they nor the names surrounded by spaces, as in what Values returns. Value finds no others.
+// NewConfigStore creates a store holding a copy of the values, by domain and then by property name, in the form in which
+// [ConfigStore.Values] returns them: the domains must be in lowercase, and neither the domains nor the names may be
+// surrounded by spaces. [ConfigStore.Value] does not find the values of any others.
 func NewConfigStore(values map[string]map[string]string) *ConfigStore {
 	s := &ConfigStore{values: map[string]map[string]string{}}
 	for domain, names := range values {
@@ -64,12 +66,17 @@ func NewConfigStore(values map[string]map[string]string) *ConfigStore {
 	return s
 }
 
-// LoadConfigStore creates a store from the YAML of a config file. A value that is not a string, such as a list or a
-// mapping, is stored as JSON text. A null, written as nothing, ~ or null, is left out, so that a broader domain or the
-// default applies, while an empty string, written as "", sets the empty value. A string that begins with ! must be
-// quoted, since YAML reads it as a tag, which is an error.
-// Domains are trimmed and lowercased, and property names trimmed; a domain written two ways, such as example.com and
-// EXAMPLE.COM, or a property name written two ways within a domain, is an error.
+// LoadConfigStore creates a store from the YAML of a config file. A list or a mapping is stored as JSON text, and any other
+// value as it is written. A null, written as nothing, ~ or null, is left out, so that a broader domain or the default
+// applies, while an empty string, written as "", sets the empty value.
+//
+// Quote a string that begins with ! or &, which have a meaning of their own in YAML. One that begins with ! is an error
+// without the quotes, and so is a single word that begins with &. If more words follow the one that begins with &, that
+// word is lost without an error.
+//
+// Domains are trimmed and lowercased, and property names are trimmed. A domain written two ways, such as example.com and
+// EXAMPLE.COM, is an error, and so is a property name written two ways within a domain. A file with more than one YAML
+// document is an error too.
 func LoadConfigStore(data []byte) (*ConfigStore, error) {
 	s := &ConfigStore{values: map[string]map[string]string{}}
 	err := s.load(data)
@@ -80,10 +87,11 @@ func LoadConfigStore(data []byte) (*ConfigStore, error) {
 }
 
 // ReadConfigStore creates a store from the config files that apply to a directory: config.yaml and then
-// config.local.yaml, in each directory from the root down to dir, a later file overriding the values of an earlier
-// one, and a null removing one. It returns nil if no config file applies to the directory, and an error naming
-// every file that cannot be read or does not parse. The reason why a file does not parse can quote the file, secrets
-// included, so conceal leaves it out of the error.
+// config.local.yaml, in each directory from the root down to dir. A later file overrides the values of an earlier one, and
+// a null in it removes the value that an earlier one set for the same domain. ReadConfigStore returns a nil store if no
+// config file applies to the directory. If any file cannot be read or does not parse, it returns an error that names every
+// such file. The reason why a file does not parse can quote the file, secrets included, so set conceal to leave it out of
+// the error.
 func ReadConfigStore(dir string, conceal bool) (*ConfigStore, error) {
 	s := &ConfigStore{values: map[string]map[string]string{}}
 	dir, err := filepath.Abs(dir)
@@ -239,8 +247,9 @@ func emptyDocument(doc *yaml.Node) bool {
 	return len(doc.Content) == 1 && doc.Content[0].Kind == yaml.ScalarNode && doc.Content[0].ShortTag() == "!!null"
 }
 
-// Value returns the value of the property that is most specific to the host: that set for the host itself, then for
-// each of its domains, from the longest to the shortest, then for "all". A nil store holds no value.
+// Value returns the value of the property that is most specific to the host, and whether there is one. It looks for a value
+// set for the host itself, then for each of its domains, from the longest to the shortest, and then for "all". The
+// hostname is not case-sensitive, but the property name is. A nil store holds no value.
 func (s *ConfigStore) Value(host string, name string) (value string, ok bool) {
 	if s == nil {
 		return "", false

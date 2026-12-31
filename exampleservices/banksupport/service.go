@@ -30,9 +30,10 @@ var (
 const authTokenCookieName = "Authorization"
 
 /*
-Service implements the banksupport.example agent. It authenticates a bank customer, then answers their
-natural-language banking questions by running an LLM tool-calling loop over their own balance and transactions,
-which it reads scoped to the customer's actor claim.
+Service implements the banksupport.example microservice.
+
+BankSupport is an LLM agent that answers a signed-in customer's questions about their bank account. Its tools read the
+balance and the transactions of that customer only.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -57,7 +58,8 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-Login renders the login screen and, on valid credentials, mints a customer bearer token and redirects to the demo.
+Login shows the login form. When a demo customer signs in, as alice or bob with any password, Login stores a bearer token
+in a cookie and redirects to Demo.
 */
 func (svc *Service) Login(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Login
 	ctx := r.Context()
@@ -118,7 +120,7 @@ func (svc *Service) tokenCookie(token string, maxAge int) *http.Cookie {
 }
 
 /*
-Logout clears the customer session cookie and returns to the login screen.
+Logout removes the cookie that holds the bearer token of the customer, and redirects to Login.
 */
 func (svc *Service) Logout(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Logout
 	ctx := r.Context()
@@ -147,8 +149,8 @@ func (svc *Service) accountFor(ctx context.Context) (*demoAccount, error) {
 }
 
 /*
-Balance returns the signed-in customer's current balance. It derives the customer from the actor claim, never
-from an argument, and is exposed to the LLM as a tool.
+Balance returns the current balance of the signed-in customer's account. It takes the customer from the claims of the
+actor and not from an argument, so that an LLM that calls it as a tool cannot read the account of anyone else.
 */
 func (svc *Service) Balance(ctx context.Context) (balanceCents int, holder string, err error) { // MARKER: Balance
 	acct, err := svc.accountFor(ctx)
@@ -159,8 +161,9 @@ func (svc *Service) Balance(ctx context.Context) (balanceCents int, holder strin
 }
 
 /*
-Transactions returns the signed-in customer's transactions in a date range. It derives the customer from the
-actor claim, never from an argument, and is exposed to the LLM as a tool for spend analysis over time.
+Transactions returns the transactions of the signed-in customer's account in a range of dates. Use it to analyze spending
+over time. It takes the customer from the claims of the actor and not from an argument, so that an LLM that calls it as a
+tool cannot read the account of anyone else.
 */
 func (svc *Service) Transactions(ctx context.Context, fromDate string, toDate string) (transactions []banksupportapi.TxnView, err error) { // MARKER: Transactions
 	acct, err := svc.accountFor(ctx)
@@ -219,11 +222,8 @@ func parseVerdict(answer string) banksupportapi.SupportOut {
 }
 
 /*
-Support is the durable workflow that answers a customer's banking question. Its RunSupport task runs the LLM
-tool-calling loop (ChatLoop) with the Balance and Transactions endpoints as tools and produces a structured
-verdict: advice text, whether the card should be blocked, and a 0-10 risk score. It is a workflow rather than a
-synchronous call because the multi-turn agent conversation routinely exceeds a single request's time budget;
-each turn is its own durable, independently-budgeted foreman step.
+Support answers a question of a signed-in customer about their bank account. An LLM looks up the balance and the
+transactions that it needs, and gives its advice, whether to block the customer's card, and a risk score from 0 to 10.
 */
 func (svc *Service) Support(ctx context.Context) (graph *workflow.Graph, err error) { // MARKER: Support
 	graph = workflow.NewGraph("Support")
@@ -233,8 +233,8 @@ func (svc *Service) Support(ctx context.Context) (graph *workflow.Graph, err err
 }
 
 /*
-RunSupport is the single task of the Support workflow. It runs llm.core's ChatLoop as a subgraph with the
-Balance and Transactions tools and parses the model's final message into the structured verdict.
+RunSupport is the only task of the Support workflow. It has an LLM answer the question, with Balance and Transactions as
+its tools, and parses the answer.
 */
 func (svc *Service) RunSupport(ctx context.Context, flow *workflow.Flow, query string) (advice string, blockCard bool, risk int, err error) { // MARKER: RunSupport
 	today := time.Now().Format("2006-01-02")
@@ -254,6 +254,7 @@ Set blockCard to true and a high risk only when the account is deeply overdrawn 
 		banksupportapi.Balance.MethodURL(),
 		banksupportapi.Transactions.MethodURL(),
 	}
+	// ChatLoop gives each turn of the conversation a time budget of its own. With Chat, all the turns share that of one request
 	result, _, yield, err := llmapi.NewSubgraph(flow).ChatLoop(ctx, llmapi.ProviderAny, llmapi.ModelDefault, items, tools, nil)
 	if yield {
 		return "", false, 0, nil
@@ -270,7 +271,8 @@ Set blockCard to true and a high risk only when the account is deeply overdrawn 
 }
 
 /*
-Demo is the signed-in support console where a customer asks natural-language banking questions.
+Demo serves the page on which a signed-in customer asks the agent about their account. Posting a question starts the
+Support workflow, and the page then calls DemoStatus until it gets the answer.
 */
 func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Demo
 	ctx := r.Context()
@@ -324,8 +326,9 @@ func (svc *Service) failureMessage(outcome *workflow.FlowOutcome) string {
 }
 
 /*
-DemoStatus long-polls a launched Support workflow via the foreman's Poll and returns the structured verdict
-when the flow has stopped, or a running status so the demo page can re-poll immediately with no client delay.
+DemoStatus returns the answer of a Support workflow that the signed-in customer started with Demo. It waits for the
+workflow to stop. If the time budget of the request is about to run out, it returns the status running, and the caller
+can call again right away. A flow that another customer started is a 404 error.
 */
 func (svc *Service) DemoStatus(ctx context.Context, flowKey string) (status string, advice string, blockCard bool, risk int, errorMsg string, err error) { // MARKER: DemoStatus
 	if strings.TrimSpace(flowKey) == "" {

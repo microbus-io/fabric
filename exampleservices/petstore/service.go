@@ -28,16 +28,17 @@ var (
 )
 
 /*
-Service implements petstore which delegates to the Swagger Petstore API.
+Service implements the petstore.example microservice, which delegates to the Swagger Petstore API.
 
-This is a sample Pet Store Server based on the OpenAPI 3.0 specification.  You can find out more about
-Swagger at [https://swagger.io](https://swagger.io). In the third iteration of the pet store, we've switched to the design first approach!
+This is a sample Pet Store Server based on the OpenAPI 3.0 specification. You can find out more about Swagger at
+https://swagger.io. In the third iteration of the pet store, we've switched to the design first approach!
 You can now help us improve the API whether it's by making changes to the definition itself or to the code.
 That way, with time, we can improve the API in general, and expose some of the new features in OAS3.
 
 Some useful links:
-- [The Pet Store repository](https://github.com/swagger-api/swagger-petstore)
-- [The source API definition for the Pet Store](https://github.com/swagger-api/swagger-petstore/blob/master/src/main/resources/openapi.yaml)
+  - The Pet Store repository: https://github.com/swagger-api/swagger-petstore
+  - The source API definition for the Pet Store:
+    https://github.com/swagger-api/swagger-petstore/blob/master/src/main/resources/openapi.yaml
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -67,7 +68,7 @@ func (svc *Service) AddPet(ctx context.Context, httpRequestBody *petstoreapi.Pet
 }
 
 /*
-GetPetById returns a single pet.
+GetPetById returns a single pet, found by its ID.
 */
 func (svc *Service) GetPetById(ctx context.Context, petId int64) (httpResponseBody *petstoreapi.Pet, httpStatusCode int, err error) { // MARKER: GetPetById
 	u, err := url.Parse(svc.remoteURL("/pet/" + url.PathEscape(fmt.Sprint(petId))))
@@ -79,7 +80,8 @@ func (svc *Service) GetPetById(ctx context.Context, petId int64) (httpResponseBo
 }
 
 /*
-UploadFile uploads an image of the pet.
+UploadFile uploads an image of the pet. Send the image as the body of the request, with the content type
+application/octet-stream. The response is an ApiResponse in JSON.
 */
 func (svc *Service) UploadFile(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: UploadFile
 	u := svc.remoteURL("/pet/" + url.PathEscape(r.PathValue("petId")) + "/uploadImage")

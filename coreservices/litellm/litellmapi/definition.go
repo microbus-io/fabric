@@ -35,9 +35,9 @@ const Name = "LiteLLM"
 const Version = 12
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `The LiteLLM provider microservice implements the Turn endpoint for a LiteLLM proxy using the OpenAI Responses wire format.`
+const Description = `The LiteLLM provider microservice lets llm.core converse with the models behind a LiteLLM proxy, through its OpenAI-compatible Responses API.`
 
-// ResponsesURL is the URL of the LiteLLM proxy responses endpoint.
+// ResponsesURL is the URL of the responses endpoint of the LiteLLM proxy.
 var ResponsesURL = define.Config{ // MARKER: ResponsesURL
 	Name:       "ResponsesURL",
 	Value:      string(""),
@@ -45,7 +45,8 @@ var ResponsesURL = define.Config{ // MARKER: ResponsesURL
 	Validation: "url",
 }
 
-// ModelsURL is the URL of the LiteLLM proxy models-list endpoint, whose model_name entries are this provider's aliases.
+// ModelsURL is the URL of the list of models of the LiteLLM proxy, which tells the models that llm.core can use without
+// naming this provider.
 var ModelsURL = define.Config{ // MARKER: ModelsURL
 	Name:       "ModelsURL",
 	Value:      string(""),
@@ -53,26 +54,37 @@ var ModelsURL = define.Config{ // MARKER: ModelsURL
 	Validation: "url",
 }
 
-// APIKey is the virtual key for the LiteLLM proxy.
+// APIKey is the virtual key for the LiteLLM proxy. Without a key, llm.core uses this provider only for a call that
+// names it, which is enough for a proxy that needs no key.
 var APIKey = define.Config{ // MARKER: APIKey
 	Name:   "APIKey",
 	Value:  string(""),
 	Secret: true,
 }
 
-// OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. The LiteLLM proxy fronts an operator-defined model_list, so this provider answers ok=true for any model_name the proxy exposes (fetched from its models-list API), including tiers like smart when the operator names an entry so.
+/*
+OnResolveProvider is fired by llm.core to find a provider for a model, if the call does not name one. This provider
+answers ok=true if it has an API key and recognizes the model, which is any model_name in the model_list of the LiteLLM
+proxy. A tier (fast, default or smart) is recognized only if the operator of the proxy gave a model that name. To use
+any other model, name this provider in the call.
+*/
 var OnResolveProvider = define.InboundEvent{ // MARKER: OnResolveProvider
 	Name:   "OnResolveProvider",
 	Source: llmapi.OnResolveProvider,
 }
 
-// RefreshModels periodically repopulates the model_name set from the LiteLLM proxy's models-list API.
+// RefreshModels periodically updates the models that this provider recognizes from the list of models of the LiteLLM
+// proxy. If that fails, the earlier ones stay in use.
 var RefreshModels = define.Ticker{ // MARKER: RefreshModels
 	Name:     "RefreshModels",
 	Interval: "6h",
 }
 
-// Turn executes a single LLM turn through the LiteLLM proxy.
+/*
+Turn sends a conversation to a model behind the LiteLLM proxy for a single reply, without running the tools that the
+model calls. It is meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too. The model
+is a model_name of the proxy, and is sent to it as is.
+*/
 var Turn = define.Function{ // MARKER: Turn
 	Name: "Turn",
 	Host: Hostname, Method: "POST", Route: ":444/turn",

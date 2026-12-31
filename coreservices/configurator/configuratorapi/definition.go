@@ -35,9 +35,13 @@ const Name = "Configurator"
 const Version = 265
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `The Configurator is a core microservice that centralizes the dissemination of configuration values to other microservices.`
+const Description = `The configurator holds the config values of the application, which it reads from the config files when it starts, and gives each microservice the values that are set for it.`
 
-// Values returns the values associated with the specified config property names for the caller microservice.
+/*
+Values returns the values that are set for the caller's hostname, of the config properties with the given names. A
+property with no value set is left out. A microservice fetches its configs by itself, when it starts up and whenever it is
+told to refresh them, so there is normally no need to call Values.
+*/
 var Values = define.Function{ // MARKER: Values
 	Name: "Values",
 	Host: Hostname, Method: "ANY", Route: ":888/values",
@@ -54,8 +58,11 @@ type ValuesOut struct { // MARKER: Values
 	Values map[string]string `json:"values"`
 }
 
-// Refresh tells all microservices to contact the configurator and refresh their configs.
-// An error is returned if any of the microservices fails to refresh its configs.
+/*
+Refresh tells all microservices to contact the configurator and refresh their configs, and waits for them to apply the
+values that changed. An error is returned if any of the microservices fails to refresh its configs, such as because a
+value is not valid. Refresh does not read the config files again: restart the configurator for an edit to take effect.
+*/
 var Refresh = define.Function{ // MARKER: Refresh
 	Name: "Refresh",
 	Host: Hostname, Method: "ANY", Route: ":444/refresh",
@@ -70,7 +77,10 @@ type RefreshIn struct { // MARKER: Refresh
 type RefreshOut struct { // MARKER: Refresh
 }
 
-// SyncRepo is used to synchronize values among replica peers of the configurator.
+/*
+SyncRepo is used by the replicas of the configurator to agree on one set of values, that of the replica that loaded its
+config files last.
+*/
 var SyncRepo = define.Function{ // MARKER: SyncRepo
 	Name: "SyncRepo",
 	Host: Hostname, Method: "ANY", Route: ":127/sync-repo",

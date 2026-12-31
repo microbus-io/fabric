@@ -50,17 +50,20 @@ var bodyHeaders = []string{
 }
 
 /*
-ErrorPrinter returns a middleware that outputs any error to the response body.
-It should typically be the first middleware in the chain in case any of the other middleware fail.
-Error details and stack trace can be optionally redacted.
-When redacted, the message of an error that is not a 4xx is replaced by the standard text of its status code, and only the
-properties that are marked as public are printed, whatever the status code. The name of a public property ends with a bang,
-such as "retryAfter!", which is not printed. It is printed in place of an unmarked property of the same name.
-The error response keeps the headers that the middleware after it set, such as Access-Control-Allow-Origin or
+ErrorPrinter returns a middleware that responds with any error that the rest of the chain returns, in JSON. Place it at
+the beginning of the chain, since it prints only the errors of the middleware after it.
+
+The redact callback decides for each error whether to hide its details from the client. When redacted, the stack trace is
+left out, the message of an error that is not a 4xx is replaced by the standard text of its status code, and only the
+properties that are marked as public are printed, whatever the status code. The name of a public property ends with a
+bang, such as "retryAfter!", which is not printed. A public property is printed in place of an unmarked property of the
+same name.
+
+The error response keeps the headers that the middleware after ErrorPrinter set, such as Access-Control-Allow-Origin or
 Retry-After, except those that describe a body, such as Content-Type, which the error replaces.
 
-The printer outputs the error as a JSON object nested the property "err" of the root object,
-with its nested properties up-leveled as if they are properties of the error.
+The error is a JSON object under the property "err" of the root object. The properties of the error are printed beside its
+other fields.
 
 	{
 		"err": {

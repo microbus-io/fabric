@@ -20,16 +20,15 @@ import (
 	"context"
 )
 
-// Metric holds the options of a metric.
-// Although technically public, it is used internally and should not be constructed by microservices directly.
+// Metric holds the options of a metric. It is meant for the framework, and microservices should not construct it.
 type Metric struct {
 	OnObserve func(ctx context.Context) error
 }
 
-// Option is used to describe a metric.
+// Option is an option of Connector.DescribeCounter, Connector.DescribeGauge and Connector.DescribeHistogram.
 type Option func(m *Metric) error
 
-// Apply the provided options to the metric.
+// Apply applies the options to the metric, in order, and stops at the first that returns an error.
 func (m *Metric) Apply(options ...Option) error {
 	for _, opt := range options {
 		err := opt(m)
@@ -41,9 +40,13 @@ func (m *Metric) Apply(options ...Option) error {
 }
 
 /*
-OnObserve sets the function that records the value of the metric just before the metrics are collected, such as a gauge
-of the size of a queue. The functions of the metrics run in parallel, and one that fails is logged and called again at
-the next collection. They are called a last time as the microservice shuts down, before OnShutdown. It is typically wired by code-generated intermediates rather than by hand.
+OnObserve sets a function that is called just before the metrics are collected, to record the current value of the metric,
+such as the size of a queue. If metrics are not configured, the function is not called.
+
+The functions of different metrics run in parallel. An error of the function is logged, and the function is called again
+at the next collection. It is normally called one last time as the microservice shuts down, before OnShutdown, unless the
+work in flight takes up the time that the shutdown allots to it. The generated code of a microservice normally sets the
+function, rather than you.
 */
 func OnObserve(fn func(ctx context.Context) error) Option {
 	return func(m *Metric) error {

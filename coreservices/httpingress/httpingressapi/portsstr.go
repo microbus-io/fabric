@@ -33,8 +33,9 @@ type PortEntry struct {
 	TLS  bool
 }
 
-// Entries parses the ports. Each is a number from 1 to 65535, written plainly, such as 8443 but not 08443, optionally
-// followed by " tls", and listed once. Port 80 cannot be marked "tls".
+// Entries returns the ports in the order in which they are listed. Each is a number from 1 to 65535, written plainly, such
+// as 8443 but not 08443, optionally followed by " tls" in any case. A port that is listed twice, or port 80 marked "tls",
+// is an error.
 func (p PortsStr) Entries() (entries []PortEntry, err error) {
 	listed := map[int]bool{}
 	for entry := range strings.SplitSeq(string(p), ",") {
@@ -68,7 +69,8 @@ func (p PortsStr) String() string {
 	return string(p)
 }
 
-// Validate returns an error if the ports do not parse.
+// Validate returns an error if an entry is not a port with an optional "tls" marker, if a port is listed twice, or if
+// port 80 is marked "tls". An empty list is valid.
 func (p PortsStr) Validate() error {
 	_, err := p.Entries()
 	return err // No trace

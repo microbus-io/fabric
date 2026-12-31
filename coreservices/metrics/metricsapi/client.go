@@ -76,11 +76,15 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 }
 
 /*
-Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
-across replicas. A replica that fails to respond in time, or whose metrics cannot be read, is left out of the
-aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running,
-it fails with a 503.
-The secret key must be provided in an "Authorization: Bearer" header.
+Collect returns the latest metrics of all microservices in the Prometheus text exposition format, for a Prometheus server
+to scrape, merging each metric family across replicas. The "service" query argument limits it to the microservice with
+that hostname. The secret key must be provided in an "Authorization: Bearer" header if one is configured, and a wrong key
+is a 401.
+
+Only the replicas that run with the environment variable MICROBUS_PROMETHEUS_EXPORTER set to 1 have metrics to collect. A
+replica that fails to respond within 80% of the scrape timeout, or whose metrics cannot be read, is left out of the
+aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running, it
+fails with a 503.
 */
 func (_c Client) Collect(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: Collect
 	return _c.svc.Request(
@@ -94,11 +98,15 @@ func (_c Client) Collect(ctx context.Context, relativeURL string) (res *http.Res
 }
 
 /*
-Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
-across replicas. A replica that fails to respond in time, or whose metrics cannot be read, is left out of the
-aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running,
-it fails with a 503.
-The secret key must be provided in an "Authorization: Bearer" header.
+Collect returns the latest metrics of all microservices in the Prometheus text exposition format, for a Prometheus server
+to scrape, merging each metric family across replicas. The "service" query argument limits it to the microservice with
+that hostname. The secret key must be provided in an "Authorization: Bearer" header if one is configured, and a wrong key
+is a 401.
+
+Only the replicas that run with the environment variable MICROBUS_PROMETHEUS_EXPORTER set to 1 have metrics to collect. A
+replica that fails to respond within 80% of the scrape timeout, or whose metrics cannot be read, is left out of the
+aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running, it
+fails with a 503.
 */
 func (_c MulticastClient) Collect(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: Collect
 	return _c.svc.Publish(

@@ -37,7 +37,8 @@ var (
 /*
 Service implements the eventsink.example microservice.
 
-The event sink microservice handles events that are fired by the event source microservice.
+EventSink is an example of a microservice that reacts to the events of another. It handles the events that the event
+source microservice fires when a user registers.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -57,7 +58,8 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-OnAllowRegister blocks registrations from gmail and hotmail domains, and of emails that are already registered.
+OnAllowRegister blocks the registration of an email that is invalid, already registered, or in the gmail.com or
+hotmail.com domains.
 */
 func (svc *Service) OnAllowRegister(ctx context.Context, email string) (allow bool, err error) { // MARKER: OnAllowRegister
 	svc.LogInfo(ctx, "OnAllowRegister", "email", email)
@@ -80,7 +82,7 @@ func (svc *Service) OnAllowRegister(ctx context.Context, email string) (allow bo
 }
 
 /*
-OnRegistered keeps track of registrations.
+OnRegistered adds the email to the list of registered users.
 */
 func (svc *Service) OnRegistered(ctx context.Context, email string) (err error) { // MARKER: OnRegistered
 	svc.LogInfo(ctx, "OnRegistered", "email", email)
@@ -96,7 +98,7 @@ func (svc *Service) OnRegistered(ctx context.Context, email string) (err error) 
 }
 
 /*
-Registered returns the list of registered users.
+Registered returns the emails of the registered users.
 */
 func (svc *Service) Registered(ctx context.Context) (emails []string, err error) { // MARKER: Registered
 	plane := svc.Plane()

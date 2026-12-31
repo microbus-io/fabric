@@ -21,34 +21,33 @@ import (
 	"slices"
 )
 
-// Actor represents the authenticated user.
-// It is parsed from the claims associated with the request.
+// Actor is the user who is signed in, parsed from the claims of the actor of the request.
 type Actor struct {
 	Subject string   `json:"sub"`
 	Roles   []string `json:"roles"`
 }
 
-// IsAdmin indicates if the actor can claim the admin role.
+// IsAdmin reports whether the actor has the admin role, "a".
 func (a Actor) IsAdmin() bool {
 	return a.HasRole("a")
 }
 
-// IsManager indicates if the actor can claim the manager role.
+// IsManager reports whether the actor has the manager role, "m".
 func (a Actor) IsManager() bool {
 	return a.HasRole("m")
 }
 
-// IsUser indicates if the actor can claim the user role.
+// IsUser reports whether the actor has the user role, "u". An admin does not have it, unless it is given too.
 func (a Actor) IsUser() bool {
 	return a.HasRole("u")
 }
 
-// HasRole checks if the actor can claim the indicated role.
+// HasRole reports whether the actor has the role, such as "a", "m" or "u".
 func (a Actor) HasRole(role string) bool {
 	return slices.Contains(a.Roles, role)
 }
 
-// String prints the actor as JSON.
+// String returns the actor as JSON.
 func (a Actor) String() string {
 	b, _ := json.Marshal(a)
 	return string(b)

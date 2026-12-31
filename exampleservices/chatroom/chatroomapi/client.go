@@ -210,7 +210,8 @@ func marshalFunction(w http.ResponseWriter, r *http.Request, route string, in an
 }
 
 /*
-Connect lets a page open a WebSocket to the HTTP ingress, and returns the allocation with which it does.
+Connect lets a page open a WebSocket to the HTTP ingress, over which it gets the messages. It returns an allocation, with
+which the page opens the WebSocket.
 */
 func (_c Client) Connect(ctx context.Context) (allocation string, err error) { // MARKER: Connect
 	_in := ConnectIn{}
@@ -229,7 +230,8 @@ func (_res *ConnectResponse) Get() (allocation string, err error) { // MARKER: C
 }
 
 /*
-Connect lets a page open a WebSocket to the HTTP ingress, and returns the allocation with which it does.
+Connect lets a page open a WebSocket to the HTTP ingress, over which it gets the messages. It returns an allocation, with
+which the page opens the WebSocket.
 */
 func (_c MulticastClient) Connect(ctx context.Context) iter.Seq[*ConnectResponse] { // MARKER: Connect
 	_in := ConnectIn{}
@@ -247,8 +249,8 @@ func (_c MulticastClient) Connect(ctx context.Context) iter.Seq[*ConnectResponse
 }
 
 /*
-JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. It returns the
-latest messages of the room, 100 at most, in the order in which they were sent.
+JoinRoom moves a page to a room. From then on, the page gets the messages of that room, and not those of the room that it
+was in before. JoinRoom returns the latest messages of the room, 100 at most, in the order in which they were sent.
 */
 func (_c Client) JoinRoom(ctx context.Context, address string, room string, sinceID int) (messages []ChatMessage, err error) { // MARKER: JoinRoom
 	_in := JoinRoomIn{Address: address, Room: room, SinceID: sinceID}
@@ -267,8 +269,8 @@ func (_res *JoinRoomResponse) Get() (messages []ChatMessage, err error) { // MAR
 }
 
 /*
-JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. It returns the
-latest messages of the room, 100 at most, in the order in which they were sent.
+JoinRoom moves a page to a room. From then on, the page gets the messages of that room, and not those of the room that it
+was in before. JoinRoom returns the latest messages of the room, 100 at most, in the order in which they were sent.
 */
 func (_c MulticastClient) JoinRoom(ctx context.Context, address string, room string, sinceID int) iter.Seq[*JoinRoomResponse] { // MARKER: JoinRoom
 	_in := JoinRoomIn{Address: address, Room: room, SinceID: sinceID}
@@ -286,7 +288,7 @@ func (_c MulticastClient) JoinRoom(ctx context.Context, address string, room str
 }
 
 /*
-LoadMessage returns a message of a room, for a page that was told of it without its text.
+LoadMessage returns a message of a room. The page calls it when it gets a Message event without a text.
 */
 func (_c Client) LoadMessage(ctx context.Context, room string, id int) (user string, text string, err error) { // MARKER: LoadMessage
 	_in := LoadMessageIn{Room: room, ID: id}
@@ -305,7 +307,7 @@ func (_res *LoadMessageResponse) Get() (user string, text string, err error) { /
 }
 
 /*
-LoadMessage returns a message of a room, for a page that was told of it without its text.
+LoadMessage returns a message of a room. The page calls it when it gets a Message event without a text.
 */
 func (_c MulticastClient) LoadMessage(ctx context.Context, room string, id int) iter.Seq[*LoadMessageResponse] { // MARKER: LoadMessage
 	_in := LoadMessageIn{Room: room, ID: id}
@@ -323,7 +325,8 @@ func (_c MulticastClient) LoadMessage(ctx context.Context, room string, id int) 
 }
 
 /*
-Send sends a message to a room, and returns its ID.
+Send stores a message, and sends it to the pages in the room. It returns the ID of the message, without waiting for the
+pages to show it.
 */
 func (_c Client) Send(ctx context.Context, room string, user string, text string) (id int, err error) { // MARKER: Send
 	_in := SendIn{Room: room, User: user, Text: text}
@@ -342,7 +345,8 @@ func (_res *SendResponse) Get() (id int, err error) { // MARKER: Send
 }
 
 /*
-Send sends a message to a room, and returns its ID.
+Send stores a message, and sends it to the pages in the room. It returns the ID of the message, without waiting for the
+pages to show it.
 */
 func (_c MulticastClient) Send(ctx context.Context, room string, user string, text string) iter.Seq[*SendResponse] { // MARKER: Send
 	_in := SendIn{Room: room, User: user, Text: text}
@@ -396,7 +400,8 @@ func (_res *MessageResponse) Get() (err error) { // MARKER: Message
 }
 
 /*
-Message shows a message in the page, if the page is in its room. If it has no text, the page loads the message.
+Message shows a message in the page, if the page is in the room of the message. If the text is empty, the page gets the
+message with LoadMessage.
 */
 func (_c MulticastTrigger) Message(ctx context.Context, id int, room string, user string, text string) iter.Seq[*MessageResponse] { // MARKER: Message
 	_in := MessageIn{ID: id, Room: room, User: user, Text: text}
@@ -414,7 +419,8 @@ func (_c MulticastTrigger) Message(ctx context.Context, id int, room string, use
 }
 
 /*
-Message shows a message in the page, if the page is in its room. If it has no text, the page loads the message.
+Message shows a message in the page, if the page is in the room of the message. If the text is empty, the page gets the
+message with LoadMessage.
 */
 func (c Hook) Message(handler func(ctx context.Context, id int, room string, user string, text string) (err error)) (unsub func() error, err error) { // MARKER: Message
 	doMessage := func(w http.ResponseWriter, r *http.Request) error {
@@ -448,7 +454,7 @@ func (_res *IntroduceResponse) Get() (user string, err error) { // MARKER: Intro
 }
 
 /*
-Introduce returns the name of the user of the page, or no name if the page is not in the room.
+Introduce asks the page for the name of its user. The page returns no name if it is not in the room.
 */
 func (_c MulticastTrigger) Introduce(ctx context.Context, room string) iter.Seq[*IntroduceResponse] { // MARKER: Introduce
 	_in := IntroduceIn{Room: room}
@@ -466,7 +472,7 @@ func (_c MulticastTrigger) Introduce(ctx context.Context, room string) iter.Seq[
 }
 
 /*
-Introduce returns the name of the user of the page, or no name if the page is not in the room.
+Introduce asks the page for the name of its user. The page returns no name if it is not in the room.
 */
 func (c Hook) Introduce(handler func(ctx context.Context, room string) (user string, err error)) (unsub func() error, err error) { // MARKER: Introduce
 	doIntroduce := func(w http.ResponseWriter, r *http.Request) error {
@@ -499,7 +505,7 @@ func (_res *ShowUsersResponse) Get() (err error) { // MARKER: ShowUsers
 }
 
 /*
-ShowUsers shows in the page who is in a room, if the page is in it.
+ShowUsers shows the names of the users in a room in the page, if the page is in that room.
 */
 func (_c MulticastTrigger) ShowUsers(ctx context.Context, room string, users []string) iter.Seq[*ShowUsersResponse] { // MARKER: ShowUsers
 	_in := ShowUsersIn{Room: room, Users: users}
@@ -517,7 +523,7 @@ func (_c MulticastTrigger) ShowUsers(ctx context.Context, room string, users []s
 }
 
 /*
-ShowUsers shows in the page who is in a room, if the page is in it.
+ShowUsers shows the names of the users in a room in the page, if the page is in that room.
 */
 func (c Hook) ShowUsers(handler func(ctx context.Context, room string, users []string) (err error)) (unsub func() error, err error) { // MARKER: ShowUsers
 	doShowUsers := func(w http.ResponseWriter, r *http.Request) error {

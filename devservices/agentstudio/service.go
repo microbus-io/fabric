@@ -50,7 +50,8 @@ var wf = struct {
 const listLimit = 500
 
 /*
-Service implements agentstudio.dev which serves a developer UI for inspecting flows.
+Service implements the agentstudio.dev microservice, a developer console for running workflows and inspecting their flows.
+It starts only in the LOCAL and TESTING deployments.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -99,7 +100,8 @@ func (svc *Service) navBar(r *http.Request) widget.Widget {
 }
 
 /*
-ListWorkflows renders an HTML page listing the workflows available in the system.
+ListWorkflows renders an HTML page with the workflows of the microservices that are running, other than those whose
+required claims the user does not satisfy.
 */
 func (svc *Service) ListWorkflows(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ListWorkflows
 	type wfRow struct {
@@ -194,7 +196,8 @@ func (svc *Service) fetchGraph(ctx context.Context, workflowURL string) (graph *
 }
 
 /*
-WorkflowDetail renders an HTML page with the structure and definition of a single workflow graph.
+WorkflowDetail renders an HTML page with the graph of a workflow, from which the workflow can be run. The path argument
+is the URL of the workflow without its https:// prefix.
 */
 func (svc *Service) WorkflowDetail(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: WorkflowDetail
 	raw := r.PathValue("workflowURL")
@@ -284,7 +287,8 @@ func (svc *Service) WorkflowDetail(w http.ResponseWriter, r *http.Request) (err 
 }
 
 /*
-TaskDetail renders an HTML page with the metadata of a single task in a workflow graph.
+TaskDetail renders an HTML page with the URL and description of a task of a workflow. The workflow argument is the URL of
+the workflow, and the task argument is the name of the task in its graph.
 */
 func (svc *Service) TaskDetail(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: TaskDetail
 	workflowURL := r.URL.Query().Get("workflow")
@@ -337,7 +341,8 @@ func (svc *Service) TaskDetail(w http.ResponseWriter, r *http.Request) (err erro
 }
 
 /*
-Dashboard renders an HTML page with operator dashboards for flows and workflows.
+Dashboard renders an HTML page with charts of the flows of the last 8 or 24 hours: their statuses, their errors, and
+how often and how long their tasks ran.
 */
 func (svc *Service) Dashboard(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Dashboard
 	window := dashboardWindow(wf.StateOf(r).Get("window"))
@@ -405,7 +410,8 @@ func (svc *Service) Dashboard(w http.ResponseWriter, r *http.Request) (err error
 }
 
 /*
-ListFlows renders an HTML page with two tabs of flows: the open flows, and the flows closed within a window.
+ListFlows renders an HTML page with two tabs of flows: the open flows, and the flows closed within a window of 8 hours
+to 30 days. Each tab lists at most 500 flows. The workflow argument limits both to the flows of one workflow URL.
 */
 func (svc *Service) ListFlows(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ListFlows
 	tab := wf.StateOf(r).Get("flows")
@@ -614,7 +620,8 @@ func (svc *Service) addFlowRows(
 }
 
 /*
-FlowDetail renders an HTML page with the details, DAG diagram, and step log of a flow.
+FlowDetail renders an HTML page with the details, DAG diagram, step log, input and output of a flow, and updates it while
+the flow is open. The page has the actions that apply to the flow: resume, cancel, terminate, continue or fork.
 */
 func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: FlowDetail
 	flowKey := r.PathValue("flowKey")
@@ -920,7 +927,8 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 }
 
 /*
-StepDetail renders an HTML page with the details of one execution step.
+StepDetail renders an HTML page with the details of one execution step, such as its input, output and error. The page
+shows the duration and the subgraph of the step, and offers to fork the flow, only if the flow argument names its flow.
 */
 func (svc *Service) StepDetail(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: StepDetail
 	stepKey := r.PathValue("stepKey")
@@ -1075,7 +1083,7 @@ func (svc *Service) StepDetail(w http.ResponseWriter, r *http.Request) (err erro
 }
 
 /*
-Assets serves the bespa CSS and JavaScript assets at /bespa/.
+Assets serves the CSS and JavaScript of the pages, at /bespa/ of the HTTP ingress.
 */
 func (svc *Service) Assets(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Assets
 	widget.AssetRegistry.ServeHTTP(w, r)
@@ -1083,7 +1091,8 @@ func (svc *Service) Assets(w http.ResponseWriter, r *http.Request) (err error) {
 }
 
 /*
-RunWorkflow renders a form to create and start a workflow with an initial state.
+RunWorkflow renders a form that runs the workflow whose URL is in the workflow argument, with an initial state in JSON or
+YAML, and then redirects to the page of the new flow.
 */
 func (svc *Service) RunWorkflow(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: RunWorkflow
 	workflowURL := strings.TrimSpace(wf.StateOf(r).Get("workflow"))
@@ -1102,7 +1111,8 @@ func (svc *Service) RunWorkflow(w http.ResponseWriter, r *http.Request) (err err
 }
 
 /*
-ContinueFlow renders a form to continue a completed flow with additional state.
+ContinueFlow renders a form that continues the completed flow whose key is in the flow argument, with additional state in
+JSON or YAML, and then redirects to the page of the new flow.
 */
 func (svc *Service) ContinueFlow(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ContinueFlow
 	flowKey := strings.TrimSpace(wf.StateOf(r).Get("flow"))
@@ -1121,7 +1131,8 @@ func (svc *Service) ContinueFlow(w http.ResponseWriter, r *http.Request) (err er
 }
 
 /*
-PollFlow returns a JSON status payload driving the FlowDetail live-update progress bar.
+PollFlow tells the page of FlowDetail when to redraw. It responds in JSON as soon as the flow in the flow argument differs
+from the fingerprint in the since argument or is closed, or after about 15 seconds.
 */
 func (svc *Service) PollFlow(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: PollFlow
 	flowKey := strings.TrimSpace(r.URL.Query().Get("flow"))
@@ -1192,7 +1203,8 @@ const (
 )
 
 /*
-ForkFromStep renders a form to fork a terminal flow from a specific recorded step into a new flow with optional state overrides.
+ForkFromStep renders a form that forks a closed flow from the step whose key is in the step argument, with optional state
+overrides in JSON or YAML, and then redirects to the page of the new flow.
 */
 func (svc *Service) ForkFromStep(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ForkFromStep
 	stepKey := strings.TrimSpace(wf.StateOf(r).Get("step"))
@@ -1211,7 +1223,8 @@ func (svc *Service) ForkFromStep(w http.ResponseWriter, r *http.Request) (err er
 }
 
 /*
-ResumeFlow renders a form to resume an interrupted flow with a resume payload.
+ResumeFlow renders a form that resumes the interrupted flow whose key is in the flow argument, with a resume payload in
+JSON or YAML, and then redirects to the page of the flow.
 */
 func (svc *Service) ResumeFlow(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ResumeFlow
 	flowKey := strings.TrimSpace(wf.StateOf(r).Get("flow"))

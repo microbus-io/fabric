@@ -30,16 +30,24 @@ import (
 type Attachment struct {
 	Label     string // Its name, or else where it was in the reply, e.g. "cover" or "chapters[0]", empty for the whole reply
 	MediaType string // In lowercase and without parameters, e.g. "image/png", or as the tool gave it if it is not valid
-	Data      string // In base64, or empty if it has a URI instead
-	URI       string
+	Data      string // As the tool gave it, which should be base64 but is not checked, or empty if it has a URI instead
+	URI       string // Empty if it has Data
 }
 
-// TakeAttachments takes the attachments out of the JSON that a tool replied with, whose schema is that of Output. An
-// attachment is an object whose schema has a string mediaType and a data in base64. It is taken if it is the reply itself
-// or a field of it, alone or in a list or a map, but not from deeper in the reply. The rest is the reply without them, its
-// fields in the same order, or nil if nothing else is left. In a list of which something is left, {} stands for an element
-// that was taken whole, so that the positions match the labels. A Name stays too, which tells where it was. A reply that has none, or that is not JSON, is returned as it
-// is.
+/*
+TakeAttachments takes the attachments out of the JSON that a tool replied with, whose schema is the one that [Output]
+returned.
+
+An attachment is an object whose schema has a string mediaType and a data in base64, and which has a data, or else a uri.
+If it has both, the uri is dropped. It is taken if it is the reply itself or a field of it, alone or in a list or a map,
+but not from deeper in the reply.
+
+The rest is the reply without the attachments, its fields in the same order, or nil if nothing else is left. The other
+fields of an attachment stay in it, such as its name, which tells where the attachment was. In a list of which something
+is left, {} stands for an element that was taken whole, so that the positions match the labels.
+
+If the reply has no attachments or is not JSON, or the schema is nil, the rest is the reply as it is.
+*/
 func TakeAttachments(schema *jsonschema.Schema, reply []byte) (rest []byte, taken []Attachment) {
 	if schema == nil || !jsontext.Value(reply).IsValid() {
 		return reply, nil

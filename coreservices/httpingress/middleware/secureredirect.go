@@ -24,8 +24,12 @@ import (
 	"github.com/microbus-io/fabric/httpx"
 )
 
-// SecureRedirect returns a middleware that redirects requests from HTTP port :80 to HTTPS port :443, if appropriate.
-// A request without a Host is not redirected, since it names no host to redirect to.
+// SecureRedirect returns a middleware that redirects a GET request from HTTP port 80 to HTTPS port 443, while
+// isSecurePort443 returns true. The port is that of the Host header, which is 80 if the header has none. A request without
+// a Host is not redirected, since it names no host to redirect to.
+//
+// A proxy that decrypts HTTPS and forwards plain HTTP to an ingress that also serves HTTPS on port 443 can make the
+// browser redirect without end. Have the proxy forward to port 443, or do not serve HTTPS on the ingress.
 func SecureRedirect(isSecurePort443 func() bool) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) (err error) {

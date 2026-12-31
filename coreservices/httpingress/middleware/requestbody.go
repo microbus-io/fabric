@@ -33,10 +33,10 @@ RequestBody returns a middleware that reads the body of the request into memory.
 body replaced by an [httpx.BodyReader] over the bytes, or by [http.NoBody] when the body is empty, and with its
 ContentLength set to the number of bytes read.
 
-The bodies held by the requests in flight through the middleware may total at most limit bytes, and a request that
-would exceed it is refused with a 413. A body is held until the rest of the chain returns. A body cut short, before
-its declared length or in the middle of a chunk, is refused with a 400, and one still being read past the server's
-read timeout with a 408.
+The bodies held by the requests in flight through the middleware may together take at most the number of bytes that limit
+returns, and a request that would exceed it is refused with a 413. A body is held until the rest of the chain returns. A
+body cut short, before its declared length or in the middle of a chunk, is refused with a 400, and one still being read
+past the server's read timeout with a 408.
 */
 func RequestBody(limit func() int64) Middleware {
 	var used atomic.Int64

@@ -41,8 +41,12 @@ func init() {
 }
 
 /*
-Alloc returns a pointer to a memory block of at least the indicated byte size, with a length of 0. Pass the same
-pointer to Free once the block is no longer used.
+Alloc returns a pointer to a memory block with a length of 0 and a capacity of at least the indicated byte size. The bytes
+in its capacity are not zeroed. Pass the same pointer to [Free] once the block is no longer used. A block that is not
+freed is left to the garbage collector.
+
+A buffer that outgrows the block moves to an array of its own and leaves the block as it is, so free the block all the
+same.
 
 Example:
 
@@ -62,8 +66,9 @@ func Alloc(byteSize int) *[]byte {
 	return &block
 }
 
-// Free returns a memory block that Alloc returned to its pool. A block whose capacity is not one of the pool's
-// sizes, such as one larger than the largest, is left to the garbage collector. The block must not be used after.
+// Free gives a memory block that [Alloc] returned back to its pool. A block whose capacity is not one of the pool's sizes,
+// such as one larger than 4MB, is left to the garbage collector. Free a block only once, and do not use it, or a slice of
+// it, afterwards, since another caller may get it. A nil block is ignored.
 func Free(block *[]byte) {
 	if block == nil {
 		return

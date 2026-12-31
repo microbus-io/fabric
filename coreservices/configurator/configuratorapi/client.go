@@ -157,7 +157,9 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 /*
-Values returns the values associated with the specified config property names for the caller microservice.
+Values returns the values that are set for the caller's hostname, of the config properties with the given names. A
+property with no value set is left out. A microservice fetches its configs by itself, when it starts up and whenever it is
+told to refresh them, so there is normally no need to call Values.
 */
 func (_c Client) Values(ctx context.Context, names []string) (values map[string]string, err error) { // MARKER: Values
 	_in := ValuesIn{Names: names}
@@ -176,7 +178,9 @@ func (_res *ValuesResponse) Get() (values map[string]string, err error) { // MAR
 }
 
 /*
-Values returns the values associated with the specified config property names for the caller microservice.
+Values returns the values that are set for the caller's hostname, of the config properties with the given names. A
+property with no value set is left out. A microservice fetches its configs by itself, when it starts up and whenever it is
+told to refresh them, so there is normally no need to call Values.
 */
 func (_c MulticastClient) Values(ctx context.Context, names []string) iter.Seq[*ValuesResponse] { // MARKER: Values
 	_in := ValuesIn{Names: names}
@@ -194,8 +198,9 @@ func (_c MulticastClient) Values(ctx context.Context, names []string) iter.Seq[*
 }
 
 /*
-Refresh tells all microservices to contact the configurator and refresh their configs.
-An error is returned if any of the microservices fails to refresh its configs.
+Refresh tells all microservices to contact the configurator and refresh their configs, and waits for them to apply the
+values that changed. An error is returned if any of the microservices fails to refresh its configs, such as because a
+value is not valid. Refresh does not read the config files again: restart the configurator for an edit to take effect.
 */
 func (_c Client) Refresh(ctx context.Context) (err error) { // MARKER: Refresh
 	_in := RefreshIn{}
@@ -213,8 +218,9 @@ func (_res *RefreshResponse) Get() (err error) { // MARKER: Refresh
 }
 
 /*
-Refresh tells all microservices to contact the configurator and refresh their configs.
-An error is returned if any of the microservices fails to refresh its configs.
+Refresh tells all microservices to contact the configurator and refresh their configs, and waits for them to apply the
+values that changed. An error is returned if any of the microservices fails to refresh its configs, such as because a
+value is not valid. Refresh does not read the config files again: restart the configurator for an edit to take effect.
 */
 func (_c MulticastClient) Refresh(ctx context.Context) iter.Seq[*RefreshResponse] { // MARKER: Refresh
 	_in := RefreshIn{}
@@ -232,7 +238,8 @@ func (_c MulticastClient) Refresh(ctx context.Context) iter.Seq[*RefreshResponse
 }
 
 /*
-SyncRepo is used to synchronize values among replica peers of the configurator.
+SyncRepo is used by the replicas of the configurator to agree on one set of values, that of the replica that loaded its
+config files last.
 */
 func (_c Client) SyncRepo(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) { // MARKER: SyncRepo
 	_in := SyncRepoIn{Timestamp: timestamp, Values: values}
@@ -250,7 +257,8 @@ func (_res *SyncRepoResponse) Get() (err error) { // MARKER: SyncRepo
 }
 
 /*
-SyncRepo is used to synchronize values among replica peers of the configurator.
+SyncRepo is used by the replicas of the configurator to agree on one set of values, that of the replica that loaded its
+config files last.
 */
 func (_c MulticastClient) SyncRepo(ctx context.Context, timestamp time.Time, values map[string]map[string]string) iter.Seq[*SyncRepoResponse] { // MARKER: SyncRepo
 	_in := SyncRepoIn{Timestamp: timestamp, Values: values}

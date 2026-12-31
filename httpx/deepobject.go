@@ -37,13 +37,14 @@ import (
 )
 
 /*
-EncodeDeepObject encodes an object into string representation with bracketed nested fields names.
-For example, color[R]=100&color[G]=200&color[B]=150 . The elements of a list are named by their index, as in
-tags[0]=a&tags[1]=b .
+EncodeDeepObject encodes a struct or a map as query arguments, with the names of nested fields in brackets, as in
+color[R]=100&color[G]=200&color[B]=150. The elements of a list are named by their index, as in tags[0]=a&tags[1]=b.
+[DecodeDeepObject] reads the arguments back. A nil obj has no arguments, and one that is not an object in JSON, such as a
+list or a number, is an error.
 
-A nil value is written as null. An empty list, map or struct is left out, unless it is an element of a list, where it is
-written as [] or {}. The text "null" is written in double quotes, to tell it from a nil, and so are the texts "[]" and
-"{}" in a list.
+A nil pointer or interface is written as null. A list, map or struct that is nil or empty is left out, unless it is an
+element of a list, where it is written as [] or {}. The text "null" is written in double quotes, to tell it from a nil,
+and so are the texts "[]" and "{}" in a list.
 */
 func EncodeDeepObject(obj any) (url.Values, error) {
 	buf, err := json.Marshal(obj, payloadOptions)
@@ -153,28 +154,29 @@ type deepEntry struct {
 }
 
 /*
-DecodeDeepObject decodes an object from a string representation with bracketed or dot-notation
-nested field names. For example, color[R]=100&color[G]=200&color[B]=150 or color.R=100&color.G=200.
+DecodeDeepObject decodes query arguments into the object that obj points to. The names of nested fields are in brackets
+or in dot notation, as in color[R]=100&color[G]=200&color[B]=150 or color.R=100&color.G=200.
 
-Each argument sets only the value at its path, and leaves the rest of obj as it was: a map keeps its other keys and
-a slice its other elements. Struct fields are matched by their json tag or name exactly, or for a field with the
-case:ignore option, regardless of case, dashes and underscores.
-A slice grows one element at a time, so a new index must equal the slice's length. An empty interface becomes a
-slice when its keys are the indexes 0 to n-1, and a map otherwise. For example, x[0]=a&x[1]=b&x[2]=c decodes into an
-empty interface as []any{"a", "b", "c"}.
+Each argument sets only the value at its path, and leaves the rest of the object as it was: a map keeps its other keys
+and a slice its other elements. Struct fields are matched by their json tag or name exactly, or for a field with the
+case:ignore option, regardless of case, dashes and underscores. An argument that matches no field is ignored. A slice
+grows one element at a time, so a new index must equal the slice's length. An empty interface becomes a slice when its
+keys are the indexes 0 to n-1, and a map otherwise. For example, x[0]=a&x[1]=b&x[2]=c decodes into an empty interface as
+[]any{"a", "b", "c"}.
 
-A value is parsed by the type it sets. Strings, numbers and bools are parsed directly. Any other type, and a type with
-its own UnmarshalJSON, UnmarshalText or UnmarshalJSONFrom, is decoded by encoding/json/v2, as a JSON literal and then as
-a JSON string. Only the last value of a repeated argument is used.
+A value is parsed by the type that it sets. Strings, numbers and bools are parsed directly. For any other type, and for a
+type with its own UnmarshalJSON, UnmarshalText or UnmarshalJSONFrom, the value is decoded by encoding/json/v2: true,
+false or a number as such if the type takes it, and anything else as a JSON string. A value that is itself a JSON object
+or list, such as {"a":1}, is therefore not parsed as one. Only the last value of a repeated argument is used.
 
 The value null is the null of a JSON body, which sets a pointer, map, slice or interface to nil, and any other value to
-its zero value. In a string, which cannot be nil, it is the text "null". The word in
-double quotes, "null", is the text in any type that holds text. The values [] and {} are an empty list and object in a
-type that cannot hold text, and in an element of a list other than a string, where the text is in double quotes. No
-other value is stripped of its quotes.
+its zero value. In a string, which cannot be nil, it is the text "null". The word in double quotes, "null", is the text
+in any type that holds text. The values [] and {} are an empty list and object in a type that cannot hold text, and in an
+element of a list other than a string, where the text is in double quotes. No other value is stripped of its quotes.
 
-Keys that name the same field in different notations, or a field that another key nests into, are rejected with a Bad
-Request error, and so are a key that nests more than 64 levels deep and a key or a value that is not valid UTF-8.
+These are errors with status 400: a value that does not fit its type, an index that leaves a gap in a slice, keys that
+name the same field in different notations, a key for a field that another key nests into, a key of more than 64 levels,
+and a key or a value that is not valid UTF-8. After an error, the object may be partly set.
 */
 func DecodeDeepObject(values url.Values, obj any) error {
 	if len(values) == 0 {

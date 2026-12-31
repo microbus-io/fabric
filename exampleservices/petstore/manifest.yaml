@@ -15,7 +15,7 @@ general:
     - [The Pet Store repository](https://github.com/swagger-api/swagger-petstore)
     - [The source API definition for the Pet Store](https://github.com/swagger-api/swagger-petstore/blob/master/src/main/resources/openapi.yaml)
   package: github.com/microbus-io/fabric/exampleservices/petstore
-  modifiedAt: "2026-11-23T04:43:03Z"
+  modifiedAt: "2026-12-31T02:51:28Z"
 
 configs:
   RemoteBaseURL:
@@ -36,12 +36,14 @@ functions:
     route: /pet
   GetPetById:
     signature: GetPetById(petId int64) (httpResponseBody *Pet, httpStatusCode int)
-    description: GetPetById returns a single pet.
+    description: GetPetById returns a single pet, found by its ID.
     method: GET
     route: /pet/{petId}
 
 webs:
   UploadFile:
-    description: UploadFile uploads an image of the pet.
+    description: |-
+      UploadFile uploads an image of the pet. Send the image as the body of the request, with the content type
+      application/octet-stream. The response is an ApiResponse in JSON.
     method: POST
     route: /pet/{petId}/uploadImage

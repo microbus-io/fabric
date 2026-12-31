@@ -35,16 +35,16 @@ const Name = "CreditFlow"
 const Version = 15
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `CreditFlow is an example microservice that demonstrates agentic workflow features.`
+const Description = `CreditFlow decides on applications for credit with an agentic workflow, to demonstrate what workflows can do.`
 
-// Demo serves the demo page for the credit approval workflow.
+// Demo serves a page with an application form. Submitting the form runs the CreditApproval workflow and shows its steps.
 var Demo = define.Web{ // MARKER: Demo
 	Name: "Demo",
 	Host: Hostname, Method: "ANY", Route: "/demo",
 }
 
-// SubmitCreditApplication receives a credit application and unpacks the applicant into individual workflow
-// state fields.
+// SubmitCreditApplication is the first task of the CreditApproval workflow. It copies each detail of the applicant to a
+// state field of its own, for the tasks that follow.
 var SubmitCreditApplication = define.Task{ // MARKER: SubmitCreditApplication
 	Name: "SubmitCreditApplication",
 	Host: Hostname, Method: "POST", Route: ":428/submit-credit-application",
@@ -66,7 +66,7 @@ type SubmitCreditApplicationOut struct { // MARKER: SubmitCreditApplication
 	CreditScore   int      `json:"creditScore"`
 }
 
-// VerifyCredit checks the applicant's credit score.
+// VerifyCredit verifies that the credit score of the applicant is at least 550.
 var VerifyCredit = define.Task{ // MARKER: VerifyCredit
 	Name: "VerifyCredit",
 	Host: Hostname, Method: "POST", Route: ":428/verify-credit",
@@ -83,7 +83,8 @@ type VerifyCreditOut struct { // MARKER: VerifyCredit
 	CreditVerified bool `json:"creditVerified"`
 }
 
-// VerifyEmployment checks the applicant's employment status.
+// VerifyEmployment verifies one employer of the applicant, and runs once for each. It returns 1 if the name of the
+// applicant or of the employer is missing, and 0 if not. The workflow adds up the failures.
 var VerifyEmployment = define.Task{ // MARKER: VerifyEmployment
 	Name: "VerifyEmployment",
 	Host: Hostname, Method: "POST", Route: ":428/verify-employment",
@@ -101,7 +102,8 @@ type VerifyEmploymentOut struct { // MARKER: VerifyEmployment
 	EmploymentFailuresOut int `json:"employmentFailures"`
 }
 
-// InitIdentityVerification is the entry point for the identity verification subgraph.
+// InitIdentityVerification is the first task of the IdentityVerification workflow. It does nothing itself: the
+// verifications that run in parallel need a task to start from.
 var InitIdentityVerification = define.Task{ // MARKER: InitIdentityVerification
 	Name: "InitIdentityVerification",
 	Host: Hostname, Method: "POST", Route: ":428/init-identity-verification",
@@ -120,7 +122,7 @@ type InitIdentityVerificationIn struct { // MARKER: InitIdentityVerification
 type InitIdentityVerificationOut struct { // MARKER: InitIdentityVerification
 }
 
-// VerifySSN checks the applicant's SSN.
+// VerifySSN verifies that the Social Security number has the form 123-45-6789 and does not end with 0000.
 var VerifySSN = define.Task{ // MARKER: VerifySSN
 	Name: "VerifySSN",
 	Host: Hostname, Method: "POST", Route: ":428/verify-ssn",
@@ -137,7 +139,7 @@ type VerifySSNOut struct { // MARKER: VerifySSN
 	SsnVerified bool `json:"ssnVerified"`
 }
 
-// VerifyAddress checks the applicant's address.
+// VerifyAddress verifies the address of the applicant. To simulate a failure, give an address that contains Nowhere, or none.
 var VerifyAddress = define.Task{ // MARKER: VerifyAddress
 	Name: "VerifyAddress",
 	Host: Hostname, Method: "POST", Route: ":428/verify-address",
@@ -154,7 +156,7 @@ type VerifyAddressOut struct { // MARKER: VerifyAddress
 	AddressVerified bool `json:"addressVerified"`
 }
 
-// VerifyPhoneNumber checks the applicant's phone number.
+// VerifyPhoneNumber verifies that the phone number has the form 555-123-4567 or (555) 123-4567.
 var VerifyPhoneNumber = define.Task{ // MARKER: VerifyPhoneNumber
 	Name: "VerifyPhoneNumber",
 	Host: Hostname, Method: "POST", Route: ":428/verify-phone-number",
@@ -172,7 +174,7 @@ type VerifyPhoneNumberOut struct { // MARKER: VerifyPhoneNumber
 	PhoneVerified bool `json:"phoneVerified"`
 }
 
-// IdentityDecision determines whether the applicant's identity is verified based on SSN, address, and phone checks.
+// IdentityDecision verifies the identity of the applicant if the SSN, the address and the phone number were all verified.
 var IdentityDecision = define.Task{ // MARKER: IdentityDecision
 	Name: "IdentityDecision",
 	Host: Hostname, Method: "POST", Route: ":428/identity-decision",
@@ -191,7 +193,7 @@ type IdentityDecisionOut struct { // MARKER: IdentityDecision
 	IdentityVerified bool `json:"identityVerified"`
 }
 
-// RunIdentityVerification invokes the IdentityVerification subgraph via flow.Subgraph and adopts identityVerified.
+// RunIdentityVerification runs the IdentityVerification workflow as a subgraph, and returns its result.
 var RunIdentityVerification = define.Task{ // MARKER: RunIdentityVerification
 	Name: "RunIdentityVerification",
 	Host: Hostname, Method: "POST", Route: ":428/run-identity-verification",
@@ -211,7 +213,7 @@ type RunIdentityVerificationOut struct { // MARKER: RunIdentityVerification
 	IdentityVerified bool `json:"identityVerified"`
 }
 
-// RequestMoreInfo requests additional information for the credit review and increments the review attempt counter.
+// RequestMoreInfo stands in for asking the applicant for more information, and counts how many times that was done.
 var RequestMoreInfo = define.Task{ // MARKER: RequestMoreInfo
 	Name: "RequestMoreInfo",
 	Host: Hostname, Method: "POST", Route: ":428/request-more-info",
@@ -228,9 +230,11 @@ type RequestMoreInfoOut struct { // MARKER: RequestMoreInfo
 	ReviewAttemptsOut int `json:"reviewAttempts"`
 }
 
-// ReviewCredit performs a manual review of borderline credit scores. For very borderline scores (550-579)
-// it requests more info up to 2 times before approving; scores of 580+ are approved. Credit that was not
-// verified, because the score is below 550 or its check failed, is rejected.
+/*
+ReviewCredit reviews the credit score of the applicant. It rejects credit that was not verified, because the score is below
+550 or its check failed, and approves a score of 580 or more. For a score between the two, it requests more information
+twice, and then approves.
+*/
 var ReviewCredit = define.Task{ // MARKER: ReviewCredit
 	Name: "ReviewCredit",
 	Host: Hostname, Method: "POST", Route: ":428/review-credit",
@@ -249,7 +253,8 @@ type ReviewCreditOut struct { // MARKER: ReviewCredit
 	CreditVerifiedOut bool `json:"creditVerified"`
 }
 
-// HandleCreditError handles a credit verification error by setting creditVerified to false.
+// HandleCreditError runs if VerifyCredit fails with an error. It treats the credit as not verified, so that the workflow
+// goes on.
 var HandleCreditError = define.Task{ // MARKER: HandleCreditError
 	Name: "HandleCreditError",
 	Host: Hostname, Method: "POST", Route: ":428/handle-credit-error",
@@ -266,7 +271,7 @@ type HandleCreditErrorOut struct { // MARKER: HandleCreditError
 	CreditVerified bool `json:"creditVerified"`
 }
 
-// Decision determines whether to approve the credit application based on verification results.
+// Decision approves the application if the credit, all the employers and the identity of the applicant were verified.
 var Decision = define.Task{ // MARKER: Decision
 	Name: "Decision",
 	Host: Hostname, Method: "POST", Route: ":428/decision",
@@ -285,7 +290,7 @@ type DecisionOut struct { // MARKER: Decision
 	Approved bool `json:"approved"`
 }
 
-// IdentityVerification defines the workflow graph for the identity verification process.
+// IdentityVerification verifies the identity of a person by their SSN, address and phone number, in parallel.
 var IdentityVerification = define.Workflow{ // MARKER: IdentityVerification
 	Name: "IdentityVerification",
 	Host: Hostname, Method: "GET", Route: ":428/identity-verification",
@@ -305,7 +310,8 @@ type IdentityVerificationOut struct { // MARKER: IdentityVerification
 	IdentityVerified bool `json:"identityVerified"`
 }
 
-// CreditApproval defines the workflow graph for the full credit approval process.
+// CreditApproval decides whether to approve an application for credit. It verifies the credit score, the employers and the
+// identity of the applicant in parallel, reviews the credit, and approves the application if everything was verified.
 var CreditApproval = define.Workflow{ // MARKER: CreditApproval
 	Name: "CreditApproval",
 	Host: Hostname, Method: "GET", Route: ":428/credit-approval",

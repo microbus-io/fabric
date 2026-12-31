@@ -210,8 +210,8 @@ func marshalSubgraph(flow *workflow.Flow, url string, in any, out any) (yield bo
 }
 
 /*
-Demo serves the human-in-the-loop demo page that drives the BookFlight workflow, presenting each proposed
-flight and resuming the parked flow with the traveler's accept or keep-searching decision.
+Demo serves a web page for booking a flight with the BookFlight workflow. The page shows one proposed flight at a
+time, for the traveler to accept or to keep searching.
 */
 func (_c Client) Demo(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Demo
 	if method == "" {
@@ -232,8 +232,8 @@ func (_c Client) Demo(ctx context.Context, method string, relativeURL string, bo
 }
 
 /*
-Demo serves the human-in-the-loop demo page that drives the BookFlight workflow, presenting each proposed
-flight and resuming the parked flow with the traveler's accept or keep-searching decision.
+Demo serves a web page for booking a flight with the BookFlight workflow. The page shows one proposed flight at a
+time, for the traveler to accept or to keep searching.
 */
 func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Demo
 	if method == "" {
@@ -254,7 +254,7 @@ func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL s
 }
 
 /*
-SearchFlights looks up the flights serving a route and seeds the candidate list for the workflow to propose.
+SearchFlights finds the flights between two cities, for the workflow to propose one at a time.
 */
 func (_c Executor) SearchFlights(ctx context.Context, origin string, destination string) (candidates []Flight, flightIndex int, err error) { // MARKER: SearchFlights
 	var _out SearchFlightsOut
@@ -263,7 +263,7 @@ func (_c Executor) SearchFlights(ctx context.Context, origin string, destination
 }
 
 /*
-ProposeFlight selects the candidate at the current index, or marks the search exhausted when the list runs out.
+ProposeFlight picks the next flight to propose, or reports that none is left.
 */
 func (_c Executor) ProposeFlight(ctx context.Context, candidates []Flight, flightIndex int) (currentFlight Flight, exhausted bool, err error) { // MARKER: ProposeFlight
 	var _out ProposeFlightOut
@@ -272,8 +272,8 @@ func (_c Executor) ProposeFlight(ctx context.Context, candidates []Flight, fligh
 }
 
 /*
-AwaitDecision parks the flow on a human accept/keep-searching decision for the proposed flight and advances
-to the next candidate when the traveler keeps searching.
+AwaitDecision pauses the workflow until the traveler accepts the proposed flight or decides to keep searching, which
+sends the workflow back to propose the next flight.
 */
 func (_c Executor) AwaitDecision(ctx context.Context, currentFlight Flight, flightIndex int) (accepted bool, flightIndexOut int, err error) { // MARKER: AwaitDecision
 	var _out AwaitDecisionOut
@@ -282,7 +282,8 @@ func (_c Executor) AwaitDecision(ctx context.Context, currentFlight Flight, flig
 }
 
 /*
-ChooseSeat delegates seat selection for the accepted flight to the ChooseSeatAgent child workflow.
+ChooseSeat runs the ChooseSeatAgent workflow to choose a seat on the accepted flight. If that workflow fails, such as
+when no LLM provider is configured, ChooseSeat takes the first available seat.
 */
 func (_c Executor) ChooseSeat(ctx context.Context, seatPreference string, currentFlight Flight) (seat string, err error) { // MARKER: ChooseSeat
 	var _out ChooseSeatOut
@@ -291,7 +292,7 @@ func (_c Executor) ChooseSeat(ctx context.Context, seatPreference string, curren
 }
 
 /*
-ConfirmBooking finalizes the booking of the accepted flight and chosen seat into a confirmation.
+ConfirmBooking confirms the booking of the accepted flight and the chosen seat.
 */
 func (_c Executor) ConfirmBooking(ctx context.Context, currentFlight Flight, seat string) (confirmation string, airline string, flightNo string, err error) { // MARKER: ConfirmBooking
 	var _out ConfirmBookingOut
@@ -300,8 +301,8 @@ func (_c Executor) ConfirmBooking(ctx context.Context, currentFlight Flight, sea
 }
 
 /*
-NoFlights ends the workflow with a not-booked message when no flight is available or every candidate is
-declined.
+NoFlights ends the workflow without a booking, when there are no flights between the cities or the traveler declined
+them all.
 */
 func (_c Executor) NoFlights(ctx context.Context) (confirmation string, err error) { // MARKER: NoFlights
 	var _out NoFlightsOut
@@ -319,9 +320,10 @@ func (_c Executor) PickSeat(ctx context.Context, seatPreference string, availabl
 }
 
 /*
-BookFlight is the top-level agentic workflow. It searches the route, then loops proposing one candidate flight
-at a time and parking on a human accept/keep-searching decision via Interrupt. On acceptance it invokes the
-ChooseSeatAgent child workflow as an isolated subgraph to pick a seat, then confirms the booking.
+BookFlight books a flight between two cities, with a human in the loop. It proposes one flight at a time, and each
+time pauses with the flight in its interrupt payload. Resume it with {"accepted": true} to book that flight, or with
+{"accepted": false} to go on to the next one. Once a flight is accepted, BookFlight chooses a seat by the traveler's
+preference and returns the confirmation. If there are no flights left to propose, it completes without a booking.
 */
 func (_c Executor) BookFlight(ctx context.Context, origin string, destination string, seatPreference string) (confirmation string, airline string, flightNo string, seat string, status string, err error) { // MARKER: BookFlight
 	var _out BookFlightOut
@@ -330,9 +332,10 @@ func (_c Executor) BookFlight(ctx context.Context, origin string, destination st
 }
 
 /*
-BookFlight is the top-level agentic workflow. It searches the route, then loops proposing one candidate flight
-at a time and parking on a human accept/keep-searching decision via Interrupt. On acceptance it invokes the
-ChooseSeatAgent child workflow as an isolated subgraph to pick a seat, then confirms the booking.
+BookFlight books a flight between two cities, with a human in the loop. It proposes one flight at a time, and each
+time pauses with the flight in its interrupt payload. Resume it with {"accepted": true} to book that flight, or with
+{"accepted": false} to go on to the next one. Once a flight is accepted, BookFlight chooses a seat by the traveler's
+preference and returns the confirmation. If there are no flights left to propose, it completes without a booking.
 */
 func (_sg Subgraph) BookFlight(ctx context.Context, origin string, destination string, seatPreference string) (confirmation string, airline string, flightNo string, seat string, yield bool, err error) { // MARKER: BookFlight
 	var _out BookFlightOut
@@ -344,8 +347,8 @@ func (_sg Subgraph) BookFlight(ctx context.Context, origin string, destination s
 }
 
 /*
-ChooseSeatAgent is a child workflow that selects a single seat from a flight's available seats to match a
-natural-language preference. It is invoked as an isolated subgraph by the BookFlight workflow's ChooseSeat task.
+ChooseSeatAgent has an LLM choose the available seat that best matches a preference given in natural language. The
+BookFlight workflow runs it as a subgraph.
 */
 func (_c Executor) ChooseSeatAgent(ctx context.Context, seatPreference string, availableSeats []string) (seat string, status string, err error) { // MARKER: ChooseSeatAgent
 	var _out ChooseSeatAgentOut
@@ -354,8 +357,8 @@ func (_c Executor) ChooseSeatAgent(ctx context.Context, seatPreference string, a
 }
 
 /*
-ChooseSeatAgent is a child workflow that selects a single seat from a flight's available seats to match a
-natural-language preference. It is invoked as an isolated subgraph by the BookFlight workflow's ChooseSeat task.
+ChooseSeatAgent has an LLM choose the available seat that best matches a preference given in natural language. The
+BookFlight workflow runs it as a subgraph.
 */
 func (_sg Subgraph) ChooseSeatAgent(ctx context.Context, seatPreference string, availableSeats []string) (seat string, yield bool, err error) { // MARKER: ChooseSeatAgent
 	var _out ChooseSeatAgentOut

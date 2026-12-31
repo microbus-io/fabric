@@ -49,6 +49,9 @@ func MarshalPayload(w io.Writer, payload any) error {
 UnmarshalPayload reads the payload of a request or a response between microservices, as [MarshalPayload] writes it:
 JSON, with encoding/json/v2 and a time.Duration as an integer of nanoseconds. It reads to the end of the reader, and
 fails on anything after the value.
+
+The error has no status code of its own. A web handler that reads the body of a request this way should add one to the
+error that it returns, such as 400, or else its caller gets a 500.
 */
 func UnmarshalPayload(r io.Reader, payload any) error {
 	return errors.Trace(json.UnmarshalRead(r, payload, payloadOptions))

@@ -16,7 +16,7 @@ limitations under the License.
 
 package calculatorapi
 
-// Point is a 2D (X,Y) coordinate.
+// Point is a point in the plane. It shows how an endpoint takes a type that its api package defines.
 type Point struct {
 	X float64 `json:"x" jsonschema_description:"X coordinate" jsonschema:"example=6"`
 	Y float64 `json:"y" jsonschema_description:"Y coordinate" jsonschema:"example=8"`

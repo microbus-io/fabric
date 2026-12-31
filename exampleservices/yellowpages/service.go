@@ -52,7 +52,8 @@ const personColumns = "id, first_name, last_name, email, birthday, created_at, u
 /*
 Service implements the yellowpages.example microservice.
 
-YellowPages persists persons in a SQL database.
+YellowPages is an example of a microservice that keeps its data in a SQL database. It is a directory of persons, with
+their names, emails and birthdays.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -133,7 +134,8 @@ func writeError(cause error) error {
 }
 
 /*
-Create creates a new person, returning its key.
+Create adds a person to the directory and returns the key of the new person. It fails with a 409 error if another
+person has the same email.
 */
 func (svc *Service) Create(ctx context.Context, person *yellowpagesapi.Person) (key int, err error) { // MARKER: Create
 	if person == nil {
@@ -166,7 +168,9 @@ func (svc *Service) Load(ctx context.Context, key int) (person *yellowpagesapi.P
 }
 
 /*
-Store updates an existing person, identified by its key, and reports whether it was found.
+Store updates an existing person, identified by its key, and reports whether it was found. It replaces all of the
+person's details, so load the person first to change only some of them. It fails with a 409 error if another person
+has the same email.
 */
 func (svc *Service) Store(ctx context.Context, person *yellowpagesapi.Person) (stored bool, err error) { // MARKER: Store
 	if person == nil {
@@ -211,7 +215,8 @@ func (svc *Service) Delete(ctx context.Context, key int) (deleted bool, err erro
 }
 
 /*
-List returns the persons matching the query, ordered by key.
+List returns the persons matching the query, ordered by key. Use it to look up a person by name or email, or to page
+through all persons.
 */
 func (svc *Service) List(ctx context.Context, query yellowpagesapi.Query) (persons []*yellowpagesapi.Person, err error) { // MARKER: List
 	var where []string
@@ -255,7 +260,8 @@ func (svc *Service) List(ctx context.Context, query yellowpagesapi.Query) (perso
 }
 
 /*
-CreateREST creates a new person via REST, returning its key.
+CreateREST adds a person to the directory. It responds with the key of the new person and status 201, or with status
+409 if another person has the same email.
 */
 func (svc *Service) CreateREST(ctx context.Context, httpRequestBody *yellowpagesapi.Person) (key int, httpStatusCode int, err error) { // MARKER: CreateREST
 	key, err = svc.Create(ctx, httpRequestBody)
@@ -266,7 +272,7 @@ func (svc *Service) CreateREST(ctx context.Context, httpRequestBody *yellowpages
 }
 
 /*
-LoadREST loads a person by key via REST.
+LoadREST returns the person with the given key, or responds with status 404 if there is none.
 */
 func (svc *Service) LoadREST(ctx context.Context, personKey int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error) { // MARKER: LoadREST
 	person, found, err := svc.Load(ctx, personKey)
@@ -280,7 +286,8 @@ func (svc *Service) LoadREST(ctx context.Context, personKey int) (httpResponseBo
 }
 
 /*
-StoreREST updates an existing person via REST.
+StoreREST updates the person with the given key, and replaces all of the person's details. It responds with status
+204, with status 404 if there is no such person, or with status 409 if another person has the same email.
 */
 func (svc *Service) StoreREST(ctx context.Context, personKey int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error) { // MARKER: StoreREST
 	if httpRequestBody == nil {
@@ -298,7 +305,8 @@ func (svc *Service) StoreREST(ctx context.Context, personKey int, httpRequestBod
 }
 
 /*
-DeleteREST deletes an existing person via REST.
+DeleteREST deletes the person with the given key. It responds with status 204, or with status 404 if there is no such
+person.
 */
 func (svc *Service) DeleteREST(ctx context.Context, personKey int) (httpStatusCode int, err error) { // MARKER: DeleteREST
 	deleted, err := svc.Delete(ctx, personKey)
@@ -312,7 +320,8 @@ func (svc *Service) DeleteREST(ctx context.Context, personKey int) (httpStatusCo
 }
 
 /*
-ListREST lists persons matching the query via REST.
+ListREST returns the persons matching the query, ordered by key. Use it to look up a person by name or email, or to
+page through all persons.
 */
 func (svc *Service) ListREST(ctx context.Context, q yellowpagesapi.Query) (httpResponseBody []*yellowpagesapi.Person, httpStatusCode int, err error) { // MARKER: ListREST
 	persons, err := svc.List(ctx, q)

@@ -34,9 +34,9 @@ const Name = "EventSource"
 const Version = 273
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `The event source microservice fires events that are caught by the event sink microservice.`
+const Description = `EventSource is an example of a microservice that fires events. It fires one before and one after a user registers, for other microservices to react to.`
 
-// OnAllowRegister is triggered before registration to check if any sink blocks it.
+// OnAllowRegister is fired before a user is registered, so that any event sink can block the registration.
 var OnAllowRegister = define.OutboundEvent{ // MARKER: OnAllowRegister
 	Name: "OnAllowRegister",
 	Host: Hostname, Method: "POST", Route: ":417/on-allow-register",
@@ -53,7 +53,7 @@ type OnAllowRegisterOut struct { // MARKER: OnAllowRegister
 	Allow bool `json:"allow" jsonschema_description:"Allow is false to block the registration"`
 }
 
-// OnRegistered is triggered after successful registration.
+// OnRegistered is fired after a user is registered. The registration does not wait for the event sinks to handle it.
 var OnRegistered = define.OutboundEvent{ // MARKER: OnRegistered
 	Name: "OnRegistered",
 	Host: Hostname, Method: "POST", Route: ":417/on-registered",
@@ -69,7 +69,7 @@ type OnRegisteredIn struct { // MARKER: OnRegistered
 type OnRegisteredOut struct { // MARKER: OnRegistered
 }
 
-// Register attempts to register a new user.
+// Register registers a new user by email, unless an event sink blocks the registration.
 var Register = define.Function{ // MARKER: Register
 	Name: "Register",
 	Host: Hostname, Method: "ANY", Route: ":443/register",

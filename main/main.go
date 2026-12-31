@@ -61,7 +61,7 @@ import (
 )
 
 /*
-main runs the example microservices.
+main runs an application with the core microservices and the examples.
 */
 func main() {
 	app := application.New()
@@ -96,13 +96,14 @@ func main() {
 		litellm.NewService(),
 	)
 	app.Add(
+		// Development microservices
 		agentstudio.NewService(),
 	)
 	app.Add(
 		// Example microservices
 		helloworld.NewService(),
 		hello.NewService(),
-		messaging.NewService(),
+		messaging.NewService(), // Three instances, to demonstrate load balancing and multicast
 		messaging.NewService(),
 		messaging.NewService(),
 		calculator.NewService(),

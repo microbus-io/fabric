@@ -46,7 +46,8 @@ var (
 /*
 Service implements the chatbox.example microservice.
 
-Chatbox is a demo LLM provider that pattern-matches user messages to demonstrate the tool-calling flow.
+Chatbox is a simulated LLM provider that needs no API key. It answers simple math questions, to demonstrate how an LLM
+calls tools.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -77,8 +78,12 @@ var opMap = map[string]string{
 }
 
 /*
-Turn executes a single LLM turn using the chatbox demo provider.
-It pattern-matches math questions and generates tool calls to the calculator.
+Turn sends a conversation to the simulated model for a single reply, without running the tools that the model calls. It is
+meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too, and name chatbox.example as
+the provider, since llm.core does not choose it by itself.
+
+The model replies to a math question, such as "what is 6 * 7", with a call to the calculator if it is one of the tools,
+and with the answer if not.
 */
 func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) { // MARKER: Turn
 	usage = llmapi.Usage{Model: model, Turns: 1}
@@ -167,7 +172,8 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 }
 
 /*
-Demo serves the interactive demo page for the chatbox.
+Demo serves a page on which to chat with the simulated model or with a real one. The page posts each message to the same
+URL, and gets the conversation back as JSON.
 */
 func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Demo
 	if r.Method == "GET" {
@@ -175,7 +181,7 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 		return errors.Trace(err)
 	}
 
-	// POST: process the chat message via the LLM service
+	// The page posted a message
 	err = r.ParseForm()
 	if err != nil {
 		return errors.Trace(err, http.StatusBadRequest)
@@ -193,7 +199,7 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 		model = "chatbox-default"
 	}
 
-	// Call the LLM service's Chat endpoint with the calculator as a tool.
+	// Let the model use the calculator as a tool. The Chat endpoint of llm.core runs the tools that the model calls
 	items := []llmapi.Item{llmapi.NewMessage("user", userMessage).AsItem()}
 	tools := []string{calculatorapi.Arithmetic.MethodURL()}
 	result, _, _, err := llmapi.NewClient(svc).Chat(r.Context(), provider, model, items, tools, nil)

@@ -14,6 +14,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+/*
+Package middleware has the middleware with which the HTTP ingress processes requests on their way to a microservice and
+responses on their way back, and the [Chain] that holds them. Use it to customize the default chain of the ingress, or as
+building blocks of middleware of your own.
+*/
 package middleware
 
 import (
@@ -22,8 +27,10 @@ import (
 	"github.com/microbus-io/fabric/connector"
 )
 
-// Middleware returns a function that can pre or post process the request or response.
-// The processor should generally call the next function in the chain.
+// Middleware wraps the next handler of a chain in a handler that can process the request before it calls next, and the
+// response after next returns. A handler that does not call next ends the chain, with the response that it writes or the
+// error that it returns. The ingress sends the response only once the whole chain returned, so a handler can still change
+// the headers after it calls next.
 type Middleware func(next connector.HTTPHandler) connector.HTTPHandler
 
 type link struct {
@@ -31,8 +38,8 @@ type link struct {
 	mw   Middleware
 }
 
-// Chain is an ordered collection of named middleware.
-// The chain allows locating middleware by a name. It is advised to use a unique name for each middleware.
+// Chain is an ordered collection of named middleware, of which the first is the first to process a request.
+// Middleware is located by its name, regardless of case, so give each middleware a unique name.
 type Chain struct {
 	links []link
 }
@@ -47,7 +54,7 @@ func (ch *Chain) Prepend(name string, mw Middleware) {
 	ch.links = append([]link{{name: name, mw: mw}}, ch.links...)
 }
 
-// InsertAfter inserts a middleware after the first occurrence of the named middleware, if found.
+// InsertAfter inserts a middleware after the first occurrence of the named middleware, and reports whether it was found.
 func (ch *Chain) InsertAfter(afterName string, name string, mw Middleware) (ok bool) {
 	foundAt := ch.locate(afterName)
 	if foundAt >= 0 {
@@ -60,7 +67,7 @@ func (ch *Chain) InsertAfter(afterName string, name string, mw Middleware) (ok b
 	return foundAt >= 0
 }
 
-// InsertBefore inserts a middleware before the first occurrence of the named middleware, if found.
+// InsertBefore inserts a middleware before the first occurrence of the named middleware, and reports whether it was found.
 func (ch *Chain) InsertBefore(beforeName string, name string, mw Middleware) (ok bool) {
 	foundAt := ch.locate(beforeName)
 	if foundAt >= 0 {
@@ -73,7 +80,7 @@ func (ch *Chain) InsertBefore(beforeName string, name string, mw Middleware) (ok
 	return foundAt >= 0
 }
 
-// Delete removes the first occurrence of the named middleware, if found.
+// Delete removes the first occurrence of the named middleware, and reports whether it was found.
 func (ch *Chain) Delete(name string) (ok bool) {
 	foundAt := ch.locate(name)
 	if foundAt >= 0 {
@@ -82,7 +89,8 @@ func (ch *Chain) Delete(name string) (ok bool) {
 	return foundAt >= 0
 }
 
-// Replace replaces the first occurrence of the named middleware, if found.
+// Replace replaces the first occurrence of the named middleware, and reports whether it was found. The new middleware has
+// the name that is given.
 func (ch *Chain) Replace(name string, mw Middleware) (ok bool) {
 	foundAt := ch.locate(name)
 	if foundAt >= 0 {
@@ -91,7 +99,7 @@ func (ch *Chain) Replace(name string, mw Middleware) (ok bool) {
 	return foundAt >= 0
 }
 
-// Exists indicates if a middleware with the given name exists in the chain.
+// Exists reports whether a middleware with the given name is in the chain.
 func (ch *Chain) Exists(name string) (ok bool) {
 	return ch.locate(name) >= 0
 }
@@ -106,7 +114,7 @@ func (ch *Chain) locate(name string) int {
 	return -1
 }
 
-// String returns the names of the middleware in the chain, in order of their appearance.
+// String returns the names of the middleware in the chain, in their order, separated by arrows.
 func (ch *Chain) String() string {
 	var sb strings.Builder
 	for i := range ch.links {
@@ -118,7 +126,7 @@ func (ch *Chain) String() string {
 	return sb.String()
 }
 
-// Handlers returns the ordered list of middleware handlers.
+// Handlers returns the middleware of the chain, in their order.
 func (ch *Chain) Handlers() (handlers []Middleware) {
 	handlers = make([]Middleware, len(ch.links))
 	for i := range ch.links {

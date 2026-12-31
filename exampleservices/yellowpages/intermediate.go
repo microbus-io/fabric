@@ -110,7 +110,8 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Create
 		yellowpagesapi.Create.Name, svc.doCreate,
 		sub.At(yellowpagesapi.Create.Method, yellowpagesapi.Create.Route),
-		sub.Description(`Create creates a new person, returning its key.`),
+		sub.Description(`Create adds a person to the directory and returns the key of the new person. It fails with a 409 error if another
+person has the same email.`),
 		sub.Function(yellowpagesapi.CreateIn{}, yellowpagesapi.CreateOut{}),
 	)
 	svc.Subscribe( // MARKER: Load
@@ -122,7 +123,9 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Store
 		yellowpagesapi.Store.Name, svc.doStore,
 		sub.At(yellowpagesapi.Store.Method, yellowpagesapi.Store.Route),
-		sub.Description(`Store updates an existing person, identified by its key, and reports whether it was found.`),
+		sub.Description(`Store updates an existing person, identified by its key, and reports whether it was found. It replaces all of the
+person's details, so load the person first to change only some of them. It fails with a 409 error if another person
+has the same email.`),
 		sub.Function(yellowpagesapi.StoreIn{}, yellowpagesapi.StoreOut{}),
 	)
 	svc.Subscribe( // MARKER: Delete
@@ -134,37 +137,42 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: List
 		yellowpagesapi.List.Name, svc.doList,
 		sub.At(yellowpagesapi.List.Method, yellowpagesapi.List.Route),
-		sub.Description(`List returns the persons matching the query, ordered by key.`),
+		sub.Description(`List returns the persons matching the query, ordered by key. Use it to look up a person by name or email, or to page
+through all persons.`),
 		sub.Function(yellowpagesapi.ListIn{}, yellowpagesapi.ListOut{}),
 	)
 	svc.Subscribe( // MARKER: CreateREST
 		yellowpagesapi.CreateREST.Name, svc.doCreateREST,
 		sub.At(yellowpagesapi.CreateREST.Method, yellowpagesapi.CreateREST.Route),
-		sub.Description(`CreateREST creates a new person via REST, returning its key.`),
+		sub.Description(`CreateREST adds a person to the directory. It responds with the key of the new person and status 201, or with status
+409 if another person has the same email.`),
 		sub.Function(yellowpagesapi.CreateRESTIn{}, yellowpagesapi.CreateRESTOut{}),
 	)
 	svc.Subscribe( // MARKER: LoadREST
 		yellowpagesapi.LoadREST.Name, svc.doLoadREST,
 		sub.At(yellowpagesapi.LoadREST.Method, yellowpagesapi.LoadREST.Route),
-		sub.Description(`LoadREST loads a person by key via REST.`),
+		sub.Description(`LoadREST returns the person with the given key, or responds with status 404 if there is none.`),
 		sub.Function(yellowpagesapi.LoadRESTIn{}, yellowpagesapi.LoadRESTOut{}),
 	)
 	svc.Subscribe( // MARKER: StoreREST
 		yellowpagesapi.StoreREST.Name, svc.doStoreREST,
 		sub.At(yellowpagesapi.StoreREST.Method, yellowpagesapi.StoreREST.Route),
-		sub.Description(`StoreREST updates an existing person via REST.`),
+		sub.Description(`StoreREST updates the person with the given key, and replaces all of the person's details. It responds with status
+204, with status 404 if there is no such person, or with status 409 if another person has the same email.`),
 		sub.Function(yellowpagesapi.StoreRESTIn{}, yellowpagesapi.StoreRESTOut{}),
 	)
 	svc.Subscribe( // MARKER: DeleteREST
 		yellowpagesapi.DeleteREST.Name, svc.doDeleteREST,
 		sub.At(yellowpagesapi.DeleteREST.Method, yellowpagesapi.DeleteREST.Route),
-		sub.Description(`DeleteREST deletes an existing person via REST.`),
+		sub.Description(`DeleteREST deletes the person with the given key. It responds with status 204, or with status 404 if there is no such
+person.`),
 		sub.Function(yellowpagesapi.DeleteRESTIn{}, yellowpagesapi.DeleteRESTOut{}),
 	)
 	svc.Subscribe( // MARKER: ListREST
 		yellowpagesapi.ListREST.Name, svc.doListREST,
 		sub.At(yellowpagesapi.ListREST.Method, yellowpagesapi.ListREST.Route),
-		sub.Description(`ListREST lists persons matching the query via REST.`),
+		sub.Description(`ListREST returns the persons matching the query, ordered by key. Use it to look up a person by name or email, or to
+page through all persons.`),
 		sub.Function(yellowpagesapi.ListRESTIn{}, yellowpagesapi.ListRESTOut{}),
 	)
 	svc.Subscribe( // MARKER: Demo
@@ -175,7 +183,8 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	)
 	svc.DefineConfig( // MARKER: SQLDataSourceName
 		yellowpagesapi.SQLDataSourceName.Name,
-		cfg.Description(`SQLDataSourceName is the connection string of the SQL database.`),
+		cfg.Description(`SQLDataSourceName is the connection string of the SQL database. If it is empty, a LOCAL deployment keeps the data in the
+file local.sqlite in the working directory.`),
 		cfg.Secret(),
 	)
 
@@ -342,7 +351,8 @@ func (svc *Intermediate) doListREST(w http.ResponseWriter, r *http.Request) (err
 }
 
 /*
-SQLDataSourceName is the connection string of the SQL database.
+SQLDataSourceName is the connection string of the SQL database. If it is empty, a LOCAL deployment keeps the data in the
+file local.sqlite in the working directory.
 */
 func (svc *Intermediate) SQLDataSourceName() (value string) { // MARKER: SQLDataSourceName
 	return svc.Config(yellowpagesapi.SQLDataSourceName.Name)

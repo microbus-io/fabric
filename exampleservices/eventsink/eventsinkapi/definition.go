@@ -35,9 +35,9 @@ const Name = "EventSink"
 const Version = 264
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `The event sink microservice handles events that are fired by the event source microservice.`
+const Description = `EventSink is an example of a microservice that reacts to the events of another. It handles the events that the event source microservice fires when a user registers.`
 
-// Registered returns the list of registered users.
+// Registered returns the emails of the registered users.
 var Registered = define.Function{ // MARKER: Registered
 	Name: "Registered",
 	Host: Hostname, Method: "ANY", Route: ":443/registered",
@@ -53,13 +53,14 @@ type RegisteredOut struct { // MARKER: Registered
 	Emails []string `json:"emails" jsonschema_description:"Emails are the addresses of the registered users"`
 }
 
-// OnAllowRegister blocks registrations from gmail and hotmail domains, and of emails that are already registered.
+// OnAllowRegister blocks the registration of an email that is invalid, already registered, or in the gmail.com or
+// hotmail.com domains.
 var OnAllowRegister = define.InboundEvent{ // MARKER: OnAllowRegister
 	Name:   "OnAllowRegister",
 	Source: eventsourceapi.OnAllowRegister,
 }
 
-// OnRegistered keeps track of registrations.
+// OnRegistered adds the email to the list of registered users.
 var OnRegistered = define.InboundEvent{ // MARKER: OnRegistered
 	Name:   "OnRegistered",
 	Source: eventsourceapi.OnRegistered,

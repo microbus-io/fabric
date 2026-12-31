@@ -156,7 +156,9 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 /*
-Embed returns the sentence-embedding vector for the input text.
+Embed returns the sentence embedding of a text, a vector that represents its meaning. Use it to search or group texts
+by meaning. To compare two texts, use Similarity instead. Embed is available once Python is initialized on the demo
+page.
 */
 func (_c Client) Embed(ctx context.Context, text string) (vector []float64, err error) { // MARKER: Embed
 	_in := EmbedIn{Text: text}
@@ -175,7 +177,9 @@ func (_res *EmbedResponse) Get() (vector []float64, err error) { // MARKER: Embe
 }
 
 /*
-Embed returns the sentence-embedding vector for the input text.
+Embed returns the sentence embedding of a text, a vector that represents its meaning. Use it to search or group texts
+by meaning. To compare two texts, use Similarity instead. Embed is available once Python is initialized on the demo
+page.
 */
 func (_c MulticastClient) Embed(ctx context.Context, text string) iter.Seq[*EmbedResponse] { // MARKER: Embed
 	_in := EmbedIn{Text: text}
@@ -193,7 +197,8 @@ func (_c MulticastClient) Embed(ctx context.Context, text string) iter.Seq[*Embe
 }
 
 /*
-Similarity returns the cosine similarity between the embeddings of strings a and b.
+Similarity returns how close two texts are in meaning, as the cosine similarity of their embeddings. A higher score
+means that they are closer. Similarity is available once Python is initialized on the demo page.
 */
 func (_c Client) Similarity(ctx context.Context, a string, b string) (score float64, err error) { // MARKER: Similarity
 	_in := SimilarityIn{A: a, B: b}
@@ -212,7 +217,8 @@ func (_res *SimilarityResponse) Get() (score float64, err error) { // MARKER: Si
 }
 
 /*
-Similarity returns the cosine similarity between the embeddings of strings a and b.
+Similarity returns how close two texts are in meaning, as the cosine similarity of their embeddings. A higher score
+means that they are closer. Similarity is available once Python is initialized on the demo page.
 */
 func (_c MulticastClient) Similarity(ctx context.Context, a string, b string) iter.Seq[*SimilarityResponse] { // MARKER: Similarity
 	_in := SimilarityIn{A: a, B: b}
@@ -230,7 +236,7 @@ func (_c MulticastClient) Similarity(ctx context.Context, a string, b string) it
 }
 
 /*
-Demo serves the interactive demo page for the embedder.
+Demo serves a web page on which to initialize Python and try out Embed and Similarity.
 */
 func (_c Client) Demo(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Demo
 	if method == "" {
@@ -251,7 +257,7 @@ func (_c Client) Demo(ctx context.Context, method string, relativeURL string, bo
 }
 
 /*
-Demo serves the interactive demo page for the embedder.
+Demo serves a web page on which to initialize Python and try out Embed and Similarity.
 */
 func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Demo
 	if method == "" {
@@ -272,8 +278,9 @@ func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL s
 }
 
 /*
-DemoInit kicks off Python venv allocation in the background. It is idempotent: a second call while
-initialization is pending or already ready returns the current status without restarting.
+DemoInit starts Python in the background and responds with the status, without waiting for Python to be ready. If
+Python is starting or ready already, DemoInit only responds with the status. Call it again to retry a start that
+failed.
 */
 func (_c Client) DemoInit(ctx context.Context, relativeURL string, body any) (res *http.Response, err error) { // MARKER: DemoInit
 	return _c.svc.Request(
@@ -288,8 +295,9 @@ func (_c Client) DemoInit(ctx context.Context, relativeURL string, body any) (re
 }
 
 /*
-DemoInit kicks off Python venv allocation in the background. It is idempotent: a second call while
-initialization is pending or already ready returns the current status without restarting.
+DemoInit starts Python in the background and responds with the status, without waiting for Python to be ready. If
+Python is starting or ready already, DemoInit only responds with the status. Call it again to retry a start that
+failed.
 */
 func (_c MulticastClient) DemoInit(ctx context.Context, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: DemoInit
 	return _c.svc.Publish(
@@ -304,15 +312,9 @@ func (_c MulticastClient) DemoInit(ctx context.Context, relativeURL string, body
 }
 
 /*
-DemoStatus is a long-poll endpoint reporting venv initialization status and tailed logs. The client
-passes its last-seen ETag via If-None-Match; the server snapshots the current status and logs, hashes
-them into an ETag, and:
-  - returns 200 with the new ETag and body if the snapshot differs;
-  - holds the connection (polling every 500ms) until the snapshot changes;
-  - returns 204 No Content when the request is within ~1s of its deadline without any change, so the
-    client can immediately re-issue the request with the same ETag.
-
-A fresh client (no If-None-Match) gets the current snapshot back on the first iteration.
+DemoStatus reports the status of Python and its latest output, as a long poll. Send the ETag of the last response in
+the If-None-Match header, and DemoStatus waits for a change before it responds. If nothing changes, it responds with
+a 204 shortly before the request times out, and the client can ask again. Without the header, it responds at once.
 */
 func (_c Client) DemoStatus(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: DemoStatus
 	return _c.svc.Request(
@@ -326,15 +328,9 @@ func (_c Client) DemoStatus(ctx context.Context, relativeURL string) (res *http.
 }
 
 /*
-DemoStatus is a long-poll endpoint reporting venv initialization status and tailed logs. The client
-passes its last-seen ETag via If-None-Match; the server snapshots the current status and logs, hashes
-them into an ETag, and:
-  - returns 200 with the new ETag and body if the snapshot differs;
-  - holds the connection (polling every 500ms) until the snapshot changes;
-  - returns 204 No Content when the request is within ~1s of its deadline without any change, so the
-    client can immediately re-issue the request with the same ETag.
-
-A fresh client (no If-None-Match) gets the current snapshot back on the first iteration.
+DemoStatus reports the status of Python and its latest output, as a long poll. Send the ETag of the last response in
+the If-None-Match header, and DemoStatus waits for a change before it responds. If nothing changes, it responds with
+a 204 shortly before the request times out, and the client can ask again. Without the header, it responds at once.
 */
 func (_c MulticastClient) DemoStatus(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: DemoStatus
 	return _c.svc.Publish(

@@ -36,8 +36,8 @@ var compressCodings = []string{"br", "gzip", "deflate"}
 /*
 Compress returns a middleware that compresses a response of 1KB or more using brotli, gzip or deflate, whichever the
 request's Accept-Encoding gives the highest quality, preferring them in that order when the qualities are equal.
-It leaves alone a response that is already encoded, is an image other than SVG, video or audio, is part of a range,
-carries a digest of its content, or forbids the change with Cache-Control: no-transform.
+It leaves alone a response that is already encoded, that is video, audio or an image other than SVG, that is part of a
+range, that carries a digest of its content, or that forbids the change with Cache-Control: no-transform.
 
 A response it can compress varies by Accept-Encoding, whether or not the request accepted a coding. The strong ETag of a
 compressed response names the coding, such as "abc--br" for "abc", and the middleware after Compress sees the original

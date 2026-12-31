@@ -19,8 +19,9 @@ package utils
 import "strings"
 
 // NormalizeExternalPath returns the path of an external URL, or a prefix of one, with the internal host that is its
-// first segment written in one form: in lowercase, and without an empty port or the default port 443. The rest of the
-// path is left as it is.
+// first segment written in one form: in lowercase, and without an empty port or the default port 443. For example,
+// /My.Example:443/Path becomes /my.example/Path. The rest of the path is left as it is, and so is a path that does not start
+// with a slash.
 func NormalizeExternalPath(path string) string {
 	if !strings.HasPrefix(path, "/") {
 		return path

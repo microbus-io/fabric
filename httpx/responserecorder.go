@@ -26,7 +26,9 @@ import (
 // Ensure interface
 var _ = http.ResponseWriter(&ResponseRecorder{})
 
-// ResponseRecorder is used to record HTTP responses.
+// ResponseRecorder is an [http.ResponseWriter] that keeps the response in memory, such as for a middleware that changes
+// the response of a handler. The headers and the status code can still be changed after the body was written. It is not
+// safe for concurrent use.
 type ResponseRecorder struct {
 	header     http.Header
 	body       *bytes.Buffer
@@ -34,8 +36,7 @@ type ResponseRecorder struct {
 	statusSet  bool // Tells a status code that was set to the default from one that was not set
 }
 
-// NewResponseRecorder creates a new response recorder.
-// The recorder is modifiable even after the body was written because it keeps the entire response in memory.
+// NewResponseRecorder creates an empty [ResponseRecorder], whose status code is 200 unless set.
 func NewResponseRecorder() *ResponseRecorder {
 	return &ResponseRecorder{
 		header:     make(http.Header),
@@ -51,8 +52,8 @@ func (rr *ResponseRecorder) Clear() {
 	rr.body = nil
 }
 
-// IsEmpty tells if nothing was recorded since the recorder was created or cleared: no header, body or status code.
-// Setting the status code to the default http.StatusOK 200 counts, and so does writing an empty body.
+// IsEmpty reports whether nothing was recorded since the recorder was created or cleared: no header, body or status code.
+// A status code that was set to the default of 200 counts as recorded, and so does an empty body that was written.
 func (rr *ResponseRecorder) IsEmpty() bool {
 	return len(rr.header) == 0 && !rr.statusSet && rr.body == nil
 }
@@ -67,14 +68,13 @@ func (rr *ResponseRecorder) ClearHeader() {
 	rr.header = make(http.Header)
 }
 
-// Header enables setting headers.
-// It implements the http.ResponseWriter interface.
+// Header returns the headers of the response, which the caller can change. It implements the [http.ResponseWriter]
+// interface.
 func (rr *ResponseRecorder) Header() http.Header {
 	return rr.header
 }
 
-// Write writes bytes to the body of the response.
-// It implements the http.ResponseWriter interface.
+// Write appends bytes to the body of the response. It implements the [http.ResponseWriter] interface.
 func (rr *ResponseRecorder) Write(b []byte) (int, error) {
 	if rr.body == nil {
 		rr.body = bytes.NewBuffer(make([]byte, 0, len(b)+8))
@@ -82,10 +82,9 @@ func (rr *ResponseRecorder) Write(b []byte) (int, error) {
 	return rr.body.Write(b)
 }
 
-// WriteHeader sets the status code of the response.
-// An interim status, which is any 1xx but 101 Switching Protocols, is ignored, since only the final response is
-// recorded.
-// It implements the http.ResponseWriter interface.
+// WriteHeader sets the status code of the response, in place of any earlier one. An interim status, which is any 1xx but
+// 101 Switching Protocols, is ignored, since only the final response is recorded. It implements the [http.ResponseWriter]
+// interface.
 func (rr *ResponseRecorder) WriteHeader(statusCode int) {
 	if statusCode >= 100 && statusCode <= 199 && statusCode != http.StatusSwitchingProtocols {
 		return
@@ -129,7 +128,7 @@ func (rr *ResponseRecorder) Result() *http.Response {
 	return res
 }
 
-// ContentLength returns the total number of bytes written to the body of the response.
+// ContentLength returns the number of bytes in the body of the response. It does not look at the Content-Length header.
 func (rr *ResponseRecorder) ContentLength() int {
 	if rr.body != nil {
 		return rr.body.Len()
@@ -137,8 +136,7 @@ func (rr *ResponseRecorder) ContentLength() int {
 	return 0
 }
 
-// StatusCode returns the status code set for the response.
-// If unset, the default is http.StatusOK 200.
+// StatusCode returns the status code of the response, which is 200 unless set.
 func (rr *ResponseRecorder) StatusCode() int {
 	return rr.statusCode
 }

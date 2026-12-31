@@ -22,7 +22,9 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// TokenIssuer returns the hostname in the iss claim of a JWT, or an empty string if the token is not a JWT or names no issuer.
+// TokenIssuer returns the iss claim of a JWT without its scheme, which is a hostname for the issuers of the framework:
+// access.token.core for https://access.token.core. A port or a path is kept. It returns an empty string if the token does not
+// look like a JWT, cannot be parsed or names no issuer.
 // The signature is not verified, so the issuer is only what the token claims.
 func TokenIssuer(token string) string {
 	if !LooksLikeJWT(token) {

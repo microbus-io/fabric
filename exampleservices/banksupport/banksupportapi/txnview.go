@@ -1,6 +1,6 @@
 package banksupportapi
 
-// TxnView is a customer-facing projection of a single transaction, returned by the Transactions tool.
+// TxnView is a transaction of a bank account, as the customer sees it.
 type TxnView struct {
 	Date        string `json:"date,omitzero" jsonschema_description:"Date is the transaction date in YYYY-MM-DD format"`
 	AmountCents int    `json:"amountCents" jsonschema_description:"AmountCents is the signed amount in cents; positive for credits, negative for debits"`

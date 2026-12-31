@@ -59,8 +59,7 @@ const (
 	certRetryInterval       = 2 * time.Second
 )
 
-// CertLogger is the minimal logger CertStore needs. It matches the Microbus connector's LogInfo
-// and LogWarn so a microservice can be passed directly. A nil logger is silent.
+// CertLogger is the logger of a [CertStore]. A microservice implements it, so you can pass the microservice itself.
 type CertLogger interface {
 	LogInfo(ctx context.Context, msg string, args ...any)
 	LogWarn(ctx context.Context, msg string, args ...any)
@@ -111,29 +110,35 @@ func pickCert(preferences ...[]*loadedCert) *loadedCert {
 }
 
 /*
-CertStore discovers TLS cert/key file pairs in a directory and serves them by SNI. The file-naming
-convention ties a cert to its key by a shared filename prefix and
-optionally marks a per-port default or the server-wide default. Certificate matching is on the
-parsed SAN DNS names of each certificate, not on the file name, so a misnamed file cannot cause a
-wrong-certificate mis-serve.
+CertStore serves the TLS certificates in a directory, choosing one for each handshake by the server name that the client
+asks for (SNI). It is safe for concurrent use, once it is set up.
 
-Resolution order on every TLS handshake:
+A certificate is a pair of PEM files that share a prefix: my-cert.pem holds the certificate and my-key.pem its key. If
+the prefix is a port number, or ends in a hyphen and a port number, the certificate is also the default of the listener
+on that port, as 443-cert.pem and httpingress-443-cert.pem are for port 443. The pair cert.pem and key.pem is the
+default of all listeners. Server names are matched with the DNS names in the certificate (SAN) and not with the name of
+the file, so a misnamed file cannot cause the wrong certificate to be served.
 
- 1. Exact SAN match against the SNI.
- 2. Wildcard SAN match.
- 3. The listener's port-named default (a cert whose token parses as the listener's port).
- 4. The server-wide default (cert.pem / key.pem).
- 5. With no match, the handshake fails rather than serve an arbitrary default.
+The certificate of a handshake is the first of these:
 
-Dates are checked on every handshake. A certificate is served from the moment it becomes valid, so one can be installed
-ahead of time, under file names of its own: written over the files of the current one, it leaves the store with neither
-until it is valid. An expired certificate gives way to a valid one, the exact match to the wildcard and the port's
-default to the server-wide one, and is served only where there is none.
+ 1. One with the exact server name.
+ 2. One with a wildcard that matches the server name.
+ 3. The default of the listener's port.
+ 4. The default of all listeners.
 
-A store is safe for concurrent use. Watch
-checks the directory periodically, once a minute by default, and reloads it when the contents of
-the files changed, which picks up any kind of rotation: a rewritten file, a new file renamed over
-an old one, or a swap of a directory the files link through, as a Kubernetes Secret volume does.
+If there is none, the handshake fails. If several certificates match equally, the one whose validity started last is
+served.
+
+Dates are checked on every handshake. A certificate is not served before it is valid, so you can install the next one
+ahead of time, under file names of its own. If you write it over the files of the current one, the store has neither
+until the next one is valid. An expired exact match gives way to a valid wildcard match, and an expired default of the
+port to a valid default of all listeners. If all the certificates that match the server name have expired, an expired
+one is served, rather than a default.
+
+[CertStore.Watch] checks the directory periodically, once a minute by default, and reloads it when the contents of the
+files changed. This picks up any kind of rotation: a rewritten file, a new file renamed over an old one, or a swap of a
+directory that the files link through, as a Kubernetes Secret volume does. A pair that cannot be loaded, such as one
+whose key does not match, is skipped with a warning in the log, even if an earlier version of it was served.
 */
 type CertStore struct {
 	dir          string
@@ -165,8 +170,8 @@ type certReload struct {
 	renewed    bool // For the poll: an index was published or a listing newly failed since its previous check
 }
 
-// NewCertStore creates a store scanning dir (empty means the working directory). A nil log is
-// treated as silent.
+// NewCertStore creates a store of the certificates in the directory, or in the working directory if dir is empty. Call
+// [CertStore.Load] to load them. With a nil log, the store logs nothing.
 func NewCertStore(dir string, log CertLogger) *CertStore {
 	if log == nil {
 		log = nopCertLogger{}
@@ -183,8 +188,8 @@ func NewCertStore(dir string, log CertLogger) *CertStore {
 	}
 }
 
-// SetPollInterval sets how often Watch checks the directory for changes. It is one minute by default.
-// Call it before Watch.
+// SetPollInterval sets how often [CertStore.Watch] checks the directory for changes, which is once a minute by default.
+// Call it before Watch. An interval that is not positive is an error.
 func (cs *CertStore) SetPollInterval(interval time.Duration) error {
 	if interval <= 0 {
 		return errors.New("non-positive interval")
@@ -193,14 +198,15 @@ func (cs *CertStore) SetPollInterval(interval time.Duration) error {
 	return nil
 }
 
-// OnReload sets a function to call each time the store has loaded the certificates, at first and when their files
-// changed. It may call the store. Set it before Load.
+// OnReload sets a function to call each time that the store has loaded the certificates, at first and when their files
+// changed. The function may call the store. Call OnReload before [CertStore.Load].
 func (cs *CertStore) OnReload(callback func(ctx context.Context)) {
 	cs.onReload = callback
 }
 
-// Get resolves a certificate for the given SNI name on the given listener port, in the order
-// documented on CertStore. It returns an error rather than serving a wrong certificate.
+// Get returns the certificate to serve to a client that asks for the server name on the port: one that matches the name,
+// exactly or by a wildcard, else the default of the port, else the default of all listeners. With an empty server name,
+// only the defaults are considered. Get returns an error if there is no such certificate, or if the store is not loaded.
 func (cs *CertStore) Get(port int, serverName string) (*tls.Certificate, error) {
 	idx := cs.idx.Load()
 	if idx == nil {
@@ -219,15 +225,16 @@ func (cs *CertStore) Get(port int, serverName string) (*tls.Certificate, error) 
 	return nil, errors.New("no certificate for server name '%s'", serverName)
 }
 
-// ServesPort reports whether the store holds a certificate that any client of the listener port is served, whether
-// or not it names a host: one named for the port, or the server-wide default.
+// ServesPort reports whether the store has a default certificate for the port, one named for the port or the default of all
+// listeners, which is served to any client, whether or not it names a host. A certificate that is not valid yet does not
+// count, but an expired one does.
 func (cs *CertStore) ServesPort(port int) bool {
 	idx := cs.idx.Load()
 	return idx != nil && pickCert(idx.byPort[port], idx.serverDefault) != nil
 }
 
-// ServesNames reports whether the store holds a certificate matched by its SAN, which a client that names a host it
-// covers is served, on any port.
+// ServesNames reports whether the store has a certificate with a DNS name, which is served on any port to a client that
+// asks for a name that it covers. A certificate that is not valid yet does not count, but an expired one does.
 func (cs *CertStore) ServesNames() bool {
 	idx := cs.idx.Load()
 	if idx == nil {
@@ -243,29 +250,30 @@ func (cs *CertStore) ServesNames() bool {
 	return false
 }
 
-// GetCertificate returns a callback bound to a listener port, suitable for tls.Config.GetCertificate.
-// It saves the caller from writing the closure manually.
+// GetCertificate returns a function to set as the GetCertificate of the [tls.Config] of the listener on the port. The
+// function chooses the certificate of each handshake, as [CertStore.Get] does.
 func (cs *CertStore) GetCertificate(listenPort int) func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	return func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 		return cs.Get(listenPort, hello.ServerName)
 	}
 }
 
-// Load builds the index and stores it atomically. Call once before the first handshake.
+// Load loads the certificates in the directory. Call it before the first handshake, since handshakes fail until then. Load
+// returns no error: it logs a warning if the directory is missing or cannot be listed, and for each pair that it skips.
 func (cs *CertStore) Load(ctx context.Context) {
 	cs.reload(ctx, true, false)
 }
 
-// ReloadIfChanged reloads the certificates when the contents of their files have
-// changed since the last load, logging an info record when it does. It returns true if a reload occurred.
+// ReloadIfChanged reloads the certificates at once if the contents of their files changed since they were last loaded, and
+// reports whether it did.
 func (cs *CertStore) ReloadIfChanged(ctx context.Context) bool {
 	return cs.reload(ctx, false, false).published
 }
 
-// Watch checks the certificate directory periodically and reloads the index when the contents of the
-// cert/key files change. While a pair cannot be loaded or the directory cannot be listed, it checks
-// again sooner, from every two seconds backing off to the poll interval. Watch runs until ctx is
-// cancelled.
+// Watch checks the directory periodically, and reloads the certificates when the contents of their files changed. While a
+// pair cannot be loaded or the directory cannot be listed, it checks sooner, first after two seconds and then less and
+// less often, until it is back at the regular interval. Watch returns only once ctx is cancelled, with the error of ctx,
+// so call it on a goroutine of its own.
 func (cs *CertStore) Watch(ctx context.Context) (err error) {
 	interval := cs.pollInterval
 	var retry time.Duration

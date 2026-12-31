@@ -161,13 +161,17 @@ func (_res *OnIncomingEmailResponse) Get() (err error) { // MARKER: OnIncomingEm
 }
 
 /*
-OnIncomingEmail is triggered when a new email message is received. A sink that returns an error has the sender told
-to try again later, so the sender delivers the message again, to every sink. Sinks must therefore tolerate a message
-delivered twice, and a sink that refuses a message for good logs it and returns no error.
-The Envelope of the email has the addresses that it is sent from and to, which its headers need not agree with. Any client can
-name any address, so do not take the sender for verified.
-An address in the headers of the email that is malformed, such as "undisclosed-recipients", has its text as the Name and
-an empty Address.
+OnIncomingEmail is triggered when an email message is received.
+
+If a sink returns an error, or does not respond within the TimeBudget config, the sender is told to try again later. The
+message is then delivered again, to every sink, including those that succeeded. A sink must therefore tolerate getting a
+message twice. To refuse a message for good, a sink logs it and returns no error.
+
+The Envelope of the email has the addresses that the message is sent from and to, which its headers need not agree with.
+Any client can name any address, so do not take the sender for verified.
+
+An address in the headers that is malformed, such as "undisclosed-recipients", has its text as the Name and an empty
+Address. A date that is missing or malformed is the zero time.
 */
 func (_c MulticastTrigger) OnIncomingEmail(ctx context.Context, email *Email) iter.Seq[*OnIncomingEmailResponse] { // MARKER: OnIncomingEmail
 	_in := OnIncomingEmailIn{Email: email}
@@ -185,13 +189,17 @@ func (_c MulticastTrigger) OnIncomingEmail(ctx context.Context, email *Email) it
 }
 
 /*
-OnIncomingEmail is triggered when a new email message is received. A sink that returns an error has the sender told
-to try again later, so the sender delivers the message again, to every sink. Sinks must therefore tolerate a message
-delivered twice, and a sink that refuses a message for good logs it and returns no error.
-The Envelope of the email has the addresses that it is sent from and to, which its headers need not agree with. Any client can
-name any address, so do not take the sender for verified.
-An address in the headers of the email that is malformed, such as "undisclosed-recipients", has its text as the Name and
-an empty Address.
+OnIncomingEmail is triggered when an email message is received.
+
+If a sink returns an error, or does not respond within the TimeBudget config, the sender is told to try again later. The
+message is then delivered again, to every sink, including those that succeeded. A sink must therefore tolerate getting a
+message twice. To refuse a message for good, a sink logs it and returns no error.
+
+The Envelope of the email has the addresses that the message is sent from and to, which its headers need not agree with.
+Any client can name any address, so do not take the sender for verified.
+
+An address in the headers that is malformed, such as "undisclosed-recipients", has its text as the Name and an empty
+Address. A date that is missing or malformed is the zero time.
 */
 func (c Hook) OnIncomingEmail(handler func(ctx context.Context, email *Email) (err error)) (unsub func() error, err error) { // MARKER: OnIncomingEmail
 	doOnIncomingEmail := func(w http.ResponseWriter, r *http.Request) error {

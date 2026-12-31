@@ -21,13 +21,15 @@ import (
 	"sync"
 )
 
-// SyncMap is a map protected by a mutex.
+// SyncMap is a map protected by a mutex, for use by several goroutines at once. The zero value is an empty map that is ready
+// to use. Do not copy a SyncMap after its first use.
 type SyncMap[K comparable, V any] struct {
 	m   map[K]V
 	mux sync.Mutex
 }
 
-// Load returns the value stored in the map for a key, or nil if no value is present. The ok result indicates whether value was found in the map.
+// Load returns the value stored in the map for a key, or the zero value if there is none. The ok result reports whether the
+// key was found.
 func (sm *SyncMap[K, V]) Load(key K) (value V, ok bool) {
 	sm.mux.Lock()
 	if sm.m != nil {
@@ -47,7 +49,8 @@ func (sm *SyncMap[K, V]) Store(key K, value V) {
 	sm.mux.Unlock()
 }
 
-// Delete deletes the value for a key.
+// Delete deletes the value for a key and returns it, or the zero value if there is none. The deleted result reports whether
+// the key was found.
 func (sm *SyncMap[K, V]) Delete(key K) (value V, deleted bool) {
 	sm.mux.Lock()
 	if sm.m != nil {
@@ -65,7 +68,8 @@ func (sm *SyncMap[K, V]) LoadOrStore(key K, value V) (actual V, loaded bool) {
 }
 
 // LoadOrStoreFunc returns the existing value for the key if present.
-// Otherwise, it stores and returns the given value. The loaded result is true if the value was loaded, false if stored.
+// Otherwise, it calls the function, and stores and returns its value. The loaded result is true if the value was loaded, false
+// if stored. The function runs under the lock of the map, so it must not call the methods of the map, nor panic.
 func (sm *SyncMap[K, V]) LoadOrStoreFunc(key K, value func() V) (actual V, loaded bool) {
 	sm.mux.Lock()
 	if sm.m == nil {
@@ -82,7 +86,7 @@ func (sm *SyncMap[K, V]) LoadOrStoreFunc(key K, value func() V) (actual V, loade
 	return newValue, false
 }
 
-// Keys returns all keys.
+// Keys returns all keys, in no particular order.
 func (sm *SyncMap[K, V]) Keys() (keys []K) {
 	sm.mux.Lock()
 	for k := range sm.m {
@@ -92,7 +96,7 @@ func (sm *SyncMap[K, V]) Keys() (keys []K) {
 	return keys
 }
 
-// Values returns all values.
+// Values returns all values, in no particular order.
 func (sm *SyncMap[K, V]) Values() (values []V) {
 	sm.mux.Lock()
 	for _, v := range sm.m {
@@ -111,7 +115,8 @@ func (sm *SyncMap[K, V]) Snapshot() (copy map[K]V) {
 	return copy
 }
 
-// DoUnderLock obtains a lock and passes the internal map to the callback.
+// DoUnderLock passes the internal map to the callback, which may read and change it. The callback runs under the lock of the
+// map, so it must not call the methods of the SyncMap, nor panic, nor keep the internal map after it returns.
 func (sm *SyncMap[K, V]) DoUnderLock(callback func(m map[K]V)) {
 	sm.mux.Lock()
 	if sm.m == nil {
@@ -121,7 +126,7 @@ func (sm *SyncMap[K, V]) DoUnderLock(callback func(m map[K]V)) {
 	sm.mux.Unlock()
 }
 
-// Len is the number of elements in the map.
+// Len returns the number of elements in the map.
 func (sm *SyncMap[K, V]) Len() (n int) {
 	sm.mux.Lock()
 	n = len(sm.m)

@@ -33,15 +33,17 @@ import (
 const authorizationCookie = "Authorization"
 
 /*
-Authorization returns a middleware that authenticates the request by a bearer token of the bearer token service, which it looks for
-in the "Authorization: Bearer" header and in the "Authorization" cookie. The header takes precedence.
+Authorization returns a middleware that authenticates a request by a bearer token of the bearer token core microservice,
+which it looks for in the "Authorization: Bearer" header and in the "Authorization" cookie. The header takes precedence.
 
-The exchange callback returns a signed internal access token JWT to set as the actor in place of the bearer token, or none if the
-bearer token is refused, such as for having expired. A request with a refused token in the header fails with a 401. One with a refused
-token in the cookie goes on without an actor.
+The exchange callback gets a token that names the bearer token core microservice as its issuer, and that is not verified
+yet. The callback has to verify it, and returns the signed JWT of the access token core microservice to set as the actor,
+or an empty string to refuse the bearer token, such as for having expired. A request with a refused token in the header
+fails with a 401. A request with a refused token in the cookie goes on without an actor. If the callback returns an
+error, the request fails with that error.
 
-Bearer tokens of the bearer token service are always removed from the request. All other credentials are left in it, such as the token of
-another issuer, for a microservice to authenticate.
+Bearer tokens of the bearer token core microservice are always removed from the request. All other credentials, such as
+the token of another issuer, are left in it for a microservice to authenticate.
 */
 func Authorization(exchange func(ctx context.Context, bearerToken string) (accessToken string, err error)) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {

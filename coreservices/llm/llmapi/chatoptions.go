@@ -16,10 +16,26 @@ limitations under the License.
 
 package llmapi
 
-// ChatOptions configures a Chat invocation. Zero-valued fields fall back to defaults.
+/*
+ChatOptions are the options of a Chat or a ChatLoop. A field that is left at its zero value takes its default.
+
+MaxTokens limits each reply of the LLM. A reply that reaches the limit is cut off, which fails the conversation with a
+507. By default, Claude is given the limit of the model, and the other providers apply their own.
+
+Effort is how much the model reasons before it answers. It is sent to the provider as is, so use a level that the model
+takes:
+
+  - Claude: low, medium, high, xhigh or max
+  - ChatGPT: none, minimal, low, medium, high or xhigh
+  - Gemini: minimal, low, medium or high
+  - LiteLLM: those of the provider behind it
+
+A model may take only some of the levels of its provider, or none, and then refuses the request. ChatGPT is not sent the
+effort for a model whose name tells that it does not reason, such as gpt-4o.
+*/
 type ChatOptions struct {
-	MaxToolRounds int      `json:"maxToolRounds,omitzero" jsonschema_description:"MaxToolRounds caps tool-call round-trips for this chat (overrides MaxToolRounds config)"`
-	MaxTokens     int      `json:"maxTokens,omitzero" jsonschema_description:"MaxTokens caps the response length per turn"`
-	Temperature   *float64 `json:"temperature,omitzero" jsonschema_description:"Temperature controls sampling randomness, and 0 is the least random. Leave it out for the default of the provider. Claude ignores it"`
-	Effort        string   `json:"effort,omitzero" jsonschema_description:"Effort is the reasoning-effort level, passed verbatim to the provider (Anthropic low|medium|high|xhigh|max; OpenAI none|minimal|low|medium|high|xhigh; Gemini minimal|low|medium|high; low/medium/high work on all three); empty leaves the provider default"`
+	MaxToolRounds int      `json:"maxToolRounds,omitzero" jsonschema_description:"MaxToolRounds is how many rounds of tool calls the LLM can make. Leave it out for the limit in the MaxToolRounds config of llm.core"`
+	MaxTokens     int      `json:"maxTokens,omitzero" jsonschema_description:"MaxTokens is the most tokens that each reply of the LLM can have. One that is cut off by it fails the conversation"`
+	Temperature   *float64 `json:"temperature,omitzero" jsonschema_description:"Temperature is how random the answers are, and 0 is the least random. Leave it out for the default of the provider. Claude ignores it"`
+	Effort        string   `json:"effort,omitzero" jsonschema_description:"Effort is the reasoning effort, passed as is to the provider: low, medium or high, and for some models none, minimal, xhigh or max. Leave it out for the default of the provider"`
 }

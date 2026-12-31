@@ -34,16 +34,16 @@ const Name = "Hello"
 const Version = 328
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `The Hello microservice demonstrates the various capabilities of a microservice.`
+const Description = `Hello is an example that shows many of the features of a microservice in one place, such as configs, web endpoints, a ticker, and a call to another microservice.`
 
-// Greeting to use.
+// Greeting is the word that the Hello endpoint greets with.
 var Greeting = define.Config{ // MARKER: Greeting
 	Name:    "Greeting",
 	Value:   string(""),
 	Default: "Hello",
 }
 
-// Repeat indicates how many times to display the greeting.
+// Repeat is the number of times that the Hello endpoint prints the greeting.
 var Repeat = define.Config{ // MARKER: Repeat
 	Name:       "Repeat",
 	Value:      int(0),
@@ -51,25 +51,26 @@ var Repeat = define.Config{ // MARKER: Repeat
 	Validation: "int [0,100]",
 }
 
-// Hello prints a greeting.
+// Hello prints a greeting to the name in the name query argument, or to the World if there is none.
 var Hello = define.Web{ // MARKER: Hello
 	Name: "Hello",
 	Host: Hostname, Method: "ANY", Route: "/hello",
 }
 
-// Echo back the incoming request in wire format.
+// Echo responds with the incoming request, in the wire format of HTTP.
 var Echo = define.Web{ // MARKER: Echo
 	Name: "Echo",
 	Host: Hostname, Method: "ANY", Route: "/echo",
 }
 
-// Ping all microservices and list them.
+// Ping pings all microservices, and lists the ID and hostname of each instance that responds.
 var Ping = define.Web{ // MARKER: Ping
 	Name: "Ping",
 	Host: Hostname, Method: "ANY", Route: "/ping",
 }
 
-// Calculator renders a UI for a calculator. The calculation operation is delegated to another microservice in order to demonstrate a call from one microservice to another.
+// Calculator serves a web page with a calculator. It leaves the calculation to the calculator microservice, to
+// demonstrate a call from one microservice to another.
 var Calculator = define.Web{ // MARKER: Calculator
 	Name: "Calculator",
 	Host: Hostname, Method: "ANY", Route: "/calculator",
@@ -81,19 +82,20 @@ var BusPNG = define.Web{ // MARKER: BusPNG
 	Host: Hostname, Method: "GET", Route: "/bus.png",
 }
 
-// Localization prints hello in the language best matching the request's Accept-Language header.
+// Localization prints hello in the language that best matches the Accept-Language header of the request, or in English
+// if none does.
 var Localization = define.Web{ // MARKER: Localization
 	Name: "Localization",
 	Host: Hostname, Method: "ANY", Route: "/localization",
 }
 
-// Root is the top-most root page.
+// Root serves the home page of the application, at the root path of the HTTP ingress proxy.
 var Root = define.Web{ // MARKER: Root
 	Name: "Root",
 	Host: Hostname, Method: "ANY", Route: "//root",
 }
 
-// TickTock is executed every 10 seconds.
+// TickTock writes a message to the log every 10 seconds.
 var TickTock = define.Ticker{ // MARKER: TickTock
 	Name:     "TickTock",
 	Interval: "10s",

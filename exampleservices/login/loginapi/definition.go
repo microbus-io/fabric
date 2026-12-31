@@ -34,38 +34,43 @@ const Name = "Login"
 const Version = 101
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `The Login microservice demonstrates usage of authentication and authorization.`
+const Description = `The Login example signs users in with a bearer token, and shows pages that only users with certain roles can open.`
 
-// Login renders a simple login screen that authenticates a user.
-// Known users are hardcoded as "admin", "manager" and "user".
-// The password is "password".
+/*
+Login renders a login form, and signs the user in when the form is submitted with valid credentials. It keeps the bearer
+token of the user in a cookie, and redirects to the path in the src argument, or to Welcome if there is none or it leads
+to another site. The known users are admin@example.com, manager@example.com and user@example.com, all with the password
+"password".
+*/
 var Login = define.Web{ // MARKER: Login
 	Name: "Login",
 	Host: Hostname, Method: "ANY", Route: "/login",
 }
 
-// Logout renders a page that logs out the user.
+// Logout signs the user out by removing the cookie with the bearer token, and redirects to Login.
 var Logout = define.Web{ // MARKER: Logout
 	Name: "Logout",
 	Host: Hostname, Method: "ANY", Route: "/logout",
 }
 
-// Welcome renders a page that is shown to the user after a successful login.
-// Rendering is adjusted based on the user's roles.
+/*
+Welcome renders the page that the user sees after signing in, with the claims and the roles of the user. It requires any
+of the three roles.
+*/
 var Welcome = define.Web{ // MARKER: Welcome
 	Name: "Welcome",
 	Host: Hostname, Method: "ANY", Route: "/welcome",
 	RequiredClaims: "roles->'a' || roles->'m' || roles->'u'",
 }
 
-// AdminOnly is only accessible by admins.
+// AdminOnly renders a page that only admins can open.
 var AdminOnly = define.Web{ // MARKER: AdminOnly
 	Name: "AdminOnly",
 	Host: Hostname, Method: "GET", Route: "/admin-only",
 	RequiredClaims: "roles->'a'",
 }
 
-// ManagerOnly is only accessible by managers.
+// ManagerOnly renders a page that only managers can open.
 var ManagerOnly = define.Web{ // MARKER: ManagerOnly
 	Name: "ManagerOnly",
 	Host: Hostname, Method: "GET", Route: "/manager-only",

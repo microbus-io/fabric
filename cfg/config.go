@@ -22,8 +22,8 @@ import (
 	"github.com/microbus-io/errors"
 )
 
-// Config is a property used to configure a microservice.
-// Although technically public, it is used internally and should not be constructed by microservices directly.
+// Config is a property used to configure a microservice. It is meant for the framework. To define a property of a
+// microservice, call Connector.DefineConfig rather than construct a Config.
 type Config struct {
 	Name         string
 	Description  string
@@ -36,7 +36,8 @@ type Config struct {
 	Value string
 }
 
-// NewConfig creates a new config property. Its name may not be one that YAML reads as null: null, Null, NULL or ~.
+// NewConfig creates a new config property. It is meant for the framework, which calls it from Connector.DefineConfig. An
+// empty name is an error, and so is one that YAML reads as null: null, Null, NULL or ~.
 func NewConfig(name string, options ...Option) (*Config, error) {
 	if name == "" {
 		return nil, errors.New("config name is required")
@@ -56,9 +57,9 @@ func NewConfig(name string, options ...Option) (*Config, error) {
 	return c, nil
 }
 
-// Validate checks a value against the config's validation rule, and then with its validator, if set. The validator is
-// not asked about the empty value of a config whose rule is optional. The error of a secret config's validator is
-// replaced by a generic one with its status code, since it may quote the value.
+// Validate returns an error if the value does not pass the config's validation rule, or its validator if it has one. The
+// validator is not called for the empty value of a config whose rule is optional. The error of a secret config's validator
+// is replaced by a generic one with the same status code, since it may quote the value.
 func (c *Config) Validate(ctx context.Context, value string) error {
 	_, optional := cutOptional(c.Validation)
 	if optional && value == "" {
@@ -79,7 +80,7 @@ func (c *Config) Validate(ctx context.Context, value string) error {
 	return errors.Trace(err)
 }
 
-// Apply the provided options to the config.
+// Apply applies the options to the config, in order, and stops at the first that returns an error.
 func (c *Config) Apply(options ...Option) error {
 	for _, opt := range options {
 		err := opt(c)

@@ -62,13 +62,14 @@ type keyPair struct {
 	createdAt  time.Time
 }
 
-// ClaimsTransformer is a function that transforms JWT claims in place before token signing.
-// Transformers are called in the order they were added and may add, modify, or remove claims.
+// ClaimsTransformer adds, modifies or removes claims of an access token before it is signed, by changing the map in place.
+// The claims are as decoded from JSON, so a number is a float64 and a list is an []any. The transformer cannot set iss, idp,
+// iat, exp or jti, which are set after it runs.
 type ClaimsTransformer func(ctx context.Context, claims jwt.MapClaims) error
 
 /*
-Service implements the internal token issuer which generates short-lived JWTs
-signed with ephemeral Ed25519 keys for internal actor propagation.
+Service implements the access.token.core microservice, which issues the short-lived JWTs that carry the actor of a request
+between microservices. It signs them with Ed25519 keys that each replica generates for itself and keeps only in memory.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -81,17 +82,23 @@ type Service struct {
 	claimsTransformers []ClaimsTransformer
 }
 
-// AddClaimsTransformer registers a function that transforms JWT claims before token signing.
-// Transformers are called in the order they were added. Must be called during initialization,
-// before the service starts.
-//
-// Transformers run at every mint, which includes one for each step of a workflow, from the claims that they produced when
-// the workflow started. So a transformer should set or delete every claim that it manages, rather than only add those that
-// apply, or else a claim outlives its reason.
-//
-// An error of a transformer fails the mint. One with status 401 or 403 refuses the actor, and the HTTP ingress and the
-// steps of a workflow then go on without an actor. So an error of something that the transformer calls should not keep such
-// a status, but be given one of its own, such as a 503.
+/*
+AddClaimsTransformer adds a function that changes the claims of each access token before it is signed, such as to add the
+roles of the user. Transformers run in the order that they were added. Add them before the microservice starts, such as in
+the callback of Init. Adding one to a microservice that has started is an error.
+
+Transformers run at every mint, which includes one for each step of a workflow that has an actor, from the claims that they
+produced when the workflow started. So a transformer should set or delete every claim that it manages, rather than only add
+those that apply, or else a claim outlives its reason.
+
+A transformer often runs without an actor, so an endpoint that it calls must not require claims. It must not mint an access
+token itself, which would run the transformers again, without end.
+
+An error of a transformer fails the mint. An error with status 401 or 403 refuses the actor: a request that has its bearer
+token in the Authorization header then fails with a 401, while a request that has it in a cookie, or a step of a workflow,
+goes on without an actor. So if something that the transformer calls fails, return an error with another status, such as
+503. A claim that holds a number of magnitude 2^53 or more fails the mint with a 500: write such a number as a string.
+*/
 func (svc *Service) AddClaimsTransformer(transformer ClaimsTransformer) error {
 	if svc.IsStarted() {
 		return errors.New("claims transformer must be added before the service starts")
@@ -141,7 +148,8 @@ func (svc *Service) generateKey(ctx context.Context) (err error) {
 }
 
 /*
-RotateKey checks if the current key has exceeded the rotation interval and generates a new key pair if so.
+RotateKey generates a new signing key for this replica once the current one is older than KeyRotationInterval. The
+previous key goes on signing for 2 more minutes, in which the other replicas collect the new one.
 */
 func (svc *Service) RotateKey(ctx context.Context) (err error) { // MARKER: RotateKey
 	svc.mu.RLock()
@@ -159,8 +167,22 @@ func (svc *Service) RotateKey(ctx context.Context) (err error) { // MARKER: Rota
 }
 
 /*
-Mint signs a JWT with the given claims. The token's lifetime is the request's time budget, capped at MaxTokenLifetime.
-Claims with a number of magnitude 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
+Mint signs an access token, a short-lived JWT that carries the actor of a request between microservices, with the claims
+that the caller gives it. The HTTP ingress mints one for a request that arrives with a valid bearer token, and the token
+follows the request from there. So call Mint only to call a microservice as another actor or with other claims, and mint
+a token for each request rather than keep one.
+
+Mint does not check who the caller is or whether the claims are true: any microservice that can reach it on port :666
+can take on any identity and role. The claims transformers of the application can change the claims before they are
+signed. Mint then sets iss, idp, iat, exp and jti, whatever the caller or a transformer set them to. The idp is the iss
+of the claims that the caller gave, or their idp if they come from an access token, so that a token minted from the
+claims of the current actor keeps its identity provider.
+
+The token is valid for the time budget of the call to Mint, up to MaxTokenLifetime, and for 5 more seconds to allow for
+clock skew. The time budget is the time left until the deadline of the caller's context, or 15 minutes if it has none.
+
+Claims that are not a JSON object are refused with a 400, and so is a claim that holds a number of magnitude 2^53 or
+more, which a reader of the token would round. Write such a number as a string.
 */
 func (svc *Service) Mint(ctx context.Context, claims any) (token string, err error) { // MARKER: Mint
 	svc.mu.RLock()
@@ -227,7 +249,8 @@ func (svc *Service) Mint(ctx context.Context, claims any) (token string, err err
 
 /*
 LocalKeys returns the public keys that this replica holds, in JWKS format: its own, and those that it collected from the
-others, each with the time that it expires. It returns only its own if the caller already holds the same keys.
+others, each with the time that it expires. It returns only its own if the caller already holds the same keys. The
+replicas call it to share their keys, and no other microservice can: call JWKS instead.
 */
 func (svc *Service) LocalKeys(ctx context.Context, knownHash string) (keys []accesstokenapi.JWK, err error) { // MARKER: LocalKeys
 	svc.mu.RLock()
@@ -263,12 +286,17 @@ func (svc *Service) LocalKeys(ctx context.Context, knownHash string) (keys []acc
 }
 
 /*
-JWKS returns the public keys of all replicas in JWKS format, along with the number of seconds a caller may trust them.
-A replica returns its own keys and those that it last collected from the others, which can miss a key that is new. If
-the caller names the key that it needs, and the replica does not hold it, the replica collects the keys again before it
-responds. A caller refreshes each key within the returned max age after it sent the request. It may trust a key that no
-later response renews for another 15 minutes, the longest that a token can live, since the replica that signed it may
-have shut down, and no longer.
+JWKS returns the public keys that access tokens are signed with, in JWKS format, and the number of seconds that a caller
+may trust them. Microbus verifies the actor of each request by itself, so call JWKS only to verify a token in your own
+code.
+
+Each replica signs with a key of its own. The replica that responds returns its own keys and those that it last
+collected from the others, which can miss a new key. Name the key that you need, from the kid header of the token, and
+the replica collects the keys again before it responds if it does not hold that one.
+
+You may trust a key for the returned max age, counted from when you sent the request. Fetch the keys again within that
+time. If no later response returns the key, you may trust it for another 15 minutes and no longer, since the replica
+that signed with it may have shut down while its last tokens are still in use.
 */
 func (svc *Service) JWKS(ctx context.Context, kid string) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
 	keys, err = svc.LocalKeys(ctx, "")

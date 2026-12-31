@@ -26,9 +26,10 @@ import (
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
-// JoinHostAndPath combines the route with a hostname, which may include a port.
-// A port or host in the route overrides that of the hostname, other than the host `*` of a route on every host, such as
-// `//*:435/path`, which stands for the hostname.
+// JoinHostAndPath returns the URL of a route on a host, such as https://my.example/path for the route /path. The host may
+// include a port. A port in the route, as in :444/path, replaces that of the host, and a host in the route, as in
+// //other.example/path, replaces the host along with its port. The exception is the host * of a route on every host, as in
+// //*:435/path, which stands for the given host. A route that is a full URL is returned as it is.
 func JoinHostAndPath(host string, route string) string {
 	rest, everyHost := strings.CutPrefix(route, "//*")
 	everyHost = everyHost && (rest == "" || rest[0] == ':' || rest[0] == '/')
@@ -62,7 +63,8 @@ func JoinHostAndPath(host string, route string) string {
 	return route
 }
 
-// ResolveURL resolves a URL in relation to the endpoint's base path.
+// ResolveURL resolves a URL against a base URL, as a browser resolves a link. The braces of path arguments, such as {id},
+// are kept as they are. An empty relative URL returns the base.
 func ResolveURL(base string, relative string) (resolved string, err error) {
 	if relative == "" {
 		return base, nil
@@ -79,12 +81,14 @@ func ResolveURL(base string, relative string) (resolved string, err error) {
 	return utils.UnescapeBraces(resolvedURL.String()), nil
 }
 
-// ParseURL returns a canonical version of the parsed URL, with the scheme filled in if omitted and the scheme's
-// default port left out, as HTTP does: https://example.com:443/path becomes https://example.com/path.
-// Use [EffectivePort] to read the port of the canonical URL.
-// It performs syntactic checks only - rejecting backticks, malformed URL strings, and URLs that lack
-// a hostname - but does not enforce the Microbus identity rules. Callers that need an identity check
-// must call ValidateHostname (or the route equivalent) explicitly.
+/*
+ParseURL parses a URL and returns it in its canonical form. The scheme is https if the URL has none, as in
+//example.com/path, and the scheme's default port is left out: https://example.com:443/path becomes
+https://example.com/path. Use [EffectivePort] to read the port of the canonical URL.
+
+A URL that is malformed, has no hostname or includes a backtick is an error. ParseURL does not check that the hostname
+is one that a microservice can have, which [ValidateHostname] does.
+*/
 func ParseURL(rawURL string) (canonical *url.URL, err error) {
 	if strings.Contains(rawURL, "`") {
 		return nil, errors.New("backtick not allowed in URL '%s'", rawURL)
@@ -135,9 +139,11 @@ func pathArgument(segment string) (name string, greedy bool, ok bool) {
 	return name, greedy, name != ""
 }
 
-// FillPathArguments transfers query arguments into the path arguments of the URL, such as {name}, and empties those that
-// have none. A URL without path arguments is returned as it is.
-// A query that cannot be parsed is an error with status 400.
+// FillPathArguments fills the path arguments of a URL, such as {name}, with the values of the query arguments of the same
+// names, which it takes out of the query. The last value is used if there are several. A path argument is left empty if
+// there is no such query argument. Slashes in a value are escaped, unless the path argument is a greedy one, such as
+// {name...}. A URL without path arguments is returned as it is. If the URL has path arguments, a query that cannot be
+// parsed is an error with status 400.
 func FillPathArguments(u string) (resolved string, err error) {
 	path, q, _ := strings.Cut(u, "?")
 	if !strings.Contains(path, "{") {
@@ -179,8 +185,9 @@ func FillPathArguments(u string) (resolved string, err error) {
 	return u, nil
 }
 
-// SetPathValues compares the request's actual path against a parameterized route path such as /obj/{id}/{path...},
-// and sets the path values of the request appropriately.
+// SetPathValues matches the path of the request against the path of a route, such as /obj/{id}/{path...}, and sets the
+// path values of the request accordingly. The framework calls it before it calls a handler, which can then read the values
+// with the PathValue method of the request.
 func SetPathValues(r *http.Request, routePath string) error {
 	if !strings.Contains(routePath, "{") {
 		return nil
@@ -203,8 +210,9 @@ func SetPathValues(r *http.Request, routePath string) error {
 	return nil
 }
 
-// PathValues pulls the path values from the request given a parameterized route path such as /obj/{id}/{path...}.
-// The path values should have been previously set on the request with SetPathValue.
+// PathValues returns the path values of the request for the arguments of a route, such as /obj/{id}/{path...}, without
+// those that are empty. The path values must have been set on the request, as the framework does before it calls a handler.
+// A web handler has no need for PathValues, since it can read each value with the PathValue method of the request.
 func PathValues(r *http.Request, routePath string) (result url.Values, err error) {
 	if !strings.Contains(routePath, "{") {
 		return nil, nil

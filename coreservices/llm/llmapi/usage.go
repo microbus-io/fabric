@@ -16,17 +16,16 @@ limitations under the License.
 
 package llmapi
 
-// Usage reports token consumption for an LLM invocation.
-// Providers populate per-turn usage with Turns=1; Chat aggregates across turns.
-//
-// Token accounting convention across providers: OutputTokens always covers every billed
-// completion token, including any tokens the model spent on internal reasoning. ReasoningTokens
-// reports the subset of OutputTokens that was reasoning, so visible-output tokens are
-// (OutputTokens - ReasoningTokens). Providers that don't expose a reasoning breakdown leave
-// ReasoningTokens at zero, which lets ReasoningTokens be summed across mixed-provider runs
-// without double-counting.
+/*
+Usage is the consumption of tokens of an LLM. Turn returns that of one turn, and Chat and ChatLoop the sum of all their
+turns.
+
+InputTokens leaves out the tokens that were read from or written to the cache of the provider, so the size of the prompt
+is the sum of InputTokens, CacheReadTokens and CacheWriteTokens. Only Claude reports CacheWriteTokens. OutputTokens
+includes the ReasoningTokens, which are 0 if the provider does not report them.
+*/
 type Usage struct {
-	InputTokens      int    `json:"inputTokens,omitzero" jsonschema_description:"InputTokens is the number of prompt tokens charged"`
+	InputTokens      int    `json:"inputTokens,omitzero" jsonschema_description:"InputTokens is the number of prompt tokens, other than those read from or written to the cache"`
 	OutputTokens     int    `json:"outputTokens,omitzero" jsonschema_description:"OutputTokens is the number of billed completion tokens (includes ReasoningTokens)"`
 	ReasoningTokens  int    `json:"reasoningTokens,omitzero" jsonschema_description:"ReasoningTokens is the subset of OutputTokens spent on internal reasoning (0 when the provider exposes no breakdown)"`
 	CacheReadTokens  int    `json:"cacheReadTokens,omitzero" jsonschema_description:"CacheReadTokens is the number of tokens served from the provider's prompt cache"`
@@ -35,7 +34,7 @@ type Usage struct {
 	Turns            int    `json:"turns,omitzero" jsonschema_description:"Turns is the number of LLM turns aggregated in this Usage"`
 }
 
-// Add accumulates other into u. Model is overwritten by the latest non-empty value.
+// Add adds the other usage to this one. The Model becomes that of the other, unless it is empty.
 func (u *Usage) Add(other Usage) {
 	u.InputTokens += other.InputTokens
 	u.OutputTokens += other.OutputTokens

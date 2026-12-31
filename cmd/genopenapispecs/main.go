@@ -14,21 +14,24 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// genopenapispecs is a filter: it reads an OpenAPI document (JSON or YAML) on
-// stdin and writes the normalized specs JSON on stdout. The specs file is the
-// intermediate representation; this tool owns parsing the OpenAPI document
-// deterministically, while the feature-scaffolding skills own the shape of the
-// generated code. It captures only what those skills need - functions, webs,
-// type definitions, the remote API base URL, and the authentication scheme.
-// The microservice's hostname is decided when it is scaffolded, not here.
-//
-// The tool never accesses the network. Fetching a document from a URL is the
-// caller's responsibility (the importer skill has the agent do it); the tool
-// only transforms what arrives on stdin.
-//
-// Usage:
-//
-//	genopenapispecs [-base-url URL] < openapi.json > openapispecs.json
+/*
+Genopenapispecs converts an OpenAPI 3 document into a simpler JSON, from which a coding agent creates a microservice that
+wraps the remote API. It reads the document from stdin, as JSON or YAML, and writes the result to stdout.
+
+Usage:
+
+	genopenapispecs [-base-url URL] < openapi.json > openapispecs.json
+
+The result holds the operations of the API, each marked as a function or a web handler, its types, its base URL and its
+authentication scheme. Cookie parameters are left out. An operation is a web handler if the body of its request or
+response is not JSON.
+
+The base URL is that of the first server of the document, unless you set -base-url. If the base URL is not absolute,
+genopenapispecs prints a warning to stderr, and you should run it again with -base-url. A document that declares no
+operations, or is not in version 3 of OpenAPI, such as one of Swagger 2.0, is an error.
+
+Genopenapispecs does not access the network, so download the document first.
+*/
 package main
 
 import (

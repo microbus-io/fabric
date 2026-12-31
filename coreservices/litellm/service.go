@@ -134,7 +134,8 @@ func errorDetailAttrs(h http.Header, body []byte) []any {
 /*
 Service implements the lite.llm.core microservice.
 
-The LiteLLM provider microservice implements the Turn endpoint for a LiteLLM proxy, which exposes the OpenAI Responses wire format.
+The LiteLLM provider microservice lets llm.core converse with the models behind a LiteLLM proxy, through its
+OpenAI-compatible Responses API.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -184,7 +185,10 @@ func (svc *Service) blockModel(model string, d time.Duration) {
 }
 
 /*
-OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. The LiteLLM proxy fronts an operator-defined model_list, so this provider answers ok=true for any model_name the proxy exposes (fetched from its models-list API), including tiers like smart when the operator names an entry so.
+OnResolveProvider is fired by llm.core to find a provider for a model, if the call does not name one. This provider
+answers ok=true if it has an API key and recognizes the model, which is any model_name in the model_list of the LiteLLM
+proxy. A tier (fast, default or smart) is recognized only if the operator of the proxy gave a model that name. To use
+any other model, name this provider in the call.
 */
 func (svc *Service) OnResolveProvider(ctx context.Context, model string) (ok bool, err error) { // MARKER: OnResolveProvider
 	if svc.APIKey() == "" {
@@ -242,7 +246,8 @@ func (svc *Service) ensureAliases(ctx context.Context) error {
 }
 
 /*
-RefreshModels periodically repopulates the model_name set from the LiteLLM proxy's models-list API.
+RefreshModels periodically updates the models that this provider recognizes from the list of models of the LiteLLM
+proxy. If that fails, the earlier ones stay in use.
 */
 func (svc *Service) RefreshModels(ctx context.Context) (err error) { // MARKER: RefreshModels
 	if svc.APIKey() == "" {
@@ -298,7 +303,9 @@ func (svc *Service) listModelNames(ctx context.Context) ([]string, error) {
 }
 
 /*
-Turn executes a single LLM turn through the LiteLLM proxy.
+Turn sends a conversation to a model behind the LiteLLM proxy for a single reply, without running the tools that the
+model calls. It is meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too. The model
+is a model_name of the proxy, and is sent to it as is.
 */
 func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) { // MARKER: Turn
 	if model == "" {

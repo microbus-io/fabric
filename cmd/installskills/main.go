@@ -14,9 +14,21 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// installskills installs the rules and skills that its own release of Microbus ships for coding agents into the project
-// in the current directory. It overwrites the framework's rules files and replaces the framework's skills, and leaves
-// the project's own as they are. The upgrade-microbus and init-project skills invoke it.
+/*
+Installskills installs the rules and skills that Microbus ships for coding agents into the .claude directory of a project.
+They are those of the release of Microbus that installskills itself is from.
+
+Usage:
+
+	installskills
+
+Run it from the root of the project, where go.mod is. It takes no arguments.
+
+Installskills overwrites the rules of the framework and replaces its skills, including any changes that you made to them,
+and deletes the framework's skills that the release no longer ships. It leaves the rules and skills of the project itself
+as they are. If a skill of the project has the same name as one of the framework's, installskills changes nothing and
+fails with an error that names the skill.
+*/
 package main
 
 import (

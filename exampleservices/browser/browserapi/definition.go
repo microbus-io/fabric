@@ -34,9 +34,10 @@ const Name = "Browser"
 const Version = 137
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `The browser microservice implements a simple web browser that utilizes the egress proxy.`
+const Description = `The Browser microservice shows the source code of web pages, which it fetches through the HTTP egress proxy.`
 
-// Browse shows a simple address bar and the source code of a URL.
+// Browse shows an address bar and, if the query argument url is set, the source code of the page at that URL. A URL without
+// a scheme, such as example.com, is fetched over https.
 var Browse = define.Web{ // MARKER: Browse
 	Name: "Browse",
 	Host: Hostname, Method: "ANY", Route: "/browse",

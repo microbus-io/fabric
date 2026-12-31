@@ -34,7 +34,7 @@ const Name = "HelloWorld"
 const Version = 84
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `The HelloWorld microservice demonstrates the classic minimalist example.`
+const Description = `HelloWorld is the classic minimal example, a microservice with a single endpoint.`
 
 // HelloWorld prints the classic greeting.
 var HelloWorld = define.Web{ // MARKER: HelloWorld

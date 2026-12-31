@@ -15,7 +15,9 @@ limitations under the License.
 */
 
 /*
-Package keystore caches the public keys that token issuers publish in JWKS format, and decides when to fetch them.
+Package keystore caches the Ed25519 public keys that token issuers publish, and decides when to fetch them. The connector
+uses it to verify actor tokens, and the HTTP ingress to verify bearer tokens. Each creates a [Store] with a [Fetcher]
+that requests the keys of an issuer, and looks up the key of each token with [Store.Key].
 */
 package keystore
 
@@ -33,50 +35,65 @@ import (
 )
 
 const (
-	// DefaultMaxAge is how long a key may be trusted when its fetch declares no valid max age.
+	// DefaultMaxAge is the max age of the keys of a fetch that declares a max age of zero or less.
 	DefaultMaxAge = 15 * time.Minute
 	// MinMaxAge is the shortest max age that a fetch can declare. A shorter one is raised to it.
 	MinMaxAge = time.Minute
 	// MaxMaxAge is the longest max age that a fetch can declare. A longer one is lowered to it.
 	MaxMaxAge = 24 * time.Hour
-	// MaxTokenLifetime is the longest that a token of an issuer with a key per replica can live.
+	// MaxTokenLifetime is how long an ephemeral key is trusted past its max age, for the last tokens that it signed. It is the
+	// longest lifetime that access.token.core can be configured to give a token.
 	MaxTokenLifetime = 15 * time.Minute
-	// MinFetchInterval is the least time from the end of a fetch of an issuer's keys that failed, or that did not return
-	// the key it named, to the start of the next.
+	// MinFetchInterval is the pause after a fetch of an issuer's keys that failed or did not return the key it named. The
+	// next fetch of the issuer's keys starts no sooner than that after the end of such a fetch.
 	MinFetchInterval = time.Second
 	// DefaultFetchTimeout bounds a fetch unless the [FetchTimeout] option says otherwise.
 	DefaultFetchTimeout = 2 * time.Second
 )
 
-// ErrUnknownKey is returned when the latest fetch of the issuer's keys succeeded but no valid key has the requested ID, and
-// when the issuer reports the key as compromised.
+// ErrUnknownKey is returned by [Store.Key] when the latest fetch of the issuer's keys succeeded but no valid key has the
+// requested ID, and when the issuer reports the key as compromised. Check for it with errors.Is.
 var ErrUnknownKey = errors.New("unknown key ID")
 
-// Fetcher fetches the current public keys of an issuer by key ID, and the number of seconds they may be trusted.
-// The kid is the ID of the key whose lookup started the fetch. The issuer may have to look for it among its replicas.
-// The keys are ephemeral if each replica of the issuer signs with a key of its own that goes when it shuts down. Such a key
-// is trusted for [MaxTokenLifetime] past its max age.
-// A nil key is one that the issuer reports as compromised. It is not trusted until the max age of the latest report passes,
-// also if a later fetch returns the key.
-// It must return once ctx is done, since the issuer's next fetch waits for it.
+/*
+Fetcher fetches the current public keys of an issuer by key ID, and their max age, which is the number of seconds that
+they may be trusted. The kid is the ID of the key whose lookup started the fetch. Pass it on to the issuer, which may have
+to look for the key among its replicas.
+
+A max age of zero or less stands for [DefaultMaxAge], and any other is brought within [MinMaxAge] and [MaxMaxAge]. Return
+ephemeral as true if each replica of the issuer signs with a key of its own that goes when the replica shuts down. The
+store then trusts the keys for [MaxTokenLifetime] past their max age.
+
+Return a nil key for one that the issuer reports as compromised. The store refuses that key for as long as it would
+trust a key of the same fetch, even if a later fetch returns the key, and starts over if a later fetch reports it again.
+Leave out any other key that is not [ed25519.PublicKeySize] bytes long, since the store does not check.
+
+The fetcher must return once ctx is done, because the next fetch of the issuer's keys waits for it. If it panics, the
+fetch fails with an error. It may run on several goroutines at once, for different issuers, and must not modify the
+keys after it returns them.
+*/
 type Fetcher func(ctx context.Context, issuer string, kid string) (
 	keys map[string]ed25519.PublicKey, maxAgeSeconds int, ephemeral bool, err error,
 )
 
-// Launcher runs f on a goroutine whose lifetime the caller tracks, such as the Go method of a connector.
+// Launcher runs f on a goroutine whose lifetime the caller tracks, such as the Go method of a connector. It must either
+// run f and return nil, or return an error without ever running f, which fails the fetch. It should cancel the context
+// that it passes to f when the microservice shuts down, since the context that it is given is never canceled.
 type Launcher func(ctx context.Context, f func(ctx context.Context) (err error)) (err error)
 
-// Option customizes a [Store].
+// Option customizes a [Store] that [New] creates.
 type Option func(s *Store)
 
-// FetchTimeout sets the timeout of each fetch. The function is called when a fetch starts.
+// FetchTimeout sets the timeout of each fetch, which is [DefaultFetchTimeout] by default. The function is called at the
+// start of each fetch, possibly on several goroutines at once.
 func FetchTimeout(timeout func() time.Duration) Option {
 	return func(s *Store) {
 		s.fetchTimeout = timeout
 	}
 }
 
-// Clock sets the source of the current time.
+// Clock sets the function that returns the current time, which is [time.Now] by default. The function must not call the
+// store, whose lock is held during the call.
 func Clock(now func() time.Time) Option {
 	return func(s *Store) {
 		s.now = now
@@ -100,12 +117,19 @@ type issuerState struct {
 }
 
 /*
-Store caches the public keys of token issuers.
+Store caches the public keys of token issuers. Create one with [New]. It is safe for concurrent use, and needs no closing.
 
-Each key is trusted until the max age after the request of the latest fetch that returned it, and for
-[MaxTokenLifetime] more if it is ephemeral. A lookup of a valid key returns at once, and starts a fetch if the key is
-past its refresh point. A lookup with no valid key waits for a fetch, no longer than its context allows. At most one
-fetch per issuer is in flight, and none starts within [MinFetchInterval] of one that failed or did not find its key.
+Each key is trusted until its max age passes, and for [MaxTokenLifetime] more if it is ephemeral. The max age runs from
+the start of the latest fetch that returned the key. A fetch that leaves out a key does not withdraw it.
+
+A lookup of a valid key returns at once. If the key is past its refresh point, which is a random time between half and
+three quarters of its max age, the lookup also starts a fetch in the background. A fetch renews every key that it
+returns, but only a lookup starts one, so the keys of an issuer expire if none is looked up. A lookup with no valid key
+waits for a fetch, no longer than its context allows. At most one fetch per issuer is in flight, and none starts within
+[MinFetchInterval] of the end of one that failed or did not find its key.
+
+The store never forgets an issuer, so look up only the keys of issuers that you know, and never of one that a token
+merely names.
 */
 type Store struct {
 	fetch        Fetcher
@@ -134,11 +158,17 @@ func New(fetch Fetcher, launch Launcher, options ...Option) *Store {
 
 /*
 Key returns the issuer's valid public key with the given key ID. It waits for a fetch only when it has no valid key,
-and no longer than ctx allows. Any fetch it starts runs on ctx without its cancellation and with an empty frame.
+and no longer than ctx allows. A fetch that it starts can outlast ctx: it runs with the values of ctx but without its
+cancellation and deadline, and with an empty frame. The key is shared with other callers, so do not modify it.
 
-It returns [ErrUnknownKey] if the latest fetch succeeded but no valid key has the ID, or if the issuer reports the key as
-compromised, the error of the latest fetch if it failed, or the error of ctx if it ends first: a 504 for a deadline that
-passed.
+When it has no valid key, Key returns one of these errors:
+  - [ErrUnknownKey] if the latest fetch succeeded but did not return the key, or if the issuer reports the key as
+    compromised.
+  - The error of the latest fetch if that fetch failed.
+  - The error of ctx if ctx ends during the wait, with status 504 if its deadline passed.
+
+Within [MinFetchInterval] of a fetch that failed or did not find its key, Key returns one of the first two errors without
+a new fetch, even if the issuer has the key by then.
 */
 func (s *Store) Key(ctx context.Context, issuer string, kid string) (key ed25519.PublicKey, err error) {
 	for {

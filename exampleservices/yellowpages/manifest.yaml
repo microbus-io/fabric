@@ -17,20 +17,24 @@
 general:
   name: YellowPages
   hostname: yellowpages.example
-  description: YellowPages persists persons in a SQL database.
+  description: YellowPages is an example of a microservice that keeps its data in a SQL database. It is a directory of persons, with their names, emails and birthdays.
   package: github.com/microbus-io/fabric/exampleservices/yellowpages
-  modifiedAt: "2026-12-22T20:26:51Z"
+  modifiedAt: "2026-12-31T02:52:17Z"
 
 configs:
   SQLDataSourceName:
     signature: SQLDataSourceName() (value string)
-    description: SQLDataSourceName is the connection string of the SQL database.
+    description: |-
+      SQLDataSourceName is the connection string of the SQL database. If it is empty, a LOCAL deployment keeps the data in the
+      file local.sqlite in the working directory.
     secret: true
 
 functions:
   Create:
     signature: Create(person *Person) (key int)
-    description: Create creates a new person, returning its key.
+    description: |-
+      Create adds a person to the directory and returns the key of the new person. It fails with a 409 error if another
+      person has the same email.
     method: ANY
     route: /create
   Load:
@@ -40,7 +44,10 @@ functions:
     route: /load
   Store:
     signature: Store(person *Person) (stored bool)
-    description: Store updates an existing person, identified by its key, and reports whether it was found.
+    description: |-
+      Store updates an existing person, identified by its key, and reports whether it was found. It replaces all of the
+      person's details, so load the person first to change only some of them. It fails with a 409 error if another person
+      has the same email.
     method: ANY
     route: /store
   Delete:
@@ -50,32 +57,42 @@ functions:
     route: /delete
   List:
     signature: List(query Query) (persons []*Person)
-    description: List returns the persons matching the query, ordered by key.
+    description: |-
+      List returns the persons matching the query, ordered by key. Use it to look up a person by name or email, or to page
+      through all persons.
     method: ANY
     route: /list
   CreateREST:
     signature: CreateREST(httpRequestBody *Person) (key int, httpStatusCode int)
-    description: CreateREST creates a new person via REST, returning its key.
+    description: |-
+      CreateREST adds a person to the directory. It responds with the key of the new person and status 201, or with status
+      409 if another person has the same email.
     method: POST
     route: /persons
   LoadREST:
     signature: LoadREST(personKey int) (httpResponseBody *Person, httpStatusCode int)
-    description: LoadREST loads a person by key via REST.
+    description: LoadREST returns the person with the given key, or responds with status 404 if there is none.
     method: GET
     route: /persons/{personKey}
   StoreREST:
     signature: StoreREST(personKey int, httpRequestBody *Person) (httpStatusCode int)
-    description: StoreREST updates an existing person via REST.
+    description: |-
+      StoreREST updates the person with the given key, and replaces all of the person's details. It responds with status
+      204, with status 404 if there is no such person, or with status 409 if another person has the same email.
     method: PUT
     route: /persons/{personKey}
   DeleteREST:
     signature: DeleteREST(personKey int) (httpStatusCode int)
-    description: DeleteREST deletes an existing person via REST.
+    description: |-
+      DeleteREST deletes the person with the given key. It responds with status 204, or with status 404 if there is no such
+      person.
     method: DELETE
     route: /persons/{personKey}
   ListREST:
     signature: ListREST(q Query) (httpResponseBody []*Person, httpStatusCode int)
-    description: ListREST lists persons matching the query via REST.
+    description: |-
+      ListREST returns the persons matching the query, ordered by key. Use it to look up a person by name or email, or to
+      page through all persons.
     method: GET
     route: /persons
 

@@ -84,13 +84,14 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: GetPetById
 		petstoreapi.GetPetById.Name, svc.doGetPetById,
 		sub.At(petstoreapi.GetPetById.Method, petstoreapi.GetPetById.Route),
-		sub.Description(`GetPetById returns a single pet.`),
+		sub.Description(`GetPetById returns a single pet, found by its ID.`),
 		sub.Function(petstoreapi.GetPetByIdIn{}, petstoreapi.GetPetByIdOut{}),
 	)
 	svc.Subscribe( // MARKER: UploadFile
 		petstoreapi.UploadFile.Name, svc.UploadFile,
 		sub.At(petstoreapi.UploadFile.Method, petstoreapi.UploadFile.Route),
-		sub.Description(`UploadFile uploads an image of the pet.`),
+		sub.Description(`UploadFile uploads an image of the pet. Send the image as the body of the request, with the content type
+application/octet-stream. The response is an ApiResponse in JSON.`),
 		sub.Web(),
 	)
 	svc.DefineConfig( // MARKER: RemoteBaseURL

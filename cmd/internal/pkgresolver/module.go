@@ -24,8 +24,8 @@ import (
 	"strings"
 )
 
-// FindModule returns the path and the root directory of the module that dir is in, from the nearest go.mod at or above
-// it.
+// FindModule returns the path and the absolute root directory of the module that dir is in, from the nearest go.mod at or
+// above it. It is an error if there is no go.mod, or if the nearest one has no module line.
 func FindModule(dir string) (modulePath string, moduleRoot string, err error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {

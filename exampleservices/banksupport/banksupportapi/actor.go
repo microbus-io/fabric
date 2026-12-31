@@ -1,6 +1,6 @@
 package banksupportapi
 
-// Actor is the subset of the access-token claims the microservice reads to identify the signed-in customer.
+// Actor is the signed-in customer, with the claims of the access token that the microservice reads.
 type Actor struct {
 	Subject string   `json:"sub"`
 	Name    string   `json:"name"`

@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+// Package lru provides a local in-memory cache that evicts the least recently used elements.
 package lru
 
 import (
@@ -31,10 +32,9 @@ type node[K comparable, V any] struct {
 	older    *node[K, V]
 }
 
-// Cache is an LRU cache that enforces a maximum weight capacity and age limit for its elements.
-// The weight limit evicts the least recently used elements first. The age limit counts from when an element was stored.
-// The LRU cache performs locking internally and is thread-safe.
-// It also keeps track of the hit/miss statistics.
+// Cache is an LRU cache that limits the total weight and the age of its elements. When the elements together exceed the
+// weight limit, the least recently used are evicted first. The age limit counts from when an element was stored. The cache
+// is safe for concurrent use. Create one with [New].
 type Cache[K comparable, V any] struct {
 	lookup     map[K]*node[K, V]
 	newest     *node[K, V]
@@ -48,7 +48,9 @@ type Cache[K comparable, V any] struct {
 	timeOffset time.Duration // For testing only
 }
 
-// New creates a new LRU cache.
+// New creates an LRU cache that holds elements of up to maxWeight in total, each for up to maxAge from when it was stored.
+// An element weighs 1 unless it is stored with [Weight], so by default maxWeight is the number of elements. If either limit
+// is zero or less, the cache stores nothing.
 func New[K comparable, V any](maxWeight int, maxAge time.Duration) *Cache[K, V] {
 	return &Cache[K, V]{
 		lookup:    make(map[K]*node[K, V]),
@@ -71,8 +73,9 @@ func (c *Cache[K, V]) clear() {
 	c.oldest = nil
 }
 
-// Store inserts an element to the front of the cache.
-// The weight must be 1 or greater and cannot exceed the cache's maximum weight limit.
+// Store puts an element in the cache, in place of any other with the same key, and marks it as the most recently used. The
+// element weighs 1 unless [Weight] sets another weight. An element that weighs more than the cache's weight limit is not
+// stored, but the element that it was to replace is removed nonetheless.
 func (c *Cache[K, V]) Store(key K, value V, options ...Option) {
 	opts := cacheOptions{
 		Weight: 1,
@@ -180,13 +183,15 @@ func (c *Cache[K, V]) maybeTrimOldest(k int, now time.Time) {
 	}
 }
 
-// Exists indicates if the key is in the cache.
+// Exists reports whether the key is in the cache, without marking the element as the most recently used. It counts as a
+// hit or a miss.
 func (c *Cache[K, V]) Exists(key K) bool {
 	_, ok := c.Load(key, NoBump())
 	return ok
 }
 
-// Load looks up an element in the cache.
+// Load returns an element of the cache, and whether it was found. By default, it marks the element as the most recently
+// used, which [NoBump] prevents. An element that is older than the age limit is not found.
 func (c *Cache[K, V]) Load(key K, options ...Option) (value V, ok bool) {
 	opts := cacheOptions{
 		Weight: 1,
@@ -234,14 +239,18 @@ func (c *Cache[K, V]) load(key K, opts cacheOptions, now time.Time) (value V, ok
 	return nd.value, true
 }
 
-// LoadOrStore looks up an element in the cache.
-// If the element is not found, the new value is stored instead.
+// LoadOrStore returns an element of the cache, and whether it was found. If the element is not found, the new value is
+// stored and returned. A new value that weighs more than the cache's weight limit is returned without being stored.
 func (c *Cache[K, V]) LoadOrStore(key K, newValue V, options ...Option) (value V, found bool) {
 	return c.LoadOrStoreFunc(key, func() V { return newValue }, options...)
 }
 
-// LoadOrStoreFunc looks up an element in the cache.
-// If the element is not found, the new value is created and stored instead.
+// LoadOrStoreFunc returns an element of the cache, and whether it was found. If the element is not found, newValue is
+// called to create the value, which is stored and returned. A new value that weighs more than the cache's weight limit is
+// returned without being stored.
+//
+// The cache is locked while newValue runs, so all other operations on the cache wait for it to return. It must not use the
+// cache itself, which would deadlock.
 func (c *Cache[K, V]) LoadOrStoreFunc(key K, newValue func() V, options ...Option) (value V, found bool) {
 	opts := cacheOptions{
 		Weight: 1,
@@ -261,14 +270,15 @@ func (c *Cache[K, V]) LoadOrStoreFunc(key K, newValue func() V, options ...Optio
 	return value, found
 }
 
-// Delete removes an element from the cache by key.
+// Delete removes an element from the cache by key. Deleting a key that is not in the cache does nothing.
 func (c *Cache[K, V]) Delete(key K) {
 	c.lock.Lock()
 	c.delete(key, c.now())
 	c.lock.Unlock()
 }
 
-// Delete removes elements from the cache whose keys match the predicate function.
+// DeletePredicate removes the elements whose keys match the predicate function, which is called with every key in the
+// cache. The cache is locked while the predicate runs, so it must not use the cache itself, which would deadlock.
 func (c *Cache[K, V]) DeletePredicate(predicate func(key K) bool) {
 	c.lock.Lock()
 	now := c.now()
@@ -295,7 +305,8 @@ func (c *Cache[K, V]) delete(key K, now time.Time) {
 	c.maybeTrimOldest(2, now)
 }
 
-// Weight returns the total weight of all the elements in the cache.
+// Weight returns the total weight of all the elements in the cache. It can include elements that are older than the age
+// limit and were not removed yet.
 func (c *Cache[K, V]) Weight() int {
 	c.lock.Lock()
 	w := c.weight
@@ -303,7 +314,8 @@ func (c *Cache[K, V]) Weight() int {
 	return w
 }
 
-// Len returns the number of elements in the cache.
+// Len returns the number of elements in the cache. It can include elements that are older than the age limit and were not
+// removed yet.
 func (c *Cache[K, V]) Len() int {
 	c.lock.Lock()
 	l := len(c.lookup)
@@ -311,8 +323,8 @@ func (c *Cache[K, V]) Len() int {
 	return l
 }
 
-// Hits returns the total number of cache hits.
-// This number can technically overflow.
+// Hits returns the total number of cache hits. This number can technically overflow, in which case the hits and the misses
+// are counted anew.
 func (c *Cache[K, V]) Hits() int {
 	c.lock.Lock()
 	hits := c.hits
@@ -320,8 +332,8 @@ func (c *Cache[K, V]) Hits() int {
 	return hits
 }
 
-// Misses returns the total number of cache misses.
-// This number can technically overflow.
+// Misses returns the total number of cache misses. This number can technically overflow, in which case the hits and the
+// misses are counted anew.
 func (c *Cache[K, V]) Misses() int {
 	c.lock.Lock()
 	misses := c.misses
@@ -329,7 +341,9 @@ func (c *Cache[K, V]) Misses() int {
 	return misses
 }
 
-// SetMaxWeight sets the total weight limit of elements in this cache.
+// SetMaxWeight sets the limit on the total weight of the elements in the cache. Lowering the limit evicts the least
+// recently used elements until the others fit. A limit of zero or less empties the cache and keeps it from storing anything.
+// The returned error is always nil.
 func (c *Cache[K, V]) SetMaxWeight(weight int) error {
 	c.lock.Lock()
 	reduced := weight < c.maxWeight
@@ -343,7 +357,7 @@ func (c *Cache[K, V]) SetMaxWeight(weight int) error {
 	return nil
 }
 
-// MaxWeight returns the weight limit set for this cache.
+// MaxWeight returns the limit on the total weight of the elements in the cache.
 func (c *Cache[K, V]) MaxWeight() int {
 	c.lock.Lock()
 	weight := c.maxWeight
@@ -351,8 +365,9 @@ func (c *Cache[K, V]) MaxWeight() int {
 	return weight
 }
 
-// SetMaxAge sets the age limit of elements in this cache, counted from when they were stored.
-// Loading an element does not extend its life.
+// SetMaxAge sets the age limit of elements in this cache, counted from when they were stored. Loading an element does not
+// extend its life. The limit also applies to the elements that are already in the cache. A ttl of zero or less empties the
+// cache and keeps it from storing anything. The returned error is always nil.
 func (c *Cache[K, V]) SetMaxAge(ttl time.Duration) error {
 	c.lock.Lock()
 	c.maxAge = ttl
@@ -371,7 +386,8 @@ func (c *Cache[K, V]) MaxAge() time.Duration {
 	return ttl
 }
 
-// ToMap returns the elements currently in the cache in a newly allocated map.
+// ToMap returns the elements currently in the cache in a newly allocated map. It can include elements that are older than
+// the age limit and were not removed yet.
 func (c *Cache[K, V]) ToMap() map[K]V {
 	c.lock.Lock()
 	m := make(map[K]V, len(c.lookup))

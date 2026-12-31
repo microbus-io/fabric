@@ -16,31 +16,31 @@ limitations under the License.
 
 package llmapi
 
-// ItemType names the kind of an Item, returned by Item.Type.
+// ItemType is the kind of an [Item].
 type ItemType string
 
 const (
-	ItemMessage    ItemType = "message"     // a text message from user/assistant/system
+	ItemMessage    ItemType = "message"     // a message of the user, the assistant or the system
 	ItemToolCall   ItemType = "tool_call"   // the model's request to invoke a tool
 	ItemToolResult ItemType = "tool_result" // the result of a tool invocation
-	ItemReasoning  ItemType = "reasoning"   // opaque provider reasoning, round-tripped for continuity
-	ItemUnknown    ItemType = ""            // no variant is populated
+	ItemReasoning  ItemType = "reasoning"   // the reasoning of the model, to send back in the next turn
+	ItemUnknown    ItemType = ""            // none of the fields is set, or more than one
 )
 
-// Item is one entry in a conversation. A conversation is an ordered, append-only list of Items, the
-// provider-neutral shape all provider microservices translate to and from their native wire format
-// (OpenAI Responses items, Anthropic content blocks, Gemini parts). Item is a discriminated union:
-// exactly one of the pointer fields is populated, and Type reports which.
+/*
+Item is one entry of a conversation, which is a list of items in the order that they were added. Set exactly one of the
+fields: a provider leaves out of the conversation an item with none or with several.
+
+The form of an item does not depend on the provider, other than what a [Reasoning] holds.
+*/
 type Item struct {
-	Message    *Message    `json:"message,omitzero" jsonschema_description:"Message is a user/assistant/system text message"`
+	Message    *Message    `json:"message,omitzero" jsonschema_description:"Message is a message of the user, the assistant or the system"`
 	ToolCall   *ToolCall   `json:"toolCall,omitzero" jsonschema_description:"ToolCall is the model's request to invoke a tool"`
 	ToolResult *ToolResult `json:"toolResult,omitzero" jsonschema_description:"ToolResult is the result of a tool invocation"`
-	Reasoning  *Reasoning  `json:"reasoning,omitzero" jsonschema_description:"Reasoning is opaque provider reasoning round-tripped for continuity"`
+	Reasoning  *Reasoning  `json:"reasoning,omitzero" jsonschema_description:"Reasoning is the reasoning of the model, to send back in the next turn"`
 }
 
-// Type reports which variant the Item carries, derived from the populated pointer field. A malformed
-// Item with zero or more than one pointer set is ItemUnknown, so the "exactly one populated" invariant
-// is reported rather than silently resolved to the first-set field.
+// Type returns which of the fields of the item is set. It is [ItemUnknown] if none is, or more than one.
 func (it Item) Type() ItemType {
 	t := ItemUnknown
 	n := 0

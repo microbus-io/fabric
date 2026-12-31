@@ -23,8 +23,9 @@ import (
 	"github.com/microbus-io/fabric/connector"
 )
 
-// BlockedPaths returns a middleware that returns a 404 error for requests with paths matching the predicate.
-// The path passed to the matcher is the full path of the URL, without query arguments.
+// BlockedPaths returns a middleware that refuses with a 404 a request whose path isBlocked reports as blocked.
+// The path passed to isBlocked is the full path of the URL, decoded and without query arguments. If it names a
+// microservice, it starts with its hostname in lowercase, such as /my.example/path.
 func BlockedPaths(isBlocked func(path string) bool) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		notFound := errors.New("", http.StatusNotFound)

@@ -72,7 +72,8 @@ const socketDrainTimeoutLocal = time.Second
 /*
 Service implements the http.ingress.core microservice.
 
-The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
+The HTTP ingress microservice relays HTTP requests from outside the application to its microservices, and calls of
+microservices to clients that are connected over WebSockets.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -234,10 +235,17 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	return errors.Trace(errors.Join(errs...))
 }
 
-// Middleware returns the middleware chain set for the ingress proxy.
-// The chain is initialized to a default that can be customized.
-// Requests to open a WebSocket go through the middleware before WebSocketConnect only.
-// Changing the middleware after the server starts has no effect.
+/*
+Middleware returns the chain of middleware through which the ingress passes each request. It starts out as a default
+chain, which you can customize before the microservice starts. Changing it later has no effect.
+
+	httpIngress := httpingress.NewService()
+	httpIngress.Middleware().Append("LoginRedirect", middleware.ErrorPageRedirect(http.StatusUnauthorized, "/login.example/login"))
+
+The constants of this package, such as [Enter] and [Ready], name the middleware of the default chain. Each does a job that
+nothing else in the ingress repeats, so if you delete or replace one, its job is yours to do.
+Requests to open a WebSocket go through the middleware before [WebSocketConnect] only.
+*/
 func (svc *Service) Middleware() *middleware.Chain {
 	if svc.middleware == nil {
 		svc.middleware = svc.defaultMiddleware()
@@ -248,9 +256,13 @@ func (svc *Service) Middleware() *middleware.Chain {
 /*
 OnChangedPorts is called when the Ports config property changes.
 
-Ports is a comma-separated list of HTTP ports on which to listen for requests, each a plain number listed once. A port
-followed by " tls", e.g. "80, 443 tls, 8080", terminates TLS using the certificates in the working directory, and does
-not start without one; a port without it is plain HTTP. Port 80 is always plaintext.
+Ports is a comma-separated list of the TCP ports on which the ingress listens for HTTP requests, 8080 by default. Each
+is a plain number, listed once. A port followed by " tls" serves HTTPS, and any other port serves plain HTTP, e.g.
+"80, 443 tls, 8080". Port 80 cannot be marked "tls".
+The TLS certificates are pairs of files in the working directory, such as app-cert.pem and app-key.pem, or cert.pem
+and key.pem. A port that is marked "tls" does not start without a certificate.
+The ingress fails to start if it cannot listen on one of the ports. If the config changes while the ingress is
+running, the other ports start, and the ingress keeps trying those that failed.
 */
 func (svc *Service) OnChangedPorts(ctx context.Context) (err error) { // MARKER: Ports
 	err = svc.updateHTTPServers(ctx)
@@ -548,7 +560,8 @@ func drainHTTPServer(ctx context.Context, server *http.Server) (graceful bool, e
 	return true, errors.Trace(err)
 }
 
-// ServeHTTP implements the http.Handler interface of the listeners, tracing and metering each request.
+// ServeHTTP implements [http.Handler] for the HTTP servers of the ingress, tracing and metering each request. It is for
+// the framework, and not to be called by an application or served by another HTTP server.
 func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := svc.Lifetime()
 	handlerStartTime := time.Now()
@@ -824,14 +837,16 @@ func (svc *Service) serveInternal(w http.ResponseWriter, r *http.Request) error 
 /*
 OnChangedAllowedCredentialedOrigins is called when the AllowedCredentialedOrigins config property changes.
 
-AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests, each an
-http or https scheme and a host with an optional port, such as https://app.example.
-A listed origin is reflected in Access-Control-Allow-Origin along with Access-Control-Allow-Credentials: true,
-permitting the browser to send and read authenticated (cookie-bearing) requests cross-origin.
-The wildcard origin and the null origin are rejected: combining any-origin, or the origin that any sandboxed page
-sends, with credentials is the classic CORS vulnerability, and this config exists to make it inexpressible.
-When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
-When either list is set, an origin that neither names is refused, except a page's own.
+AllowedCredentialedOrigins is a comma-separated list of the CORS origins that are trusted to make credentialed
+requests, each an http or https scheme and a host with an optional port, such as https://app.example. Pages of a
+listed origin can send requests that carry the user's cookies, and read the responses. The ingress answers them with
+their origin in Access-Control-Allow-Origin, and with Access-Control-Allow-Credentials: true.
+The wildcard origin * and the null origin, which any sandboxed page sends, are not valid here, since any site could
+then act as the user.
+When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads,
+unless an endpoint sets CORS headers of its own. When either list is set, a request from an origin that neither names
+is refused with a 403, unless it comes from a page of the ingress's own origin. The ingress cannot recognize such a
+page if it is served over plain HTTP from anywhere but localhost, so list its origin too.
 */
 func (svc *Service) OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error) { // MARKER: AllowedCredentialedOrigins
 	origins := originSet(svc.AllowedCredentialedOrigins().Origins())
@@ -842,14 +857,17 @@ func (svc *Service) OnChangedAllowedCredentialedOrigins(ctx context.Context) (er
 /*
 OnChangedAllowedUncredentialedOrigins is called when the AllowedUncredentialedOrigins config property changes.
 
-AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
+AllowedUncredentialedOrigins is a comma-separated list of the CORS origins that are allowed to make uncredentialed
 requests, each an http or https scheme and a host with an optional port, such as https://app.example, or * to allow
-all origins. Their pages can read only responses to requests made without cookies, which is the correct semantics for a
-public API. The browser can still attach cookies to a form that they post. The ingress ignores the Authorization cookie
-of their requests, and passes on all other cookies. An origin listed in AllowedCredentialedOrigins takes precedence, and
-so does a page's own.
-When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
-When either list is set, an origin that neither names is refused, except a page's own.
+all origins. Use it for a public API.
+Pages of these origins can read only the responses to requests that are made without cookies. The browser can still
+attach cookies to a form that they post, so the ingress removes the Authorization cookie from their requests. It
+passes on all other cookies. An origin that is also listed in AllowedCredentialedOrigins is credentialed, and * does
+not apply to pages of the ingress's own origin.
+When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads,
+unless an endpoint sets CORS headers of its own. When either list is set, a request from an origin that neither names
+is refused with a 403, unless it comes from a page of the ingress's own origin. The ingress cannot recognize such a
+page if it is served over plain HTTP from anywhere but localhost, so list its origin too.
 */
 func (svc *Service) OnChangedAllowedUncredentialedOrigins(ctx context.Context) (err error) { // MARKER: AllowedUncredentialedOrigins
 	origins := originSet(svc.AllowedUncredentialedOrigins().Origins())
@@ -860,13 +878,12 @@ func (svc *Service) OnChangedAllowedUncredentialedOrigins(ctx context.Context) (
 /*
 OnChangedAllowedInternalPorts is called when the AllowedInternalPorts config property changes.
 
-AllowedInternalPorts is the operator-tunable allowlist of internal destination ports the
-ingress is willing to forward to, in addition to the implicitly-allowed :443. Entries are
-comma-separated and may be a single port or an inclusive range "N-M", e.g. "1234, 10000-11000".
-All entries must satisfy 1024 <= port <= 65535; the microservice refuses to start otherwise.
-Ports :127, :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
-deployment the firewall does not consult this config, though its value is still validated, and every port except those
-is reachable.
+AllowedInternalPorts is a comma-separated list of the internal ports to which the ingress forwards requests, in
+addition to port 443, which is always allowed. Each entry is a port or an inclusive range, e.g. "1234, 10000-11000",
+from 1024 to 65535. The ingress does not start with any other value. It is empty by default. A request for a port that
+is not allowed is answered with a 404.
+Ports 127, 666 and 888 are blocked in every deployment and cannot be allowed. In the LOCAL deployment, all other ports
+are allowed, whatever the value, though it still has to be valid.
 */
 func (svc *Service) OnChangedAllowedInternalPorts(ctx context.Context) (err error) { // MARKER: AllowedInternalPorts
 	set, err := svc.AllowedInternalPorts().Ports()
@@ -927,7 +944,8 @@ func resolveInternalURL(externalURL *url.URL) (internalURL *url.URL, err error) 
 /*
 OnChangedReadTimeout is called when the ReadTimeout config property changes.
 
-ReadTimeout specifies the timeout for fully reading a request.
+ReadTimeout is the most time that the ingress takes to read a request in full, header and body, at least 1 second and
+5 minutes by default. A request whose body is still arriving by then is refused with a 408.
 */
 func (svc *Service) OnChangedReadTimeout(ctx context.Context) (err error) { // MARKER: ReadTimeout
 	return svc.updateHTTPServers(ctx)
@@ -936,8 +954,10 @@ func (svc *Service) OnChangedReadTimeout(ctx context.Context) (err error) { // M
 /*
 OnChangedWriteTimeout is called when the WriteTimeout config property changes.
 
-WriteTimeout specifies the timeout for fully writing the response to a request. It runs from before the body of the
-request is read, so it should be at least the ReadTimeout plus the longest time budget of any route.
+WriteTimeout is the most time until the response to a request is written in full, at least 1 second and 5m20s by
+default. It starts before the body of the request is read, so set it to at least the ReadTimeout plus the longest time
+budget of any route. When it runs out, the client may not get the response, though the microservice may have done the
+work.
 */
 func (svc *Service) OnChangedWriteTimeout(ctx context.Context) (err error) { // MARKER: WriteTimeout
 	return svc.updateHTTPServers(ctx)
@@ -946,7 +966,8 @@ func (svc *Service) OnChangedWriteTimeout(ctx context.Context) (err error) { // 
 /*
 OnChangedReadHeaderTimeout is called when the ReadHeaderTimeout config property changes.
 
-ReadHeaderTimeout specifies the timeout for fully reading the header of a request.
+ReadHeaderTimeout is the most time that the ingress takes to read the header of a request, at least 1 second and 20
+seconds by default. The connection of a client that takes longer is closed.
 */
 func (svc *Service) OnChangedReadHeaderTimeout(ctx context.Context) (err error) { // MARKER: ReadHeaderTimeout
 	return svc.updateHTTPServers(ctx)
@@ -955,12 +976,13 @@ func (svc *Service) OnChangedReadHeaderTimeout(ctx context.Context) (err error) 
 /*
 OnChangedBlockedPaths is called when the BlockedPaths config property changes.
 
-BlockedPaths is a newline-separated list of paths or extensions to block with a 404.
-Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
-/.git/*. An entry of just /* blocks everything.
-Extensions are specified with "*.ext" and are matched against the extension of the path only.
-The default stops common probes for vulnerabilities early. This is not access control: an endpoint whose path is blocked can
-still be reached in other ways, such as a function that is a tool of the MCP portal. Use required claims to protect one.
+BlockedPaths is a newline-separated list of paths and extensions to block with a 404.
+A path is matched exactly, or as a prefix if it ends with /*: /.git/* blocks /.git and everything under it, and an
+entry of just /* blocks everything. Leave out query arguments. An extension is written as *.ext, such as *.php, and is
+matched against the extension of the path only.
+The default stops common probes for vulnerabilities early. A value that you set replaces the default list.
+This is not access control: an endpoint whose path is blocked can still be reached in other ways, such as a function
+that is a tool of the MCP portal. Use required claims to protect an endpoint.
 */
 func (svc *Service) OnChangedBlockedPaths(ctx context.Context) (err error) { // MARKER: BlockedPaths
 	value := svc.BlockedPaths()
@@ -1069,13 +1091,14 @@ func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (acce
 /*
 OnChangedAllowedHosts is called when the AllowedHosts config property changes.
 
-AllowedHosts is a list of the hostnames the ingress serves, separated by commas or whitespace, such as
-app.example.com or *.example.com, or * for any hostname. A request addressed to another hostname is refused with 421.
-A request addressed to an IP address, or with no Host, is always allowed. It is required in the LAB and PROD
-deployments, where the ingress refuses to start without a usable entry, and an empty value applied while running
-serves no hostname, only IP addresses. When empty, the ingress serves only localhost and *.localhost in LOCAL, and
-any hostname in TESTING. A scheme, port or path in an entry is ignored, and an entry that names no hostname is
-skipped with a warning.
+AllowedHosts is a list of the hostnames that the ingress serves, separated by commas or whitespace. An entry is a
+hostname such as app.example.com, a wildcard such as *.example.com, which covers all names under example.com but not
+example.com itself, or * for any hostname. A request addressed to another hostname is refused with a 421. A request
+addressed to an IP address, or with no Host, is always allowed.
+In the LAB and PROD deployments, AllowedHosts is required: the ingress refuses to start without a usable entry. If the
+value is emptied while the ingress is running there, no hostname is served, only IP addresses. When empty in other
+deployments, the ingress serves only localhost and *.localhost in LOCAL, and any hostname in TESTING.
+A scheme, port or path in an entry is ignored, and an entry that names no hostname is skipped with a warning.
 */
 func (svc *Service) OnChangedAllowedHosts(ctx context.Context) (err error) { // MARKER: AllowedHosts
 	missing := svc.applyAllowedHosts(ctx)
@@ -1134,13 +1157,13 @@ func (svc *Service) applyAllowedHosts(ctx context.Context) error {
 /*
 OnChangedTrustedProxies is called when the TrustedProxies config property changes.
 
-TrustedProxies is a list of the IP addresses and CIDR ranges of the reverse proxies (CDN, load balancer) in front of
-the ingress, separated by commas or whitespace, such as 203.0.113.7 or 10.0.0.0/24. It is used only to attribute a
-request to its client IP. A request from a listed proxy is attributed to the first address in its X-Forwarded-For,
-read from the right, that is not listed, or to no client when none can be verified. Any other request is attributed
-to the address that connected to the ingress. Each listed proxy must append the address it observed to
-X-Forwarded-For. An entry that is neither an IP address nor a CIDR range, or that names an IPv6 zone, is skipped with
-a warning.
+TrustedProxies is a list of the IP addresses and CIDR ranges of the reverse proxies in front of the ingress, such as a
+CDN or a load balancer, separated by commas or whitespace, e.g. "203.0.113.7, 10.0.0.0/24". It is empty by default. It
+is used only to tell the IP address of the client of a request, such as for traces.
+A request that comes from a listed proxy is attributed to the first address in its X-Forwarded-For, read from the
+right, that is not listed, or to no client when none can be verified. Any other request is attributed to the address
+that connected to the ingress. Each listed proxy must append the address that it observed to X-Forwarded-For.
+An entry that is neither an IP address nor a CIDR range, or that names an IPv6 zone, is skipped with a warning.
 */
 func (svc *Service) OnChangedTrustedProxies(ctx context.Context) (err error) { // MARKER: TrustedProxies
 	prefixes, skipped := parseTrustedProxies(svc.TrustedProxies())
@@ -1163,20 +1186,21 @@ func (svc *Service) trustedProxyPrefixes() []netip.Prefix {
 /*
 RelayToSocket relays the requests to port :435 of every host to remote clients, over their WebSocket connections, and
 returns their replies.
-An event that a microservice defines on port :435 and fires with the option Select goes to every client that acts as its host and
-whose labels match. That is how to reach clients by who they are, rather than to call this endpoint. An event without the option, or
-without any labels in it, is refused with a 400.
-A request to the Address of a Socket, which ForHost sets, goes to that connection alone.
 
-An error that the client replies with is returned as an error, with its status and no fault code.
-A call to a connection that the client does not answer fails with one of these:
-- socket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The address does
-not come back, so find the client's new connection, or another client.
-- severed, a 410: the connection closed after the request was sent and before the reply. The client may have done the work.
-- a 504: the client did not reply in time.
-A request with more than 32KB of headers fails with a 431.
-If the replica of the ingress that holds the connection is gone, the call fails with the fault code undelivered of any
-request that no microservice takes. As with any, an ack that is lost can hide that the request reached the client.
+To reach clients by who they are, do not call this endpoint: define an event on port :435 and fire it with the option
+Select. It goes to every client that acts as the host of the event and whose labels match. An event without the
+option, or without any labels in it, is refused with a 400.
+
+To reach a single connection, set the Address of its Socket with ForHost. An error that the client replies with is
+returned as an error, with its status and no fault code. The call can also fail with one of these errors:
+  - socket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The address
+    does not come back, so find the client's new connection, or another client.
+  - severed, a 410: the connection closed after the request was sent and before the reply. The client may have done
+    the work.
+  - undelivered, a 404: the replica of the ingress that holds the connection is gone, or did not acknowledge the
+    request in time. In rare cases, the request reached the client nonetheless.
+  - A 504 with no fault code: the client did not reply in time. The client may have done the work.
+  - A 431 with no fault code: the request has more than 32KB of headers.
 */
 func (svc *Service) RelayToSocket(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: RelayToSocket
 	path := r.URL.RequestURI()
@@ -1204,35 +1228,47 @@ func (svc *Service) RelayToSocket(w http.ResponseWriter, r *http.Request) (err e
 }
 
 /*
-FindSockets finds the connections of this replica whose labels match the selector. A connection that is draining is found for
-the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
-replica.
+FindSockets returns the WebSocket connections whose labels match the selector, whatever hostname their clients act as.
+Each replica of the ingress returns its own connections, so call it with the multicast client, and range over the
+responses, to search every replica. A replica that does not acknowledge the call in time is left out without an error.
+
+A connection that its client was asked to replace is still found, marked as draining, for as long as it takes new
+calls: until shortly after the client has replaced it, or for about a minute if the client does not.
 */
 func (svc *Service) FindSockets(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error) { // MARKER: FindSockets
 	return svc.sockets.list(socketLabelsOf(selector)), nil
 }
 
 /*
-AddSocketLabels adds labels to the connections of every replica whose labels match the selector, whatever hostname their clients act as.
-Call it with the multicast client to wait for every replica.
+AddSocketLabels adds values to the labels of the WebSocket connections whose labels match the selector, whatever
+hostname their clients act as. The values that they have already stay. Every replica of the ingress acts on its own
+connections, so call it with the multicast client, and range over the responses, to wait for all of them. A 503 means
+that a connection that was being replaced may have missed the change: make the call again.
 */
 func (svc *Service) AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: AddSocketLabels
 	return errors.Trace(svc.changeSocketLabels(ctx, selector, labels, changeAdd))
 }
 
 /*
-RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. Call it with the multicast
-client to wait for every replica.
+RemoveSocketLabels removes the given values from the labels of the WebSocket connections whose labels match the
+selector, whatever hostname their clients act as. A label that is left without values is removed, and one that is
+given an empty list stays as it is. To remove a label whatever its values, use SetSocketLabels with an empty list.
+Every replica of the ingress acts on its own connections, so call it with the multicast client, and range over the
+responses, to wait for all of them. A 503 means that a connection that was being replaced may have missed the change:
+make the call again.
 */
 func (svc *Service) RemoveSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: RemoveSocketLabels
 	return errors.Trace(svc.changeSocketLabels(ctx, selector, labels, changeRemove))
 }
 
 /*
-KillSockets drops the connections of every replica whose labels match the selector, at once, along with the calls that are pending
-on them. A client that is still there connects again, for which the application has to accept it anew. It misses a connection that is
-just being opened, such as that of a client that replaces its own. If the clients are to stay away, or to do anything first, call them
-with an event instead. Call KillSockets with the multicast client to wait for every replica.
+KillSockets drops the WebSocket connections whose labels match the selector, whatever hostname their clients act as,
+at once, along with the calls that are pending on them. Every replica of the ingress acts on its own connections, so
+call it with the multicast client, and range over the responses, to wait for all of them.
+
+A client that is still there connects again, for which the application has to accept it anew. If the clients are to
+stay away, or to do anything first, call them with an event instead. KillSockets misses a connection that is just
+being opened, such as that of a client that replaces its own.
 */
 func (svc *Service) KillSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error) { // MARKER: KillSockets
 	svc.sockets.kill(socketLabelsOf(selector))
@@ -1242,8 +1278,9 @@ func (svc *Service) KillSockets(ctx context.Context, selector httpingressapi.Soc
 /*
 OnChangedWebSocketsEnabled is called when the WebSocketsEnabled config property changes.
 
-WebSocketsEnabled lets clients open WebSockets to the HTTP listeners. Each takes an allocation, which only a microservice that calls
-AllocateSocket gives. Turning it off drains the open connections.
+WebSocketsEnabled lets clients open WebSockets to the ports on which the ingress listens. It is on by default, but a
+client can connect only if a microservice obtains an allocation for it from AllocateSocket. Turning it off prevents
+new connections, and closes the open ones after about a minute.
 */
 func (svc *Service) OnChangedWebSocketsEnabled(ctx context.Context) (err error) { // MARKER: WebSocketsEnabled
 	if svc.WebSocketsEnabled() {
@@ -1256,9 +1293,9 @@ func (svc *Service) OnChangedWebSocketsEnabled(ctx context.Context) (err error) 
 }
 
 /*
-ClientJS serves the JavaScript client with which a page connects to the ingress over a WebSocket, and serves the functions that
-microservices call. It is an ES module, which a page imports from /sockets/client.js. It is not found while WebSocketsEnabled is
-off.
+ClientJS serves the JavaScript client with which a page connects to the ingress over a WebSocket, and serves the
+functions that microservices call. It is an ES module, which a page imports from /sockets/client.js. It is answered
+with a 404 while the config WebSocketsEnabled is off.
 */
 func (svc *Service) ClientJS(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ClientJS
 	if !svc.WebSocketsEnabled() {
@@ -1271,20 +1308,27 @@ func (svc *Service) ClientJS(w http.ResponseWriter, r *http.Request) (err error)
 }
 
 /*
-SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
-they have for these labels, such as to move a page from one room to another. A label that is given an empty list is removed. Their
-other labels stay. Call it with the multicast client to wait for every replica.
+SetSocketLabels sets labels of the WebSocket connections whose labels match the selector, whatever hostname their
+clients act as. The new values take the place of those that the connections have for these labels, such as to move a
+page from one room to another. A label that is given an empty list is removed. Their other labels stay. Every replica
+of the ingress acts on its own connections, so call it with the multicast client, and range over the responses, to
+wait for all of them. A 503 means that a connection that was being replaced may have missed the change: make the call
+again.
 */
 func (svc *Service) SetSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: SetSocketLabels
 	return errors.Trace(svc.changeSocketLabels(ctx, selector, labels, changeSet))
 }
 
 /*
-AllocateSocket allocates a WebSocket connection to a client that acts as a microservice at the hostname, and returns the allocation,
-with which the client opens it at /sockets/connect?alloc=. The allocation opens the connection once, and within 30 seconds, for
-whoever has it, so return it to the client only. The client gets the events of that hostname, which is that of the microservice that
-defines them. The connection has no labels until the application gives it some. If the call has an actor, the connection is labeled for
-that one only, by the claim sub.
+AllocateSocket allocates a WebSocket connection to a client outside the application, such as a browser, and returns
+the allocation, with which the client opens the connection at /sockets/connect?alloc=. Call it from the function of
+your microservice that accepts the client. Whoever has the allocation can open the connection, once and within 30
+seconds, so return it to the client only.
+
+The client acts as a microservice at the hostname, and gets only the events of that hostname, which is that of the
+microservice that defines them. The connection has no labels until the application gives it some. If the actor of the
+call has a sub claim that is a string, LabelSocket labels the connection only for an actor with the same one. The call
+fails with a 503 while the config WebSocketsEnabled is off.
 */
 func (svc *Service) AllocateSocket(ctx context.Context, hostname string) (allocation string, err error) { // MARKER: AllocateSocket
 	if !svc.WebSocketsEnabled() {
@@ -1306,8 +1350,9 @@ func (svc *Service) AllocateSocket(ctx context.Context, hostname string) (alloca
 }
 
 /*
-ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the hostname that the client
-acts as, and the sub of the actor to whom it was allocated, if any. The replica to which a client connects calls it.
+ClaimSocket takes the allocation of a WebSocket connection from the replica that holds it, and returns the hostname
+that the client acts as, and the sub claim of the actor to whom it was allocated, if any. The replica to which a
+client connects calls it. An allocation that was already claimed, or that is too old, is a 404.
 
 It is private to the replicas of the ingress.
 */
@@ -1320,10 +1365,12 @@ func (svc *Service) ClaimSocket(ctx context.Context, allocation string) (hostnam
 }
 
 /*
-HandOverSocketLabels has the WebSocket connection at the address give its labels to the connection at the successor address, which its
-client is opening in its place. It returns once that one has them. From then on, it gets changes of them too. The sub is the subject of
-the actor of the successor. The call fails with a 403 if it is not that of the connection. The replica to which a client connects calls
-it. The connection goes on as before, until its client gives it up.
+HandOverSocketLabels gives the labels of the WebSocket connection at the address to the connection at the successor
+address, which its client is opening in its place. It returns once the successor has the labels. From then on, the
+successor gets changes of them too. The connection goes on as before, until its client gives it up.
+
+The sub is that of the actor to whom the successor was allocated. The call fails with a 403 if it is not the same as
+that of the connection. The replica to which a client connects calls it.
 
 It is private to the replicas of the ingress.
 */
@@ -1356,8 +1403,9 @@ func (svc *Service) HandOverSocketLabels(ctx context.Context, address string, su
 }
 
 /*
-InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the one that it is to replace.
-They take the place of those that it has. The replica that holds the other one calls it.
+InheritSocketLabels gives the WebSocket connection at the address, which is yet to open, the labels of the connection
+that it is to replace. They take the place of any labels that it has. The replica that holds the connection to replace
+calls it.
 
 It is private to the replicas of the ingress.
 */
@@ -1370,9 +1418,10 @@ func (svc *Service) InheritSocketLabels(ctx context.Context, address string, lab
 }
 
 /*
-RelabelSockets changes labels of the WebSocket connections whose labels match the selector, of those of this replica that have the
-labels of a connection to the replica that calls. The change is add, set or remove. A replica that gets such a change calls it at those
-that hold the connections which are taking the place of its own, since the change may have reached them before these had their labels.
+RelabelSockets changes labels of the WebSocket connections to this replica that match the selector, and that have the
+labels of a connection to the replica that calls. The change is add, set or remove. A replica that is told to change
+labels calls it on the replicas that hold the connections that are taking the place of its own, since the change may
+have reached those replicas before the connections had their labels.
 
 It is private to the replicas of the ingress.
 */
@@ -1382,14 +1431,15 @@ func (svc *Service) RelabelSockets(ctx context.Context, selector httpingressapi.
 }
 
 /*
-LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such as when
-a page joins a room. A label that is given an empty list is removed. The other labels stay. The ingress tells a client the address of
-its connection when it opens, and the client passes it to the function of the application that labels it. Any replica takes the call,
-and has the one that holds the connection label it.
+LabelSocket sets labels of the WebSocket connection at the address, in place of the values that it has for them, such
+as when a page joins a room. A label that is given an empty list is removed. The other labels stay. The ingress tells
+a client the address of its connection when it opens, and the client passes the address to the function of the
+application that labels it.
 
-The connection of a user who is signed in is labeled only for that user, whom the claim sub tells: a call with another actor, or
-with none, fails with a 403. If the client is replacing the connection, the call labels the new one too. If the connection is closed, or
-was replaced a while ago, the call fails with a 410 and the fault code socket_gone.
+The connection of a user who is signed in is labeled only for that user, by the sub claim: a call with another actor,
+or with none, fails with a 403. If the client is replacing the connection, the call labels the new one too. It fails
+with a 503 if the new one may not have been labeled, and can be made again. If the connection is closed, or was
+replaced more than a few seconds ago, the call fails with a 410 and the fault code socket_gone.
 */
 func (svc *Service) LabelSocket(ctx context.Context, address string, labels httpingressapi.SocketLabels) (err error) { // MARKER: LabelSocket
 	id, replicaID, ok := svc.parseSocketAddress(address)
@@ -1426,8 +1476,8 @@ func (svc *Service) LabelSocket(ctx context.Context, address string, labels http
 /*
 OnObserveOpenSockets emits the observed value of the OpenSockets metric.
 
-OpenSockets is the number of WebSocket connections that are open, by the hostname that their clients act as. A client has two for a
-moment while one replaces the other.
+OpenSockets is the number of WebSocket connections that are open, by the hostname that their clients act as. A client
+has two for a moment while one replaces the other.
 */
 func (svc *Service) OnObserveOpenSockets(ctx context.Context) (err error) { // MARKER: OpenSockets
 	for hostname, count := range svc.sockets.countByHostname() {

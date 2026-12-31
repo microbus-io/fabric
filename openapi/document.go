@@ -18,8 +18,7 @@ package openapi
 
 import "github.com/invopop/jsonschema"
 
-// Doc is the legacy name of [Document]. Retained as an alias for backward compatibility
-// with code written against the pre-v1.27 API.
+// Doc is the legacy name of [Document].
 //
 // Deprecated: use [Document] instead.
 type Doc = Document
@@ -30,13 +29,13 @@ type Document struct {
 	OpenAPI    string                           `json:"openapi"`
 	Info       Info                             `json:"info"`
 	Servers    []*Server                        `json:"servers,omitzero"`
-	Paths      map[string]map[string]*Operation `json:"paths,omitzero"`
+	Paths      map[string]map[string]*Operation `json:"paths,omitzero"` // By path, then by lowercase HTTP method
 	Components *Components                      `json:"components,omitzero"`
 	Tags       []*Tag                           `json:"tags,omitzero"`
 }
 
-// Tag groups a set of operations under a label, typically rendered as a collapsible section
-// by OpenAPI tooling. The aggregator at the portal uses one tag per source service.
+// Tag groups a set of operations under a label, which OpenAPI tools typically show as a collapsible section. A document
+// that covers several microservices, such as that of the OpenAPI portal, has one tag for each of them.
 // https://spec.openapis.org/oas/v3.1.0#tag-object
 type Tag struct {
 	Name        string `json:"name"`
@@ -63,12 +62,12 @@ type Server struct {
 type Operation struct {
 	Summary      string                 `json:"summary"`
 	Description  string                 `json:"description,omitzero"`
-	XFeatureType string                 `json:"x-feature-type,omitzero"`
-	XName        string                 `json:"x-name,omitzero"`
+	XFeatureType string                 `json:"x-feature-type,omitzero"` // One of the feature types, such as FeatureFunction
+	XName        string                 `json:"x-name,omitzero"`         // The name of the endpoint, in PascalCase
 	Tags         []string               `json:"tags,omitzero"`
 	Parameters   []*Parameter           `json:"parameters,omitzero"`
 	RequestBody  *RequestBody           `json:"requestBody,omitzero"`
-	Responses    map[string]*Response   `json:"responses,omitzero"`
+	Responses    map[string]*Response   `json:"responses,omitzero"` // By status code or range of them, such as 401 or 2XX
 	Security     []*SecurityRequirement `json:"security,omitzero"`
 }
 
@@ -83,7 +82,7 @@ type Components struct {
 // https://spec.openapis.org/oas/v3.1.0#parameter-object
 type Parameter struct {
 	Name        string             `json:"name"`
-	In          string             `json:"in"`
+	In          string             `json:"in"` // Either path or query, in a document made by Render
 	Description string             `json:"description,omitzero"`
 	Schema      *jsonschema.Schema `json:"schema,omitzero"`
 	Style       string             `json:"style,omitzero"`

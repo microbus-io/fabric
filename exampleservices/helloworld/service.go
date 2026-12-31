@@ -37,7 +37,7 @@ var (
 /*
 Service implements the helloworld.example microservice.
 
-The HelloWorld microservice demonstrates the classic minimalist example.
+HelloWorld is the classic minimal example, a microservice with a single endpoint.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove

@@ -138,7 +138,8 @@ var (
 /*
 Service implements the chatgpt.llm.core microservice.
 
-The ChatGPT LLM provider microservice implements the Turn endpoint for the OpenAI Responses API.
+The ChatGPT LLM provider microservice lets llm.core converse with the models of OpenAI, through the OpenAI Responses
+API.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -237,7 +238,11 @@ func (svc *Service) ensureAliases(ctx context.Context) error {
 }
 
 /*
-OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. This provider answers ok=true when it holds an API key and its catalog recognizes the model.
+OnResolveProvider is fired by llm.core to find a provider for a model, if the call does not name one. This provider
+answers ok=true if it has an API key and recognizes the model, which is a tier (fast, default or smart), an alias
+(gpt-astra-latest, gpt-sol-latest, gpt-terra-latest or gpt-luna-latest), or a name that starts with gpt- or o and a
+digit, e.g. gpt-5.5 or o3. A tier or an alias is recognized only if OpenAI lists a model for it. To use any other model,
+name this provider in the call.
 */
 func (svc *Service) OnResolveProvider(ctx context.Context, model string) (ok bool, err error) { // MARKER: OnResolveProvider
 	if svc.APIKey() == "" {
@@ -251,7 +256,9 @@ func (svc *Service) OnResolveProvider(ctx context.Context, model string) (ok boo
 }
 
 /*
-Turn executes a single LLM turn using the ChatGPT provider.
+Turn sends a conversation to a model of OpenAI for a single reply, without running the tools that the model calls. It is
+meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too. The effort is left out for a
+model whose name tells that it does not reason, such as gpt-4o.
 */
 func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) { // MARKER: Turn
 	if model == "" {
@@ -589,7 +596,8 @@ type listedModel struct {
 }
 
 /*
-RefreshModels periodically repopulates the model alias table from the OpenAI models-list API.
+RefreshModels periodically updates the models that the tiers and the aliases stand for from the list of models of the
+OpenAI API. If that fails, the earlier ones stay in use.
 */
 func (svc *Service) RefreshModels(ctx context.Context) (err error) { // MARKER: RefreshModels
 	if svc.APIKey() == "" {

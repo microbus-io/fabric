@@ -105,65 +105,116 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Chat
 		llmapi.Chat.Name, svc.doChat,
 		sub.At(llmapi.Chat.Method, llmapi.Chat.Route),
-		sub.Description(`Chat sends a conversation to an LLM with optional tools, looping through tool calls until the LLM returns a final answer. Provider is a provider microservice hostname (e.g. claude.llm.core); pass it empty or "any" to auto-select a configured provider. Model is a capability-tier alias (fast, default, smart), a provider family alias (e.g. claude-opus-latest), or a concrete model name; empty means default. Each toolURL names a Microbus Function endpoint exposed to the LLM by its method and URL, e.g. GET https://my.service/path, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST. Chat fetches each host's OpenAPI document and resolves the endpoint to a callable tool. A Workflow tool is rejected with a 400; run the ChatLoop workflow to use one. An error comes without the items of the turns before it, so a retry starts the conversation over and runs its tools again; llmapi.RetryAfter tells whether the error is a rate limit and how long to wait. Run the ChatLoop workflow for a conversation that must survive a failure.`),
+		sub.Description(`Chat sends a conversation to an LLM and returns it with the reply added to its end. If the LLM calls any of the tools
+that it is offered, Chat runs them and sends back their results, until the LLM gives its final answer.
+
+The provider is the hostname of a provider microservice, e.g. claude.llm.core. If the provider is empty or "any", Chat
+picks one at random among the providers that have an API key and recognize the model, and fails with a 503 if there is
+none. The model is a tier (fast, default or smart), the alias of a provider for the latest model of a family (e.g.
+claude-opus-latest), or the name of a model. An empty model means default. To keep the same provider in the next call,
+pass the resolvedProvider that this one returns.
+
+Each of the toolURLs names a function by its method and URL, e.g. GET https://my.service/path, as the MethodURL of its
+definition returns them. Without a method, or with ANY, it is POST. Chat fails before it calls the LLM if a tool cannot
+be found, is not a function, or is not allowed by the claims of the caller. A workflow is refused with a 400: run the
+ChatLoop workflow to use one as a tool.
+
+A tool that fails does not fail Chat: the LLM is told of the error instead. Outside LOCAL and TESTING, it is given the
+message of a 4xx, but only the standard text of any other status. After the limit of tool rounds, the LLM is asked for
+its answer without tools.
+
+A reply that is cut off by the limit of tokens is a 507. A model that declines to answer is not an error, and its reply
+can be empty. An error comes without the items of the turns before it, so a retry starts the conversation over and runs
+its tools again. llmapi.RetryAfter tells whether the error is a rate limit or an overload that may pass, and how long
+to wait. Run the ChatLoop workflow for a conversation that must survive a failure.`),
 		sub.Function(llmapi.ChatIn{}, llmapi.ChatOut{}),
 	)
 	svc.Subscribe( // MARKER: Turn
 		llmapi.Turn.Name, svc.doTurn,
 		sub.At(llmapi.Turn.Method, llmapi.Turn.Route),
-		sub.Description(`Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm, litellm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.`),
+		sub.Description(`Turn sends a conversation to an LLM for a single reply, without running the tools that the LLM calls. The reply is the
+items that the turn adds, and not the whole conversation. Each provider microservice implements it, and llm.core itself
+only returns a 501. Use Chat or ChatLoop instead, which choose the provider and run the tools. To call a provider
+directly nonetheless, address its hostname with ForHost, e.g. claude.llm.core.`),
 		sub.Function(llmapi.TurnIn{}, llmapi.TurnOut{}),
 	)
 	svc.Subscribe( // MARKER: InitChat
 		llmapi.InitChat.Name, svc.doInitChat,
 		sub.At(llmapi.InitChat.Method, llmapi.InitChat.Route),
-		sub.Description(`InitChat resolves caller-supplied tool URLs into LLM tool schemas via each host's OpenAPI document and stores them, along with chat options, in flow state for use by the rest of the chat loop.`),
+		sub.Description(`InitChat is the first step of the ChatLoop workflow, and is not meant for other workflows. It chooses the provider
+and looks up the tools that the LLM can call.`),
 		sub.Task(llmapi.InitChatIn{}, llmapi.InitChatOut{}),
 	)
 	svc.Subscribe( // MARKER: CallLLM
 		llmapi.CallLLM.Name, svc.doCallLLM,
 		sub.At(llmapi.CallLLM.Method, llmapi.CallLLM.Route),
-		sub.Description(`CallLLM is the sole writer of the items conversation state key. It folds the prior round's tool
-results (accumulated in the toolResults key by the fan-in) into the conversation, calls the provider,
-and writes the conversation back to items with the folded tool results and the new turn at its end.`),
+		sub.Description(`CallLLM is the step of the ChatLoop workflow that calls the LLM, and is not meant for other workflows. It adds the
+results of the tools that ran before it, and the reply of the LLM, to the conversation. If the provider limits the rate,
+is overloaded or is not on the bus, the step is tried again for as long as the RateLimitHorizon config allows.`),
 		sub.Task(llmapi.CallLLMIn{}, llmapi.CallLLMOut{}),
 	)
 	svc.Subscribe( // MARKER: ProcessResponse
 		llmapi.ProcessResponse.Name, svc.doProcessResponse,
 		sub.At(llmapi.ProcessResponse.Method, llmapi.ProcessResponse.Route),
-		sub.Description(`ProcessResponse accumulates usage and routes the loop: it fans out one ExecuteTool per pending tool
-call, or ends the loop. It does not write the conversation - CallLLM owns the items state key.`),
+		sub.Description(`ProcessResponse is the step of the ChatLoop workflow that follows each reply of the LLM, and is not meant for other
+workflows. It adds up the usage, and either has the tools that the LLM called run or ends the workflow.`),
 		sub.Task(llmapi.ProcessResponseIn{}, llmapi.ProcessResponseOut{}),
 	)
 	svc.Subscribe( // MARKER: ExecuteTool
 		llmapi.ExecuteTool.Name, svc.doExecuteTool,
 		sub.At(llmapi.ExecuteTool.Method, llmapi.ExecuteTool.Route),
-		sub.Description(`ExecuteTool executes a single tool call, identified by the currentTool forEach variable, and returns
-its result. The results of all fanned-out ExecuteTool branches are Append-reduced into the
-toolResults state key, which the next CallLLM folds into the conversation.`),
+		sub.Description(`ExecuteTool is the step of the ChatLoop workflow that runs one tool that the LLM called, and is not meant for other
+workflows. If the tool fails, its result tells the LLM so, and the conversation goes on.`),
 		sub.Task(llmapi.ExecuteToolIn{}, llmapi.ExecuteToolOut{}),
 	)
 	svc.Subscribe( // MARKER: ChatLoop
 		llmapi.ChatLoop.Name, svc.doChatLoop,
 		sub.At(llmapi.ChatLoop.Method, llmapi.ChatLoop.Route),
-		sub.Description(`ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST. A tool can run more than once for one call of the LLM, since the foreman runs a task again if it was cut off, such as by a shutdown. So expose an operation that must not be repeated as a workflow, whose tasks can key it by their step key.`),
+		sub.Description(`ChatLoop is a workflow that sends a conversation to an LLM and runs the tools that the LLM calls, until it gives its
+final answer. Unlike the Chat function, it keeps the conversation when a microservice restarts, waits out the rate
+limits of the provider, and can run workflows as tools.
+
+The provider is the hostname of a provider microservice, e.g. claude.llm.core. If the provider is empty or "any",
+ChatLoop picks one at random among the providers that have an API key and recognize the model, and fails with a 503 if
+there is none. The model is a tier (fast, default or smart), the alias of a provider for the latest model of a family
+(e.g. claude-opus-latest), or the name of a model. An empty model means default.
+
+Each of the toolURLs names a function or a workflow by its method and URL, e.g. GET https://my.service/path, as the
+MethodURL of its definition returns them. Without a method, or with ANY, it is POST. ChatLoop fails before it calls the
+LLM if a tool cannot be found, is neither of these, or is not allowed by the claims of the actor.
+
+A tool that fails does not fail the workflow: the LLM is told of the error instead. Outside LOCAL and TESTING, it is
+given the message of a 4xx, but only the standard text of any other status. After the limit of tool rounds, the LLM is
+asked for its answer without tools.
+
+A tool can run more than once for one call of the LLM, since the foreman runs a task again if it was cut off, such as by
+a shutdown. So expose an operation that must not be repeated as a workflow, whose tasks can key it by their step key.
+
+A reply that is cut off by the limit of tokens fails the workflow with a 507. A model that declines to answer does not
+fail it, and its reply can be empty.`),
 		sub.Workflow(llmapi.ChatLoopIn{}, llmapi.ChatLoopOut{}),
 	)
-	svc.DescribeCounter(llmapi.LLMTokens.OTelName, `LLMTokens counts tokens consumed per LLM turn`)                                                                                                     // MARKER: LLMTokens
-	svc.DescribeCounter(llmapi.ToolCalls.OTelName, `ToolCalls counts tool invocations from the chat loop, labeled by the tool's URL, its feature type (function/workflow), and the outcome (ok/error)`) // MARKER: ToolCalls
-	svc.DefineConfig(                                                                                                                                                                                   // MARKER: RateLimitHorizon
+	svc.DescribeCounter(llmapi.LLMTokens.OTelName, `LLMTokens counts the tokens of each LLM turn. The direction is input, output, cacheRead or cacheWrite. The input
+leaves out the tokens read from or written to the cache, and the output includes those spent on reasoning.`) // MARKER: LLMTokens
+	svc.DescribeCounter(llmapi.ToolCalls.OTelName, `ToolCalls counts the tools that LLMs called, by the URL of the tool, its type (function or workflow) and the outcome
+(ok or error). A call of a tool that does not exist is not counted.`) // MARKER: ToolCalls
+	svc.DefineConfig( // MARKER: RateLimitHorizon
 		llmapi.RateLimitHorizon.Name,
-		cfg.Description(`RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it, or
-that is not on the bus, such as while it restarts or because its name is mistyped. It counts the backoff between
-attempts, which starts at about a second and doubles up to an hour, so the default of 96 hours covers a quota that
-resets daily and the backlog after it. Each attempt also waits for the Retry-After of the provider, which the horizon
-does not count. A step past it fails with the provider's error.`),
+		cfg.Description(`RateLimitHorizon is how long the ChatLoop workflow keeps trying a provider that limits its rate, is overloaded, or is
+not on the bus, such as while it restarts or because its name is mistyped. Past it, the workflow fails with the error of
+the last attempt.
+
+The wait between attempts starts at about a second and doubles up to an hour. If the provider says how long to wait,
+that time is added, but does not count toward the horizon. The default of 96 hours covers a quota that resets daily and
+the backlog after it. The Chat function does not retry.`),
 		cfg.DefaultValue(llmapi.RateLimitHorizon.Default),
 		cfg.Validation(llmapi.RateLimitHorizon.Validation),
 	)
 	svc.DefineConfig( // MARKER: MaxToolRounds
 		llmapi.MaxToolRounds.Name,
-		cfg.Description(`MaxToolRounds is the maximum number of tool call round-trips per invocation.`),
+		cfg.Description(`MaxToolRounds is how many rounds of tool calls an LLM can make in one Chat or ChatLoop. After the last one, it must
+give its answer without tools. The LLM can call several tools in one round. The options of a call can override the
+limit.`),
 		cfg.DefaultValue(llmapi.MaxToolRounds.Default),
 		cfg.Validation(llmapi.MaxToolRounds.Validation),
 	)
@@ -402,7 +453,8 @@ func (svc *Intermediate) doChatLoop(w http.ResponseWriter, r *http.Request) (err
 }
 
 /*
-LLMTokens counts tokens consumed per LLM turn
+LLMTokens counts the tokens of each LLM turn. The direction is input, output, cacheRead or cacheWrite. The input
+leaves out the tokens read from or written to the cache, and the output includes those spent on reasoning.
 */
 func (svc *Intermediate) IncrementLLMTokens(ctx context.Context, value int, provider string, model string, direction string) (err error) { // MARKER: LLMTokens
 	return svc.IncrementCounter(ctx, llmapi.LLMTokens.OTelName, float64(value),
@@ -413,7 +465,8 @@ func (svc *Intermediate) IncrementLLMTokens(ctx context.Context, value int, prov
 }
 
 /*
-ToolCalls counts tool invocations from the chat loop, labeled by the tool's URL, its feature type (function/workflow), and the outcome (ok/error)
+ToolCalls counts the tools that LLMs called, by the URL of the tool, its type (function or workflow) and the outcome
+(ok or error). A call of a tool that does not exist is not counted.
 */
 func (svc *Intermediate) IncrementToolCalls(ctx context.Context, value int, tool_url string, tool_type string, outcome string) (err error) { // MARKER: ToolCalls
 	return svc.IncrementCounter(ctx, llmapi.ToolCalls.OTelName, float64(value),
@@ -424,11 +477,13 @@ func (svc *Intermediate) IncrementToolCalls(ctx context.Context, value int, tool
 }
 
 /*
-RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it, or
-that is not on the bus, such as while it restarts or because its name is mistyped. It counts the backoff between
-attempts, which starts at about a second and doubles up to an hour, so the default of 96 hours covers a quota that
-resets daily and the backlog after it. Each attempt also waits for the Retry-After of the provider, which the horizon
-does not count. A step past it fails with the provider's error.
+RateLimitHorizon is how long the ChatLoop workflow keeps trying a provider that limits its rate, is overloaded, or is
+not on the bus, such as while it restarts or because its name is mistyped. Past it, the workflow fails with the error of
+the last attempt.
+
+The wait between attempts starts at about a second and doubles up to an hour. If the provider says how long to wait,
+that time is added, but does not count toward the horizon. The default of 96 hours covers a quota that resets daily and
+the backlog after it. The Chat function does not retry.
 */
 func (svc *Intermediate) RateLimitHorizon() (value time.Duration) { // MARKER: RateLimitHorizon
 	_val := svc.Config(llmapi.RateLimitHorizon.Name)
@@ -442,7 +497,9 @@ func (svc *Intermediate) SetRateLimitHorizon(value time.Duration) (err error) { 
 }
 
 /*
-MaxToolRounds is the maximum number of tool call round-trips per invocation.
+MaxToolRounds is how many rounds of tool calls an LLM can make in one Chat or ChatLoop. After the last one, it must
+give its answer without tools. The LLM can call several tools in one round. The options of a call can override the
+limit.
 */
 func (svc *Intermediate) MaxToolRounds() (value int) { // MARKER: MaxToolRounds
 	_val := svc.Config(llmapi.MaxToolRounds.Name)

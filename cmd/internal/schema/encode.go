@@ -22,9 +22,10 @@ import "strings"
 // Mirrors connector.subjectHexDigits.
 const hexDigits = "0123456789abcdef"
 
-// RoutingHost returns the hostname a request is routed on, lowercased, without the leading segments with the
-// reserved prefixes id-, loc- and ext-. Mirrors connector.routingHost and the lowercasing of connector.subjectOf;
-// the id- or loc- slot that routingHost also returns is always wildcarded in ACL subjects.
+// RoutingHost returns the hostname that the connector routes a request on: in lowercase, and without the leading segments
+// that start with the reserved prefixes id-, loc- and ext-. Give it to [FlattenHostname] for the hostname of an ACL subject.
+// It must match connector.routingHost and the lowercasing of connector.subjectOf. The id- or loc- slot that
+// connector.routingHost also returns is left out, since ACL subjects have a wildcard for it.
 func RoutingHost(hostname string) string {
 	for {
 		i := strings.IndexByte(hostname, '.')
@@ -43,10 +44,10 @@ func RoutingHost(hostname string) string {
 	return strings.ToLower(hostname)
 }
 
-// FlattenHostname encodes a hostname for use as a single NATS subject segment.
-// '.' becomes '_'; other characters outside [A-Za-z0-9-], '_' included, are
-// percent-encoded as %XX (lowercase hex). Mirrors connector.escapeHostname; output must be byte-
-// identical so emitted ACL subjects match what the runtime publishes.
+// FlattenHostname encodes a hostname as a single segment of a NATS subject. A dot becomes an underscore, and any other
+// byte that is not a letter, a digit or a hyphen, an underscore included, becomes %XX in lowercase hex. The case of the
+// letters is kept, so change the hostname to lowercase first, as [RoutingHost] does. The output must be identical to that of
+// connector.escapeHostname, so that the ACL subjects match those that the connector publishes to.
 func FlattenHostname(hostname string) string {
 	if !needsHostnameEscape(hostname) {
 		return hostname
@@ -72,10 +73,9 @@ func FlattenHostname(hostname string) string {
 	return b.String()
 }
 
-// EncodePathSegment percent-encodes a single URL path segment for inclusion in
-// a NATS subject. Every byte outside [A-Za-z0-9-] becomes %XX (lowercase hex).
-// Mirrors connector.escapePathPart. Wildcard sentinels are the caller's
-// responsibility; this helper assumes a literal segment.
+// EncodePathSegment encodes a literal segment of a URL path as a segment of a NATS subject. Any byte that is not a letter, a
+// digit or a hyphen becomes %XX in lowercase hex. The output must be identical to that of connector.escapePathPart. The
+// caller handles path arguments, which are wildcards in the subject, and the empty segment, which is returned as it is.
 func EncodePathSegment(segment string) string {
 	if !needsPathEscape(segment) {
 		return segment
@@ -99,7 +99,7 @@ func EncodePathSegment(segment string) string {
 	return b.String()
 }
 
-// ReverseHostname reverses dot-separated segments: www.example.com -> com.example.www.
+// ReverseHostname reverses the order of the segments of a hostname: www.example.com becomes com.example.www.
 func ReverseHostname(hostname string) string {
 	if !strings.ContainsRune(hostname, '.') {
 		return hostname

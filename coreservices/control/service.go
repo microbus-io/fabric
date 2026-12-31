@@ -28,8 +28,8 @@ import (
 /*
 Service implements the control.core microservice.
 
-This microservice is created for the sake of generating the client API for the :888 control subscriptions.
-The microservice itself does nothing and should not be included in applications.
+Control declares the management endpoints that every microservice serves on port 888, so that there is a client to
+call them with. The microservice itself does nothing, and cannot be included in an application.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -48,35 +48,42 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-Ping responds to the message with a pong.
+Ping responds with a pong, which is always 0. Multicast it to the hostname "all" to find the microservices that are up:
+the frame of each response tells which replica it is from.
 */
 func (svc *Service) Ping(ctx context.Context) (pong int, err error) { // MARKER: Ping
 	return 0, nil
 }
 
 /*
-ConfigRefresh pulls the latest config values from the configurator microservice.
+ConfigRefresh has the microservice fetch its config values from the configurator, and apply those that changed. It fails
+if the configurator does not answer, or if a value is not valid or cannot be applied. To refresh all microservices, call
+Refresh of the configurator instead.
 */
 func (svc *Service) ConfigRefresh(ctx context.Context) (err error) { // MARKER: ConfigRefresh
 	return nil
 }
 
 /*
-Trace forces exporting the indicated tracing span.
+Trace has the microservice export the spans that it still holds of the trace with the given ID, and those of it that end
+soon after. It has an effect only in the PROD deployment, where a trace is otherwise exported only on certain errors.
 */
 func (svc *Service) Trace(ctx context.Context, id string) (err error) { // MARKER: Trace
 	return nil
 }
 
 /*
-Metrics returns the Prometheus metrics collected by the microservice.
+Metrics returns the Prometheus metrics collected by the microservice. It responds with a 501 unless the microservice runs
+with the environment variable MICROBUS_PROMETHEUS_EXPORTER set to 1.
 */
 func (svc *Service) Metrics(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Metrics
 	return nil
 }
 
 /*
-OpenAPI returns the OpenAPI 3.1 document of the microservice. Returns endpoints across all ports filtered by the caller's claims; consumers (portal/MCP) apply any port-based filtering at their ingress boundary.
+OpenAPI returns the OpenAPI 3.1 document of the microservice. It describes the functions, web handlers, tasks and
+workflows that the caller's claims allow it to call, on all ports other than the private port 127. Leave out those on
+internal ports before showing the document to external clients.
 */
 func (svc *Service) OpenAPI(ctx context.Context) (httpResponseBody *controlapi.Document, httpStatusCode int, err error) { // MARKER: OpenAPI
 	return nil, 0, nil

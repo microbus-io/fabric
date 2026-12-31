@@ -15,13 +15,22 @@ limitations under the License.
 */
 
 /*
-Command genservice generates a microservice's boilerplate from its api package definition.go: client.go,
-intermediate.go, mock.go, mock_test.go, and manifest.yaml. It also syncs the godoc of each hand-written
-*Service handler method to its feature's description.
+Genservice generates the boilerplate of a microservice from the definition.go of its api package: client.go,
+intermediate.go, mock.go, mock_test.go and manifest.yaml. Run it after each change to definition.go.
 
-Usage: genservice [-check] <dir> [<dir>...]. Each dir is a microservice directory <x>, which holds
-<x>api/definition.go. With -check, nothing is written; the command exits 2 if any output is out of date (a CI
-guard), 1 on error, 0 when everything is current.
+Usage:
+
+	genservice [-check] <dir> [<dir>...]
+
+Each dir is the directory of a microservice. The api package is in a subdirectory of the same name with the suffix api,
+such as orders/ordersapi/definition.go for the directory orders.
+
+Genservice also updates the hand-written code of the microservice. It sets the godoc of the handler of each feature to the
+description of the feature in definition.go, and adds a placeholder to service.go for a handler that is missing, and to
+service_test.go for a test that is missing. It never changes the body of a handler or a test.
+
+With -check, genservice writes nothing, and exits with code 2 if any file is out of date, which suits CI. It exits with
+code 1 on an error, and 0 when everything is current.
 */
 package main
 

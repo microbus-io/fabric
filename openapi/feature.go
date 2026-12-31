@@ -16,8 +16,7 @@ limitations under the License.
 
 package openapi
 
-// The feature type constants identify the kind of a Microbus endpoint.
-// They are assigned to [Endpoint.Type].
+// The feature types are the values of the Type of an [Endpoint] and of the XFeatureType of an [Operation].
 const (
 	// FeatureFunction is a typed request/response endpoint (RPC).
 	FeatureFunction = "function"
@@ -27,8 +26,7 @@ const (
 	FeatureWorkflow = "workflow"
 	// FeatureTask is a workflow task endpoint.
 	FeatureTask = "task"
-	// FeatureOutboundEvent is an event published by the microservice. Its route is
-	// what subscribers bind their inbound handlers to. Outbound events are not
-	// rendered in the OpenAPI doc and are not exposed as LLM tools.
+	// FeatureOutboundEvent is an event that the microservice publishes. [Render] leaves outbound events out of the
+	// document, so they are not available as LLM tools either.
 	FeatureOutboundEvent = "outboundevent"
 )

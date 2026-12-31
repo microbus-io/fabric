@@ -34,7 +34,11 @@ import (
 	"github.com/microbus-io/testarossa"
 )
 
-// Application is a collection of microservices that run in a single process and share the same lifecycle.
+// Application is a collection of microservices that run in a single process and share the same lifecycle. Create one with
+// [New].
+//
+// While the app is starting up or shutting down, calls to Add, Remove, Startup and Shutdown wait for it to finish. An
+// OnStartup or OnShutdown callback must therefore not call them, since it would deadlock. It can call Interrupt.
 type Application struct {
 	groups     []group
 	sig        chan os.Signal
@@ -43,9 +47,11 @@ type Application struct {
 	mux        sync.Mutex
 }
 
-// New creates a new application.
-// An application is a collection of microservices that run in a single process and share the same lifecycle.
-// A unique plane of communication is used to isolate the app if it is running in a unit test environment.
+// New creates an application without microservices. Add them with [Application.Add], then call [Application.Run], or
+// [Application.RunInTest] in a test.
+//
+// The app takes its plane of communication and its deployment from the MICROBUS_PLANE and MICROBUS_DEPLOYMENT environment
+// variables, as they are set when New is called.
 func New() *Application {
 	app := &Application{
 		sig:        make(chan os.Signal, 1),
@@ -56,13 +62,13 @@ func New() *Application {
 }
 
 /*
-Add adds a collection of microservices to be managed by the app.
-Added microservices are not started up immediately. An explicit call to [Startup] or [Run] is required.
-Microservices that are added together are started in parallel.
-Otherwise, microservices are started sequentially in order of inclusion.
+Add adds microservices to the app as a group, without starting them. [Application.Run], [Application.Startup] and
+[Application.RunInTest] start the microservices of a group in parallel, and the groups one after the other, in the order
+that they were added.
 
-Add sets the plane and deployment of each microservice to those of the app, from MICROBUS_PLANE and
-MICROBUS_DEPLOYMENT, or to the defaults if they are not set, also if the microservice was given its own.
+Add sets the plane and the deployment of each microservice to those of the app, even if you set them on the microservice
+before. If the MICROBUS_PLANE or MICROBUS_DEPLOYMENT environment variable is not set, the microservice uses its default
+instead. A microservice that has already started keeps its own.
 
 In the following example, A is started first, then B1 and B2 in parallel, and finally C1 and C2 in parallel.
 
@@ -70,7 +76,7 @@ In the following example, A is started first, then B1 and B2 in parallel, and fi
 	app.Add(a)
 	app.Add(b1, b2)
 	app.Add(c1, c2)
-	app.Run()
+	err := app.Run()
 */
 func (app *Application) Add(services ...service.Service) {
 	app.mux.Lock()
@@ -84,8 +90,8 @@ func (app *Application) Add(services ...service.Service) {
 	app.mux.Unlock()
 }
 
-// Remove removes the microservices from under management of the app.
-// Removed microservices are not shut down automatically and remain running on the same plane of communications.
+// Remove removes microservices from the app without shutting them down. A microservice that is running keeps running on
+// the same plane of communication, and the app no longer shuts it down, so you have to.
 func (app *Application) Remove(services ...service.Service) {
 	toRemove := map[service.Service]bool{}
 	for _, s := range services {
@@ -107,18 +113,21 @@ func (app *Application) Remove(services ...service.Service) {
 	app.mux.Unlock()
 }
 
-// Startup starts all unstarted microservices included in this app.
-// Microservices that are included together are started in parallel together.
-// Otherwise, microservices are started sequentially in order of inclusion.
-// Startup is all or nothing: if a microservice fails to start, or the context is done before every microservice
-// has started, the microservices that this call started are shut down again in reverse order, within 8 seconds
-// or the budget in MICROBUS_SHUTDOWN_TIME_BUDGET if that is shorter, and the returned error joins the startup
-// error with any shutdown error.
-// The context deadline is used to limit the time allotted to the operation, but Startup waits for every
-// OnStartup and OnShutdown callback to return, so one that ignores its context can hold it up past the deadline.
-// A microservice that fails to start is not retried. Calling Startup again starts every microservice that has not
-// started, such as those added since, and leaves running the ones that are; a microservice that was shut down cannot
-// start again.
+/*
+Startup starts the microservices of the app that are not running. Microservices that were added together start in
+parallel, and each group starts only after those added before it have started.
+
+Startup is all or nothing. It fails if a microservice fails to start, or if ctx is done before every microservice has
+started. It then starts no further groups, and shuts down the microservices that this call started, in reverse order.
+That shutdown has a time budget of 8 seconds, or the duration in the MICROBUS_SHUTDOWN_TIME_BUDGET environment variable
+if that is shorter. The returned error joins the errors of the startup with those of the shutdown.
+
+The deadline on ctx, if any, applies to the startup as a whole, but Startup waits for every OnStartup and OnShutdown
+callback to return, even past the deadline.
+
+You can call Startup again to start microservices that were added since, and those that are running are left alone. A
+microservice starts only once, so the call fails if the app still has one that was shut down or that failed to start.
+*/
 func (app *Application) Startup(ctx context.Context) error {
 	app.mux.Lock()
 	defer app.mux.Unlock()
@@ -180,13 +189,15 @@ func shutdownGroups(ctx context.Context, groups []group) error {
 	return errors.Join(errs...)
 }
 
-// Shutdown shuts down all started microservices included in this app in the reverse order of their starting up.
-// A microservice that fails to shut down does not stop the others from shutting down.
-// The returned error joins the error of each microservice that failed, naming its hostname.
-// The context deadline limits the time allotted to the operation. Each group gets half of what remains of it, and the
-// last group with a started microservice all of it, so the time a group does not use carries over to the next.
-// Shutdown waits for every OnShutdown callback to return, so one that ignores its context can hold it up past the
-// deadline.
+/*
+Shutdown shuts down the microservices of the app that are running, in the reverse order of their startup. Microservices
+that were added together shut down in parallel. If one fails to shut down, the others are still shut down, and the
+returned error joins the errors of all that failed, each with the hostname of its microservice.
+
+The deadline on ctx, if any, applies to the shutdown as a whole. Each group of microservices gets half of the time that
+remains, and the last group gets all of it, so the time that a group does not use is left to the next ones. Shutdown
+waits for every OnShutdown callback to return, even past the deadline.
+*/
 func (app *Application) Shutdown(ctx context.Context) error {
 	app.mux.Lock()
 	defer app.mux.Unlock()
@@ -195,16 +206,22 @@ func (app *Application) Shutdown(ctx context.Context) error {
 	return errors.Trace(err)
 }
 
-// WaitForInterrupt blocks until an interrupt is received through
-// a SIGTERM, SIGINT or a call to interrupt.
+// WaitForInterrupt blocks until the process receives a SIGTERM or SIGINT, or until [Application.Interrupt] is called. Use
+// it between [Application.Startup] and [Application.Shutdown]. [Application.Run] does not need it.
+//
+// These signals no longer end the process by themselves once WaitForInterrupt is called, even after it returns, so a
+// second Ctrl-C does not cut a slow shutdown short.
 func (app *Application) WaitForInterrupt() {
 	signal.Notify(app.sig, syscall.SIGINT, syscall.SIGTERM)
 	<-app.sig
 }
 
-// Interrupt the app. A call during Run's startup cancels the startup, which then fails and rolls back, so Run
-// returns an error. A call once Run has started shuts the app down, as a SIGINT or SIGTERM does. Interrupt does not
-// block, and further calls have no effect.
+// Interrupt tells the app to shut down, as a SIGINT or SIGTERM does. It returns without waiting for the shutdown.
+//
+// If [Application.Run] is still starting up the microservices, Interrupt cancels the startup, and Run shuts down those
+// that started and returns an error. Otherwise, Run shuts the app down. Interrupt also ends
+// [Application.WaitForInterrupt]. If neither was called yet, the interrupt takes effect when one is. Calling Interrupt
+// again during the shutdown has no effect on it.
 func (app *Application) Interrupt() {
 	select {
 	case app.sig <- syscall.SIGINT:
@@ -213,17 +230,24 @@ func (app *Application) Interrupt() {
 }
 
 /*
-Run starts up all microservices included in this app, waits for interrupt, then shuts them down.
-Startup takes as long as it needs, unless the env var MICROBUS_STARTUP_TIME_BUDGET limits it. Shutdown has
-28 seconds, or the duration in MICROBUS_SHUTDOWN_TIME_BUDGET. A budget is the deadline of the ctx passed to
-each microservice's OnStartup or OnShutdown.
+Run starts up the microservices of the app, waits for an interrupt, and then shuts them down. The interrupt is a SIGINT, a
+SIGTERM or a call to [Application.Interrupt]. Run returns an error if the startup or the shutdown fails. If the startup
+fails, the microservices that started are shut down first.
 
-A SIGINT or SIGTERM received during startup cancels it, and the microservices that started are shut
-down again, as after any failed startup. After the first signal, a second one ends the process at once
-with exit code 128 plus the signal number, unless it arrives within a second of the first, which is taken
-as the same interrupt delivered twice. Only OS signals count: a shutdown begun by [Application.Interrupt] is
-ended by the second OS signal, not the first. Otherwise, Run waits for every callback to return.
-For programmatic control, use [Application.Startup] and [Application.Shutdown] directly.
+The startup has no time limit unless the MICROBUS_STARTUP_TIME_BUDGET environment variable sets one. The shutdown has 28
+seconds, or the duration in MICROBUS_SHUTDOWN_TIME_BUDGET. Both take a positive duration such as "1m30s", and any other
+value is ignored. The budget sets the deadline of the ctx of OnStartup and OnShutdown, but Run waits for every callback
+to return, even past the deadline. During the shutdown, each group of microservices gets half of the time that remains,
+and the last group all of it.
+
+An interrupt during the startup cancels it, and Run returns an error once the microservices that started are shut down.
+
+A second SIGINT or SIGTERM ends the process at once, without completing the shutdown, with exit code 128 plus the number
+of the signal. One that arrives within a second of the first is ignored, since some process runners deliver the same
+interrupt twice. Only signals count: if Interrupt began the shutdown, the first signal does not end the process, but the
+second does.
+
+To control the startup and the shutdown yourself, use [Application.Startup] and [Application.Shutdown].
 */
 func (app *Application) Run() error {
 	osSig := make(chan os.Signal, 1)
@@ -318,9 +342,18 @@ func envDurationOrDefault(name string, def time.Duration) time.Duration {
 	return d
 }
 
-// RunInTest starts up all microservices included in this app and returns. They are shut down when the test finishes.
-// A random plane of communication is used to isolate the testing app from other apps, also if MICROBUS_PLANE is set.
-// Errors in startup or shutdown will fail the test.
+/*
+RunInTest starts up the microservices of the app for the duration of a test, and shuts them down when the test and its
+subtests complete. The startup and the shutdown each have a time budget of 8 seconds, but RunInTest waits for every
+OnStartup and OnShutdown callback to return, even past the deadline.
+
+If the startup fails, RunInTest fails the test and ends it at once, so there is no need to check the returned error, which
+is always nil. If the shutdown fails, the test fails too.
+
+RunInTest sets the deployment of the microservices to TESTING, and their plane of communication to a random one that
+isolates them from other apps. These replace the values that you set on a microservice, and those of the MICROBUS_PLANE
+and MICROBUS_DEPLOYMENT environment variables. A microservice that has already started keeps its own.
+*/
 func (app *Application) RunInTest(t testing.TB) error {
 	app.mux.Lock()
 	app.plane = utils.RandomIdentifier(12)

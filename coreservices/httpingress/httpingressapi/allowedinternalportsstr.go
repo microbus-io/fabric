@@ -27,7 +27,8 @@ import (
 // "N-M", e.g. "1234, 10000-11000", each port in [1024,65535].
 type AllowedInternalPortsStr string
 
-// Ports parses the ports and ranges into the set of ports they name.
+// Ports returns the set of the ports that the entries name. A port that is not in [1024,65535], or a range whose end is
+// before its start, is an error. The set of an empty list is empty.
 func (p AllowedInternalPortsStr) Ports() (ports map[int]bool, err error) {
 	ports = map[int]bool{}
 	for entry := range strings.SplitSeq(string(p), ",") {
@@ -65,7 +66,7 @@ func (p AllowedInternalPortsStr) String() string {
 	return string(p)
 }
 
-// Validate returns an error if the ports do not parse.
+// Validate returns an error if an entry is not a port or a range of ports in [1024,65535]. An empty list is valid.
 func (p AllowedInternalPortsStr) Validate() error {
 	_, err := p.Ports()
 	return err // No trace

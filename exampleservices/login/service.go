@@ -47,7 +47,8 @@ const (
 /*
 Service implements the login.example microservice.
 
-The Login microservice demonstrates usage of authentication and authorization.
+The microservice signs users in with a bearer token, and restricts pages to users with certain roles. Its users and their
+password are hardcoded, so it starts only in the LOCAL and TESTING deployments.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -67,9 +68,10 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-Login renders a simple login screen that authenticates a user.
-Known users are hardcoded as "admin", "manager" and "user".
-The password is "password".
+Login renders a login form, and signs the user in when the form is submitted with valid credentials. It keeps the bearer
+token of the user in a cookie, and redirects to the path in the src argument, or to Welcome if there is none or it leads
+to another site. The known users are admin@example.com, manager@example.com and user@example.com, all with the password
+"password".
 */
 func (svc *Service) Login(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Login
 	ctx := r.Context()
@@ -163,7 +165,7 @@ func (svc *Service) tokenCookie(token string, maxAge int) *http.Cookie {
 }
 
 /*
-Logout renders a page that logs out the user.
+Logout signs the user out by removing the cookie with the bearer token, and redirects to Login.
 */
 func (svc *Service) Logout(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Logout
 	ctx := r.Context()
@@ -176,8 +178,8 @@ func (svc *Service) Logout(w http.ResponseWriter, r *http.Request) (err error) {
 }
 
 /*
-Welcome renders a page that is shown to the user after a successful login.
-Rendering is adjusted based on the user's roles.
+Welcome renders the page that the user sees after signing in, with the claims and the roles of the user. It requires any
+of the three roles.
 */
 func (svc *Service) Welcome(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Welcome
 	var actor Actor
@@ -212,7 +214,7 @@ func (svc *Service) Welcome(w http.ResponseWriter, r *http.Request) (err error) 
 }
 
 /*
-AdminOnly is only accessible by admins.
+AdminOnly renders a page that only admins can open.
 */
 func (svc *Service) AdminOnly(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: AdminOnly
 	w.Header().Set("Content-Type", "text/html")
@@ -225,7 +227,7 @@ func (svc *Service) AdminOnly(w http.ResponseWriter, r *http.Request) (err error
 }
 
 /*
-ManagerOnly is only accessible by managers.
+ManagerOnly renders a page that only managers can open.
 */
 func (svc *Service) ManagerOnly(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ManagerOnly
 	w.Header().Set("Content-Type", "text/html")

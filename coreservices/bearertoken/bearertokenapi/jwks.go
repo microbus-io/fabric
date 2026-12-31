@@ -16,7 +16,7 @@ limitations under the License.
 
 package bearertokenapi
 
-// JWK represents a JSON Web Key.
+// JWK is the public key of a bearer token, as a JSON Web Key.
 type JWK struct {
 	KTY string `json:"kty"`          // "OKP"
 	CRV string `json:"crv"`          // "Ed25519"

@@ -28,9 +28,9 @@ import (
 	"time"
 )
 
-// Validate validates that the value matches the rule.
-// The rule itself is assumed to be valid. Float rules reject NaN and allow infinite values only without bounds.
-// An optional rule admits the empty value too.
+// Validate reports whether the value passes the rule, in the syntax of [Validation]. An optional rule admits the empty
+// value too. Float rules reject NaN and allow infinite values only without bounds. The rule itself must be valid: Validate
+// can panic on one that is not.
 func Validate(rule string, value string) (ok bool) {
 	rule, optional := cutOptional(rule)
 	if optional && value == "" {

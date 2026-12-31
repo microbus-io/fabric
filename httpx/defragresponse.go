@@ -28,7 +28,8 @@ import (
 	"github.com/microbus-io/fabric/frame"
 )
 
-// DefragResponse merges together multiple fragments back into a single HTTP response
+// DefragResponse puts the fragments of an HTTP response back together. The framework uses it for a response that is too
+// large for one message on the bus. It is safe for concurrent use.
 type DefragResponse struct {
 	fragments    map[int]*http.Response
 	maxIndex     int
@@ -37,7 +38,7 @@ type DefragResponse struct {
 	mux          sync.Mutex
 }
 
-// NewDefragResponse creates a new response integrator.
+// NewDefragResponse creates a [DefragResponse] without any fragments.
 func NewDefragResponse() *DefragResponse {
 	st := &DefragResponse{
 		fragments: map[int]*http.Response{},
@@ -46,13 +47,14 @@ func NewDefragResponse() *DefragResponse {
 	return st
 }
 
-// LastActivity indicates how long ago was the last fragment added.
+// LastActivity returns the time since the last fragment was added, or since the [DefragResponse] was created if none was.
 func (st *DefragResponse) LastActivity() time.Duration {
 	return time.Duration(time.Now().UnixMilli()-st.lastActivity.Load()) * time.Millisecond
 }
 
-// Integrated returns all the fragments have been collected as a single HTTP response.
-// Closing the integrated body does not close the fragment bodies, which remain the caller's to close.
+// Integrated returns the whole response, or nil without an error if not all of its fragments were added yet. The
+// response is the first fragment, whose body and Content-Length header are replaced, so take it only once. Closing its
+// body does not close the bodies of the fragments, which remain the caller's to close.
 func (st *DefragResponse) Integrated() (integrated *http.Response, err error) {
 	st.mux.Lock()
 	defer st.mux.Unlock()
@@ -93,10 +95,9 @@ func (st *DefragResponse) Integrated() (integrated *http.Response, err error) {
 	return firstFragment, nil
 }
 
-// Add a fragment to be integrated.
-// The integrated response is returned if this was the last fragment.
-// The fragment count declared by the first fragment is pinned: a later fragment declaring a different count, an
-// out-of-range index, or a duplicate index is rejected rather than corrupting the assembly.
+// Add adds a fragment, in any order, and reports whether it was the last one missing, after which
+// [DefragResponse.Integrated] returns the whole response. A fragment is refused with a 400 error if its index is out of
+// range or was already added, or if it declares another number of fragments than the first one did.
 func (st *DefragResponse) Add(r *http.Response) (final bool, err error) {
 	index, max := frame.Of(r).Fragment()
 	if max < 1 || index < 1 || index > max {

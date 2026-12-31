@@ -59,11 +59,10 @@ const (
 )
 
 /*
-Service implements mcp.core, an MCP-protocol facade in front of the bus.
+Service implements the mcp.core microservice.
 
-The microservice exposes one HTTP wire endpoint (POST //mcp:0) that accepts JSON-RPC 2.0
-envelopes and dispatches on the method field to handlers for server/discover, tools/list,
-and tools/call, and for the initialize and ping of older clients.
+The MCP portal exposes the functions of the application as tools to LLM clients via the Model Context Protocol (MCP).
+Clients connect to it at /mcp of the HTTP ingress. It requires the OpenAPI portal, openapi.core, in the application.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -99,12 +98,19 @@ type jsonrpcError struct {
 }
 
 /*
-MCP is the JSON-RPC 2.0 wire endpoint for Model Context Protocol clients. It reads one envelope and
-dispatches on the JSON-RPC method to internal handlers for server/discover, tools/list, and tools/call,
-writing one envelope back. It serves clients of revision 2026-07-28, whose requests each name their
-protocol version, and of 2025-11-25 and 2025-06-18, which start with initialize. An envelope without an id is a
-notification, which is not dispatched and is acknowledged with a 202 and no body. A method other than
-POST is answered with a 405, and a bearer token that was not accepted, such as one that expired, with a 401.
+MCP is the endpoint to which clients of the Model Context Protocol connect, such as LLM applications, at /mcp of the HTTP
+ingress. It lists the functions of the application as tools, and calls them. A client sees, and can call, only the
+functions on the port of its request, 443 by default, whose required claims its token meets. A client without a token
+gets the functions that require no claims. A function whose request body is not an object, such as a list, is not a tool.
+
+A client posts one JSON-RPC 2.0 message in each request, and gets one back. The methods are server/discover, tools/list
+and tools/call, and for older clients initialize and ping. The endpoint serves clients of revision 2026-07-28 of the
+protocol, whose requests each name their protocol version, and of 2025-11-25 and 2025-06-18, which start with
+initialize. A message without an id is a notification, which is acknowledged with a 202 and no body, and has no effect.
+
+A tool that fails is not an HTTP error: the result has isError set, and a text with the status code and the message of
+the error. An HTTP method other than POST is answered with a 405, and a bearer token that is not accepted, such as one
+that expired, with a 401.
 */
 func (svc *Service) MCP(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: MCP
 	if tokenRefused(r) {

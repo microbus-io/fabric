@@ -25,14 +25,13 @@ import (
 )
 
 /*
-Copy writes the [http.Response] to the [http.ResponseWriter]: headers are added, the body is appended, and the
-status code is overwritten. Like [io.Copy], it writes the body from its current read position to its end, and
-leaves it fully read.
+Copy writes a response to an [http.ResponseWriter]. It adds the headers to those that the writer has, sets the status
+code, and appends the body. Like [io.Copy], it writes the body from its current read position to its end. It does not
+close the body.
 
-As an optimization, when the response body is a [BodyReader] and the writer is a [ResponseRecorder] or a
-[MultiResponseRecorder], Copy hands parts of the response to the recorder rather than copying them: the header map if
-the recorder has no headers yet, and the unread body bytes if the recorder has no body yet. The response must not be used after either
-transfer, and the bytes should be considered read-only.
+Do not use the response after Copy, nor modify the bytes of its body. If the body is a [BodyReader] and the writer is a
+[ResponseRecorder] or a [MultiResponseRecorder], the writer may take over the header map and the bytes of the response
+rather than copy them.
 */
 func Copy(w http.ResponseWriter, res *http.Response) error {
 	// Optimize for ResponseRecorder and BodyReader

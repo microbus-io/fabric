@@ -157,8 +157,12 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 /*
-Turn executes a single LLM turn using the chatbox demo provider.
-It pattern-matches math questions and generates tool calls to the calculator.
+Turn sends a conversation to the simulated model for a single reply, without running the tools that the model calls. It is
+meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too, and name chatbox.example as
+the provider, since llm.core does not choose it by itself.
+
+The model replies to a math question, such as "what is 6 * 7", with a call to the calculator if it is one of the tools,
+and with the answer if not.
 */
 func (_c Client) Turn(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) { // MARKER: Turn
 	_in := TurnIn{Model: model, Items: items, Tools: tools, Options: options}
@@ -177,8 +181,12 @@ func (_res *TurnResponse) Get() (itemsOut []llmapi.Item, stopReason string, usag
 }
 
 /*
-Turn executes a single LLM turn using the chatbox demo provider.
-It pattern-matches math questions and generates tool calls to the calculator.
+Turn sends a conversation to the simulated model for a single reply, without running the tools that the model calls. It is
+meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too, and name chatbox.example as
+the provider, since llm.core does not choose it by itself.
+
+The model replies to a math question, such as "what is 6 * 7", with a call to the calculator if it is one of the tools,
+and with the answer if not.
 */
 func (_c MulticastClient) Turn(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) iter.Seq[*TurnResponse] { // MARKER: Turn
 	_in := TurnIn{Model: model, Items: items, Tools: tools, Options: options}
@@ -196,7 +204,8 @@ func (_c MulticastClient) Turn(ctx context.Context, model string, items []llmapi
 }
 
 /*
-Demo serves the interactive demo page for the chatbox.
+Demo serves a page on which to chat with the simulated model or with a real one. The page posts each message to the same
+URL, and gets the conversation back as JSON.
 */
 func (_c Client) Demo(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Demo
 	if method == "" {
@@ -217,7 +226,8 @@ func (_c Client) Demo(ctx context.Context, method string, relativeURL string, bo
 }
 
 /*
-Demo serves the interactive demo page for the chatbox.
+Demo serves a page on which to chat with the simulated model or with a real one. The page posts each message to the same
+URL, and gets the conversation back as JSON.
 */
 func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Demo
 	if method == "" {

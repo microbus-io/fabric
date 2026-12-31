@@ -18,7 +18,7 @@ package smtpingressapi
 
 import "github.com/go-letters/letters"
 
-// Email is a message received by the email server, then parsed, along with its envelope.
+// Email is a message that the SMTP ingress received, parsed into its headers, texts and files, along with its envelope.
 type Email struct {
 	letters.Email
 	Envelope Envelope `json:"envelope,omitzero" jsonschema_description:"Envelope is what the sending server said about the message"`

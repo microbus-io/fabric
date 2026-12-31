@@ -17,35 +17,37 @@
 general:
   name: Messaging
   hostname: messaging.example
-  description: The Messaging microservice demonstrates service-to-service communication patterns.
+  description: Messaging is an example of how microservices communicate, with unicast and multicast requests, and how their instances share a distributed cache.
   package: github.com/microbus-io/fabric/exampleservices/messaging
-  modifiedAt: "2026-06-30T01:49:25Z"
+  modifiedAt: "2026-12-31T02:51:27Z"
 
 webs:
   Home:
-    description: Home demonstrates making requests using multicast and unicast request/response patterns.
+    description: |-
+      Home makes unicast and multicast requests to the other endpoints of this microservice, and prints which instance
+      responded to each.
     method: GET
     route: /home
   NoQueue:
     description: |-
-      NoQueue demonstrates how the NoQueue subscription option is used to create
-      a multicast request/response communication pattern.
-      All instances of this microservice will respond to each request.
+      NoQueue demonstrates an endpoint for multicast requests. It has no load balancing, so all instances of this
+      microservice respond to each request.
     method: GET
     route: /no-queue
     loadBalancing: none
   DefaultQueue:
     description: |-
-      DefaultQueue demonstrates how the DefaultQueue subscription option is used to create
-      a unicast request/response communication pattern.
-      Only one of the instances of this microservice will respond to each request.
+      DefaultQueue demonstrates an endpoint for unicast requests. It has the default load balancing, so only one of the
+      instances of this microservice responds to each request.
     method: GET
     route: /default-queue
   CacheLoad:
-    description: CacheLoad looks up an element in the distributed cache of the microservice.
+    description: |-
+      CacheLoad looks up the key query argument in the distributed cache. It finds an element also if another instance of
+      this microservice stored it.
     method: GET
     route: /cache-load
   CacheStore:
-    description: CacheStore stores an element in the distributed cache of the microservice.
+    description: CacheStore stores the value query argument in the distributed cache, under the key query argument.
     method: GET
     route: /cache-store

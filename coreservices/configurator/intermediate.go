@@ -96,20 +96,24 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Values
 		configuratorapi.Values.Name, svc.doValues,
 		sub.At(configuratorapi.Values.Method, configuratorapi.Values.Route),
-		sub.Description(`Values returns the values associated with the specified config property names for the caller microservice.`),
+		sub.Description(`Values returns the values that are set for the caller's hostname, of the config properties with the given names. A
+property with no value set is left out. A microservice fetches its configs by itself, when it starts up and whenever it is
+told to refresh them, so there is normally no need to call Values.`),
 		sub.Function(configuratorapi.ValuesIn{}, configuratorapi.ValuesOut{}),
 	)
 	svc.Subscribe( // MARKER: Refresh
 		configuratorapi.Refresh.Name, svc.doRefresh,
 		sub.At(configuratorapi.Refresh.Method, configuratorapi.Refresh.Route),
-		sub.Description(`Refresh tells all microservices to contact the configurator and refresh their configs.
-An error is returned if any of the microservices fails to refresh its configs.`),
+		sub.Description(`Refresh tells all microservices to contact the configurator and refresh their configs, and waits for them to apply the
+values that changed. An error is returned if any of the microservices fails to refresh its configs, such as because a
+value is not valid. Refresh does not read the config files again: restart the configurator for an edit to take effect.`),
 		sub.Function(configuratorapi.RefreshIn{}, configuratorapi.RefreshOut{}),
 	)
 	svc.Subscribe( // MARKER: SyncRepo
 		configuratorapi.SyncRepo.Name, svc.doSyncRepo,
 		sub.At(configuratorapi.SyncRepo.Method, configuratorapi.SyncRepo.Route),
-		sub.Description(`SyncRepo is used to synchronize values among replica peers of the configurator.`),
+		sub.Description(`SyncRepo is used by the replicas of the configurator to agree on one set of values, that of the replica that loaded its
+config files last.`),
 		sub.NoQueue(),
 		sub.Function(configuratorapi.SyncRepoIn{}, configuratorapi.SyncRepoOut{}),
 	)

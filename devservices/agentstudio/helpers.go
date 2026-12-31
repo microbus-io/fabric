@@ -124,8 +124,8 @@ func formatDelta(t, origin time.Time) string {
 	}
 }
 
-// expandable returns the widgets that render value with a "Show more" /
-// "Show less" toggle when it exceeds expandableThreshold.
+// expandable returns the widgets that render value with a "More" /
+// "Less" toggle when it is longer than 384 bytes.
 func expandable(r *http.Request, stateKey, value string, style func(s string) any) []any {
 	if len(value) <= 384 {
 		return []any{style(value)}

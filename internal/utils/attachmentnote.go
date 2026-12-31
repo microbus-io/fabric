@@ -18,8 +18,9 @@ package utils
 
 import "cmp"
 
-// AttachmentNote returns the text that tells an LLM of an attachment that its provider does not take, with the address of
-// one that has a URI. The name, the media type and the URI may be empty.
+// AttachmentNote returns the text that tells an LLM of an attachment that its provider does not take, such as
+// "chart: image/tiff, not shown". If the attachment has a URI, the text gives the URI, as in "image/tiff at https://...".
+// The name, the media type and the URI may be empty.
 func AttachmentNote(name string, mediaType string, uri string) string {
 	note := cmp.Or(mediaType, "attachment")
 	if uri != "" {

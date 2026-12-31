@@ -17,40 +17,47 @@
 general:
   name: BearerToken
   hostname: bearer.token.core
-  description: BearerToken signs long-lived JWTs with Ed25519 keys for external actor authentication.
+  description: BearerToken issues the long-lived JWTs with which users and other external actors authenticate to the application, signed with Ed25519 keys.
   package: github.com/microbus-io/fabric/coreservices/bearertoken
-  modifiedAt: "2026-12-29T01:14:42Z"
+  modifiedAt: "2026-12-31T02:50:59Z"
 
 configs:
   AuthTokenTTL:
     signature: AuthTokenTTL() (value time.Duration)
-    description: AuthTokenTTL sets the TTL of the JWT.
+    description: AuthTokenTTL is how long a token is valid after it is minted. A change applies only to tokens that are minted after it.
     validation: dur [1m,]
     default: 720h
   PrivateKey:
     signature: PrivateKey() (value PrivateKeyStr)
-    description: PrivateKey is the Ed25519 private key used to sign JWTs, in PEM or raw base64 format.
+    description: |-
+      PrivateKey is the Ed25519 private key that signs the tokens, in PKCS #8 format, either as PEM or as the base64 of the PEM
+      without its header and footer. If it is not set at startup, each replica generates a key of its own in the LOCAL and
+      TESTING deployments, and the tokens that it signed are no longer accepted after a restart. In other deployments, Mint
+      fails with a 503 without a key.
     secret: true
     callback: true
   AltPrivateKey:
     signature: AltPrivateKey() (value PrivateKeyStr)
     description: |-
-      AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
-      JWKS publishes it beside PrivateKey. To rotate keys, set PrivateKey to the new key and this one to the old key
-      together, then remove the old key once its tokens expire.
+      AltPrivateKey is another Ed25519 private key whose tokens are accepted, in the same format as PrivateKey. It is used to
+      rotate keys without signing out users. Set PrivateKey to the new key and AltPrivateKey to the old key together. A
+      running replica goes on signing with the old key for 10 seconds after it applies the change. Remove the old key once its
+      tokens expire, which is AuthTokenTTL and 10 minutes after the last replica applied the change.
     secret: true
     callback: true
   CompromisedPrivateKey:
     signature: CompromisedPrivateKey() (value PrivateKeyStr)
     description: |-
-      CompromisedPrivateKey is an Ed25519 private key whose tokens must be refused, in PEM or raw base64 format. To replace a
-      compromised key, move it here from PrivateKey or AltPrivateKey and set PrivateKey to a new key, together, which signs out
-      the users that hold its tokens. Leave it here for 30 minutes after the last replica applied the change, or for JWKSMaxAge
-      if that is longer.
+      CompromisedPrivateKey is an Ed25519 private key whose tokens must be refused, in the same format as PrivateKey. To replace
+      a compromised key, move it here from PrivateKey or AltPrivateKey and set PrivateKey to a new key, together, which signs out
+      the users that hold its tokens, within JWKSMaxAge after the last replica applied the change. Leave it here for 30 minutes
+      after that replica applied the change, or for JWKSMaxAge if that is longer.
     secret: true
   JWKSMaxAge:
     signature: JWKSMaxAge() (value time.Duration)
-    description: JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
+    description: |-
+      JWKSMaxAge is how long a caller may trust a key that JWKS returns, unless a later response returns the key again. It
+      bounds how long the tokens of a compromised key are still accepted.
     validation: dur [1m,24h]
     default: 15m
 
@@ -58,24 +65,42 @@ functions:
   Mint:
     signature: Mint(claims any) (token string)
     description: |-
-      Mint signs a JWT with the given claims.
-      Claims with a number of magnitude 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
+      Mint signs a bearer token, a long-lived JWT with which a user or another external actor authenticates to the application,
+      with the claims that the caller gives it. Call it from the microservice that signs users in, once it has validated their
+      credentials, and return the token to the client. The client sends the token to the HTTP ingress in the header
+      Authorization: Bearer, or in a cookie named Authorization.
+
+      Mint does not check who the caller is or whether the claims are true: any microservice that can reach it on port :666
+      can sign in as any user with any role. The claims transformers of the application can change the claims before they are
+      signed. Mint then sets iss, iat, exp and jti, whatever the caller or a transformer set them to. The token is valid for
+      AuthTokenTTL, 30 days by default, and for 5 more minutes to allow for clock skew.
+
+      Claims that are not a JSON object are refused with a 400, and so is a claim that holds a number of magnitude 2^53 or
+      more, which a reader of the token would round. Write such a number as a string. Mint fails with a 503 if PrivateKey is
+      not set, or if it is known to be compromised.
     method: ANY
     route: :666/mint
   JWKS:
     signature: JWKS(kid string) (keys []JWK, maxAgeSeconds int)
     description: |-
-      JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
-      A replica returns its own keys and those that it last collected from the others, which differ only while a change of
-      the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
-      the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
-      must not trust it longer unless a later response renews it. It must refuse a key that is marked as compromised at once and
-      for that long, also if another replica returns the key without the mark.
+      JWKS returns the public keys that bearer tokens are signed with, in JWKS format, and the number of seconds that a caller
+      may trust them. The HTTP ingress verifies the bearer tokens of requests by itself, so call JWKS only to verify a token in
+      your own code.
+
+      The replica that responds returns its own keys and those that it last collected from the others, which differ only while
+      a change of the keys rolls out. Name the key that you need, from the kid header of the token, and the replica collects
+      the keys again before it responds if it does not hold that one.
+
+      You may trust a key for the returned max age, counted from when you sent the request, and no longer unless a later
+      response returns the key again. Refuse a key that is marked as compromised at once and for that long, even if another
+      response returns the key without the mark.
     method: ANY
     route: :888/jwks
   LocalKeys:
     signature: LocalKeys() (keys []JWK)
-    description: LocalKeys returns the public keys of this replica alone, in JWKS format, and the key that its config declares compromised.
+    description: |-
+      LocalKeys returns the public keys of this replica alone, in JWKS format, and the key that its config declares compromised.
+      The replicas call it to share their keys, and no other microservice can: call JWKS instead.
     method: ANY
     route: :127/local-keys
     loadBalancing: none

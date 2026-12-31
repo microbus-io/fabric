@@ -31,20 +31,23 @@ import (
 
 var reUpperCaseIdentifier = regexp.MustCompile(`^[A-Z][a-zA-Z0-9]*$`)
 
-// IsUpperCaseIdentifier accepts only UpperCaseIdentifiers.
+// IsUpperCaseIdentifier reports whether the text is an identifier such as MyName: an ASCII uppercase letter followed by any
+// number of ASCII letters and digits.
 func IsUpperCaseIdentifier(id string) bool {
 	return reUpperCaseIdentifier.MatchString(id)
 }
 
 var reLowerCaseIdentifier = regexp.MustCompile(`^[a-z][a-zA-Z0-9]*$`)
 
-// IsLowerCaseIdentifier accepts only lowerCaseIdentifiers.
+// IsLowerCaseIdentifier reports whether the text is an identifier such as myName: an ASCII lowercase letter followed by any
+// number of ASCII letters and digits.
 func IsLowerCaseIdentifier(id string) bool {
 	return reLowerCaseIdentifier.MatchString(id)
 }
 
-// ToKebabCase converts a CamelCase identifier to kebab-case.
-// Consecutive non-letters or numbers are compressed into a single hyphen.
+// ToKebabCase converts a CamelCase identifier to kebab-case. A number is a word of its own, and a run of uppercase letters is
+// one word: HTTPServer2 becomes http-server-2. Consecutive characters that are neither letters nor numbers become a single
+// hyphen, also at the start and the end.
 func ToKebabCase(id string) string {
 	idRunes := []rune(id)
 	n := len(idRunes)
@@ -97,23 +100,26 @@ func ToKebabCase(id string) string {
 	return sb.String()
 }
 
-// ToSnakeCase converts a CamelCase identifier to snake_case.
-// Consecutive non-letters are compressed into a single underscore.
+// ToSnakeCase converts a CamelCase identifier to snake_case. A number is a word of its own, and a run of uppercase letters is
+// one word: HTTPServer2 becomes http_server_2. Consecutive characters that are neither letters nor numbers become a single
+// underscore, also at the start and the end.
 func ToSnakeCase(id string) string {
 	return strings.ReplaceAll(ToKebabCase(id), "-", "_")
 }
 
-// LooksLikeJWT checks if the token is likely to be a JWT.
-//
-// Accepts both signed and unsigned (alg=none) tokens. The shortest valid signed JWT uses
-// HS256 with an empty payload:
-//
-//	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.8VKCTiBegJPuPIZlp0wbV0Sbdn5BS6TE5DCx6oYNc5o
-//
-// The shortest valid unsigned JWT uses alg=none with an empty payload (and a trailing dot
-// for the empty signature section):
-//
-//	eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.e30.
+/*
+LooksLikeJWT reports whether the token has the form of a JWT, signed or unsigned. It does not decode the token or verify
+its signature, so a token that looks like a JWT can still be malformed or forged.
+
+The header must be at least as long as one with both an alg and a typ, so a JWT with a shorter header, such as
+{"alg":"RS256"}, is not recognized. The shortest signed JWT that is recognized uses HS256 with an empty payload:
+
+	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.8VKCTiBegJPuPIZlp0wbV0Sbdn5BS6TE5DCx6oYNc5o
+
+The shortest unsigned one uses alg=none with an empty payload, and ends in a dot because its signature is empty:
+
+	eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.e30.
+*/
 func LooksLikeJWT(token string) bool {
 	// Floor: 35 (alg=none header) + 1 (dot) + 3 (e30 payload) + 1 (dot) + 0 (empty sig) = 40
 	if len(token) < 40 {
@@ -156,24 +162,23 @@ func LooksLikeJWT(token string) bool {
 	return true
 }
 
-// UnsafeStringToBytes converts a string to a slice of bytes with no memory allocation.
-// The slice points to the original data of the string and should not be modified.
+// UnsafeStringToBytes converts a string to a slice of bytes with no memory allocation. The slice points to the data of the
+// string, so it must never be modified.
 func UnsafeStringToBytes(s string) []byte {
 	pStr := unsafe.StringData(s)
 	return unsafe.Slice(pStr, len(s))
 }
 
-// UnsafeBytesToString converts a slice of bytes to a string with no memory allocation.
-// The original byte slice data should not be modified.
+// UnsafeBytesToString converts a slice of bytes to a string with no memory allocation. The string points to the data of the
+// slice, which must not be modified for as long as the string is in use.
 func UnsafeBytesToString(b []byte) string {
 	pBytes := unsafe.SliceData(b)
 	return unsafe.String(pBytes, len(b))
 }
 
-// RandomIdentifier generates a random string of the specified length drawn from math/rand/v2's global generator,
-// relying on it being an OS-seeded ChaCha8 source whose state cannot feasibly be reconstructed from observed outputs.
-// The string will include only alphanumeric characters a-z, A-Z, 0-9.
-// Digits 0 and 1 are slightly overrepresented (2/64 vs 1/64) due to padding the 62-character alphabet to a power of two.
+// RandomIdentifier generates a random string of the given length, of the characters a-z, A-Z and 0-9. The digits 0 and 1
+// are twice as likely as any other character, 2/64 each rather than 1/64. The randomness is that of the global generator of
+// math/rand/v2, a ChaCha8 source seeded by the operating system, whose state cannot feasibly be reconstructed from its output.
 func RandomIdentifier(length int) string {
 	const letters = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01"
 	bytes := make([]byte, length)
@@ -189,8 +194,9 @@ func RandomIdentifier(length int) string {
 	return UnsafeBytesToString(bytes)
 }
 
-// AnyToString returns the string representation of the object.
-// It looks for a TextMarshaler or Stringer interfaces first before defaulting to fmt.Sprintf.
+// AnyToString returns the string representation of the object. A string is returned as it is. Otherwise, it uses the object's
+// MarshalText if there is one that does not fail, then its String method, and then the %v format of package fmt, which is
+// also how a nil is written.
 func AnyToString(o any) string {
 	if s, ok := o.(string); ok {
 		return s
@@ -208,7 +214,8 @@ func AnyToString(o any) string {
 }
 
 // TruncateString returns the string cut to at most maxLen bytes, ending in an ellipsis ("...") when it is cut. The cut
-// falls at the start of a UTF-8 character, so it does not split one. maxLen should be at least 3.
+// falls at the start of a UTF-8 character, so it does not split one. maxLen should be at least 3, since a string that is
+// cut to less becomes the ellipsis alone.
 func TruncateString(s string, maxLen int) string {
 	if len(s) <= maxLen {
 		return s
@@ -221,13 +228,15 @@ func TruncateString(s string, maxLen int) string {
 	return s[:cut] + ellipsis
 }
 
-// IsJSONObject reports whether the text is a JSON object.
+// IsJSONObject reports whether the text is a single valid JSON object, with or without whitespace around it. An object with a
+// duplicate name or with invalid UTF-8 is not valid.
 func IsJSONObject(text []byte) bool {
 	return bytes.HasPrefix(bytes.TrimSpace(text), []byte("{")) && jsontext.Value(text).IsValid()
 }
 
-// UnescapeBraces returns the URL with the braces of its path arguments, such as {name}, written plainly, after they were
-// escaped by the String method of a url.URL. The query is left as it is.
+// UnescapeBraces returns the URL with the braces of its path arguments, such as {name}, written plainly, after the String
+// method of a url.URL escaped them. It unescapes all braces ahead of the query, also those that were not of a path argument.
+// The query is left as it is.
 func UnescapeBraces(u string) string {
 	path, query, hasQuery := strings.Cut(u, "?")
 	path = strings.ReplaceAll(path, "%7B", "{")

@@ -26,12 +26,14 @@ func (o AllowedUncredentialedOriginsStr) String() string {
 	return string(o)
 }
 
-// Origins returns the origins of the list, of which * stands for any.
+// Origins returns the origins of the list, as they are written, leaving out empty entries. An entry of * stands for any
+// origin. It does not validate them.
 func (o AllowedUncredentialedOriginsStr) Origins() []string {
 	return splitOrigins(string(o))
 }
 
-// Validate returns an error if an entry is neither an origin nor the wildcard origin.
+// Validate returns an error if an entry is neither the wildcard origin * nor an origin that a browser can send, such as
+// one with a path or with a hostname that is not in ASCII. An empty list is valid.
 func (o AllowedUncredentialedOriginsStr) Validate() error {
 	for _, origin := range o.Origins() {
 		if origin == "*" {

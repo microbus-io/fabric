@@ -14,7 +14,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-/*
-Application is a collection of microservices that run in a single process and share the same lifecycle
-*/
+// Package application runs a collection of microservices in a single process, where they start up and shut down
+// together. It also runs them in tests, isolated from other applications.
 package application

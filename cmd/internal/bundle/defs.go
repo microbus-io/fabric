@@ -33,9 +33,10 @@ type apiPackage struct {
 	defs     map[string]Def // by the name of the feature
 }
 
-// Def is a feature that definition.go declares.
+// Def is a feature that a definition.go declares. The method and the route are as definition.go writes them, and empty for
+// a feature that has none, such as a config.
 type Def struct {
-	Kind   string // such as Function
+	Kind   string // the name of its type in the define package, such as Function
 	Method string
 	Route  string
 }

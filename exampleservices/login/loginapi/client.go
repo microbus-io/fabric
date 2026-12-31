@@ -77,9 +77,10 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 }
 
 /*
-Login renders a simple login screen that authenticates a user.
-Known users are hardcoded as "admin", "manager" and "user".
-The password is "password".
+Login renders a login form, and signs the user in when the form is submitted with valid credentials. It keeps the bearer
+token of the user in a cookie, and redirects to the path in the src argument, or to Welcome if there is none or it leads
+to another site. The known users are admin@example.com, manager@example.com and user@example.com, all with the password
+"password".
 */
 func (_c Client) Login(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Login
 	if method == "" {
@@ -100,9 +101,10 @@ func (_c Client) Login(ctx context.Context, method string, relativeURL string, b
 }
 
 /*
-Login renders a simple login screen that authenticates a user.
-Known users are hardcoded as "admin", "manager" and "user".
-The password is "password".
+Login renders a login form, and signs the user in when the form is submitted with valid credentials. It keeps the bearer
+token of the user in a cookie, and redirects to the path in the src argument, or to Welcome if there is none or it leads
+to another site. The known users are admin@example.com, manager@example.com and user@example.com, all with the password
+"password".
 */
 func (_c MulticastClient) Login(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Login
 	if method == "" {
@@ -123,7 +125,7 @@ func (_c MulticastClient) Login(ctx context.Context, method string, relativeURL 
 }
 
 /*
-Logout renders a page that logs out the user.
+Logout signs the user out by removing the cookie with the bearer token, and redirects to Login.
 */
 func (_c Client) Logout(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Logout
 	if method == "" {
@@ -144,7 +146,7 @@ func (_c Client) Logout(ctx context.Context, method string, relativeURL string, 
 }
 
 /*
-Logout renders a page that logs out the user.
+Logout signs the user out by removing the cookie with the bearer token, and redirects to Login.
 */
 func (_c MulticastClient) Logout(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Logout
 	if method == "" {
@@ -165,8 +167,8 @@ func (_c MulticastClient) Logout(ctx context.Context, method string, relativeURL
 }
 
 /*
-Welcome renders a page that is shown to the user after a successful login.
-Rendering is adjusted based on the user's roles.
+Welcome renders the page that the user sees after signing in, with the claims and the roles of the user. It requires any
+of the three roles.
 */
 func (_c Client) Welcome(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Welcome
 	if method == "" {
@@ -187,8 +189,8 @@ func (_c Client) Welcome(ctx context.Context, method string, relativeURL string,
 }
 
 /*
-Welcome renders a page that is shown to the user after a successful login.
-Rendering is adjusted based on the user's roles.
+Welcome renders the page that the user sees after signing in, with the claims and the roles of the user. It requires any
+of the three roles.
 */
 func (_c MulticastClient) Welcome(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Welcome
 	if method == "" {
@@ -209,7 +211,7 @@ func (_c MulticastClient) Welcome(ctx context.Context, method string, relativeUR
 }
 
 /*
-AdminOnly is only accessible by admins.
+AdminOnly renders a page that only admins can open.
 */
 func (_c Client) AdminOnly(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: AdminOnly
 	return _c.svc.Request(
@@ -223,7 +225,7 @@ func (_c Client) AdminOnly(ctx context.Context, relativeURL string) (res *http.R
 }
 
 /*
-AdminOnly is only accessible by admins.
+AdminOnly renders a page that only admins can open.
 */
 func (_c MulticastClient) AdminOnly(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: AdminOnly
 	return _c.svc.Publish(
@@ -237,7 +239,7 @@ func (_c MulticastClient) AdminOnly(ctx context.Context, relativeURL string) ite
 }
 
 /*
-ManagerOnly is only accessible by managers.
+ManagerOnly renders a page that only managers can open.
 */
 func (_c Client) ManagerOnly(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: ManagerOnly
 	return _c.svc.Request(
@@ -251,7 +253,7 @@ func (_c Client) ManagerOnly(ctx context.Context, relativeURL string) (res *http
 }
 
 /*
-ManagerOnly is only accessible by managers.
+ManagerOnly renders a page that only managers can open.
 */
 func (_c MulticastClient) ManagerOnly(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: ManagerOnly
 	return _c.svc.Publish(

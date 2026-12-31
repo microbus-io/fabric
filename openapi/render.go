@@ -32,10 +32,20 @@ import (
 	"github.com/microbus-io/fabric/httpx"
 )
 
-// Render builds an OpenAPI 3.1 [Document] from a service registration. All schema names
-// (component keys and $ref pointers) are prefixed with the service hostname, with dots
-// converted to underscores. The prefix scopes schemas to their owning service so multiple
-// services' docs can be aggregated without component-key collisions.
+/*
+Render builds an OpenAPI 3.1 [Document] of a microservice. It includes functions, web handlers, workflows and tasks, and
+leaves out endpoints of any other type.
+
+OpenAPI has no notation for some of what a route can say:
+  - An endpoint for any method is shown with the method GET if it is a web handler, or POST otherwise.
+  - A greedy path argument such as {path...} is shown as {path}.
+
+An endpoint with RequiresAuth is shown to require a JWT bearer token, but not which claims.
+
+To write the document as JSON with its keys in a fixed order, use [httpx.MarshalPayload]. Documents of several
+microservices can be merged, since the names of the schemas start with the hostname of the microservice, with
+underscores in place of its dots. Only the schemas of errors, which are the same for every microservice, do not.
+*/
 func Render(s *Service) *Document {
 	doc := &Document{
 		OpenAPI: "3.1.0",

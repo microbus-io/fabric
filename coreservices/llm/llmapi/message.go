@@ -16,23 +16,28 @@ limitations under the License.
 
 package llmapi
 
-// Message is a text message from a single role within a conversation. It is the message variant of an
-// Item; tool calls, tool results, and reasoning are separate Item variants rather than fields here.
+// Message is a message of the user, the assistant or the system in a conversation, with text, attachments or both. The
+// assistant is the LLM, and the messages of the system are the instructions for it.
 type Message struct {
 	Role    string `json:"role,omitzero" jsonschema_description:"Role is the message role: user, assistant, or system"`
 	Content string `json:"content,omitzero" jsonschema_description:"Content is the text content of the message"`
-	// Attachments are non-text parts (images, audio, video, documents) attached to the message.
-	// Order is preserved on the wire. One that the provider or the model does not take fails the turn
-	// with a 400. See the Attachment type for inline vs URI semantics.
+	// Attachments are the images, audio, video and documents of the message, which the model is shown in this order. One
+	// that the provider or the model does not take fails the turn with a 400. No provider takes attachments in a message
+	// of the system, and Claude takes them only in those of the user.
 	Attachments []Attachment `json:"attachments,omitzero" jsonschema_description:"Attachments are non-text parts (images/audio/video/documents) attached to this message; refused by providers or models that do not take them"`
 }
 
-// NewMessage builds a message. Call AsItem on the result to place it in a conversation.
+// NewMessage creates a message of a role, which is user, assistant or system. Call [Message.AsItem] on it to place it
+// in a conversation.
 func NewMessage(role, content string) *Message {
 	return &Message{Role: role, Content: content}
 }
 
-// AsItem wraps the message as an Item, e.g. items := []Item{NewMessage("user", "hi").AsItem()}.
+/*
+AsItem returns the message as an item of a conversation:
+
+	items := []llmapi.Item{llmapi.NewMessage("user", "hi").AsItem()}
+*/
 func (m Message) AsItem() Item {
 	return Item{Message: &m}
 }

@@ -34,13 +34,13 @@ func (o AllowedCredentialedOriginsStr) String() string {
 	return string(o)
 }
 
-// Origins returns the origins of the list.
+// Origins returns the origins of the list, as they are written, leaving out empty entries. It does not validate them.
 func (o AllowedCredentialedOriginsStr) Origins() []string {
 	return splitOrigins(string(o))
 }
 
-// Validate returns an error if an entry is not an origin. The wildcard origin and the null origin are refused with
-// errors of their own.
+// Validate returns an error if an entry is not an origin that a browser can send, such as one with a path or with a
+// hostname that is not in ASCII. The wildcard origin * and the null origin are errors too. An empty list is valid.
 func (o AllowedCredentialedOriginsStr) Validate() error {
 	for _, origin := range o.Origins() {
 		switch {

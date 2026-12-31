@@ -96,7 +96,8 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Arithmetic
 		calculatorapi.Arithmetic.Name, svc.doArithmetic,
 		sub.At(calculatorapi.Arithmetic.Method, calculatorapi.Arithmetic.Route),
-		sub.Description(`Arithmetic performs an arithmetic operation between two integers x and y given an operator op.`),
+		sub.Description(`Arithmetic adds, subtracts, multiplies or divides two integers. The result of a division is an integer too, without the
+fraction, so 7 / 2 is 3. Dividing by zero is an error, and so is an operator other than + - * /.`),
 		sub.Function(calculatorapi.ArithmeticIn{}, calculatorapi.ArithmeticOut{}),
 	)
 	svc.Subscribe( // MARKER: Square
@@ -108,11 +109,11 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Distance
 		calculatorapi.Distance.Name, svc.doDistance,
 		sub.At(calculatorapi.Distance.Method, calculatorapi.Distance.Route),
-		sub.Description(`Distance calculates the distance between two points. It demonstrates the use of the defined type Point.`),
+		sub.Description(`Distance calculates the length of the straight line between two points.`),
 		sub.Function(calculatorapi.DistanceIn{}, calculatorapi.DistanceOut{}),
 	)
-	svc.DescribeCounter(calculatorapi.UsedOperators.OTelName, `UsedOperators tracks the types of the arithmetic operators used.`)                                             // MARKER: UsedOperators
-	svc.DescribeGauge(calculatorapi.SumOperations.OTelName, `SumOperations tracks the total sum of the results of all operators.`, mtr.OnObserve(svc.OnObserveSumOperations)) // MARKER: SumOperations
+	svc.DescribeCounter(calculatorapi.UsedOperators.OTelName, `UsedOperators counts the operations performed, by operator. Squaring counts as the operator ^2.`)                      // MARKER: UsedOperators
+	svc.DescribeGauge(calculatorapi.SumOperations.OTelName, `SumOperations is the running sum of the results of Arithmetic, by operator.`, mtr.OnObserve(svc.OnObserveSumOperations)) // MARKER: SumOperations
 
 	return svc
 }
@@ -200,7 +201,7 @@ func (svc *Intermediate) doDistance(w http.ResponseWriter, r *http.Request) (err
 }
 
 /*
-UsedOperators tracks the types of the arithmetic operators used.
+UsedOperators counts the operations performed, by operator. Squaring counts as the operator ^2.
 */
 func (svc *Intermediate) IncrementUsedOperators(ctx context.Context, value int, op string) (err error) { // MARKER: UsedOperators
 	return svc.IncrementCounter(ctx, calculatorapi.UsedOperators.OTelName, float64(value),
@@ -209,7 +210,7 @@ func (svc *Intermediate) IncrementUsedOperators(ctx context.Context, value int, 
 }
 
 /*
-SumOperations tracks the total sum of the results of all operators.
+SumOperations is the running sum of the results of Arithmetic, by operator.
 */
 func (svc *Intermediate) RecordSumOperations(ctx context.Context, value int, op string) (err error) { // MARKER: SumOperations
 	return svc.RecordGauge(ctx, calculatorapi.SumOperations.OTelName, float64(value),

@@ -77,79 +77,91 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: ListFlows
 		agentstudioapi.ListFlows.Name, svc.ListFlows,
 		sub.At(agentstudioapi.ListFlows.Method, agentstudioapi.ListFlows.Route),
-		sub.Description(`ListFlows renders an HTML page with two tabs of flows: the open flows, and the flows closed within a window.`),
+		sub.Description(`ListFlows renders an HTML page with two tabs of flows: the open flows, and the flows closed within a window of 8 hours
+to 30 days. Each tab lists at most 500 flows. The workflow argument limits both to the flows of one workflow URL.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: FlowDetail
 		agentstudioapi.FlowDetail.Name, svc.FlowDetail,
 		sub.At(agentstudioapi.FlowDetail.Method, agentstudioapi.FlowDetail.Route),
-		sub.Description(`FlowDetail renders an HTML page with the details, DAG diagram, and step log of a flow.`),
+		sub.Description(`FlowDetail renders an HTML page with the details, DAG diagram, step log, input and output of a flow, and updates it while
+the flow is open. The page has the actions that apply to the flow: resume, cancel, terminate, continue or fork.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: StepDetail
 		agentstudioapi.StepDetail.Name, svc.StepDetail,
 		sub.At(agentstudioapi.StepDetail.Method, agentstudioapi.StepDetail.Route),
-		sub.Description(`StepDetail renders an HTML page with the details of one execution step.`),
+		sub.Description(`StepDetail renders an HTML page with the details of one execution step, such as its input, output and error. The page
+shows the duration and the subgraph of the step, and offers to fork the flow, only if the flow argument names its flow.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: ListWorkflows
 		agentstudioapi.ListWorkflows.Name, svc.ListWorkflows,
 		sub.At(agentstudioapi.ListWorkflows.Method, agentstudioapi.ListWorkflows.Route),
-		sub.Description(`ListWorkflows renders an HTML page listing the workflows available in the system.`),
+		sub.Description(`ListWorkflows renders an HTML page with the workflows of the microservices that are running, other than those whose
+required claims the user does not satisfy.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: WorkflowDetail
 		agentstudioapi.WorkflowDetail.Name, svc.WorkflowDetail,
 		sub.At(agentstudioapi.WorkflowDetail.Method, agentstudioapi.WorkflowDetail.Route),
-		sub.Description(`WorkflowDetail renders an HTML page with the structure and definition of a single workflow graph.`),
+		sub.Description(`WorkflowDetail renders an HTML page with the graph of a workflow, from which the workflow can be run. The path argument
+is the URL of the workflow without its https:// prefix.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: RunWorkflow
 		agentstudioapi.RunWorkflow.Name, svc.RunWorkflow,
 		sub.At(agentstudioapi.RunWorkflow.Method, agentstudioapi.RunWorkflow.Route),
-		sub.Description(`RunWorkflow renders a form to create and start a workflow with an initial state.`),
+		sub.Description(`RunWorkflow renders a form that runs the workflow whose URL is in the workflow argument, with an initial state in JSON or
+YAML, and then redirects to the page of the new flow.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: ContinueFlow
 		agentstudioapi.ContinueFlow.Name, svc.ContinueFlow,
 		sub.At(agentstudioapi.ContinueFlow.Method, agentstudioapi.ContinueFlow.Route),
-		sub.Description(`ContinueFlow renders a form to continue a completed flow with additional state.`),
+		sub.Description(`ContinueFlow renders a form that continues the completed flow whose key is in the flow argument, with additional state in
+JSON or YAML, and then redirects to the page of the new flow.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: ResumeFlow
 		agentstudioapi.ResumeFlow.Name, svc.ResumeFlow,
 		sub.At(agentstudioapi.ResumeFlow.Method, agentstudioapi.ResumeFlow.Route),
-		sub.Description(`ResumeFlow renders a form to resume an interrupted flow with a resume payload.`),
+		sub.Description(`ResumeFlow renders a form that resumes the interrupted flow whose key is in the flow argument, with a resume payload in
+JSON or YAML, and then redirects to the page of the flow.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: ForkFromStep
 		agentstudioapi.ForkFromStep.Name, svc.ForkFromStep,
 		sub.At(agentstudioapi.ForkFromStep.Method, agentstudioapi.ForkFromStep.Route),
-		sub.Description(`ForkFromStep renders a form to fork a terminal flow from a specific recorded step into a new flow with optional state overrides.`),
+		sub.Description(`ForkFromStep renders a form that forks a closed flow from the step whose key is in the step argument, with optional state
+overrides in JSON or YAML, and then redirects to the page of the new flow.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: PollFlow
 		agentstudioapi.PollFlow.Name, svc.PollFlow,
 		sub.At(agentstudioapi.PollFlow.Method, agentstudioapi.PollFlow.Route),
-		sub.Description(`PollFlow returns a JSON status payload driving the FlowDetail live-update progress bar.`),
+		sub.Description(`PollFlow tells the page of FlowDetail when to redraw. It responds in JSON as soon as the flow in the flow argument differs
+from the fingerprint in the since argument or is closed, or after about 15 seconds.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: TaskDetail
 		agentstudioapi.TaskDetail.Name, svc.TaskDetail,
 		sub.At(agentstudioapi.TaskDetail.Method, agentstudioapi.TaskDetail.Route),
-		sub.Description(`TaskDetail renders an HTML page with the metadata of a single task in a workflow graph.`),
+		sub.Description(`TaskDetail renders an HTML page with the URL and description of a task of a workflow. The workflow argument is the URL of
+the workflow, and the task argument is the name of the task in its graph.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Dashboard
 		agentstudioapi.Dashboard.Name, svc.Dashboard,
 		sub.At(agentstudioapi.Dashboard.Method, agentstudioapi.Dashboard.Route),
-		sub.Description(`Dashboard renders an HTML page with operator dashboards for flows and workflows.`),
+		sub.Description(`Dashboard renders an HTML page with charts of the flows of the last 8 or 24 hours: their statuses, their errors, and
+how often and how long their tasks ran.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Assets
 		agentstudioapi.Assets.Name, svc.Assets,
 		sub.At(agentstudioapi.Assets.Method, agentstudioapi.Assets.Route),
-		sub.Description(`Assets serves the bespa CSS and JavaScript assets at /bespa/.`),
+		sub.Description(`Assets serves the CSS and JavaScript of the pages, at /bespa/ of the HTTP ingress.`),
 		sub.Web(),
 	)
 

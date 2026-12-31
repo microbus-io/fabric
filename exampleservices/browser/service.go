@@ -42,7 +42,7 @@ var (
 /*
 Service implements the browser.example microservice.
 
-The browser microservice implements a simple web browser that utilizes the egress proxy.
+The Browser microservice shows the source code of web pages, which it fetches through the HTTP egress proxy.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -64,7 +64,8 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-Browse shows a simple address bar and the source code of a URL.
+Browse shows an address bar and, if the query argument url is set, the source code of the page at that URL. A URL without
+a scheme, such as example.com, is fetched over https.
 */
 func (svc *Service) Browse(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Browse
 	ctx := r.Context()

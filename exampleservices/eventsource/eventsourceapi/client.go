@@ -226,7 +226,7 @@ func marshalFunction(w http.ResponseWriter, r *http.Request, route string, in an
 }
 
 /*
-Register attempts to register a new user.
+Register registers a new user by email, unless an event sink blocks the registration.
 */
 func (_c Client) Register(ctx context.Context, email string) (allowed bool, err error) { // MARKER: Register
 	_in := RegisterIn{Email: email}
@@ -245,7 +245,7 @@ func (_res *RegisterResponse) Get() (allowed bool, err error) { // MARKER: Regis
 }
 
 /*
-Register attempts to register a new user.
+Register registers a new user by email, unless an event sink blocks the registration.
 */
 func (_c MulticastClient) Register(ctx context.Context, email string) iter.Seq[*RegisterResponse] { // MARKER: Register
 	_in := RegisterIn{Email: email}
@@ -272,7 +272,7 @@ func (_res *OnAllowRegisterResponse) Get() (allow bool, err error) { // MARKER: 
 }
 
 /*
-OnAllowRegister is triggered before registration to check if any sink blocks it.
+OnAllowRegister is fired before a user is registered, so that any event sink can block the registration.
 */
 func (_c MulticastTrigger) OnAllowRegister(ctx context.Context, email string) iter.Seq[*OnAllowRegisterResponse] { // MARKER: OnAllowRegister
 	_in := OnAllowRegisterIn{Email: email}
@@ -290,7 +290,7 @@ func (_c MulticastTrigger) OnAllowRegister(ctx context.Context, email string) it
 }
 
 /*
-OnAllowRegister is triggered before registration to check if any sink blocks it.
+OnAllowRegister is fired before a user is registered, so that any event sink can block the registration.
 */
 func (c Hook) OnAllowRegister(handler func(ctx context.Context, email string) (allow bool, err error)) (unsub func() error, err error) { // MARKER: OnAllowRegister
 	doOnAllowRegister := func(w http.ResponseWriter, r *http.Request) error {
@@ -323,7 +323,7 @@ func (_res *OnRegisteredResponse) Get() (err error) { // MARKER: OnRegistered
 }
 
 /*
-OnRegistered is triggered after successful registration.
+OnRegistered is fired after a user is registered. The registration does not wait for the event sinks to handle it.
 */
 func (_c MulticastTrigger) OnRegistered(ctx context.Context, email string) iter.Seq[*OnRegisteredResponse] { // MARKER: OnRegistered
 	_in := OnRegisteredIn{Email: email}
@@ -341,7 +341,7 @@ func (_c MulticastTrigger) OnRegistered(ctx context.Context, email string) iter.
 }
 
 /*
-OnRegistered is triggered after successful registration.
+OnRegistered is fired after a user is registered. The registration does not wait for the event sinks to handle it.
 */
 func (c Hook) OnRegistered(handler func(ctx context.Context, email string) (err error)) (unsub func() error, err error) { // MARKER: OnRegistered
 	doOnRegistered := func(w http.ResponseWriter, r *http.Request) error {

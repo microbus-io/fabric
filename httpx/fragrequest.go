@@ -26,15 +26,17 @@ import (
 	"github.com/microbus-io/fabric/frame"
 )
 
-// FragRequest transforms an HTTP request into one or more fragments that do not exceed a given size.
-// Fragmenting is needed because NATS imposes a maximum size for messages
+// FragRequest divides an HTTP request into one or more fragments whose bodies do not exceed a given size. The framework
+// uses it for a request that is too large for one message on the bus.
 type FragRequest struct {
 	origRequest   *http.Request
 	bodyFragments [][]byte
 	noFrags       bool
 }
 
-// NewFragRequest creates a new request fragmentor
+// NewFragRequest divides the request into fragments with bodies of up to fragmentSize bytes. A body that is not a
+// [BodyReader] is read to its end, and is not closed. If the request has a body, a fragmentSize that is not positive is
+// an error.
 func NewFragRequest(r *http.Request, fragmentSize int64) (*FragRequest, error) {
 	if r.Body == nil {
 		return &FragRequest{origRequest: r, noFrags: true}, nil
@@ -82,7 +84,7 @@ func NewFragRequest(r *http.Request, fragmentSize int64) (*FragRequest, error) {
 	return result, nil
 }
 
-// N is the number of fragments
+// N returns the number of fragments, which is at least 1.
 func (fr *FragRequest) N() int {
 	if fr.noFrags {
 		return 1
@@ -90,7 +92,8 @@ func (fr *FragRequest) N() int {
 	return len(fr.bodyFragments)
 }
 
-// Fragment returns the 1-indexed fragment
+// Fragment returns the fragment at the index, from 1 to [FragRequest.N]. Any other index is an error. If there is only
+// one fragment, it may be the original request itself.
 func (fr *FragRequest) Fragment(index int) (f *http.Request, err error) {
 	if fr.noFrags {
 		if index == 1 {

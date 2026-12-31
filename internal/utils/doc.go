@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 /*
-Package utils is an assortment of independent utilities.
+Package utils is an assortment of independent utilities that the packages of the framework share. Its functions are safe
+for concurrent use.
 */
 package utils

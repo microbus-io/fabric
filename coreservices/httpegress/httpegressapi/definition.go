@@ -50,9 +50,10 @@ var ResponseMemoryLimit = define.Config{ // MARKER: ResponseMemoryLimit
 }
 
 /*
-MaxResponseSize is the size of the largest response body to relay, in megabytes, as the caller gets it: decompressed,
-unless the request asked for a coding itself. A larger response is refused with a 502. A request that expects more, or
-less, sets its own limit, in bytes, in the header Max-Response-Size.
+MaxResponseSize is the size of the largest response body that the egress relays, in megabytes, at least 1 and 4 by
+default. A body is measured as the caller gets it, which is decompressed unless the request set the header
+Accept-Encoding or Range. A larger response is refused with a 502. A request that expects a larger response, or only a
+smaller one, sets its own limit, in bytes, in the header Max-Response-Size, which applies in place of this one.
 */
 var MaxResponseSize = define.Config{ // MARKER: MaxResponseSize
 	Name:       "MaxResponseSize",
@@ -62,21 +63,28 @@ var MaxResponseSize = define.Config{ // MARKER: MaxResponseSize
 }
 
 /*
-MakeRequest proxies a request to a URL and returns the HTTP response, respecting the timeout set in the context.
-The proxied request is expected to be posted in the body of the request in binary form (RFC7231).
+MakeRequest sends an HTTP request to a URL outside the application, and returns the response, whatever its status. In Go,
+use the Do, Get and Post methods of the client, which call it. The body is the request to send, in the text format of
+HTTP/1.1, with the full URL in its first line, such as GET https://example.com/path HTTP/1.1.
 
-In any deployment other than LOCAL and TESTING, a request to a non-public destination is refused with a 403: loopback, private,
-link-local (including the cloud metadata endpoint) and other non-public addresses. A request that the environment
-routes through an HTTP proxy (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) is refused if its URL names such an address,
-localhost or a name under it, or a host that is not a standard hostname or IP address. The proxy resolves and
-connects to every other destination, and is responsible for enforcing the policy on them.
+The deadline of the caller bounds the request. A request that runs out of time is a 504, though the destination may have
+done the work. A destination that cannot be reached is a 502. Redirects are followed, for up to 10 requests in all.
+The egress asks for a compressed response and decompresses it, unless the request sets the header Accept-Encoding or
+Range. Protocol upgrades are not supported.
 
-The headers that the bus adds to a message are not sent to the destination, nor accepted from it: those that begin with
-Microbus-, Traceparent and Tracestate. A destination that cannot be reached is a 502.
+In the LAB and PROD deployments, a request to a non-public destination is refused with a 403: loopback, private,
+link-local (including the cloud metadata endpoint) and other non-public addresses. If the environment routes the
+request through an HTTP proxy (HTTP_PROXY, HTTPS_PROXY, NO_PROXY), it is refused if its URL names such an address,
+localhost or a name under it, or a host that is not a standard hostname or IP address. The proxy resolves and connects
+to every other destination, and is responsible for enforcing the policy on them.
 
-A response whose body is larger than MaxResponseSize is refused with a 502. The header Max-Response-Size sets another limit
-for one request, in bytes. It is read from the proxied request, or else from the request to this endpoint, and is not sent
-to the destination.
+Headers that begin with Microbus-, and the headers Traceparent and Tracestate, belong to the bus. They are removed from
+the request before it is sent, and from the response. All other headers are sent, including Cookie and Authorization.
+
+A response is refused with a 502 if its body is larger than the config MaxResponseSize, if it does not fit in the memory
+that the config ResponseMemoryLimit allows for all responses, or if it has more than 32KB of headers. The header
+Max-Response-Size sets another limit on the body for one request, in bytes. It is read from the request to send, or else
+from the request to this endpoint, and is not sent to the destination. A value that is not a positive number is a 400.
 */
 var MakeRequest = define.Web{ // MARKER: MakeRequest
 	Name: "MakeRequest",

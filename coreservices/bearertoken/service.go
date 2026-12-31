@@ -61,13 +61,14 @@ type keyEntry struct {
 	publicKey  ed25519.PublicKey
 }
 
-// ClaimsTransformer is a function that transforms JWT claims in place before token signing.
-// Transformers are called in the order they were added and may add, modify, or remove claims.
+// ClaimsTransformer adds, modifies or removes claims of a bearer token before it is signed, by changing the map in place.
+// The claims are as decoded from JSON, so a number is a float64 and a list is an []any. The transformer cannot set iss,
+// iat, exp or jti, which are set after it runs.
 type ClaimsTransformer func(ctx context.Context, claims jwt.MapClaims) error
 
 /*
-Service implements the external token issuer which signs long-lived JWTs
-with Ed25519 keys for external actor authentication.
+Service implements the bearer.token.core microservice, which issues the long-lived JWTs with which users and other external
+actors authenticate to the application. It signs them with the Ed25519 key of its PrivateKey config.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -82,9 +83,18 @@ type Service struct {
 	claimsTransformers []ClaimsTransformer
 }
 
-// AddClaimsTransformer registers a function that transforms JWT claims before token signing.
-// Transformers are called in the order they were added. Must be called during initialization,
-// before the service starts.
+/*
+AddClaimsTransformer adds a function that changes the claims of each bearer token before it is signed. Transformers run in
+the order that they were added. Add them before the microservice starts, such as in the callback of Init. Adding one to a
+microservice that has started is an error.
+
+Transformers run once for each token, normally when a user signs in, and the token keeps their claims until it expires. To
+have a claim follow a change of the user, such as of their roles, set it in a claims transformer of the access token
+microservice instead, which runs each time that a request exchanges the bearer token for an access token.
+
+An error of a transformer fails the mint with the status of the error. A claim that holds a number of magnitude 2^53 or more
+fails it with a 500: write such a number as a string.
+*/
 func (svc *Service) AddClaimsTransformer(transformer ClaimsTransformer) error {
 	if svc.IsStarted() {
 		return errors.New("claims transformer must be added before the service starts")
@@ -148,7 +158,10 @@ func newKeyEntry(edKey ed25519.PrivateKey) *keyEntry {
 /*
 OnChangedPrivateKey is called when the PrivateKey config property changes.
 
-PrivateKey is the Ed25519 private key used to sign JWTs, in PEM or raw base64 format.
+PrivateKey is the Ed25519 private key that signs the tokens, in PKCS #8 format, either as PEM or as the base64 of the PEM
+without its header and footer. If it is not set at startup, each replica generates a key of its own in the LOCAL and
+TESTING deployments, and the tokens that it signed are no longer accepted after a restart. In other deployments, Mint
+fails with a 503 without a key.
 */
 func (svc *Service) OnChangedPrivateKey(ctx context.Context) (err error) { // MARKER: PrivateKey
 	key, err := svc.PrivateKey().Key()
@@ -168,9 +181,10 @@ func (svc *Service) OnChangedPrivateKey(ctx context.Context) (err error) { // MA
 /*
 OnChangedAltPrivateKey is called when the AltPrivateKey config property changes.
 
-AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
-JWKS publishes it beside PrivateKey. To rotate keys, set PrivateKey to the new key and this one to the old key
-together, then remove the old key once its tokens expire.
+AltPrivateKey is another Ed25519 private key whose tokens are accepted, in the same format as PrivateKey. It is used to
+rotate keys without signing out users. Set PrivateKey to the new key and AltPrivateKey to the old key together. A
+running replica goes on signing with the old key for 10 seconds after it applies the change. Remove the old key once its
+tokens expire, which is AuthTokenTTL and 10 minutes after the last replica applied the change.
 */
 func (svc *Service) OnChangedAltPrivateKey(ctx context.Context) (err error) { // MARKER: AltPrivateKey
 	key, err := svc.AltPrivateKey().Key()
@@ -185,8 +199,19 @@ func (svc *Service) OnChangedAltPrivateKey(ctx context.Context) (err error) { //
 }
 
 /*
-Mint signs a JWT with the given claims.
-Claims with a number of magnitude 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
+Mint signs a bearer token, a long-lived JWT with which a user or another external actor authenticates to the application,
+with the claims that the caller gives it. Call it from the microservice that signs users in, once it has validated their
+credentials, and return the token to the client. The client sends the token to the HTTP ingress in the header
+Authorization: Bearer, or in a cookie named Authorization.
+
+Mint does not check who the caller is or whether the claims are true: any microservice that can reach it on port :666
+can sign in as any user with any role. The claims transformers of the application can change the claims before they are
+signed. Mint then sets iss, iat, exp and jti, whatever the caller or a transformer set them to. The token is valid for
+AuthTokenTTL, 30 days by default, and for 5 more minutes to allow for clock skew.
+
+Claims that are not a JSON object are refused with a 400, and so is a claim that holds a number of magnitude 2^53 or
+more, which a reader of the token would round. Write such a number as a string. Mint fails with a 503 if PrivateKey is
+not set, or if it is known to be compromised.
 */
 func (svc *Service) Mint(ctx context.Context, claims any) (token string, err error) { // MARKER: Mint
 	now := time.Now().UTC()
@@ -241,12 +266,17 @@ func (svc *Service) Mint(ctx context.Context, claims any) (token string, err err
 }
 
 /*
-JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
-A replica returns its own keys and those that it last collected from the others, which differ only while a change of
-the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
-the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
-must not trust it longer unless a later response renews it. It must refuse a key that is marked as compromised at once and
-for that long, also if another replica returns the key without the mark.
+JWKS returns the public keys that bearer tokens are signed with, in JWKS format, and the number of seconds that a caller
+may trust them. The HTTP ingress verifies the bearer tokens of requests by itself, so call JWKS only to verify a token in
+your own code.
+
+The replica that responds returns its own keys and those that it last collected from the others, which differ only while
+a change of the keys rolls out. Name the key that you need, from the kid header of the token, and the replica collects
+the keys again before it responds if it does not hold that one.
+
+You may trust a key for the returned max age, counted from when you sent the request, and no longer unless a later
+response returns the key again. Refuse a key that is marked as compromised at once and for that long, even if another
+response returns the key without the mark.
 */
 func (svc *Service) JWKS(ctx context.Context, kid string) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
 	keys = svc.knownKeys()
@@ -262,6 +292,7 @@ func (svc *Service) JWKS(ctx context.Context, kid string) (keys []bearertokenapi
 
 /*
 LocalKeys returns the public keys of this replica alone, in JWKS format, and the key that its config declares compromised.
+The replicas call it to share their keys, and no other microservice can: call JWKS instead.
 */
 func (svc *Service) LocalKeys(ctx context.Context) (keys []bearertokenapi.JWK, err error) { // MARKER: LocalKeys
 	svc.mu.RLock()

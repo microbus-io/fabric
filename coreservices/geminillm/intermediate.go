@@ -96,20 +96,23 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Turn
 		geminillmapi.Turn.Name, svc.doTurn,
 		sub.At(geminillmapi.Turn.Method, geminillmapi.Turn.Route),
-		sub.Description(`Turn executes a single LLM turn using the Gemini provider.`),
+		sub.Description(`Turn sends a conversation to a Gemini model for a single reply, without running the tools that the model calls. It is
+meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too. Images and other media that
+the model produces are left out of the reply.`),
 		sub.Function(geminillmapi.TurnIn{}, geminillmapi.TurnOut{}),
 	)
 	llmapi.NewHook(svc).OnResolveProvider(svc.OnResolveProvider)                     // MARKER: OnResolveProvider
 	svc.StartTicker(geminillmapi.RefreshModels.Name, 6*time.Hour, svc.RefreshModels) // MARKER: RefreshModels
 	svc.DefineConfig(                                                                // MARKER: ModelsURL
 		geminillmapi.ModelsURL.Name,
-		cfg.Description(`ModelsURL is the base URL of the Gemini models endpoint; the model and action (generateContent, countTokens) are appended per request.`),
+		cfg.Description(`ModelsURL is the base URL of the models of the Gemini API. It lists the current models, and the name of a model and
+an action, such as generateContent, are appended to it to call the model.`),
 		cfg.DefaultValue(geminillmapi.ModelsURL.Default),
 		cfg.Validation(geminillmapi.ModelsURL.Validation),
 	)
 	svc.DefineConfig( // MARKER: APIKey
 		geminillmapi.APIKey.Name,
-		cfg.Description(`APIKey is the API key for the Gemini API.`),
+		cfg.Description(`APIKey is the API key for the Gemini API. Without a key, llm.core uses this provider only for a call that names it.`),
 		cfg.Secret(),
 	)
 
@@ -177,7 +180,8 @@ func (svc *Intermediate) doTurn(w http.ResponseWriter, r *http.Request) (err err
 }
 
 /*
-ModelsURL is the base URL of the Gemini models endpoint; the model and action (generateContent, countTokens) are appended per request.
+ModelsURL is the base URL of the models of the Gemini API. It lists the current models, and the name of a model and
+an action, such as generateContent, are appended to it to call the model.
 */
 func (svc *Intermediate) ModelsURL() (value string) { // MARKER: ModelsURL
 	return svc.Config(geminillmapi.ModelsURL.Name)
@@ -189,7 +193,7 @@ func (svc *Intermediate) SetModelsURL(value string) (err error) { // MARKER: Mod
 }
 
 /*
-APIKey is the API key for the Gemini API.
+APIKey is the API key for the Gemini API. Without a key, llm.core uses this provider only for a call that names it.
 */
 func (svc *Intermediate) APIKey() (value string) { // MARKER: APIKey
 	return svc.Config(geminillmapi.APIKey.Name)

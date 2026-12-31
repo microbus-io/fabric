@@ -23,7 +23,8 @@ import (
 	"github.com/microbus-io/fabric/connector"
 )
 
-// CharsetUTF8 returns a middleware that augments the Content-Type header of text/* and application/json with the UTF-8 charset.
+// CharsetUTF8 returns a middleware that adds the UTF-8 charset to a Content-Type header of text/* or application/json that
+// has no parameters.
 func CharsetUTF8() Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) (err error) {

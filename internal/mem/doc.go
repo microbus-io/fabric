@@ -17,10 +17,11 @@ limitations under the License.
 /*
 Package mem provides pooled byte buffers, and tells how much memory the process may use.
 
-The buffers reduce garbage-collector pressure on hot paths. They are drawn from a fixed set of power-of-two size classes, from 1KB up to 4MB.
+The buffers reduce garbage-collector pressure on hot paths. They are drawn from a fixed set of power-of-two size classes,
+from 1KB up to 4MB.
 
-Alloc returns a pointer to an empty buffer with capacity for at least the requested size, drawn from the smallest
-size class that fits; a request larger than the largest class is served by a plain allocation of that capacity. Free
+[Alloc] returns a pointer to an empty buffer with capacity for at least the requested size, drawn from the smallest
+size class that fits; a request larger than the largest class is served by a plain allocation of that capacity. [Free]
 takes the same pointer back and returns the buffer to its size class, but recycles only a buffer whose capacity
 exactly matches a class: one larger than the largest class is left to the garbage collector.
 
@@ -29,7 +30,7 @@ intended for short-lived buffers that are allocated, used, and freed quickly, no
 rounding would waste memory for the whole hold. After Free, the buffer must not be read or written, as a later Alloc
 may hand its bytes to another caller.
 
-Limit returns the memory that the process may use. BodiesLimit sizes the memory that a proxy, such as the HTTP ingress,
+[Limit] returns the memory that the process may use. [BodiesLimit] sizes the memory that a proxy, such as the HTTP ingress,
 has for the bodies that it relays. All functions are safe to call concurrently.
 */
 package mem

@@ -29,8 +29,9 @@ import (
 
 /*
 ClientIP returns a middleware that resolves the IP address of the client of the request and records it in the
-request's Microbus-Client-Ip header and as the client address of the request's trace span. It leaves r.RemoteAddr
-alone.
+request's Microbus-Client-Ip header, where microservices read it with [frame.Frame.ClientIP], and as the client address
+of the request's trace span. It leaves r.RemoteAddr alone. Place it after [InternalHeaders], which removes a
+Microbus-Client-Ip header that the client sent.
 
 The client is the peer of the connection, unless the peer is one of the proxies trustedProxies returns. Then it is
 the first address in X-Forwarded-For, read from the right, that is not one of them. When no such address can be

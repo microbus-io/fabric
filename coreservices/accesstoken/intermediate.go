@@ -98,26 +98,46 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Mint
 		accesstokenapi.Mint.Name, svc.doMint,
 		sub.At(accesstokenapi.Mint.Method, accesstokenapi.Mint.Route),
-		sub.Description(`Mint signs a JWT with the given claims. The token's lifetime is the request's time budget, capped at MaxTokenLifetime.
-Claims with a number of magnitude 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.`),
+		sub.Description(`Mint signs an access token, a short-lived JWT that carries the actor of a request between microservices, with the claims
+that the caller gives it. The HTTP ingress mints one for a request that arrives with a valid bearer token, and the token
+follows the request from there. So call Mint only to call a microservice as another actor or with other claims, and mint
+a token for each request rather than keep one.
+
+Mint does not check who the caller is or whether the claims are true: any microservice that can reach it on port :666
+can take on any identity and role. The claims transformers of the application can change the claims before they are
+signed. Mint then sets iss, idp, iat, exp and jti, whatever the caller or a transformer set them to. The idp is the iss
+of the claims that the caller gave, or their idp if they come from an access token, so that a token minted from the
+claims of the current actor keeps its identity provider.
+
+The token is valid for the time budget of the call to Mint, up to MaxTokenLifetime, and for 5 more seconds to allow for
+clock skew. The time budget is the time left until the deadline of the caller's context, or 15 minutes if it has none.
+
+Claims that are not a JSON object are refused with a 400, and so is a claim that holds a number of magnitude 2^53 or
+more, which a reader of the token would round. Write such a number as a string.`),
 		sub.Function(accesstokenapi.MintIn{}, accesstokenapi.MintOut{}),
 	)
 	svc.Subscribe( // MARKER: JWKS
 		accesstokenapi.JWKS.Name, svc.doJWKS,
 		sub.At(accesstokenapi.JWKS.Method, accesstokenapi.JWKS.Route),
-		sub.Description(`JWKS returns the public keys of all replicas in JWKS format, along with the number of seconds a caller may trust them.
-A replica returns its own keys and those that it last collected from the others, which can miss a key that is new. If
-the caller names the key that it needs, and the replica does not hold it, the replica collects the keys again before it
-responds. A caller refreshes each key within the returned max age after it sent the request. It may trust a key that no
-later response renews for another 15 minutes, the longest that a token can live, since the replica that signed it may
-have shut down, and no longer.`),
+		sub.Description(`JWKS returns the public keys that access tokens are signed with, in JWKS format, and the number of seconds that a caller
+may trust them. Microbus verifies the actor of each request by itself, so call JWKS only to verify a token in your own
+code.
+
+Each replica signs with a key of its own. The replica that responds returns its own keys and those that it last
+collected from the others, which can miss a new key. Name the key that you need, from the kid header of the token, and
+the replica collects the keys again before it responds if it does not hold that one.
+
+You may trust a key for the returned max age, counted from when you sent the request. Fetch the keys again within that
+time. If no later response returns the key, you may trust it for another 15 minutes and no longer, since the replica
+that signed with it may have shut down while its last tokens are still in use.`),
 		sub.Function(accesstokenapi.JWKSIn{}, accesstokenapi.JWKSOut{}),
 	)
 	svc.Subscribe( // MARKER: LocalKeys
 		accesstokenapi.LocalKeys.Name, svc.doLocalKeys,
 		sub.At(accesstokenapi.LocalKeys.Method, accesstokenapi.LocalKeys.Route),
 		sub.Description(`LocalKeys returns the public keys that this replica holds, in JWKS format: its own, and those that it collected from the
-others, each with the time that it expires. It returns only its own if the caller already holds the same keys.`),
+others, each with the time that it expires. It returns only its own if the caller already holds the same keys. The
+replicas call it to share their keys, and no other microservice can: call JWKS instead.`),
 		sub.NoQueue(),
 		sub.Function(accesstokenapi.LocalKeysIn{}, accesstokenapi.LocalKeysOut{}),
 	)
@@ -125,19 +145,23 @@ others, each with the time that it expires. It returns only its own if the calle
 	svc.StartTicker(accesstokenapi.SyncKeys.Name, time.Minute, svc.SyncKeys)      // MARKER: SyncKeys
 	svc.DefineConfig(                                                             // MARKER: KeyRotationInterval
 		accesstokenapi.KeyRotationInterval.Name,
-		cfg.Description(`KeyRotationInterval is the duration between Ed25519 key rotations.`),
+		cfg.Description(`KeyRotationInterval is how long a replica signs tokens with a key before it generates another. Each replica has a key of
+its own, which it keeps only in memory, and checks every 10 minutes whether the key is due. The tokens that the previous
+key signed stay valid until they expire.`),
 		cfg.DefaultValue(accesstokenapi.KeyRotationInterval.Default),
 		cfg.Validation(accesstokenapi.KeyRotationInterval.Validation),
 	)
 	svc.DefineConfig( // MARKER: MaxTokenLifetime
 		accesstokenapi.MaxTokenLifetime.Name,
-		cfg.Description(`MaxTokenLifetime is the maximum token lifetime regardless of the request's time budget.`),
+		cfg.Description(`MaxTokenLifetime is the most time that a token is valid for, even if the time budget of the call to Mint is longer. A
+request that goes on for longer than its token is valid fails with a 401 when it calls another microservice.`),
 		cfg.DefaultValue(accesstokenapi.MaxTokenLifetime.Default),
 		cfg.Validation(accesstokenapi.MaxTokenLifetime.Validation),
 	)
 	svc.DefineConfig( // MARKER: JWKSMaxAge
 		accesstokenapi.JWKSMaxAge.Name,
-		cfg.Description(`JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.`),
+		cfg.Description(`JWKSMaxAge is how long a caller may trust a key that JWKS returns, unless a later response returns the key again. The
+caller adds 15 minutes for the last tokens of a replica that shut down.`),
 		cfg.DefaultValue(accesstokenapi.JWKSMaxAge.Default),
 		cfg.Validation(accesstokenapi.JWKSMaxAge.Validation),
 	)
@@ -228,7 +252,9 @@ func (svc *Intermediate) doLocalKeys(w http.ResponseWriter, r *http.Request) (er
 }
 
 /*
-KeyRotationInterval is the duration between Ed25519 key rotations.
+KeyRotationInterval is how long a replica signs tokens with a key before it generates another. Each replica has a key of
+its own, which it keeps only in memory, and checks every 10 minutes whether the key is due. The tokens that the previous
+key signed stay valid until they expire.
 */
 func (svc *Intermediate) KeyRotationInterval() (value time.Duration) { // MARKER: KeyRotationInterval
 	_val := svc.Config(accesstokenapi.KeyRotationInterval.Name)
@@ -242,7 +268,8 @@ func (svc *Intermediate) SetKeyRotationInterval(value time.Duration) (err error)
 }
 
 /*
-MaxTokenLifetime is the maximum token lifetime regardless of the request's time budget.
+MaxTokenLifetime is the most time that a token is valid for, even if the time budget of the call to Mint is longer. A
+request that goes on for longer than its token is valid fails with a 401 when it calls another microservice.
 */
 func (svc *Intermediate) MaxTokenLifetime() (value time.Duration) { // MARKER: MaxTokenLifetime
 	_val := svc.Config(accesstokenapi.MaxTokenLifetime.Name)
@@ -256,7 +283,8 @@ func (svc *Intermediate) SetMaxTokenLifetime(value time.Duration) (err error) { 
 }
 
 /*
-JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
+JWKSMaxAge is how long a caller may trust a key that JWKS returns, unless a later response returns the key again. The
+caller adds 15 minutes for the last tokens of a replica that shut down.
 */
 func (svc *Intermediate) JWKSMaxAge() (value time.Duration) { // MARKER: JWKSMaxAge
 	_val := svc.Config(accesstokenapi.JWKSMaxAge.Name)

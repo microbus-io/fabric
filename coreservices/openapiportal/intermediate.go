@@ -82,13 +82,25 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Document
 		openapiportalapi.Document.Name, svc.Document,
 		sub.At(openapiportalapi.Document.Method, openapiportalapi.Document.Route),
-		sub.Description(`Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, returns the document of that microservice alone. Either lists only the endpoints on the port of the request that the claims of the caller allow.`),
+		sub.Description(`Document returns an OpenAPI 3.1 document as JSON. Use it to find out which endpoints the application has, and how to call
+them. Without the query argument hostname, the document covers all microservices on the bus, and may be up to 30 seconds
+out of date. With ?hostname=<host>, it covers that microservice alone. A hostname that is not valid is a 400, and one
+that no microservice has is a 404.
+
+The document lists the functions, web handlers and workflows on the port of the request, 443 by default, that the claims
+of the caller allow. It leaves out tasks and events. If one of the microservices on the bus fails to describe its
+endpoints, the call for all of them returns an error, rather than a document without that microservice.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Explorer
 		openapiportalapi.Explorer.Name, svc.Explorer,
 		sub.At(openapiportalapi.Explorer.Method, openapiportalapi.Explorer.Route),
-		sub.Description(`Explorer renders a human-friendly HTML browser for the OpenAPI documents on the bus. Without ?hostname=<host>, lists every service. With ?hostname=<host>, shows that service's endpoints.`),
+		sub.Description(`Explorer renders an HTML page on which a person can browse the endpoints of the application. Without the query argument
+hostname, it lists the microservices, and may be up to 30 seconds out of date. With ?hostname=<host>, it shows the
+endpoints of that microservice. A hostname that is not valid is a 400, and one that no microservice has is a 404.
+
+The page covers the functions, web handlers and workflows on the port of the request, 443 by default, that the claims of
+the caller allow. A microservice that has none is not listed.`),
 		sub.Web(),
 	)
 

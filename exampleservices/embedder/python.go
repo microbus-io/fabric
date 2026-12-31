@@ -33,9 +33,9 @@ var pythonSources embed.FS
 //go:embed requirements.txt
 var pythonRequirements []byte
 
-// StartPyVenv synchronously starts the Python venv: pip install (skipped if requirements
-// haven't changed), spawn the worker, load the embedded sources. Returns when the worker
-// is Ready or on error. Tests opt in to running real Python by calling this directly.
+// StartPyVenv starts the Python venv, and returns when the Python code is loaded and ready for calls, or with an error.
+// The first start installs the requirements, which can take minutes. Later ones skip the installation if it succeeded.
+// Call StartPyVenv in a test that needs to run the real Python code.
 func (svc *Service) StartPyVenv(ctx context.Context) error {
 	return errors.Trace(svc.venv.Start(ctx))
 }

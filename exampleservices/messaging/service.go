@@ -40,7 +40,8 @@ var (
 /*
 Service implements the messaging.example microservice.
 
-The Messaging microservice demonstrates service-to-service communication patterns.
+Messaging is an example of how microservices communicate, with unicast and multicast requests, and how their instances
+share a distributed cache.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -72,7 +73,8 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-Home demonstrates making requests using multicast and unicast request/response patterns.
+Home makes unicast and multicast requests to the other endpoints of this microservice, and prints which instance
+responded to each.
 */
 func (svc *Service) Home(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Home
 	var buf bytes.Buffer
@@ -116,7 +118,7 @@ func (svc *Service) Home(w http.ResponseWriter, r *http.Request) (err error) { /
 	buf.Write(b)
 	buf.WriteString("\r\n\r\n")
 
-	// Make a multicast request call to the /no-queue endpoint
+	// Make a multicast request to the /no-queue endpoint
 	// All instances of this microservice will respond
 	ch := svc.Publish(r.Context(), pub.GET("https://messaging.example/no-queue"))
 	buf.WriteString("Multicast\r\n")
@@ -167,9 +169,8 @@ func (svc *Service) Home(w http.ResponseWriter, r *http.Request) (err error) { /
 }
 
 /*
-NoQueue demonstrates how the NoQueue subscription option is used to create
-a multicast request/response communication pattern.
-All instances of this microservice will respond to each request.
+NoQueue demonstrates an endpoint for multicast requests. It has no load balancing, so all instances of this
+microservice respond to each request.
 */
 func (svc *Service) NoQueue(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: NoQueue
 	w.Header().Set("Content-Type", "text/plain")
@@ -178,9 +179,8 @@ func (svc *Service) NoQueue(w http.ResponseWriter, r *http.Request) (err error) 
 }
 
 /*
-DefaultQueue demonstrates how the DefaultQueue subscription option is used to create
-a unicast request/response communication pattern.
-Only one of the instances of this microservice will respond to each request.
+DefaultQueue demonstrates an endpoint for unicast requests. It has the default load balancing, so only one of the
+instances of this microservice responds to each request.
 */
 func (svc *Service) DefaultQueue(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: DefaultQueue
 	w.Header().Set("Content-Type", "text/plain")
@@ -189,7 +189,8 @@ func (svc *Service) DefaultQueue(w http.ResponseWriter, r *http.Request) (err er
 }
 
 /*
-CacheLoad looks up an element in the distributed cache of the microservice.
+CacheLoad looks up the key query argument in the distributed cache. It finds an element also if another instance of
+this microservice stored it.
 */
 func (svc *Service) CacheLoad(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: CacheLoad
 	key := r.URL.Query().Get("key")
@@ -221,7 +222,7 @@ func (svc *Service) CacheLoad(w http.ResponseWriter, r *http.Request) (err error
 }
 
 /*
-CacheStore stores an element in the distributed cache of the microservice.
+CacheStore stores the value query argument in the distributed cache, under the key query argument.
 */
 func (svc *Service) CacheStore(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: CacheStore
 	key := r.URL.Query().Get("key")

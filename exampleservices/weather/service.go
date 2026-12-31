@@ -25,9 +25,11 @@ var (
 )
 
 /*
-Service implements the weather.example agent, which answers natural-language weather questions.
-It geocodes a location to coordinates and fetches that location's forecast, exposing both as LLM tools
-and letting the model chain them to answer a question.
+Service implements the weather.example microservice.
+
+Weather is an example of an LLM agent that answers questions about the weather. The LLM looks up the coordinates of a
+place with the LatLng tool, and then the forecast there with the Forecast tool. The forecasts are made up, so that the
+example does not depend on a weather provider.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -63,7 +65,8 @@ var knownCities = map[string]struct{ lat, lng float64 }{
 }
 
 /*
-LatLng geocodes a location name into its latitude and longitude coordinates.
+LatLng returns the latitude and longitude of a place, given its name. Use it to find the coordinates that Forecast
+takes.
 */
 func (svc *Service) LatLng(ctx context.Context, location string) (lat float64, lng float64, err error) { // MARKER: LatLng
 	key := strings.ToLower(strings.TrimSpace(location))
@@ -84,7 +87,8 @@ func (svc *Service) LatLng(ctx context.Context, location string) (lat float64, l
 }
 
 /*
-Forecast returns the current weather forecast for a latitude/longitude coordinate.
+Forecast returns the weather forecast at a latitude and longitude. If you have only the name of the place, find its
+coordinates with LatLng first.
 */
 func (svc *Service) Forecast(ctx context.Context, lat float64, lng float64) (summary string, temperatureC float64, precipitationChance int, err error) { // MARKER: Forecast
 	h := fnv.New64a()
@@ -109,7 +113,8 @@ func (svc *Service) Forecast(ctx context.Context, lat float64, lng float64) (sum
 }
 
 /*
-AskAgent answers a natural-language weather question. It runs the LLM tool-calling loop as a durable workflow, letting the model geocode a location with LatLng and fetch its forecast with Forecast before composing a reply.
+AskAgent answers a question about the weather, asked in natural language. It is a workflow in which an LLM finds the
+coordinates of the place with LatLng and the forecast there with Forecast, and then composes the answer.
 */
 func (svc *Service) AskAgent(ctx context.Context) (graph *workflow.Graph, err error) { // MARKER: AskAgent
 	graph = workflow.NewGraph("AskAgent")
@@ -141,7 +146,8 @@ func finalAnswer(items []llmapi.Item) (string, error) {
 }
 
 /*
-Answer runs the LLM tool-calling loop for a weather question, chaining the LatLng and Forecast tools, and returns the agent's reply.
+Answer is the task of the AskAgent workflow. It has an LLM answer the question, with LatLng and Forecast as its
+tools.
 */
 func (svc *Service) Answer(ctx context.Context, flow *workflow.Flow, question string) (answer string, err error) { // MARKER: Answer
 	items, tools := weatherAgentPrompt(question)
@@ -157,9 +163,9 @@ func (svc *Service) Answer(ctx context.Context, flow *workflow.Flow, question st
 }
 
 /*
-Ask runs the weather agent synchronously for a natural-language question and returns its answer. It executes
-the same tool-calling loop as the AskAgent workflow, but in a single synchronous Chat call to llm.core rather
-than as a durable workflow, giving the tour one browser-clickable endpoint.
+Ask answers a question about the weather, asked in natural language. It runs the same agent as the AskAgent workflow
+in a single synchronous call, so you can try it from a browser. Use AskAgent for a run that has to survive a restart,
+or that can outlast a request.
 */
 func (svc *Service) Ask(ctx context.Context, q string) (answer string, err error) { // MARKER: Ask
 	items, tools := weatherAgentPrompt(q)

@@ -84,26 +84,28 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Connect
 		chatroomapi.Connect.Name, svc.doConnect,
 		sub.At(chatroomapi.Connect.Method, chatroomapi.Connect.Route),
-		sub.Description(`Connect lets a page open a WebSocket to the HTTP ingress, and returns the allocation with which it does.`),
+		sub.Description(`Connect lets a page open a WebSocket to the HTTP ingress, over which it gets the messages. It returns an allocation, with
+which the page opens the WebSocket.`),
 		sub.Function(chatroomapi.ConnectIn{}, chatroomapi.ConnectOut{}),
 	)
 	svc.Subscribe( // MARKER: JoinRoom
 		chatroomapi.JoinRoom.Name, svc.doJoinRoom,
 		sub.At(chatroomapi.JoinRoom.Method, chatroomapi.JoinRoom.Route),
-		sub.Description(`JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. It returns the
-latest messages of the room, 100 at most, in the order in which they were sent.`),
+		sub.Description(`JoinRoom moves a page to a room. From then on, the page gets the messages of that room, and not those of the room that it
+was in before. JoinRoom returns the latest messages of the room, 100 at most, in the order in which they were sent.`),
 		sub.Function(chatroomapi.JoinRoomIn{}, chatroomapi.JoinRoomOut{}),
 	)
 	svc.Subscribe( // MARKER: LoadMessage
 		chatroomapi.LoadMessage.Name, svc.doLoadMessage,
 		sub.At(chatroomapi.LoadMessage.Method, chatroomapi.LoadMessage.Route),
-		sub.Description(`LoadMessage returns a message of a room, for a page that was told of it without its text.`),
+		sub.Description(`LoadMessage returns a message of a room. The page calls it when it gets a Message event without a text.`),
 		sub.Function(chatroomapi.LoadMessageIn{}, chatroomapi.LoadMessageOut{}),
 	)
 	svc.Subscribe( // MARKER: Send
 		chatroomapi.Send.Name, svc.doSend,
 		sub.At(chatroomapi.Send.Method, chatroomapi.Send.Route),
-		sub.Description(`Send sends a message to a room, and returns its ID.`),
+		sub.Description(`Send stores a message, and sends it to the pages in the room. It returns the ID of the message, without waiting for the
+pages to show it.`),
 		sub.Function(chatroomapi.SendIn{}, chatroomapi.SendOut{}),
 	)
 	svc.Subscribe( // MARKER: Demo
@@ -115,7 +117,8 @@ latest messages of the room, 100 at most, in the order in which they were sent.`
 	svc.StartTicker(chatroomapi.RefreshUsers.Name, 10*time.Second, svc.RefreshUsers) // MARKER: RefreshUsers
 	svc.DefineConfig(                                                                // MARKER: SQLDataSourceName
 		chatroomapi.SQLDataSourceName.Name,
-		cfg.Description(`SQLDataSourceName is the connection string of the SQL database.`),
+		cfg.Description(`SQLDataSourceName is the connection string of the SQL database. If it is empty, a LOCAL deployment keeps the messages in
+the file local.sqlite in the working directory.`),
 		cfg.Secret(),
 	)
 
@@ -216,7 +219,8 @@ func (svc *Intermediate) doSend(w http.ResponseWriter, r *http.Request) (err err
 }
 
 /*
-SQLDataSourceName is the connection string of the SQL database.
+SQLDataSourceName is the connection string of the SQL database. If it is empty, a LOCAL deployment keeps the messages in
+the file local.sqlite in the working directory.
 */
 func (svc *Intermediate) SQLDataSourceName() (value string) { // MARKER: SQLDataSourceName
 	return svc.Config(chatroomapi.SQLDataSourceName.Name)

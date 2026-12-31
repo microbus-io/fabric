@@ -17,9 +17,9 @@
 general:
   name: HelloWorld
   hostname: helloworld.example
-  description: The HelloWorld microservice demonstrates the classic minimalist example.
+  description: HelloWorld is the classic minimal example, a microservice with a single endpoint.
   package: github.com/microbus-io/fabric/exampleservices/helloworld
-  modifiedAt: "2026-06-30T01:49:25Z"
+  modifiedAt: "2026-12-31T02:51:27Z"
 
 webs:
   HelloWorld:

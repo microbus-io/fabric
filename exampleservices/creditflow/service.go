@@ -49,7 +49,9 @@ var (
 )
 
 /*
-Service implements the creditflow example microservice.
+Service implements the creditflow.example microservice.
+
+CreditFlow decides on applications for credit with an agentic workflow, to demonstrate what workflows can do.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -71,8 +73,8 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-SubmitCreditApplication receives a credit application and unpacks the applicant into individual workflow
-state fields.
+SubmitCreditApplication is the first task of the CreditApproval workflow. It copies each detail of the applicant to a
+state field of its own, for the tasks that follow.
 */
 func (svc *Service) SubmitCreditApplication(ctx context.Context, flow *workflow.Flow, applicant creditflowapi.Applicant) (applicantName string, ssn string, address string, phone string, employers []string, creditScore int, err error) { // MARKER: SubmitCreditApplication
 	employers = applicant.Employers
@@ -84,7 +86,7 @@ func (svc *Service) SubmitCreditApplication(ctx context.Context, flow *workflow.
 }
 
 /*
-VerifyCredit checks the applicant's credit score.
+VerifyCredit verifies that the credit score of the applicant is at least 550.
 */
 func (svc *Service) VerifyCredit(ctx context.Context, flow *workflow.Flow, creditScore int) (creditVerified bool, err error) { // MARKER: VerifyCredit
 	creditVerified = creditScore >= 550
@@ -92,7 +94,8 @@ func (svc *Service) VerifyCredit(ctx context.Context, flow *workflow.Flow, credi
 }
 
 /*
-HandleCreditError handles a credit verification error by setting creditVerified to false.
+HandleCreditError runs if VerifyCredit fails with an error. It treats the credit as not verified, so that the workflow
+goes on.
 */
 func (svc *Service) HandleCreditError(ctx context.Context, flow *workflow.Flow, onErr *errors.TracedError) (creditVerified bool, err error) { // MARKER: HandleCreditError
 	svc.LogWarn(ctx, "Credit verification failed, defaulting to not verified", "error", onErr)
@@ -100,7 +103,8 @@ func (svc *Service) HandleCreditError(ctx context.Context, flow *workflow.Flow, 
 }
 
 /*
-VerifyEmployment checks the applicant's employment status.
+VerifyEmployment verifies one employer of the applicant, and runs once for each. It returns 1 if the name of the
+applicant or of the employer is missing, and 0 if not. The workflow adds up the failures.
 */
 func (svc *Service) VerifyEmployment(ctx context.Context, flow *workflow.Flow, applicantName string, employerName string) (employmentFailuresOut int, err error) { // MARKER: VerifyEmployment
 	if applicantName == "" || employerName == "" {
@@ -110,14 +114,15 @@ func (svc *Service) VerifyEmployment(ctx context.Context, flow *workflow.Flow, a
 }
 
 /*
-InitIdentityVerification is the entry point for the identity verification subgraph.
+InitIdentityVerification is the first task of the IdentityVerification workflow. It does nothing itself: the
+verifications that run in parallel need a task to start from.
 */
 func (svc *Service) InitIdentityVerification(ctx context.Context, flow *workflow.Flow, applicantName string, ssn string, address string, phone string) (err error) { // MARKER: InitIdentityVerification
 	return nil
 }
 
 /*
-VerifySSN checks the applicant's SSN.
+VerifySSN verifies that the Social Security number has the form 123-45-6789 and does not end with 0000.
 */
 func (svc *Service) VerifySSN(ctx context.Context, flow *workflow.Flow, ssn string) (ssnVerified bool, err error) { // MARKER: VerifySSN
 	// Verify pattern XXX-XX-XXXX and reject if last 4 digits are 0000
@@ -127,7 +132,7 @@ func (svc *Service) VerifySSN(ctx context.Context, flow *workflow.Flow, ssn stri
 }
 
 /*
-VerifyAddress checks the applicant's address.
+VerifyAddress verifies the address of the applicant. To simulate a failure, give an address that contains Nowhere, or none.
 */
 func (svc *Service) VerifyAddress(ctx context.Context, flow *workflow.Flow, address string) (addressVerified bool, err error) { // MARKER: VerifyAddress
 	addressVerified = address != "" && !strings.Contains(address, "Nowhere")
@@ -135,7 +140,7 @@ func (svc *Service) VerifyAddress(ctx context.Context, flow *workflow.Flow, addr
 }
 
 /*
-VerifyPhoneNumber checks the applicant's phone number.
+VerifyPhoneNumber verifies that the phone number has the form 555-123-4567 or (555) 123-4567.
 */
 func (svc *Service) VerifyPhoneNumber(ctx context.Context, flow *workflow.Flow, phone string) (phoneVerified bool, err error) { // MARKER: VerifyPhoneNumber
 	// Verify pattern XXX-XXX-XXXX or (XXX) XXX-XXXX
@@ -144,7 +149,7 @@ func (svc *Service) VerifyPhoneNumber(ctx context.Context, flow *workflow.Flow, 
 }
 
 /*
-IdentityDecision determines whether the applicant's identity is verified based on SSN, address, and phone checks.
+IdentityDecision verifies the identity of the applicant if the SSN, the address and the phone number were all verified.
 */
 func (svc *Service) IdentityDecision(ctx context.Context, flow *workflow.Flow, ssnVerified bool, addressVerified bool, phoneVerified bool) (identityVerified bool, err error) { // MARKER: IdentityDecision
 	identityVerified = ssnVerified && addressVerified && phoneVerified
@@ -152,7 +157,7 @@ func (svc *Service) IdentityDecision(ctx context.Context, flow *workflow.Flow, s
 }
 
 /*
-RunIdentityVerification invokes the IdentityVerification subgraph via flow.Subgraph and adopts identityVerified.
+RunIdentityVerification runs the IdentityVerification workflow as a subgraph, and returns its result.
 */
 func (svc *Service) RunIdentityVerification(ctx context.Context, flow *workflow.Flow, applicantName string, ssn string, address string, phone string) (identityVerified bool, err error) { // MARKER: RunIdentityVerification
 	var out creditflowapi.IdentityVerificationOut
@@ -172,7 +177,7 @@ func (svc *Service) RunIdentityVerification(ctx context.Context, flow *workflow.
 }
 
 /*
-IdentityVerification defines the workflow graph for the identity verification process.
+IdentityVerification verifies the identity of a person by their SSN, address and phone number, in parallel.
 */
 func (svc *Service) IdentityVerification(ctx context.Context) (graph *workflow.Graph, err error) { // MARKER: IdentityVerification
 	graph = workflow.NewGraph("IdentityVerification")
@@ -196,16 +201,16 @@ func (svc *Service) IdentityVerification(ctx context.Context) (graph *workflow.G
 }
 
 /*
-RequestMoreInfo requests additional information for the credit review and increments the review attempt counter.
+RequestMoreInfo stands in for asking the applicant for more information, and counts how many times that was done.
 */
 func (svc *Service) RequestMoreInfo(ctx context.Context, flow *workflow.Flow, reviewAttempts int) (reviewAttemptsOut int, err error) { // MARKER: RequestMoreInfo
 	return reviewAttempts + 1, nil
 }
 
 /*
-ReviewCredit performs a manual review of borderline credit scores. For very borderline scores (550-579)
-it requests more info up to 2 times before approving; scores of 580+ are approved. Credit that was not
-verified, because the score is below 550 or its check failed, is rejected.
+ReviewCredit reviews the credit score of the applicant. It rejects credit that was not verified, because the score is below
+550 or its check failed, and approves a score of 580 or more. For a score between the two, it requests more information
+twice, and then approves.
 */
 func (svc *Service) ReviewCredit(ctx context.Context, flow *workflow.Flow, creditScore int, creditVerified bool, reviewAttempts int) (creditVerifiedOut bool, err error) { // MARKER: ReviewCredit
 	// Reject credit that was not verified
@@ -220,7 +225,7 @@ func (svc *Service) ReviewCredit(ctx context.Context, flow *workflow.Flow, credi
 }
 
 /*
-Decision determines whether to approve the credit application based on verification results.
+Decision approves the application if the credit, all the employers and the identity of the applicant were verified.
 */
 func (svc *Service) Decision(ctx context.Context, flow *workflow.Flow, creditVerified bool, employmentFailures int, identityVerified bool) (approved bool, err error) { // MARKER: Decision
 	approved = creditVerified && employmentFailures == 0 && identityVerified
@@ -317,7 +322,7 @@ func (svc *Service) runWorkflow(ctx context.Context, initialState creditflowapi.
 }
 
 /*
-Demo serves the demo page for the credit approval workflow.
+Demo serves a page with an application form. Submitting the form runs the CreditApproval workflow and shows its steps.
 */
 func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Demo
 	ctx := r.Context()
@@ -410,7 +415,8 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 }
 
 /*
-CreditApproval defines the workflow graph for the full credit approval process.
+CreditApproval decides whether to approve an application for credit. It verifies the credit score, the employers and the
+identity of the applicant in parallel, reviews the credit, and approves the application if everything was verified.
 */
 func (svc *Service) CreditApproval(ctx context.Context) (graph *workflow.Graph, err error) { // MARKER: CreditApproval
 	graph = workflow.NewGraph("CreditApproval")
@@ -419,11 +425,9 @@ func (svc *Service) CreditApproval(ctx context.Context) (graph *workflow.Graph, 
 	graph.SetURL("VerifyEmployment", creditflowapi.VerifyEmployment.URL())
 	graph.SetURL("IdentityVerification", creditflowapi.RunIdentityVerification.URL())
 	graph.SetURL("HandleCreditError", creditflowapi.HandleCreditError.URL())
-	// ReviewJoin and ReviewCredit are two graph positions sharing the same task URL.
-	// ReviewJoin is the fan-in nexus for the submit cohort; ReviewCredit is reached
-	// sequentially from ReviewJoin and hosts the goto loop with RequestMoreInfo.
-	// Splitting them lets the lineage validator close the cohort frame at ReviewJoin
-	// without conflicting with the goto re-entry into ReviewCredit.
+	// ReviewJoin and ReviewCredit are two nodes that run the same task. ReviewJoin is the fan-in of the verifications, and
+	// ReviewCredit is the node to which RequestMoreInfo loops back. The loop cannot return to the fan-in, which waits for
+	// the parallel branches to arrive
 	graph.SetURL("ReviewJoin", creditflowapi.ReviewCredit.URL())
 	graph.SetURL("ReviewCredit", creditflowapi.ReviewCredit.URL())
 	graph.SetURL("RequestMoreInfo", creditflowapi.RequestMoreInfo.URL())
@@ -437,18 +441,14 @@ func (svc *Service) CreditApproval(ctx context.Context) (graph *workflow.Graph, 
 	graph.AddTransition("HandleCreditError", "ReviewJoin")
 	graph.AddTransitionForEach("SubmitCreditApplication", "VerifyEmployment", "employers", "employerName")
 	graph.AddTransition("SubmitCreditApplication", "IdentityVerification")
-	// Employment failure counts are summed across all employer verifications by the Add
-	// reducer attached to `employmentFailures` above.
-	// All verifications fan in to ReviewJoin (the fan-in nexus).
+	// All verifications fan in to ReviewJoin, where the reducer set above adds up the employment failures
 	graph.AddTransition("VerifyCredit", "ReviewJoin")
 	graph.AddTransition("VerifyEmployment", "ReviewJoin")
 	graph.AddTransition("IdentityVerification", "ReviewJoin")
-	// ReviewJoin runs ReviewCredit's logic once on the merged state; if it gotos, the loop
-	// runs through RequestMoreInfo and ReviewCredit.
+	// The task goes to RequestMoreInfo for a borderline score, and otherwise on to the next node
 	graph.AddTransitionGoto("ReviewJoin", "RequestMoreInfo")
 	graph.AddTransition("ReviewJoin", "ReviewCredit")
-	// ReviewCredit may itself goto RequestMoreInfo for borderline scores; RequestMoreInfo
-	// loops back to ReviewCredit (not ReviewJoin — the cohort frame has already been closed).
+	// RequestMoreInfo loops back to ReviewCredit, and not to ReviewJoin
 	graph.AddTransitionGoto("ReviewCredit", "RequestMoreInfo")
 	graph.AddTransition("RequestMoreInfo", "ReviewCredit")
 	// Review feeds into decision

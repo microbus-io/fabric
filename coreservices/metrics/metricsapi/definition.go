@@ -34,11 +34,11 @@ const Name = "Metrics"
 const Version = 219
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `The Metrics service is a core microservice that aggregates metrics from other microservices and makes them available for collection.`
+const Description = `The metrics microservice collects the metrics of the other microservices into a single target for Prometheus to scrape.`
 
 /*
-SecretKey must be provided with the request to collect the metrics, in an "Authorization: Bearer" header.
-This key is required except in local development and tests.
+SecretKey is the key that a request to collect the metrics must provide, in an "Authorization: Bearer" header. The key is
+optional in the LOCAL and TESTING deployments. In others, collecting the metrics fails until it is set.
 */
 var SecretKey = define.Config{ // MARKER: SecretKey
 	Name:   "SecretKey",
@@ -47,11 +47,15 @@ var SecretKey = define.Config{ // MARKER: SecretKey
 }
 
 /*
-Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
-across replicas. A replica that fails to respond in time, or whose metrics cannot be read, is left out of the
-aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running,
-it fails with a 503.
-The secret key must be provided in an "Authorization: Bearer" header.
+Collect returns the latest metrics of all microservices in the Prometheus text exposition format, for a Prometheus server
+to scrape, merging each metric family across replicas. The "service" query argument limits it to the microservice with
+that hostname. The secret key must be provided in an "Authorization: Bearer" header if one is configured, and a wrong key
+is a 401.
+
+Only the replicas that run with the environment variable MICROBUS_PROMETHEUS_EXPORTER set to 1 have metrics to collect. A
+replica that fails to respond within 80% of the scrape timeout, or whose metrics cannot be read, is left out of the
+aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running, it
+fails with a 503.
 */
 var Collect = define.Web{ // MARKER: Collect
 	Name: "Collect",

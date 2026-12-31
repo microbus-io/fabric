@@ -25,9 +25,8 @@ import (
 // Option is an option of Connector.DefineConfig.
 type Option func(c *Config) error
 
-// Description sets the description of the config property.
-// The description is intended for humans and should explain the purpose of the config property
-// and how it will impact the microservice.
+// Description sets the description of the config property. It is intended for humans, and should explain the purpose of the
+// config property and how it impacts the microservice.
 func Description(description string) Option {
 	return func(c *Config) error {
 		c.Description = description
@@ -35,8 +34,8 @@ func Description(description string) Option {
 	}
 }
 
-// DefaultValue sets the value to be used as default of the config property when no value is explicitly set.
-// If validation is set, the default value must pass validation.
+// DefaultValue sets the value of the config property when no other value is set. A default value that is not empty and does
+// not pass the validation rule of the property is an error.
 func DefaultValue(defaultValue string) Option {
 	return func(c *Config) error {
 		if c.Validation != "" && defaultValue != "" && !Validate(c.Validation, defaultValue) {
@@ -48,7 +47,8 @@ func DefaultValue(defaultValue string) Option {
 }
 
 /*
-Validation sets the validation rule of the config property.
+Validation sets the validation rule of the config property. A rule that is not valid is an error, and so is one that a
+default value other than an empty one does not pass.
 
 Valid rules are:
 
@@ -62,11 +62,16 @@ Valid rules are:
 	email
 	json
 
-Any of them may be prefixed with optional, as in optional url, to admit the empty value too, which then skips the
-custom validator as well. Without the prefix, a rule that rejects the empty value makes the config required. The
-getter of an int, float, dur or bool config reads the empty value as zero, and that of a struct config as {}.
+The regular expression of str can match any part of the value, unless it is anchored with ^ and $. In a range, a square
+bracket includes the bound and a parenthesis excludes it. Leave out a bound for an open-ended range, as in int [1,]. The
+values of set are case-sensitive. A url must have a hostname.
 
-Whereas the following types are synonymous:
+Any rule may be prefixed with optional, as in optional url, to admit the empty value too, which then skips the
+custom validator as well. Without the prefix, a rule that rejects the empty value makes the config required: the
+microservice fails to start if the config has neither a value nor a default. The generated getter of an int, float, dur or
+bool config reads the empty value as zero, and that of a struct config as {}.
+
+The following types are synonymous:
 
 	str, string, text, (empty)
 	bool, boolean
@@ -87,7 +92,7 @@ func Validation(validation string) Option {
 	}
 }
 
-// Secret indicates that the config property's value should be considered a secret.
+// Secret marks the value of the config property as a secret, which the connector masks with asterisks when it logs it.
 func Secret() Option {
 	return func(c *Config) error {
 		c.Secret = true
@@ -95,10 +100,10 @@ func Secret() Option {
 	}
 }
 
-// Validator sets a function that validates the raw string value of the config property,
-// in addition to the validation rule. A value is rejected when the function returns an error.
-// It is typically wired by code-generated intermediates rather than by hand.
-// The function must be a pure check of its input, without I/O or downstream calls.
+// Validator sets a function that checks the string value of the config property once the value passes the validation rule.
+// A value is rejected if the function returns an error. The function is not called for the empty value of a config whose
+// rule is optional. It must be a pure check of its input, without I/O or downstream calls. The generated code of a
+// microservice normally sets it, rather than you.
 func Validator(fn func(ctx context.Context, value string) error) Option {
 	return func(c *Config) error {
 		c.Validator = fn
@@ -107,12 +112,14 @@ func Validator(fn func(ctx context.Context, value string) error) Option {
 }
 
 /*
-OnChanged sets the function to call when the value of the config property changes, once the microservice is started.
+OnChanged sets the function to call when the value of the config property changes after the microservice goes live, which
+is normally once OnStartup returns. It is not called for the initial value.
+
 The function applies the new value, which it reads with the config's getter, and returns an error if it fails to
 apply it, such as when a port is in use. The value has passed validation by then, so the function does not judge it.
-A function that fails is called again on every refresh until it succeeds. One function may be set on several config
-properties, in which case it is called once for each of them that changes. It is typically wired by code-generated
-intermediates rather than by hand.
+If the function fails, the property keeps the new value, and the function is called again on every refresh of the configs
+until it succeeds. One function may be set on several config properties, in which case it is called once for each of them
+that changes. The generated code of a microservice normally sets it, rather than you.
 */
 func OnChanged(fn func(ctx context.Context) error) Option {
 	return func(c *Config) error {

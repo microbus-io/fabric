@@ -156,8 +156,19 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 /*
-Mint signs a JWT with the given claims.
-Claims with a number of magnitude 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
+Mint signs a bearer token, a long-lived JWT with which a user or another external actor authenticates to the application,
+with the claims that the caller gives it. Call it from the microservice that signs users in, once it has validated their
+credentials, and return the token to the client. The client sends the token to the HTTP ingress in the header
+Authorization: Bearer, or in a cookie named Authorization.
+
+Mint does not check who the caller is or whether the claims are true: any microservice that can reach it on port :666
+can sign in as any user with any role. The claims transformers of the application can change the claims before they are
+signed. Mint then sets iss, iat, exp and jti, whatever the caller or a transformer set them to. The token is valid for
+AuthTokenTTL, 30 days by default, and for 5 more minutes to allow for clock skew.
+
+Claims that are not a JSON object are refused with a 400, and so is a claim that holds a number of magnitude 2^53 or
+more, which a reader of the token would round. Write such a number as a string. Mint fails with a 503 if PrivateKey is
+not set, or if it is known to be compromised.
 */
 func (_c Client) Mint(ctx context.Context, claims any) (token string, err error) { // MARKER: Mint
 	_in := MintIn{Claims: claims}
@@ -176,8 +187,19 @@ func (_res *MintResponse) Get() (token string, err error) { // MARKER: Mint
 }
 
 /*
-Mint signs a JWT with the given claims.
-Claims with a number of magnitude 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
+Mint signs a bearer token, a long-lived JWT with which a user or another external actor authenticates to the application,
+with the claims that the caller gives it. Call it from the microservice that signs users in, once it has validated their
+credentials, and return the token to the client. The client sends the token to the HTTP ingress in the header
+Authorization: Bearer, or in a cookie named Authorization.
+
+Mint does not check who the caller is or whether the claims are true: any microservice that can reach it on port :666
+can sign in as any user with any role. The claims transformers of the application can change the claims before they are
+signed. Mint then sets iss, iat, exp and jti, whatever the caller or a transformer set them to. The token is valid for
+AuthTokenTTL, 30 days by default, and for 5 more minutes to allow for clock skew.
+
+Claims that are not a JSON object are refused with a 400, and so is a claim that holds a number of magnitude 2^53 or
+more, which a reader of the token would round. Write such a number as a string. Mint fails with a 503 if PrivateKey is
+not set, or if it is known to be compromised.
 */
 func (_c MulticastClient) Mint(ctx context.Context, claims any) iter.Seq[*MintResponse] { // MARKER: Mint
 	_in := MintIn{Claims: claims}
@@ -195,12 +217,17 @@ func (_c MulticastClient) Mint(ctx context.Context, claims any) iter.Seq[*MintRe
 }
 
 /*
-JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
-A replica returns its own keys and those that it last collected from the others, which differ only while a change of
-the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
-the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
-must not trust it longer unless a later response renews it. It must refuse a key that is marked as compromised at once and
-for that long, also if another replica returns the key without the mark.
+JWKS returns the public keys that bearer tokens are signed with, in JWKS format, and the number of seconds that a caller
+may trust them. The HTTP ingress verifies the bearer tokens of requests by itself, so call JWKS only to verify a token in
+your own code.
+
+The replica that responds returns its own keys and those that it last collected from the others, which differ only while
+a change of the keys rolls out. Name the key that you need, from the kid header of the token, and the replica collects
+the keys again before it responds if it does not hold that one.
+
+You may trust a key for the returned max age, counted from when you sent the request, and no longer unless a later
+response returns the key again. Refuse a key that is marked as compromised at once and for that long, even if another
+response returns the key without the mark.
 */
 func (_c Client) JWKS(ctx context.Context, kid string) (keys []JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
 	_in := JWKSIn{KID: kid}
@@ -219,12 +246,17 @@ func (_res *JWKSResponse) Get() (keys []JWK, maxAgeSeconds int, err error) { // 
 }
 
 /*
-JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
-A replica returns its own keys and those that it last collected from the others, which differ only while a change of
-the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
-the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
-must not trust it longer unless a later response renews it. It must refuse a key that is marked as compromised at once and
-for that long, also if another replica returns the key without the mark.
+JWKS returns the public keys that bearer tokens are signed with, in JWKS format, and the number of seconds that a caller
+may trust them. The HTTP ingress verifies the bearer tokens of requests by itself, so call JWKS only to verify a token in
+your own code.
+
+The replica that responds returns its own keys and those that it last collected from the others, which differ only while
+a change of the keys rolls out. Name the key that you need, from the kid header of the token, and the replica collects
+the keys again before it responds if it does not hold that one.
+
+You may trust a key for the returned max age, counted from when you sent the request, and no longer unless a later
+response returns the key again. Refuse a key that is marked as compromised at once and for that long, even if another
+response returns the key without the mark.
 */
 func (_c MulticastClient) JWKS(ctx context.Context, kid string) iter.Seq[*JWKSResponse] { // MARKER: JWKS
 	_in := JWKSIn{KID: kid}
@@ -243,6 +275,7 @@ func (_c MulticastClient) JWKS(ctx context.Context, kid string) iter.Seq[*JWKSRe
 
 /*
 LocalKeys returns the public keys of this replica alone, in JWKS format, and the key that its config declares compromised.
+The replicas call it to share their keys, and no other microservice can: call JWKS instead.
 */
 func (_c Client) LocalKeys(ctx context.Context) (keys []JWK, err error) { // MARKER: LocalKeys
 	_in := LocalKeysIn{}
@@ -262,6 +295,7 @@ func (_res *LocalKeysResponse) Get() (keys []JWK, err error) { // MARKER: LocalK
 
 /*
 LocalKeys returns the public keys of this replica alone, in JWKS format, and the key that its config declares compromised.
+The replicas call it to share their keys, and no other microservice can: call JWKS instead.
 */
 func (_c MulticastClient) LocalKeys(ctx context.Context) iter.Seq[*LocalKeysResponse] { // MARKER: LocalKeys
 	_in := LocalKeysIn{}

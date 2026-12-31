@@ -18,16 +18,16 @@ const Name = "FlightBooking"
 const Version = 9
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `FlightBooking is an example agentic workflow that searches flights, pauses for a human accept/keep-searching decision via Interrupt/Resume, and delegates seat selection to a child LLM workflow.`
+const Description = `FlightBooking is an example of an agentic workflow that waits for a human. It searches for flights, proposes them to the traveler one at a time, and has an LLM pick a seat on the flight that the traveler accepts.`
 
-// Demo serves the human-in-the-loop demo page that drives the BookFlight workflow, presenting each proposed
-// flight and resuming the parked flow with the traveler's accept or keep-searching decision.
+// Demo serves a web page for booking a flight with the BookFlight workflow. The page shows one proposed flight at a
+// time, for the traveler to accept or to keep searching.
 var Demo = define.Web{ // MARKER: Demo
 	Name: "Demo",
 	Host: Hostname, Method: "ANY", Route: "/demo",
 }
 
-// SearchFlights looks up the flights serving a route and seeds the candidate list for the workflow to propose.
+// SearchFlights finds the flights between two cities, for the workflow to propose one at a time.
 var SearchFlights = define.Task{ // MARKER: SearchFlights
 	Name: "SearchFlights",
 	Host: Hostname, Method: "POST", Route: ":428/search-flights",
@@ -46,7 +46,7 @@ type SearchFlightsOut struct { // MARKER: SearchFlights
 	FlightIndex int      `json:"flightIndex"`
 }
 
-// ProposeFlight selects the candidate at the current index, or marks the search exhausted when the list runs out.
+// ProposeFlight picks the next flight to propose, or reports that none is left.
 var ProposeFlight = define.Task{ // MARKER: ProposeFlight
 	Name: "ProposeFlight",
 	Host: Hostname, Method: "POST", Route: ":428/propose-flight",
@@ -65,8 +65,8 @@ type ProposeFlightOut struct { // MARKER: ProposeFlight
 	Exhausted     bool   `json:"exhausted"`
 }
 
-// AwaitDecision parks the flow on a human accept/keep-searching decision for the proposed flight and advances
-// to the next candidate when the traveler keeps searching.
+// AwaitDecision pauses the workflow until the traveler accepts the proposed flight or decides to keep searching, which
+// sends the workflow back to propose the next flight.
 var AwaitDecision = define.Task{ // MARKER: AwaitDecision
 	Name: "AwaitDecision",
 	Host: Hostname, Method: "POST", Route: ":428/await-decision",
@@ -85,7 +85,8 @@ type AwaitDecisionOut struct { // MARKER: AwaitDecision
 	FlightIndexOut int  `json:"flightIndex"`
 }
 
-// ChooseSeat delegates seat selection for the accepted flight to the ChooseSeatAgent child workflow.
+// ChooseSeat runs the ChooseSeatAgent workflow to choose a seat on the accepted flight. If that workflow fails, such as
+// when no LLM provider is configured, ChooseSeat takes the first available seat.
 var ChooseSeat = define.Task{ // MARKER: ChooseSeat
 	Name: "ChooseSeat",
 	Host: Hostname, Method: "POST", Route: ":428/choose-seat",
@@ -103,7 +104,7 @@ type ChooseSeatOut struct { // MARKER: ChooseSeat
 	Seat string `json:"seat"`
 }
 
-// ConfirmBooking finalizes the booking of the accepted flight and chosen seat into a confirmation.
+// ConfirmBooking confirms the booking of the accepted flight and the chosen seat.
 var ConfirmBooking = define.Task{ // MARKER: ConfirmBooking
 	Name: "ConfirmBooking",
 	Host: Hostname, Method: "POST", Route: ":428/confirm-booking",
@@ -123,8 +124,8 @@ type ConfirmBookingOut struct { // MARKER: ConfirmBooking
 	FlightNo     string `json:"flightNo"`
 }
 
-// NoFlights ends the workflow with a not-booked message when no flight is available or every candidate is
-// declined.
+// NoFlights ends the workflow without a booking, when there are no flights between the cities or the traveler declined
+// them all.
 var NoFlights = define.Task{ // MARKER: NoFlights
 	Name: "NoFlights",
 	Host: Hostname, Method: "POST", Route: ":428/no-flights",
@@ -158,11 +159,10 @@ type PickSeatOut struct { // MARKER: PickSeat
 	Seat string `json:"seat"`
 }
 
-/*
-BookFlight is the top-level agentic workflow. It searches the route, then loops proposing one candidate flight
-at a time and parking on a human accept/keep-searching decision via Interrupt. On acceptance it invokes the
-ChooseSeatAgent child workflow as an isolated subgraph to pick a seat, then confirms the booking.
-*/
+// BookFlight books a flight between two cities, with a human in the loop. It proposes one flight at a time, and each
+// time pauses with the flight in its interrupt payload. Resume it with {"accepted": true} to book that flight, or with
+// {"accepted": false} to go on to the next one. Once a flight is accepted, BookFlight chooses a seat by the traveler's
+// preference and returns the confirmation. If there are no flights left to propose, it completes without a booking.
 var BookFlight = define.Workflow{ // MARKER: BookFlight
 	Name: "BookFlight",
 	Host: Hostname, Method: "GET", Route: ":428/book-flight",
@@ -184,10 +184,8 @@ type BookFlightOut struct { // MARKER: BookFlight
 	Seat         string `json:"seat" jsonschema_description:"Seat is the assigned seat label"`
 }
 
-/*
-ChooseSeatAgent is a child workflow that selects a single seat from a flight's available seats to match a
-natural-language preference. It is invoked as an isolated subgraph by the BookFlight workflow's ChooseSeat task.
-*/
+// ChooseSeatAgent has an LLM choose the available seat that best matches a preference given in natural language. The
+// BookFlight workflow runs it as a subgraph.
 var ChooseSeatAgent = define.Workflow{ // MARKER: ChooseSeatAgent
 	Name: "ChooseSeatAgent",
 	Host: Hostname, Method: "GET", Route: ":428/choose-seat-agent",

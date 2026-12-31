@@ -31,15 +31,22 @@ import (
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
-// SetRequestBody sets the body of the request.
-// A nil body, including a nil pointer, and [http.NoBody] set no body, and remove what describes an earlier one, other
-// than the Content-Type header.
-// Arguments of type [io.Reader], [io.ReadCloser], []byte and string are serialized in binary form.
-// A reader is read to its end and closed if it is an [io.Closer], even when the read fails.
-// [url.Values] and [QArgs] are serialized as form data.
-// All other types are serialized as JSON.
-// The Content-Type header is set to match the body unless already set, and the Content-Length header to its length.
-// GetBody is set too, so that an HTTP client can send the body again when it follows a redirect.
+/*
+SetRequestBody sets the body of the request, in place of any earlier one, by its type:
+  - A nil body, including a nil pointer, map or slice, sets no body, and neither does an empty string, []byte or form.
+  - An [io.Reader], []byte or string is sent as is. A reader is read to its end, and closed if it is an [io.Closer],
+    even if the read fails.
+  - [url.Values] and [QArgs] are serialized as form data.
+  - All other types are serialized as JSON.
+
+The Content-Type header is set to match the body, unless the request already has one or there is no body, in which case
+the header stays as it is. That of an [io.Reader], []byte or string is detected from its content. The Content-Length header is set to the length of the body,
+or removed if there is none. GetBody is set too, so that an HTTP client can send the body again when it follows a
+redirect.
+
+A []byte or a [BodyReader] is not copied: the request takes ownership of its bytes, and they must not be modified or
+reused afterwards. A [BodyReader] is sent whole, including any bytes that were already read.
+*/
 func SetRequestBody(r *http.Request, body any) error {
 	if body == nil || body == http.NoBody {
 		setBufferedBody(r, nil)
@@ -136,12 +143,23 @@ func setBufferedBody(r *http.Request, b []byte) {
 	r.ContentLength = int64(len(b))
 }
 
-// NewRequestWithContext returns a new [http.Request] given a method, URL, and optional body.
-// Arguments of type [io.Reader], [io.ReadCloser], []byte and string are serialized in binary form.
-// A reader is read to its end and closed if it is an [io.Closer], even when the read fails.
-// [url.Values] and [QArgs] are serialized as form data.
-// All other types are serialized as JSON.
-// The Content-Type Content-Length headers will be set to match the body if they can be determined and unless already set.
+/*
+NewRequestWithContext returns a new [http.Request] with the method, the URL and an optional body, which is sent by its
+type:
+  - A nil body, including a nil pointer, map or slice, sets no body, and neither does an empty string, []byte or form.
+  - An [io.Reader], []byte or string is sent as is. A reader is read to its end, and closed if it is an [io.Closer],
+    even if the read fails.
+  - [url.Values] and [QArgs] are serialized as form data.
+  - All other types are serialized as JSON.
+
+The Content-Type and Content-Length headers are set to match the body, or left out if there is none. The content type of
+an [io.Reader], []byte or string is detected from its content.
+
+A []byte or a [BodyReader] is not copied: the request takes ownership of its bytes, and they must not be modified or
+reused afterwards. A [BodyReader] is sent whole, including any bytes that were already read.
+
+If the method or the URL is not valid, NewRequestWithContext returns an error and neither reads nor closes the body.
+*/
 func NewRequestWithContext(ctx context.Context, method string, url string, body any) (*http.Request, error) {
 	r, err := http.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
@@ -154,12 +172,21 @@ func NewRequestWithContext(ctx context.Context, method string, url string, body 
 	return r, nil
 }
 
-// MustNewRequestWithContext returns a new [http.Request] given a method, URL, and optional body. It panics on error.
-// Arguments of type [io.Reader], [io.ReadCloser], []byte and string are serialized in binary form.
-// A reader is read to its end and closed if it is an [io.Closer], even when the read fails.
-// [url.Values] and [QArgs] are serialized as form data.
-// All other types are serialized as JSON.
-// The Content-Type Content-Length headers will be set to match the body if they can be determined and unless already set.
+/*
+MustNewRequestWithContext returns a new [http.Request] with the method, the URL and an optional body, and panics if it
+cannot. The body is sent by its type:
+  - A nil body, including a nil pointer, map or slice, sets no body, and neither does an empty string, []byte or form.
+  - An [io.Reader], []byte or string is sent as is. A reader is read to its end, and closed if it is an [io.Closer],
+    even if the read fails.
+  - [url.Values] and [QArgs] are serialized as form data.
+  - All other types are serialized as JSON.
+
+The Content-Type and Content-Length headers are set to match the body, or left out if there is none. The content type of
+an [io.Reader], []byte or string is detected from its content.
+
+A []byte or a [BodyReader] is not copied: the request takes ownership of its bytes, and they must not be modified or
+reused afterwards. A [BodyReader] is sent whole, including any bytes that were already read.
+*/
 func MustNewRequestWithContext(ctx context.Context, method string, url string, body any) *http.Request {
 	r, err := NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
@@ -168,12 +195,18 @@ func MustNewRequestWithContext(ctx context.Context, method string, url string, b
 	return r
 }
 
-// NewRequest wraps [NewRequestWithContext] with the background context.
+// NewRequest returns a new [http.Request] with the background context. The body is optional and may be of any type: an
+// [io.Reader], []byte or string is sent as is, [url.Values] and [QArgs] as form data, and all other types as JSON. The
+// Content-Type header is set to match. A []byte or a [BodyReader] is not copied, and must not be modified afterwards.
+// Use [NewRequestWithContext] to give the request a context.
 func NewRequest(method string, url string, body any) (*http.Request, error) {
 	return NewRequestWithContext(context.Background(), method, url, body)
 }
 
-// MustNewRequest wraps [NewRequestWithContext] with the background context. It panics on error.
+// MustNewRequest returns a new [http.Request] with the background context, and panics if it cannot. The body is optional
+// and may be of any type: an [io.Reader], []byte or string is sent as is, [url.Values] and [QArgs] as form data, and all
+// other types as JSON. The Content-Type header is set to match. A []byte or a [BodyReader] is not copied, and must not be
+// modified afterwards. Use [MustNewRequestWithContext] to give the request a context.
 func MustNewRequest(method string, url string, body any) *http.Request {
 	r, err := NewRequestWithContext(context.Background(), method, url, body)
 	if err != nil {

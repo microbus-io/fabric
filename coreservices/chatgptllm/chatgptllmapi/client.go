@@ -157,7 +157,9 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 /*
-Turn executes a single LLM turn using the ChatGPT provider.
+Turn sends a conversation to a model of OpenAI for a single reply, without running the tools that the model calls. It is
+meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too. The effort is left out for a
+model whose name tells that it does not reason, such as gpt-4o.
 */
 func (_c Client) Turn(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) { // MARKER: Turn
 	_in := TurnIn{Model: model, Items: items, Tools: tools, Options: options}
@@ -176,7 +178,9 @@ func (_res *TurnResponse) Get() (itemsOut []llmapi.Item, stopReason string, usag
 }
 
 /*
-Turn executes a single LLM turn using the ChatGPT provider.
+Turn sends a conversation to a model of OpenAI for a single reply, without running the tools that the model calls. It is
+meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too. The effort is left out for a
+model whose name tells that it does not reason, such as gpt-4o.
 */
 func (_c MulticastClient) Turn(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) iter.Seq[*TurnResponse] { // MARKER: Turn
 	_in := TurnIn{Model: model, Items: items, Tools: tools, Options: options}

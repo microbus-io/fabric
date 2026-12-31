@@ -26,9 +26,10 @@ var (
 )
 
 /*
-Service implements the flightbooking.example agent. It runs a durable BookFlight workflow that searches a
-route, proposes candidate flights one at a time, parks on a human accept/keep-searching decision, and on
-acceptance delegates seat selection to a child LLM workflow before confirming the booking.
+Service implements the flightbooking.example microservice.
+
+FlightBooking is an example of an agentic workflow that waits for a human. It searches for flights, proposes them to the
+traveler one at a time, and has an LLM pick a seat on the flight that the traveler accepts. The flights are sample data.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -73,14 +74,14 @@ func lookupRoute(origin, destination string) []flightbookingapi.Flight {
 }
 
 /*
-SearchFlights looks up the flights serving a route and seeds the candidate list for the workflow to propose.
+SearchFlights finds the flights between two cities, for the workflow to propose one at a time.
 */
 func (svc *Service) SearchFlights(ctx context.Context, flow *workflow.Flow, origin string, destination string) (candidates []flightbookingapi.Flight, flightIndex int, err error) { // MARKER: SearchFlights
 	return lookupRoute(origin, destination), 0, nil
 }
 
 /*
-ProposeFlight selects the candidate at the current index, or marks the search exhausted when the list runs out.
+ProposeFlight picks the next flight to propose, or reports that none is left.
 */
 func (svc *Service) ProposeFlight(ctx context.Context, flow *workflow.Flow, candidates []flightbookingapi.Flight, flightIndex int) (currentFlight flightbookingapi.Flight, exhausted bool, err error) { // MARKER: ProposeFlight
 	if flightIndex < 0 || flightIndex >= len(candidates) {
@@ -90,8 +91,8 @@ func (svc *Service) ProposeFlight(ctx context.Context, flow *workflow.Flow, cand
 }
 
 /*
-AwaitDecision parks the flow on a human accept/keep-searching decision for the proposed flight and advances
-to the next candidate when the traveler keeps searching.
+AwaitDecision pauses the workflow until the traveler accepts the proposed flight or decides to keep searching, which
+sends the workflow back to propose the next flight.
 */
 func (svc *Service) AwaitDecision(ctx context.Context, flow *workflow.Flow, currentFlight flightbookingapi.Flight, flightIndex int) (accepted bool, flightIndexOut int, err error) { // MARKER: AwaitDecision
 	var resume struct {
@@ -114,7 +115,8 @@ func (svc *Service) AwaitDecision(ctx context.Context, flow *workflow.Flow, curr
 }
 
 /*
-ChooseSeat delegates seat selection for the accepted flight to the ChooseSeatAgent child workflow.
+ChooseSeat runs the ChooseSeatAgent workflow to choose a seat on the accepted flight. If that workflow fails, such as
+when no LLM provider is configured, ChooseSeat takes the first available seat.
 */
 func (svc *Service) ChooseSeat(ctx context.Context, flow *workflow.Flow, seatPreference string, currentFlight flightbookingapi.Flight) (seat string, err error) { // MARKER: ChooseSeat
 	seat, yield, err := flightbookingapi.NewSubgraph(flow).ChooseSeatAgent(ctx, seatPreference, currentFlight.Seats)
@@ -134,7 +136,7 @@ func (svc *Service) ChooseSeat(ctx context.Context, flow *workflow.Flow, seatPre
 }
 
 /*
-ConfirmBooking finalizes the booking of the accepted flight and chosen seat into a confirmation.
+ConfirmBooking confirms the booking of the accepted flight and the chosen seat.
 */
 func (svc *Service) ConfirmBooking(ctx context.Context, flow *workflow.Flow, currentFlight flightbookingapi.Flight, seat string) (confirmation string, airline string, flightNo string, err error) { // MARKER: ConfirmBooking
 	confirmation = fmt.Sprintf("Booked %s %s from %s to %s departing %s, seat %s, $%d.",
@@ -144,17 +146,18 @@ func (svc *Service) ConfirmBooking(ctx context.Context, flow *workflow.Flow, cur
 }
 
 /*
-NoFlights ends the workflow with a not-booked message when no flight is available or every candidate is
-declined.
+NoFlights ends the workflow without a booking, when there are no flights between the cities or the traveler declined
+them all.
 */
 func (svc *Service) NoFlights(ctx context.Context, flow *workflow.Flow) (confirmation string, err error) { // MARKER: NoFlights
 	return "No flight was booked. No matching flights remained to propose.", nil
 }
 
 /*
-BookFlight is the top-level agentic workflow. It searches the route, then loops proposing one candidate flight
-at a time and parking on a human accept/keep-searching decision via Interrupt. On acceptance it invokes the
-ChooseSeatAgent child workflow as an isolated subgraph to pick a seat, then confirms the booking.
+BookFlight books a flight between two cities, with a human in the loop. It proposes one flight at a time, and each
+time pauses with the flight in its interrupt payload. Resume it with {"accepted": true} to book that flight, or with
+{"accepted": false} to go on to the next one. Once a flight is accepted, BookFlight chooses a seat by the traveler's
+preference and returns the confirmation. If there are no flights left to propose, it completes without a booking.
 */
 func (svc *Service) BookFlight(ctx context.Context) (graph *workflow.Graph, err error) { // MARKER: BookFlight
 	graph = workflow.NewGraph("BookFlight")
@@ -216,8 +219,8 @@ func (svc *Service) PickSeat(ctx context.Context, flow *workflow.Flow, seatPrefe
 }
 
 /*
-ChooseSeatAgent is a child workflow that selects a single seat from a flight's available seats to match a
-natural-language preference. It is invoked as an isolated subgraph by the BookFlight workflow's ChooseSeat task.
+ChooseSeatAgent has an LLM choose the available seat that best matches a preference given in natural language. The
+BookFlight workflow runs it as a subgraph.
 */
 func (svc *Service) ChooseSeatAgent(ctx context.Context) (graph *workflow.Graph, err error) { // MARKER: ChooseSeatAgent
 	graph = workflow.NewGraph("ChooseSeatAgent")
@@ -342,8 +345,8 @@ func (svc *Service) loadOutcome(ctx context.Context, flowKey string, data *demoD
 }
 
 /*
-Demo serves the human-in-the-loop demo page that drives the BookFlight workflow, presenting each proposed
-flight and resuming the parked flow with the traveler's accept or keep-searching decision.
+Demo serves a web page for booking a flight with the BookFlight workflow. The page shows one proposed flight at a
+time, for the traveler to accept or to keep searching.
 */
 func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Demo
 	ctx := r.Context()

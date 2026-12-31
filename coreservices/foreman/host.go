@@ -22,9 +22,9 @@ import (
 //   - LoadGraph   - GET the workflow graph over the bus.
 //   - ExecuteTask - mint the actor token from baggage, POST the flow to the task, redeliver what was not delivered.
 
-// LoadGraph fetches a workflow graph by issuing a GET to its URL over the bus, as the flow's actor, and decoding the
-// {"graph": ...} wrapper the workflow endpoint serves. A request that no microservice took is a 503, and a 404
-// returned by the endpoint means no such graph. Implements engine.Host.
+// LoadGraph fetches the graph of a workflow from its URL over the bus, as the flow's actor. It returns a 503 if no
+// microservice took the request, and a nil graph without an error if the endpoint answers with a 404. LoadGraph is meant
+// for the workflow engine of the foreman, and not to be called by others.
 func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflow.Graph, error) {
 	u := workflowURL
 	if !strings.Contains(u, "://") {
@@ -78,14 +78,11 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 	return &wrapper.Graph, nil
 }
 
-// ExecuteTask dispatches one task over the bus: it mints an actor token from the flow's baggage, POSTs
-// the flow's request carrier to the task URL, and reads the task's result carrier back onto the flow so the
-// engine sees the changes and any control signals (goto/retry/sleep/interrupt/subgraph) the task armed.
-// A step that was not delivered is sent again later with flow.Redeliver, and fails with a 503 once the waits pass
-// the RedeliveryHorizon: when no microservice takes the task, when the mint of its token fails for the moment, such
-// as while the database of a claims transformer is down, or when its work was cut off, which waits past the step's
-// deadline too. Every other error is the task's, and is returned undecorated. A task that arms flow.Redeliver itself
-// fails, since that is the host's alone. Implements engine.Host.
+// ExecuteTask sends a step to its task over the bus, as the flow's actor, and reads the changes and the control signals
+// of the task back onto the flow. It leaves a step to be sent again later when no microservice takes the task, when the
+// token of its actor cannot be minted for the moment, or when its work was cut off, and fails it with a 503 once the
+// waits pass the RedeliveryHorizon config. Any other error is that of the task. A task that calls flow.Redeliver fails.
+// ExecuteTask is meant for the workflow engine of the foreman, and not to be called by others.
 func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workflow.Flow) error {
 	actorToken, err := svc.mintActorToken(ctx)
 	if err != nil {

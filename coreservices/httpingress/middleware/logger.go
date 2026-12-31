@@ -27,9 +27,9 @@ import (
 	"github.com/microbus-io/fabric/service"
 )
 
-// Logger returns a middleware that logs the incoming requests and error responses.
-// Query arguments are deliberately not logged: they routinely carry credentials
-// (tokens, signatures, secret keys) that must never reach the log stream.
+// Logger returns a middleware that logs each request, other than those to the metrics core microservice, and each error
+// that the rest of the chain returns. A 5xx is logged as an error, and any other status as info. The query arguments of
+// the request are left out, since they often carry credentials.
 func Logger(logger service.Logger) Middleware {
 	loggedPath := func(r *http.Request, maxLen int) string {
 		return utils.TruncateString(strings.ToValidUTF8(r.URL.Path, "\uFFFD"), maxLen)

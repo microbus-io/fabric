@@ -96,26 +96,29 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Turn
 		chatgptllmapi.Turn.Name, svc.doTurn,
 		sub.At(chatgptllmapi.Turn.Method, chatgptllmapi.Turn.Route),
-		sub.Description(`Turn executes a single LLM turn using the ChatGPT provider.`),
+		sub.Description(`Turn sends a conversation to a model of OpenAI for a single reply, without running the tools that the model calls. It is
+meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too. The effort is left out for a
+model whose name tells that it does not reason, such as gpt-4o.`),
 		sub.Function(chatgptllmapi.TurnIn{}, chatgptllmapi.TurnOut{}),
 	)
 	llmapi.NewHook(svc).OnResolveProvider(svc.OnResolveProvider)                      // MARKER: OnResolveProvider
 	svc.StartTicker(chatgptllmapi.RefreshModels.Name, 6*time.Hour, svc.RefreshModels) // MARKER: RefreshModels
 	svc.DefineConfig(                                                                 // MARKER: ResponsesURL
 		chatgptllmapi.ResponsesURL.Name,
-		cfg.Description(`ResponsesURL is the URL of the OpenAI responses endpoint.`),
+		cfg.Description(`ResponsesURL is the URL of the responses endpoint of the OpenAI API.`),
 		cfg.DefaultValue(chatgptllmapi.ResponsesURL.Default),
 		cfg.Validation(chatgptllmapi.ResponsesURL.Validation),
 	)
 	svc.DefineConfig( // MARKER: ModelsURL
 		chatgptllmapi.ModelsURL.Name,
-		cfg.Description(`ModelsURL is the URL of the OpenAI models-list endpoint, used to refresh the alias table with the current catalog.`),
+		cfg.Description(`ModelsURL is the URL of the list of models of the OpenAI API, which tells the current models that the tiers and the
+aliases stand for.`),
 		cfg.DefaultValue(chatgptllmapi.ModelsURL.Default),
 		cfg.Validation(chatgptllmapi.ModelsURL.Validation),
 	)
 	svc.DefineConfig( // MARKER: APIKey
 		chatgptllmapi.APIKey.Name,
-		cfg.Description(`APIKey is the API key for the OpenAI API.`),
+		cfg.Description(`APIKey is the API key for the OpenAI API. Without a key, llm.core uses this provider only for a call that names it.`),
 		cfg.Secret(),
 	)
 
@@ -183,7 +186,7 @@ func (svc *Intermediate) doTurn(w http.ResponseWriter, r *http.Request) (err err
 }
 
 /*
-ResponsesURL is the URL of the OpenAI responses endpoint.
+ResponsesURL is the URL of the responses endpoint of the OpenAI API.
 */
 func (svc *Intermediate) ResponsesURL() (value string) { // MARKER: ResponsesURL
 	return svc.Config(chatgptllmapi.ResponsesURL.Name)
@@ -195,7 +198,8 @@ func (svc *Intermediate) SetResponsesURL(value string) (err error) { // MARKER: 
 }
 
 /*
-ModelsURL is the URL of the OpenAI models-list endpoint, used to refresh the alias table with the current catalog.
+ModelsURL is the URL of the list of models of the OpenAI API, which tells the current models that the tiers and the
+aliases stand for.
 */
 func (svc *Intermediate) ModelsURL() (value string) { // MARKER: ModelsURL
 	return svc.Config(chatgptllmapi.ModelsURL.Name)
@@ -207,7 +211,7 @@ func (svc *Intermediate) SetModelsURL(value string) (err error) { // MARKER: Mod
 }
 
 /*
-APIKey is the API key for the OpenAI API.
+APIKey is the API key for the OpenAI API. Without a key, llm.core uses this provider only for a call that names it.
 */
 func (svc *Intermediate) APIKey() (value string) { // MARKER: APIKey
 	return svc.Config(chatgptllmapi.APIKey.Name)

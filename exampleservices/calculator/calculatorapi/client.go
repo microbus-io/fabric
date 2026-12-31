@@ -156,7 +156,8 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 /*
-Arithmetic performs an arithmetic operation between two integers x and y given an operator op.
+Arithmetic adds, subtracts, multiplies or divides two integers. The result of a division is an integer too, without the
+fraction, so 7 / 2 is 3. Dividing by zero is an error, and so is an operator other than + - * /.
 */
 func (_c Client) Arithmetic(ctx context.Context, x int, op string, y int) (xEcho int, opEcho string, yEcho int, result int, err error) { // MARKER: Arithmetic
 	_in := ArithmeticIn{X: x, Op: op, Y: y}
@@ -175,7 +176,8 @@ func (_res *ArithmeticResponse) Get() (xEcho int, opEcho string, yEcho int, resu
 }
 
 /*
-Arithmetic performs an arithmetic operation between two integers x and y given an operator op.
+Arithmetic adds, subtracts, multiplies or divides two integers. The result of a division is an integer too, without the
+fraction, so 7 / 2 is 3. Dividing by zero is an error, and so is an operator other than + - * /.
 */
 func (_c MulticastClient) Arithmetic(ctx context.Context, x int, op string, y int) iter.Seq[*ArithmeticResponse] { // MARKER: Arithmetic
 	_in := ArithmeticIn{X: x, Op: op, Y: y}
@@ -230,7 +232,7 @@ func (_c MulticastClient) Square(ctx context.Context, x int) iter.Seq[*SquareRes
 }
 
 /*
-Distance calculates the distance between two points. It demonstrates the use of the defined type Point.
+Distance calculates the length of the straight line between two points.
 */
 func (_c Client) Distance(ctx context.Context, p1 Point, p2 Point) (d float64, err error) { // MARKER: Distance
 	_in := DistanceIn{P1: p1, P2: p2}
@@ -249,7 +251,7 @@ func (_res *DistanceResponse) Get() (d float64, err error) { // MARKER: Distance
 }
 
 /*
-Distance calculates the distance between two points. It demonstrates the use of the defined type Point.
+Distance calculates the length of the straight line between two points.
 */
 func (_c MulticastClient) Distance(ctx context.Context, p1 Point, p2 Point) iter.Seq[*DistanceResponse] { // MARKER: Distance
 	_in := DistanceIn{P1: p1, P2: p2}

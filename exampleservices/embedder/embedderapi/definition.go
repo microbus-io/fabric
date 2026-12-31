@@ -34,9 +34,10 @@ const Name = "Embedder"
 const Version = 7
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `Embedder is a sentence-embedding microservice backed by sentence-transformers running in a local Python subprocess via github.com/microbus-io/pyvenv.`
+const Description = `Embedder computes sentence embeddings and the similarity of texts, with a sentence-transformers model that runs in a local Python subprocess.`
 
-// MaxWorkers caps how many calls into the Python venv may run concurrently.
+// MaxWorkers is the most calls to Python that each replica of the microservice runs at the same time. Other calls wait
+// for their turn. A change takes effect when the microservice restarts.
 var MaxWorkers = define.Config{ // MARKER: MaxWorkers
 	Name:       "MaxWorkers",
 	Value:      int(0),
@@ -44,7 +45,9 @@ var MaxWorkers = define.Config{ // MARKER: MaxWorkers
 	Validation: "int [1,]",
 }
 
-// Embed returns the sentence-embedding vector for the input text.
+// Embed returns the sentence embedding of a text, a vector that represents its meaning. Use it to search or group texts
+// by meaning. To compare two texts, use Similarity instead. Embed is available once Python is initialized on the demo
+// page.
 var Embed = define.Function{ // MARKER: Embed
 	Name: "Embed",
 	Host: Hostname, Method: "GET", Route: ":443/embed",
@@ -62,7 +65,8 @@ type EmbedOut struct { // MARKER: Embed
 	Vector []float64 `json:"vector" jsonschema_description:"Vector is the embedding produced by the model"`
 }
 
-// Similarity returns the cosine similarity between the embeddings of strings a and b.
+// Similarity returns how close two texts are in meaning, as the cosine similarity of their embeddings. A higher score
+// means that they are closer. Similarity is available once Python is initialized on the demo page.
 var Similarity = define.Function{ // MARKER: Similarity
 	Name: "Similarity",
 	Host: Hostname, Method: "GET", Route: ":443/similarity",
@@ -81,28 +85,23 @@ type SimilarityOut struct { // MARKER: Similarity
 	Score float64 `json:"score" jsonschema_description:"Score is the cosine similarity in [-1.0, 1.0]"`
 }
 
-// Demo serves the interactive demo page for the embedder.
+// Demo serves a web page on which to initialize Python and try out Embed and Similarity.
 var Demo = define.Web{ // MARKER: Demo
 	Name: "Demo",
 	Host: Hostname, Method: "ANY", Route: ":443/demo",
 }
 
-// DemoInit kicks off Python venv allocation in the background. It is idempotent: a second call while
-// initialization is pending or already ready returns the current status without restarting.
+// DemoInit starts Python in the background and responds with the status, without waiting for Python to be ready. If
+// Python is starting or ready already, DemoInit only responds with the status. Call it again to retry a start that
+// failed.
 var DemoInit = define.Web{ // MARKER: DemoInit
 	Name: "DemoInit",
 	Host: Hostname, Method: "POST", Route: ":443/demo/init",
 }
 
-// DemoStatus is a long-poll endpoint reporting venv initialization status and tailed logs. The client
-// passes its last-seen ETag via If-None-Match; the server snapshots the current status and logs, hashes
-// them into an ETag, and:
-//   - returns 200 with the new ETag and body if the snapshot differs;
-//   - holds the connection (polling every 500ms) until the snapshot changes;
-//   - returns 204 No Content when the request is within ~1s of its deadline without any change, so the
-//     client can immediately re-issue the request with the same ETag.
-//
-// A fresh client (no If-None-Match) gets the current snapshot back on the first iteration.
+// DemoStatus reports the status of Python and its latest output, as a long poll. Send the ETag of the last response in
+// the If-None-Match header, and DemoStatus waits for a change before it responds. If nothing changes, it responds with
+// a 204 shortly before the request times out, and the client can ask again. Without the header, it responds at once.
 var DemoStatus = define.Web{ // MARKER: DemoStatus
 	Name: "DemoStatus",
 	Host: Hostname, Method: "GET", Route: ":443/demo/status",

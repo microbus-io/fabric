@@ -34,38 +34,38 @@ const Name = "Messaging"
 const Version = 233
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `The Messaging microservice demonstrates service-to-service communication patterns.`
+const Description = `Messaging is an example of how microservices communicate, with unicast and multicast requests, and how their instances share a distributed cache.`
 
-// Home demonstrates making requests using multicast and unicast request/response patterns.
+// Home makes unicast and multicast requests to the other endpoints of this microservice, and prints which instance
+// responded to each.
 var Home = define.Web{ // MARKER: Home
 	Name: "Home",
 	Host: Hostname, Method: "GET", Route: "/home",
 }
 
-// NoQueue demonstrates how the NoQueue subscription option is used to create
-// a multicast request/response communication pattern.
-// All instances of this microservice will respond to each request.
+// NoQueue demonstrates an endpoint for multicast requests. It has no load balancing, so all instances of this
+// microservice respond to each request.
 var NoQueue = define.Web{ // MARKER: NoQueue
 	Name: "NoQueue",
 	Host: Hostname, Method: "GET", Route: "/no-queue",
 	LoadBalancing: define.None,
 }
 
-// DefaultQueue demonstrates how the DefaultQueue subscription option is used to create
-// a unicast request/response communication pattern.
-// Only one of the instances of this microservice will respond to each request.
+// DefaultQueue demonstrates an endpoint for unicast requests. It has the default load balancing, so only one of the
+// instances of this microservice responds to each request.
 var DefaultQueue = define.Web{ // MARKER: DefaultQueue
 	Name: "DefaultQueue",
 	Host: Hostname, Method: "GET", Route: "/default-queue",
 }
 
-// CacheLoad looks up an element in the distributed cache of the microservice.
+// CacheLoad looks up the key query argument in the distributed cache. It finds an element also if another instance of
+// this microservice stored it.
 var CacheLoad = define.Web{ // MARKER: CacheLoad
 	Name: "CacheLoad",
 	Host: Hostname, Method: "GET", Route: "/cache-load",
 }
 
-// CacheStore stores an element in the distributed cache of the microservice.
+// CacheStore stores the value query argument in the distributed cache, under the key query argument.
 var CacheStore = define.Web{ // MARKER: CacheStore
 	Name: "CacheStore",
 	Host: Hostname, Method: "GET", Route: "/cache-store",

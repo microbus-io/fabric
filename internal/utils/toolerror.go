@@ -23,9 +23,9 @@ import (
 )
 
 // ToolError returns the status code and the message with which to tell an LLM or an MCP client that a tool failed. The
-// status is the one that the HTTP ingress shows an external client: a tool whose microservice is missing is a 502, since
-// the caller did not choose its URL. When redacted, only a 4xx keeps its message, and others get the standard text of
-// their status.
+// error must not be nil. The status is that of the error, except that a tool whose microservice is missing is a 502 rather
+// than a 404, since the caller did not choose its URL. When redacted, only a 4xx keeps its message. Any other error gets the
+// standard text of its status, or a 500 if its status has none.
 func ToolError(err error, redact bool) (statusCode int, message string) {
 	statusCode = errors.StatusCode(err)
 	if statusCode == http.StatusNotFound && errors.FaultCode(err) == "undelivered" {

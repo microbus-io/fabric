@@ -14,20 +14,22 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// genworkflowmmd regenerates Mermaid diagrams for every workflow graph
-// endpoint exposed by a microservice. It AST-scans the microservice directory
-// for methods on *Service of the form
-//
-//	func (svc *Service) Foo(ctx context.Context) (graph *workflow.Graph, err error)
-//
-// generates a throwaway main program under <microservice>/tmp/ that imports
-// the microservice package, instantiates the service, invokes each graph
-// builder, and writes workflow.NewGraphRenderer(g).Render() to
-// <microservice>/<METHOD>.mmd, runs it with `go run`, and deletes the tmp
-// directory.
-//
-// Mechanizes the housekeeping skill's "Visualize Workflows" step so it can be
-// invoked unattended from a script or CI.
+/*
+Genworkflowmmd draws each workflow of a microservice as a Mermaid diagram, and writes it to a file in the directory of the
+microservice. The file is named after the workflow in uppercase, such as PROCESSORDER.mmd for ProcessOrder.
+
+Usage:
+
+	genworkflowmmd [-path <dir>] [-keep-tmp]
+
+The path is the directory of the microservice, which is the current one by default. A workflow is a method of the Service
+with this signature:
+
+	func (svc *Service) ProcessOrder(ctx context.Context) (graph *workflow.Graph, err error)
+
+To obtain the graphs, genworkflowmmd calls these methods from a program that it generates in the tmp subdirectory of the
+microservice, without starting up the microservice. It deletes the tmp subdirectory afterward, unless you set -keep-tmp. A workflow that runs as a subgraph is shown as a single node.
+*/
 package main
 
 import (

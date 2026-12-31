@@ -22,8 +22,11 @@ import (
 	"github.com/microbus-io/errors"
 )
 
-// LastAssistantMessage returns the Content of the last assistant message item in items,
-// or "" if there is none.
+/*
+LastAssistantMessage returns the text of the last message of the assistant in the items, or an empty string if there is
+none. The answer to the last message of the user may have no text, such as if the model declined to answer. If the items
+hold earlier answers, the last of those is then returned.
+*/
 func LastAssistantMessage(items []Item) string {
 	for i := len(items) - 1; i >= 0; i-- {
 		if items[i].Message != nil && items[i].Message.Role == "assistant" {
@@ -33,17 +36,21 @@ func LastAssistantMessage(items []Item) string {
 	return ""
 }
 
-// RetryAfter reports whether err is a rate-limit error that can be retried after a delay, and if so the
-// delay the provider asked to wait. It is for a workflow that drives its own retry around Chat: retryable
-// true means the same call is worth repeating once wait has elapsed; false means the error is permanent
-// and must not be retried. The signal is a retryAfter attribute on the error, not the HTTP status - the
-// same 429 can also report a request the provider will never accept, so gating on the status alone would
-// retry calls that cannot succeed. Retrying is at the caller's discretion: cap the attempts and set an
-// overall give-up duration so a provider that stays throttled is not retried forever. A present but
-// unparseable delay reports (0, true) - retryable, with a wait of your choosing. Calling Chat again starts the
-// conversation over, and runs its tools again. The ChatLoop workflow retries by itself, and keeps the conversation.
-//
-// A provider sets the delay as both retryAfter, which is read here, and retryAfter!, which shows it to an external client.
+/*
+RetryAfter reports whether err, an error of Chat or Turn, is a rate limit or an overload of the provider that may pass,
+and how long to wait before making the same call again. The err must not be nil. The wait can be 0, also if the error
+holds one that cannot be read, so choose a minimum of your own.
+
+If retryable is false, the error is not known to pass with time. Do not go by a status of 429 instead, since a request
+that is too large for the rate limit of the provider is a 429 as well, and never succeeds.
+
+Limit the attempts, or how long you keep trying, in case the provider stays overloaded. With LiteLLM, any 429 is
+retryable, even that of a request that never succeeds. Calling Chat again starts the conversation over and runs its
+tools again. The ChatLoop workflow retries by itself, and keeps the conversation.
+
+A provider microservice of your own signals such an error with a property named retryAfter, whose value is a duration
+string such as 30s. Set the property retryAfter! as well to show the wait to external clients.
+*/
 func RetryAfter(err error) (wait time.Duration, retryable bool) {
 	ra, ok := errors.Convert(err).Properties["retryAfter"].(string)
 	if !ok || ra == "" {

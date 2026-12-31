@@ -14,9 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package schema holds the typed shapes that the cmd/* tools share.
-// Manifest parsing lives here so cmd/gencreds and cmd/gentopology read
-// the same struct definitions.
+// Package schema reads the manifest.yaml of a microservice, and encodes hostnames and paths as the connector does in NATS
+// subjects, for the commands that read the microservices of an application, such as gencreds and gentopology.
 package schema
 
 import (
@@ -26,9 +25,8 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Manifest is the subset of manifest.yaml that the cmd/* tools depend on.
-// Fields not used by any tool are intentionally omitted; YAML unmarshal
-// silently ignores unknown keys, so adding fields here is non-breaking.
+// Manifest is the part of a manifest.yaml that the commands use. The features are keyed by their names. Configs, metrics,
+// tickers and most properties of the endpoints are left out, and [ReadManifest] ignores them. Add a field here to read one.
 type Manifest struct {
 	General        General             `yaml:"general"`
 	Webs           map[string]Route    `yaml:"webs"`
@@ -40,38 +38,34 @@ type Manifest struct {
 	Downstream     []Downstream        `yaml:"downstream"`
 }
 
-// General is the manifest's identity block.
+// General identifies the microservice of a manifest.
 type General struct {
 	Name     string `yaml:"name"`
 	Hostname string `yaml:"hostname"`
-	Package  string `yaml:"package"`
+	Package  string `yaml:"package"` // The import path of the microservice
 }
 
-// Route is a registered endpoint on the bus.
+// Route is the method and the route of an endpoint or an outbound event, as definition.go writes them. The manifest gives no
+// method for tasks and workflows, so theirs is empty.
 type Route struct {
 	Method string `yaml:"method"`
 	Route  string `yaml:"route"`
 }
 
-// EventSub captures the source of an inbound event subscription. The
-// event name is the YAML map key (e.g. "OnOrderCreated"). The resolved
-// hostname/route/method are intentionally omitted - they're derived
-// from source by gencreds at deploy time.
+// EventSub is an inbound event of the microservice, keyed by the name of the event, such as OnOrderCreated. It names only the
+// microservice that fires the event. The hostname, the method and the route are in the definition.go of that microservice.
 type EventSub struct {
-	Package string `yaml:"package"`
+	Package string `yaml:"package"` // The import path of the *api package of the microservice that fires the event
 }
 
-// Downstream is a service this one calls into via its *api Client. Only
-// the hostname and package are recorded - the per-call endpoint set
-// (route, method, hostname overrides) is derived from source by
-// gencreds at deploy time, not stored in the manifest. This keeps
-// callers' manifests stable across callee Def renames.
+// Downstream is a microservice that the one of the manifest calls. The manifests that genservice writes list none: find what
+// a microservice calls from its code, with the bundle package.
 type Downstream struct {
 	Hostname string `yaml:"hostname"`
 	Package  string `yaml:"package,omitempty"`
 }
 
-// ReadManifest parses manifest.yaml from the given path.
+// ReadManifest reads the manifest.yaml at the path. A manifest without a hostname is an error.
 func ReadManifest(path string) (*Manifest, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -87,7 +81,8 @@ func ReadManifest(path string) (*Manifest, error) {
 	return &m, nil
 }
 
-// ExposedRoutes returns all caller-reachable routes (webs + functions + tasks + workflows).
+// ExposedRoutes returns the routes of the endpoints of the microservice: its web handlers, functions, tasks and workflows,
+// in no particular order. Outbound events are left out.
 func (m *Manifest) ExposedRoutes() []Route {
 	out := make([]Route, 0,
 		len(m.Webs)+len(m.Functions)+len(m.Tasks)+len(m.Workflows))

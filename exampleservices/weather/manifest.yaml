@@ -3,38 +3,46 @@
 general:
   name: Weather
   hostname: weather.example
-  description: Weather is an LLM agent that answers natural-language weather questions by geocoding a location and fetching its forecast through sequential tool-calling.
+  description: Weather is an example of an LLM agent that answers questions about the weather. The LLM looks up the coordinates of a place, and then the forecast there.
   package: github.com/microbus-io/fabric/exampleservices/weather
-  modifiedAt: "2026-12-30T00:15:54Z"
+  modifiedAt: "2026-12-31T02:51:28Z"
 
 functions:
   LatLng:
     signature: LatLng(location string) (lat float64, lng float64)
-    description: LatLng geocodes a location name into its latitude and longitude coordinates.
+    description: |-
+      LatLng returns the latitude and longitude of a place, given its name. Use it to find the coordinates that Forecast
+      takes.
     method: ANY
     route: /lat-lng
   Forecast:
     signature: Forecast(lat float64, lng float64) (summary string, temperatureC float64, precipitationChance int)
-    description: Forecast returns the current weather forecast for a latitude/longitude coordinate.
+    description: |-
+      Forecast returns the weather forecast at a latitude and longitude. If you have only the name of the place, find its
+      coordinates with LatLng first.
     method: ANY
     route: /forecast
   Ask:
     signature: Ask(q string) (answer string)
     description: |-
-      Ask runs the weather agent synchronously for a natural-language question and returns its answer. It executes
-      the same tool-calling loop as the AskAgent workflow, but in a single synchronous Chat call to llm.core rather
-      than as a durable workflow, giving the tour one browser-clickable endpoint.
+      Ask answers a question about the weather, asked in natural language. It runs the same agent as the AskAgent workflow
+      in a single synchronous call, so you can try it from a browser. Use AskAgent for a run that has to survive a restart,
+      or that can outlast a request.
     method: ANY
     route: /ask
 
 tasks:
   Answer:
     signature: Answer(question string) (answer string)
-    description: Answer runs the LLM tool-calling loop for a weather question, chaining the LatLng and Forecast tools, and returns the agent's reply.
+    description: |-
+      Answer is the task of the AskAgent workflow. It has an LLM answer the question, with LatLng and Forecast as its
+      tools.
     route: :428/answer
 
 workflows:
   AskAgent:
     signature: AskAgent(question string) (answer string)
-    description: AskAgent answers a natural-language weather question. It runs the LLM tool-calling loop as a durable workflow, letting the model geocode a location with LatLng and fetch its forecast with Forecast before composing a reply.
+    description: |-
+      AskAgent answers a question about the weather, asked in natural language. It is a workflow in which an LLM finds the
+      coordinates of the place with LatLng and the forecast there with Forecast, and then composes the answer.
     route: :428/ask-agent

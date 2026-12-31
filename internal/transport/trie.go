@@ -81,7 +81,7 @@ func (pt *trie) Sub(subject string, queue string, handler MsgHandler) (unsub fun
 	}
 }
 
-// nodeUnsub removes interest in the subscription and trims empty nodes going up towards the root of the trie.
+// unsub removes interest in the subscription and trims empty nodes going up towards the root of the trie.
 func (pt *trie) unsub(node *trie, queue string, gem *stone) {
 	var j *trie
 	pt.mux.Lock()

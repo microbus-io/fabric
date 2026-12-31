@@ -35,9 +35,9 @@ const Name = "ClaudeLLM"
 const Version = 13
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `The Claude LLM provider microservice implements the Turn endpoint for the Anthropic Claude API.`
+const Description = `The Claude LLM provider microservice lets llm.core converse with the Claude models of Anthropic, through the Claude Messages API.`
 
-// MessagesURL is the URL of the Claude messages endpoint.
+// MessagesURL is the URL of the messages endpoint of the Claude API.
 var MessagesURL = define.Config{ // MARKER: MessagesURL
 	Name:       "MessagesURL",
 	Value:      string(""),
@@ -45,7 +45,8 @@ var MessagesURL = define.Config{ // MARKER: MessagesURL
 	Validation: "url",
 }
 
-// ModelsURL is the URL of the Claude models-list endpoint, used to refresh the alias table with the current catalog.
+// ModelsURL is the URL of the list of models of the Claude API, which tells the current models that the tiers and the
+// aliases stand for.
 var ModelsURL = define.Config{ // MARKER: ModelsURL
 	Name:       "ModelsURL",
 	Value:      string(""),
@@ -53,26 +54,37 @@ var ModelsURL = define.Config{ // MARKER: ModelsURL
 	Validation: "url",
 }
 
-// APIKey is the API key for the Claude API.
+// APIKey is the API key for the Claude API. Without a key, llm.core uses this provider only for a call that names it.
 var APIKey = define.Config{ // MARKER: APIKey
 	Name:   "APIKey",
 	Value:  string(""),
 	Secret: true,
 }
 
-// RefreshModels periodically repopulates the model alias table from the Claude models-list API.
+// RefreshModels periodically updates the models that the tiers and the aliases stand for from the list of models of the
+// Claude API. If that fails, the earlier ones stay in use.
 var RefreshModels = define.Ticker{ // MARKER: RefreshModels
 	Name:     "RefreshModels",
 	Interval: "6h",
 }
 
-// OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. This provider answers ok=true when it holds an API key and its catalog recognizes the model.
+/*
+OnResolveProvider is fired by llm.core to find a provider for a model, if the call does not name one. This provider
+answers ok=true if it has an API key and recognizes the model, which is a tier (fast, default or smart), an alias
+(claude-opus-latest, claude-sonnet-latest, claude-haiku-latest or claude-fable-latest), or any other name that starts
+with claude-. A tier is recognized only if Anthropic lists a model for it. To use any other model, name this provider in
+the call.
+*/
 var OnResolveProvider = define.InboundEvent{ // MARKER: OnResolveProvider
 	Name:   "OnResolveProvider",
 	Source: llmapi.OnResolveProvider,
 }
 
-// Turn executes a single LLM turn using the Claude provider.
+/*
+Turn sends a conversation to a Claude model for a single reply, without running the tools that the model calls. It is
+meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too. The temperature is ignored.
+Without a limit of tokens, the reply can be as long as the model allows, or 128,000 tokens if that is not known.
+*/
 var Turn = define.Function{ // MARKER: Turn
 	Name: "Turn",
 	Host: Hostname, Method: "POST", Route: ":444/turn",

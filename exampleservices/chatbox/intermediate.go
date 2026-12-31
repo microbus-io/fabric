@@ -92,14 +92,19 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Turn
 		chatboxapi.Turn.Name, svc.doTurn,
 		sub.At(chatboxapi.Turn.Method, chatboxapi.Turn.Route),
-		sub.Description(`Turn executes a single LLM turn using the chatbox demo provider.
-It pattern-matches math questions and generates tool calls to the calculator.`),
+		sub.Description(`Turn sends a conversation to the simulated model for a single reply, without running the tools that the model calls. It is
+meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too, and name chatbox.example as
+the provider, since llm.core does not choose it by itself.
+
+The model replies to a math question, such as "what is 6 * 7", with a call to the calculator if it is one of the tools,
+and with the answer if not.`),
 		sub.Function(chatboxapi.TurnIn{}, chatboxapi.TurnOut{}),
 	)
 	svc.Subscribe( // MARKER: Demo
 		chatboxapi.Demo.Name, svc.Demo,
 		sub.At(chatboxapi.Demo.Method, chatboxapi.Demo.Route),
-		sub.Description(`Demo serves the interactive demo page for the chatbox.`),
+		sub.Description(`Demo serves a page on which to chat with the simulated model or with a real one. The page posts each message to the same
+URL, and gets the conversation back as JSON.`),
 		sub.Web(),
 	)
 

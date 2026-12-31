@@ -19,17 +19,17 @@ general:
   hostname: calculator.example
   description: The Calculator microservice performs simple mathematical operations.
   package: github.com/microbus-io/fabric/exampleservices/calculator
-  modifiedAt: "2026-12-29T16:52:16Z"
+  modifiedAt: "2026-12-31T02:50:21Z"
 
 metrics:
   UsedOperators:
     signature: UsedOperators(value int, op string)
-    description: UsedOperators tracks the types of the arithmetic operators used.
+    description: UsedOperators counts the operations performed, by operator. Squaring counts as the operator ^2.
     kind: counter
     otelName: used_operators
   SumOperations:
     signature: SumOperations(value int, op string)
-    description: SumOperations tracks the total sum of the results of all operators.
+    description: SumOperations is the running sum of the results of Arithmetic, by operator.
     kind: gauge
     otelName: sum_operations
     observable: true
@@ -37,7 +37,9 @@ metrics:
 functions:
   Arithmetic:
     signature: Arithmetic(x int, op string, y int) (xEcho int, opEcho string, yEcho int, result int)
-    description: Arithmetic performs an arithmetic operation between two integers x and y given an operator op.
+    description: |-
+      Arithmetic adds, subtracts, multiplies or divides two integers. The result of a division is an integer too, without the
+      fraction, so 7 / 2 is 3. Dividing by zero is an error, and so is an operator other than + - * /.
     method: GET
     route: :443/arithmetic
   Square:
@@ -47,6 +49,6 @@ functions:
     route: :443/square
   Distance:
     signature: Distance(p1 Point, p2 Point) (d float64)
-    description: Distance calculates the distance between two points. It demonstrates the use of the defined type Point.
+    description: Distance calculates the length of the straight line between two points.
     method: ANY
     route: :443/distance

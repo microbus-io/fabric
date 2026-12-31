@@ -27,17 +27,16 @@ var (
 	hostnameValidator = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)*$`)
 )
 
-// ValidateHostname checks that the string is a canonical Microbus service identity.
-// Rules:
-//   - Length up to 252 characters.
-//   - Only lowercase letters, digits, dot separators, and hyphens. No underscores. No uppercase.
-//   - Segments are separated by single dots; no leading, trailing, or consecutive dots.
-//   - The first segment may not start with the reserved prefixes "id-", "loc-" or "ext-".
-//   - The hostname is not "all" and does not end in ".all".
-//   - The hostname is not "null", which YAML reads as null as a key of a config file.
-//
-// The caller is responsible for normalization (trim, lowercase). Non-canonical input
-// produces an error rather than being silently coerced.
+/*
+ValidateHostname checks that the hostname is one that a microservice can have, and returns an error if it is not:
+  - It has 1 to 252 characters.
+  - It consists of segments of lowercase letters, digits and hyphens, separated by single dots.
+  - It does not start with "id-", "loc-" or "ext-", which are reserved.
+  - It is not "all" and does not end in ".all", which are reserved.
+  - It is not "null", which YAML reads as a null when it is a key of a config file.
+
+ValidateHostname does not trim the hostname nor change it to lowercase: a hostname that needs either is an error.
+*/
 func ValidateHostname(hostname string) error {
 	if hostname == "" {
 		return errors.New("invalid hostname '%s'", hostname)

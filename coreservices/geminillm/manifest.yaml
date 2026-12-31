@@ -17,36 +17,47 @@
 general:
   name: GeminiLLM
   hostname: gemini.llm.core
-  description: The Gemini LLM provider microservice implements the Turn endpoint for the Google Gemini API.
+  description: The Gemini LLM provider microservice lets llm.core converse with the Gemini models of Google, through the Gemini API.
   package: github.com/microbus-io/fabric/coreservices/geminillm
-  modifiedAt: "2026-07-02T11:40:06Z"
+  modifiedAt: "2026-12-31T02:45:45Z"
 
 configs:
   ModelsURL:
     signature: ModelsURL() (value string)
-    description: ModelsURL is the base URL of the Gemini models endpoint; the model and action (generateContent, countTokens) are appended per request.
+    description: |-
+      ModelsURL is the base URL of the models of the Gemini API. It lists the current models, and the name of a model and
+      an action, such as generateContent, are appended to it to call the model.
     validation: url
     default: https://generativelanguage.googleapis.com/v1beta/models
   APIKey:
     signature: APIKey() (value string)
-    description: APIKey is the API key for the Gemini API.
+    description: APIKey is the API key for the Gemini API. Without a key, llm.core uses this provider only for a call that names it.
     secret: true
 
 functions:
   Turn:
     signature: Turn(model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage)
-    description: Turn executes a single LLM turn using the Gemini provider.
+    description: |-
+      Turn sends a conversation to a Gemini model for a single reply, without running the tools that the model calls. It is
+      meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too. Images and other media that
+      the model produces are left out of the reply.
     method: POST
     route: :444/turn
 
 inboundEvents:
   OnResolveProvider:
     signature: OnResolveProvider(model string) (ok bool)
-    description: OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. This provider answers ok=true when it holds an API key and its catalog recognizes the model.
+    description: |-
+      OnResolveProvider is fired by llm.core to find a provider for a model, if the call does not name one. This provider
+      answers ok=true if it has an API key and recognizes the model, which is a tier (fast, default or smart), or any name
+      that starts with gemini-, e.g. gemini-pro-latest. A tier is recognized only if Google lists a model for it. To use any
+      other model, name this provider in the call.
     package: github.com/microbus-io/fabric/coreservices/llm/llmapi
 
 tickers:
   RefreshModels:
     signature: RefreshModels()
-    description: RefreshModels periodically repopulates the model alias table from the Gemini models-list API.
+    description: |-
+      RefreshModels periodically updates the models that the tiers stand for from the list of models of the Gemini API. If
+      that fails, the earlier ones stay in use.
     interval: 6h

@@ -16,22 +16,25 @@ limitations under the License.
 
 package llmapi
 
-// Reasoning is opaque, provider-issued reasoning carried across turns to preserve the model's internal
-// continuity. The three payload kinds are distinct and disjoint per provider: Summary is human-readable
-// text, Signature authenticates the item, EncryptedContent is the encrypted reasoning itself.
-//   - OpenAI: ID + Summary (summary_text parts) + EncryptedContent
-//   - Anthropic thinking: Summary (thinking text, one element) + Signature; redacted: EncryptedContent
-//   - Gemini: Signature (thought signature)
-//
-// Providers that don't recognize a Reasoning item drop it.
+/*
+Reasoning is what a provider returns of the reasoning of a model, for the model to pick up in the next turn. Pass it
+back as it is and where it is, right before the message or the tool call that it belongs to. What it holds depends on
+the provider:
+
+  - ChatGPT and LiteLLM: the ID, the EncryptedContent, and if an effort is set, a Summary to display
+  - Gemini: the Signature, or in an item of its own, a Summary to display, which is not sent back to the model
+  - Claude: its reasoning is neither returned nor sent back
+
+A provider leaves out an item that does not hold what it needs.
+*/
 type Reasoning struct {
-	ID               string   `json:"id,omitzero" jsonschema_description:"ID is the provider reasoning-item identifier (OpenAI rs_...); empty for others"`
-	Summary          []string `json:"summary,omitzero" jsonschema_description:"Summary is human-readable reasoning text parts (OpenAI summary parts, Anthropic thinking text); kept as an array, not joined"`
-	Signature        string   `json:"signature,omitzero" jsonschema_description:"Signature is an opaque token authenticating this item for replay (Anthropic thinking signature, Gemini thought signature)"`
-	EncryptedContent string   `json:"encryptedContent,omitzero" jsonschema_description:"EncryptedContent is the opaque encrypted reasoning payload for replay (OpenAI encrypted_content, Anthropic redacted_thinking data)"`
+	ID               string   `json:"id,omitzero" jsonschema_description:"ID identifies the reasoning at the provider (OpenAI and LiteLLM); empty for others"`
+	Summary          []string `json:"summary,omitzero" jsonschema_description:"Summary is the parts of a readable text of the reasoning (OpenAI, LiteLLM and Gemini)"`
+	Signature        string   `json:"signature,omitzero" jsonschema_description:"Signature is an opaque token that stands for the reasoning when it is sent back (Gemini)"`
+	EncryptedContent string   `json:"encryptedContent,omitzero" jsonschema_description:"EncryptedContent is the encrypted reasoning to send back (OpenAI and LiteLLM)"`
 }
 
-// AsItem wraps the reasoning as an Item, for building a conversation slice.
+// AsItem returns the reasoning as an item of a conversation.
 func (r Reasoning) AsItem() Item {
 	return Item{Reasoning: &r}
 }

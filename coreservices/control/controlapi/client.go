@@ -226,7 +226,8 @@ func marshalFunction(w http.ResponseWriter, r *http.Request, route string, in an
 }
 
 /*
-Ping responds to the message with a pong.
+Ping responds with a pong, which is always 0. Multicast it to the hostname "all" to find the microservices that are up:
+the frame of each response tells which replica it is from.
 */
 func (_c Client) Ping(ctx context.Context) (pong int, err error) { // MARKER: Ping
 	_in := PingIn{}
@@ -245,7 +246,8 @@ func (_res *PingResponse) Get() (pong int, err error) { // MARKER: Ping
 }
 
 /*
-Ping responds to the message with a pong.
+Ping responds with a pong, which is always 0. Multicast it to the hostname "all" to find the microservices that are up:
+the frame of each response tells which replica it is from.
 */
 func (_c MulticastClient) Ping(ctx context.Context) iter.Seq[*PingResponse] { // MARKER: Ping
 	_in := PingIn{}
@@ -263,7 +265,9 @@ func (_c MulticastClient) Ping(ctx context.Context) iter.Seq[*PingResponse] { //
 }
 
 /*
-ConfigRefresh pulls the latest config values from the configurator microservice.
+ConfigRefresh has the microservice fetch its config values from the configurator, and apply those that changed. It fails
+if the configurator does not answer, or if a value is not valid or cannot be applied. To refresh all microservices, call
+Refresh of the configurator instead.
 */
 func (_c Client) ConfigRefresh(ctx context.Context) (err error) { // MARKER: ConfigRefresh
 	_in := ConfigRefreshIn{}
@@ -281,7 +285,9 @@ func (_res *ConfigRefreshResponse) Get() (err error) { // MARKER: ConfigRefresh
 }
 
 /*
-ConfigRefresh pulls the latest config values from the configurator microservice.
+ConfigRefresh has the microservice fetch its config values from the configurator, and apply those that changed. It fails
+if the configurator does not answer, or if a value is not valid or cannot be applied. To refresh all microservices, call
+Refresh of the configurator instead.
 */
 func (_c MulticastClient) ConfigRefresh(ctx context.Context) iter.Seq[*ConfigRefreshResponse] { // MARKER: ConfigRefresh
 	_in := ConfigRefreshIn{}
@@ -299,7 +305,8 @@ func (_c MulticastClient) ConfigRefresh(ctx context.Context) iter.Seq[*ConfigRef
 }
 
 /*
-Trace forces exporting the indicated tracing span.
+Trace has the microservice export the spans that it still holds of the trace with the given ID, and those of it that end
+soon after. It has an effect only in the PROD deployment, where a trace is otherwise exported only on certain errors.
 */
 func (_c Client) Trace(ctx context.Context, id string) (err error) { // MARKER: Trace
 	_in := TraceIn{ID: id}
@@ -317,7 +324,8 @@ func (_res *TraceResponse) Get() (err error) { // MARKER: Trace
 }
 
 /*
-Trace forces exporting the indicated tracing span.
+Trace has the microservice export the spans that it still holds of the trace with the given ID, and those of it that end
+soon after. It has an effect only in the PROD deployment, where a trace is otherwise exported only on certain errors.
 */
 func (_c MulticastClient) Trace(ctx context.Context, id string) iter.Seq[*TraceResponse] { // MARKER: Trace
 	_in := TraceIn{ID: id}
@@ -335,7 +343,9 @@ func (_c MulticastClient) Trace(ctx context.Context, id string) iter.Seq[*TraceR
 }
 
 /*
-OpenAPI returns the OpenAPI 3.1 document of the microservice. Returns endpoints across all ports filtered by the caller's claims; consumers (portal/MCP) apply any port-based filtering at their ingress boundary.
+OpenAPI returns the OpenAPI 3.1 document of the microservice. It describes the functions, web handlers, tasks and
+workflows that the caller's claims allow it to call, on all ports other than the private port 127. Leave out those on
+internal ports before showing the document to external clients.
 */
 func (_c Client) OpenAPI(ctx context.Context) (httpResponseBody *Document, httpStatusCode int, err error) { // MARKER: OpenAPI
 	_in := OpenAPIIn{}
@@ -354,7 +364,9 @@ func (_res *OpenAPIResponse) Get() (httpResponseBody *Document, httpStatusCode i
 }
 
 /*
-OpenAPI returns the OpenAPI 3.1 document of the microservice. Returns endpoints across all ports filtered by the caller's claims; consumers (portal/MCP) apply any port-based filtering at their ingress boundary.
+OpenAPI returns the OpenAPI 3.1 document of the microservice. It describes the functions, web handlers, tasks and
+workflows that the caller's claims allow it to call, on all ports other than the private port 127. Leave out those on
+internal ports before showing the document to external clients.
 */
 func (_c MulticastClient) OpenAPI(ctx context.Context) iter.Seq[*OpenAPIResponse] { // MARKER: OpenAPI
 	_in := OpenAPIIn{}
@@ -372,7 +384,8 @@ func (_c MulticastClient) OpenAPI(ctx context.Context) iter.Seq[*OpenAPIResponse
 }
 
 /*
-Metrics returns the Prometheus metrics collected by the microservice.
+Metrics returns the Prometheus metrics collected by the microservice. It responds with a 501 unless the microservice runs
+with the environment variable MICROBUS_PROMETHEUS_EXPORTER set to 1.
 */
 func (_c Client) Metrics(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Metrics
 	if method == "" {
@@ -393,7 +406,8 @@ func (_c Client) Metrics(ctx context.Context, method string, relativeURL string,
 }
 
 /*
-Metrics returns the Prometheus metrics collected by the microservice.
+Metrics returns the Prometheus metrics collected by the microservice. It responds with a 501 unless the microservice runs
+with the environment variable MICROBUS_PROMETHEUS_EXPORTER set to 1.
 */
 func (_c MulticastClient) Metrics(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Metrics
 	if method == "" {
@@ -422,7 +436,8 @@ func (_res *OnNewSubsResponse) Get() (err error) { // MARKER: OnNewSubs
 }
 
 /*
-OnNewSubs informs of new subscriptions.
+OnNewSubs informs the other microservices that a microservice has new subscriptions. It is meant for the framework, which
+fires and handles it by itself.
 */
 func (_c MulticastTrigger) OnNewSubs(ctx context.Context) iter.Seq[*OnNewSubsResponse] { // MARKER: OnNewSubs
 	_in := OnNewSubsIn{}
@@ -440,7 +455,8 @@ func (_c MulticastTrigger) OnNewSubs(ctx context.Context) iter.Seq[*OnNewSubsRes
 }
 
 /*
-OnNewSubs informs of new subscriptions.
+OnNewSubs informs the other microservices that a microservice has new subscriptions. It is meant for the framework, which
+fires and handles it by itself.
 */
 func (c Hook) OnNewSubs(handler func(ctx context.Context) (err error)) (unsub func() error, err error) { // MARKER: OnNewSubs
 	doOnNewSubs := func(w http.ResponseWriter, r *http.Request) error {

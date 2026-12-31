@@ -363,7 +363,8 @@ func (l errorLog) Println(v ...any) {
 /*
 OnChangedEnabled is called when the Enabled config property changes.
 
-Enabled determines whether the email server is started.
+Enabled determines whether the ingress accepts email. It is on by default. Turning it off closes all connections,
+including those of messages in progress, which their senders send again later.
 */
 func (svc *Service) OnChangedEnabled(ctx context.Context) (err error) { // MARKER: Enabled
 	err = svc.applyConfigs(ctx)
@@ -373,8 +374,8 @@ func (svc *Service) OnChangedEnabled(ctx context.Context) (err error) { // MARKE
 /*
 OnChangedMaxSize is called when the MaxSize config property changes.
 
-MaxSize is the maximum size of messages that will be accepted, in megabytes, and 0 refuses every message. Defaults
-to 10 megabytes.
+MaxSize is the size of the largest message that is accepted, in megabytes, up to 1024 and 10 by default. A larger
+message is refused for good, and 0 refuses every message. If the MemoryLimit is lower, it applies instead.
 */
 func (svc *Service) OnChangedMaxSize(ctx context.Context) (err error) { // MARKER: MaxSize
 	err = svc.applyConfigs(ctx)
@@ -384,8 +385,9 @@ func (svc *Service) OnChangedMaxSize(ctx context.Context) (err error) { // MARKE
 /*
 OnChangedMaxClients is called when the MaxClients config property changes.
 
-MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports, rounded
-down and at least one per port. Defaults to 128.
+MaxClients is the most client connections that can be open at the same time, from 1 to 1024, and 128 by default. They
+are divided evenly among the ports, rounded down, with at least one for each port. Once a port has its share, further
+clients wait until one of its connections closes.
 */
 func (svc *Service) OnChangedMaxClients(ctx context.Context) (err error) { // MARKER: MaxClients
 	err = svc.applyConfigs(ctx)
@@ -395,7 +397,9 @@ func (svc *Service) OnChangedMaxClients(ctx context.Context) (err error) { // MA
 /*
 OnChangedWorkers is called when the Workers config property changes.
 
-Workers controls how many messages are processed at once, across all ports. Defaults to 32.
+Workers is the most messages that are processed at the same time, across all ports, from 1 to 1024, and 32 by default.
+Processing a message includes waiting for the sinks of OnIncomingEmail. A message that arrives while all workers are
+busy waits for one.
 */
 func (svc *Service) OnChangedWorkers(ctx context.Context) (err error) { // MARKER: Workers
 	err = svc.applyConfigs(ctx)
@@ -405,9 +409,10 @@ func (svc *Service) OnChangedWorkers(ctx context.Context) (err error) { // MARKE
 /*
 OnChangedMemoryLimit is called when the MemoryLimit config property changes.
 
-MemoryLimit is the memory capacity used to hold the messages being received, in megabytes. A message that does not fit
-in what remains of it is refused with a transient 452, which its sender retries later. No message larger than all of it
-is accepted, whatever the MaxSize. Defaults to 256 megabytes.
+MemoryLimit is the memory capacity used to hold the messages that are being received or processed, in megabytes, at
+least 1 and 256 by default. A message that does not fit in what remains of it is refused with a transient 452, and its
+sender retries it later. A message that is larger than all of it is refused for good, whatever the MaxSize. Only the
+size of the messages as they arrive is counted, and parsing them takes more memory.
 */
 func (svc *Service) OnChangedMemoryLimit(ctx context.Context) (err error) { // MARKER: MemoryLimit
 	err = svc.applyConfigs(ctx)
@@ -417,9 +422,15 @@ func (svc *Service) OnChangedMemoryLimit(ctx context.Context) (err error) { // M
 /*
 OnChangedPorts is called when the Ports config property changes.
 
-Ports is a comma-separated list of the TCP ports to listen to, each a plain number listed once. A port followed by
-" tls", e.g. "25, 587 tls", offers STARTTLS using the certificates in the working directory, and does not start without
-one. Defaults to 25.
+Ports is a comma-separated list of the TCP ports on which the ingress listens for email, 25 by default. Each is a plain
+number, listed once. A port followed by " tls", e.g. "25, 587 tls", lets clients encrypt the connection with STARTTLS,
+but does not require it.
+
+A port that is marked "tls" does not start without a default certificate, which is a pair of files in the working
+directory: either one named for the port, such as 587-cert.pem and 587-key.pem, or cert.pem and key.pem, for all ports.
+
+The ingress fails to start if it cannot listen on one of the ports. If the config changes while the ingress is running,
+the other ports start, and the ingress keeps trying those that failed.
 */
 func (svc *Service) OnChangedPorts(ctx context.Context) (err error) { // MARKER: Ports
 	err = svc.applyConfigs(ctx)
@@ -429,9 +440,9 @@ func (svc *Service) OnChangedPorts(ctx context.Context) (err error) { // MARKER:
 /*
 OnChangedMaxLineLength is called when the MaxLineLength config property changes.
 
-MaxLineLength is the maximum length of a line, whether of a command or of a message sent with DATA, in kilobytes. A
-message with a longer line is refused for good. It does not apply to a message sent in chunks with BDAT, whose lines
-only the MaxSize limits. Defaults to 100 kilobytes.
+MaxLineLength is the maximum length of a line, whether of a command or of a message sent with DATA, in kilobytes, at
+least 10 and 100 by default. A message with a longer line is refused for good. The limit does not apply to a message
+sent in chunks with BDAT, whose lines are limited only by the size of the message.
 */
 func (svc *Service) OnChangedMaxLineLength(ctx context.Context) (err error) { // MARKER: MaxLineLength
 	err = svc.applyConfigs(ctx)

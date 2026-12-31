@@ -28,7 +28,8 @@ import (
 //go:embed defaultfavicon.ico
 var busIcon []byte
 
-// DefaultFavIcon returns a middleware that responds to /favicon.ico, if the app does not.
+// DefaultFavIcon returns a middleware that responds to a request for /favicon.ico with a default icon if the rest of the
+// chain fails with a 404 error, as it does if the application serves none.
 func DefaultFavIcon() Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) (err error) {

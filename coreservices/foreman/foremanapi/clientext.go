@@ -23,9 +23,11 @@ import (
 	"github.com/microbus-io/errors"
 )
 
-// RunAndParse creates a flow, starts it, blocks until it stops, then unmarshals the outcome's State into result.
-// Returns the full workflow.FlowOutcome alongside any unmarshal error; inspect outcome.Status / outcome.Error to learn
-// whether the workflow succeeded.
+// RunAndParse creates a flow, starts it, blocks until it stops, then unmarshals the outcome's State into result, unless
+// result is nil. A workflow that fails is not an error: inspect outcome.Status and outcome.Error to learn whether it
+// succeeded. If State cannot be unmarshaled, the outcome is returned along with the error. If the time budget of the
+// request runs out first, RunAndParse fails with a 408 and the flow keeps running, with no key by which to await or
+// cancel it, so in production use [Client.Create] and [Client.AwaitAndParse].
 func (_c Client) RunAndParse(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions, result any) (outcome *workflow.FlowOutcome, err error) {
 	outcome, err = _c.Run(ctx, workflowURL, initialState, opts)
 	if err != nil {
@@ -40,7 +42,10 @@ func (_c Client) RunAndParse(ctx context.Context, workflowURL string, initialSta
 	return outcome, nil
 }
 
-// AwaitAndParse blocks until the flow stops, then unmarshals the outcome's State into result.
+// AwaitAndParse blocks until the flow closes or is interrupted, then unmarshals the outcome's State into result, unless
+// result is nil. A flow that failed is not an error: inspect outcome.Status. If State cannot be unmarshaled, the outcome
+// is returned along with the error. If the time budget of the request runs out first, AwaitAndParse fails with a 408 and
+// the flow keeps running: call it again to keep waiting.
 func (_c Client) AwaitAndParse(ctx context.Context, flowKey string, result any) (outcome *workflow.FlowOutcome, err error) {
 	outcome, err = _c.Await(ctx, flowKey)
 	if err != nil {
@@ -55,8 +60,10 @@ func (_c Client) AwaitAndParse(ctx context.Context, flowKey string, result any) 
 	return outcome, nil
 }
 
-// PollAndParse is Poll plus unmarshaling a stopped flow's State into result. A still-running outcome
-// (outcome.Stopped() is false) leaves result untouched, so the caller re-polls.
+// PollAndParse waits for the flow to stop for up to 80% of the time budget of the request, and returns its outcome. If the
+// flow stopped, it unmarshals the outcome's State into result, unless result is nil. If not, outcome.Stopped() is false,
+// which is not an error, and result is left untouched: call PollAndParse again to keep waiting. If State cannot be
+// unmarshaled, the outcome is returned along with the error.
 func (_c Client) PollAndParse(ctx context.Context, flowKey string, result any) (outcome *workflow.FlowOutcome, err error) {
 	outcome, err = _c.Poll(ctx, flowKey)
 	if err != nil {
@@ -71,7 +78,9 @@ func (_c Client) PollAndParse(ctx context.Context, flowKey string, result any) (
 	return outcome, nil
 }
 
-// SnapshotAndParse returns the current outcome and unmarshals its State into result.
+// SnapshotAndParse returns the current outcome of the flow without waiting, and unmarshals its State into result, unless
+// result is nil. The State of a running or a terminated flow is empty, which leaves result untouched. If State cannot be
+// unmarshaled, the outcome is returned along with the error.
 func (_c Client) SnapshotAndParse(ctx context.Context, flowKey string, result any) (outcome *workflow.FlowOutcome, err error) {
 	outcome, err = _c.Snapshot(ctx, flowKey)
 	if err != nil {

@@ -156,7 +156,8 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 /*
-Create creates a new person, returning its key.
+Create adds a person to the directory and returns the key of the new person. It fails with a 409 error if another
+person has the same email.
 */
 func (_c Client) Create(ctx context.Context, person *Person) (key int, err error) { // MARKER: Create
 	_in := CreateIn{Person: person}
@@ -175,7 +176,8 @@ func (_res *CreateResponse) Get() (key int, err error) { // MARKER: Create
 }
 
 /*
-Create creates a new person, returning its key.
+Create adds a person to the directory and returns the key of the new person. It fails with a 409 error if another
+person has the same email.
 */
 func (_c MulticastClient) Create(ctx context.Context, person *Person) iter.Seq[*CreateResponse] { // MARKER: Create
 	_in := CreateIn{Person: person}
@@ -230,7 +232,9 @@ func (_c MulticastClient) Load(ctx context.Context, key int) iter.Seq[*LoadRespo
 }
 
 /*
-Store updates an existing person, identified by its key, and reports whether it was found.
+Store updates an existing person, identified by its key, and reports whether it was found. It replaces all of the
+person's details, so load the person first to change only some of them. It fails with a 409 error if another person
+has the same email.
 */
 func (_c Client) Store(ctx context.Context, person *Person) (stored bool, err error) { // MARKER: Store
 	_in := StoreIn{Person: person}
@@ -249,7 +253,9 @@ func (_res *StoreResponse) Get() (stored bool, err error) { // MARKER: Store
 }
 
 /*
-Store updates an existing person, identified by its key, and reports whether it was found.
+Store updates an existing person, identified by its key, and reports whether it was found. It replaces all of the
+person's details, so load the person first to change only some of them. It fails with a 409 error if another person
+has the same email.
 */
 func (_c MulticastClient) Store(ctx context.Context, person *Person) iter.Seq[*StoreResponse] { // MARKER: Store
 	_in := StoreIn{Person: person}
@@ -304,7 +310,8 @@ func (_c MulticastClient) Delete(ctx context.Context, key int) iter.Seq[*DeleteR
 }
 
 /*
-List returns the persons matching the query, ordered by key.
+List returns the persons matching the query, ordered by key. Use it to look up a person by name or email, or to page
+through all persons.
 */
 func (_c Client) List(ctx context.Context, query Query) (persons []*Person, err error) { // MARKER: List
 	_in := ListIn{Query: query}
@@ -323,7 +330,8 @@ func (_res *ListResponse) Get() (persons []*Person, err error) { // MARKER: List
 }
 
 /*
-List returns the persons matching the query, ordered by key.
+List returns the persons matching the query, ordered by key. Use it to look up a person by name or email, or to page
+through all persons.
 */
 func (_c MulticastClient) List(ctx context.Context, query Query) iter.Seq[*ListResponse] { // MARKER: List
 	_in := ListIn{Query: query}
@@ -341,7 +349,8 @@ func (_c MulticastClient) List(ctx context.Context, query Query) iter.Seq[*ListR
 }
 
 /*
-CreateREST creates a new person via REST, returning its key.
+CreateREST adds a person to the directory. It responds with the key of the new person and status 201, or with status
+409 if another person has the same email.
 */
 func (_c Client) CreateREST(ctx context.Context, httpRequestBody *Person) (key int, httpStatusCode int, err error) { // MARKER: CreateREST
 	_in := CreateRESTIn{HTTPRequestBody: httpRequestBody}
@@ -360,7 +369,8 @@ func (_res *CreateRESTResponse) Get() (key int, httpStatusCode int, err error) {
 }
 
 /*
-CreateREST creates a new person via REST, returning its key.
+CreateREST adds a person to the directory. It responds with the key of the new person and status 201, or with status
+409 if another person has the same email.
 */
 func (_c MulticastClient) CreateREST(ctx context.Context, httpRequestBody *Person) iter.Seq[*CreateRESTResponse] { // MARKER: CreateREST
 	_in := CreateRESTIn{HTTPRequestBody: httpRequestBody}
@@ -378,7 +388,7 @@ func (_c MulticastClient) CreateREST(ctx context.Context, httpRequestBody *Perso
 }
 
 /*
-LoadREST loads a person by key via REST.
+LoadREST returns the person with the given key, or responds with status 404 if there is none.
 */
 func (_c Client) LoadREST(ctx context.Context, personKey int) (httpResponseBody *Person, httpStatusCode int, err error) { // MARKER: LoadREST
 	_in := LoadRESTIn{PersonKey: personKey}
@@ -397,7 +407,7 @@ func (_res *LoadRESTResponse) Get() (httpResponseBody *Person, httpStatusCode in
 }
 
 /*
-LoadREST loads a person by key via REST.
+LoadREST returns the person with the given key, or responds with status 404 if there is none.
 */
 func (_c MulticastClient) LoadREST(ctx context.Context, personKey int) iter.Seq[*LoadRESTResponse] { // MARKER: LoadREST
 	_in := LoadRESTIn{PersonKey: personKey}
@@ -415,7 +425,8 @@ func (_c MulticastClient) LoadREST(ctx context.Context, personKey int) iter.Seq[
 }
 
 /*
-StoreREST updates an existing person via REST.
+StoreREST updates the person with the given key, and replaces all of the person's details. It responds with status
+204, with status 404 if there is no such person, or with status 409 if another person has the same email.
 */
 func (_c Client) StoreREST(ctx context.Context, personKey int, httpRequestBody *Person) (httpStatusCode int, err error) { // MARKER: StoreREST
 	_in := StoreRESTIn{PersonKey: personKey, HTTPRequestBody: httpRequestBody}
@@ -434,7 +445,8 @@ func (_res *StoreRESTResponse) Get() (httpStatusCode int, err error) { // MARKER
 }
 
 /*
-StoreREST updates an existing person via REST.
+StoreREST updates the person with the given key, and replaces all of the person's details. It responds with status
+204, with status 404 if there is no such person, or with status 409 if another person has the same email.
 */
 func (_c MulticastClient) StoreREST(ctx context.Context, personKey int, httpRequestBody *Person) iter.Seq[*StoreRESTResponse] { // MARKER: StoreREST
 	_in := StoreRESTIn{PersonKey: personKey, HTTPRequestBody: httpRequestBody}
@@ -452,7 +464,8 @@ func (_c MulticastClient) StoreREST(ctx context.Context, personKey int, httpRequ
 }
 
 /*
-DeleteREST deletes an existing person via REST.
+DeleteREST deletes the person with the given key. It responds with status 204, or with status 404 if there is no such
+person.
 */
 func (_c Client) DeleteREST(ctx context.Context, personKey int) (httpStatusCode int, err error) { // MARKER: DeleteREST
 	_in := DeleteRESTIn{PersonKey: personKey}
@@ -471,7 +484,8 @@ func (_res *DeleteRESTResponse) Get() (httpStatusCode int, err error) { // MARKE
 }
 
 /*
-DeleteREST deletes an existing person via REST.
+DeleteREST deletes the person with the given key. It responds with status 204, or with status 404 if there is no such
+person.
 */
 func (_c MulticastClient) DeleteREST(ctx context.Context, personKey int) iter.Seq[*DeleteRESTResponse] { // MARKER: DeleteREST
 	_in := DeleteRESTIn{PersonKey: personKey}
@@ -489,7 +503,8 @@ func (_c MulticastClient) DeleteREST(ctx context.Context, personKey int) iter.Se
 }
 
 /*
-ListREST lists persons matching the query via REST.
+ListREST returns the persons matching the query, ordered by key. Use it to look up a person by name or email, or to
+page through all persons.
 */
 func (_c Client) ListREST(ctx context.Context, q Query) (httpResponseBody []*Person, httpStatusCode int, err error) { // MARKER: ListREST
 	_in := ListRESTIn{Q: q}
@@ -508,7 +523,8 @@ func (_res *ListRESTResponse) Get() (httpResponseBody []*Person, httpStatusCode 
 }
 
 /*
-ListREST lists persons matching the query via REST.
+ListREST returns the persons matching the query, ordered by key. Use it to look up a person by name or email, or to
+page through all persons.
 */
 func (_c MulticastClient) ListREST(ctx context.Context, q Query) iter.Seq[*ListRESTResponse] { // MARKER: ListREST
 	_in := ListRESTIn{Q: q}

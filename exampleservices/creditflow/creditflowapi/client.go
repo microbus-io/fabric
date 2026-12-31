@@ -226,7 +226,7 @@ func marshalSubgraph(flow *workflow.Flow, url string, in any, out any) (yield bo
 }
 
 /*
-Demo serves the demo page for the credit approval workflow.
+Demo serves a page with an application form. Submitting the form runs the CreditApproval workflow and shows its steps.
 */
 func (_c Client) Demo(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Demo
 	if method == "" {
@@ -247,7 +247,7 @@ func (_c Client) Demo(ctx context.Context, method string, relativeURL string, bo
 }
 
 /*
-Demo serves the demo page for the credit approval workflow.
+Demo serves a page with an application form. Submitting the form runs the CreditApproval workflow and shows its steps.
 */
 func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Demo
 	if method == "" {
@@ -268,8 +268,8 @@ func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL s
 }
 
 /*
-SubmitCreditApplication receives a credit application and unpacks the applicant into individual workflow
-state fields.
+SubmitCreditApplication is the first task of the CreditApproval workflow. It copies each detail of the applicant to a
+state field of its own, for the tasks that follow.
 */
 func (_c Executor) SubmitCreditApplication(ctx context.Context, applicant Applicant) (applicantName string, ssn string, address string, phone string, employers []string, creditScore int, err error) { // MARKER: SubmitCreditApplication
 	var _out SubmitCreditApplicationOut
@@ -278,7 +278,7 @@ func (_c Executor) SubmitCreditApplication(ctx context.Context, applicant Applic
 }
 
 /*
-VerifyCredit checks the applicant's credit score.
+VerifyCredit verifies that the credit score of the applicant is at least 550.
 */
 func (_c Executor) VerifyCredit(ctx context.Context, creditScore int) (creditVerified bool, err error) { // MARKER: VerifyCredit
 	var _out VerifyCreditOut
@@ -287,7 +287,8 @@ func (_c Executor) VerifyCredit(ctx context.Context, creditScore int) (creditVer
 }
 
 /*
-VerifyEmployment checks the applicant's employment status.
+VerifyEmployment verifies one employer of the applicant, and runs once for each. It returns 1 if the name of the
+applicant or of the employer is missing, and 0 if not. The workflow adds up the failures.
 */
 func (_c Executor) VerifyEmployment(ctx context.Context, applicantName string, employerName string) (employmentFailuresOut int, err error) { // MARKER: VerifyEmployment
 	var _out VerifyEmploymentOut
@@ -296,7 +297,8 @@ func (_c Executor) VerifyEmployment(ctx context.Context, applicantName string, e
 }
 
 /*
-InitIdentityVerification is the entry point for the identity verification subgraph.
+InitIdentityVerification is the first task of the IdentityVerification workflow. It does nothing itself: the
+verifications that run in parallel need a task to start from.
 */
 func (_c Executor) InitIdentityVerification(ctx context.Context, applicantName string, ssn string, address string, phone string) (err error) { // MARKER: InitIdentityVerification
 	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, InitIdentityVerification.Method, InitIdentityVerification.Route, InitIdentityVerificationIn{ApplicantName: applicantName, SSN: ssn, Address: address, Phone: phone}, nil, _c.inFlow, _c.outFlow)
@@ -304,7 +306,7 @@ func (_c Executor) InitIdentityVerification(ctx context.Context, applicantName s
 }
 
 /*
-VerifySSN checks the applicant's SSN.
+VerifySSN verifies that the Social Security number has the form 123-45-6789 and does not end with 0000.
 */
 func (_c Executor) VerifySSN(ctx context.Context, ssn string) (ssnVerified bool, err error) { // MARKER: VerifySSN
 	var _out VerifySSNOut
@@ -313,7 +315,7 @@ func (_c Executor) VerifySSN(ctx context.Context, ssn string) (ssnVerified bool,
 }
 
 /*
-VerifyAddress checks the applicant's address.
+VerifyAddress verifies the address of the applicant. To simulate a failure, give an address that contains Nowhere, or none.
 */
 func (_c Executor) VerifyAddress(ctx context.Context, address string) (addressVerified bool, err error) { // MARKER: VerifyAddress
 	var _out VerifyAddressOut
@@ -322,7 +324,7 @@ func (_c Executor) VerifyAddress(ctx context.Context, address string) (addressVe
 }
 
 /*
-VerifyPhoneNumber checks the applicant's phone number.
+VerifyPhoneNumber verifies that the phone number has the form 555-123-4567 or (555) 123-4567.
 */
 func (_c Executor) VerifyPhoneNumber(ctx context.Context, phone string) (phoneVerified bool, err error) { // MARKER: VerifyPhoneNumber
 	var _out VerifyPhoneNumberOut
@@ -331,7 +333,7 @@ func (_c Executor) VerifyPhoneNumber(ctx context.Context, phone string) (phoneVe
 }
 
 /*
-IdentityDecision determines whether the applicant's identity is verified based on SSN, address, and phone checks.
+IdentityDecision verifies the identity of the applicant if the SSN, the address and the phone number were all verified.
 */
 func (_c Executor) IdentityDecision(ctx context.Context, ssnVerified bool, addressVerified bool, phoneVerified bool) (identityVerified bool, err error) { // MARKER: IdentityDecision
 	var _out IdentityDecisionOut
@@ -340,7 +342,7 @@ func (_c Executor) IdentityDecision(ctx context.Context, ssnVerified bool, addre
 }
 
 /*
-RunIdentityVerification invokes the IdentityVerification subgraph via flow.Subgraph and adopts identityVerified.
+RunIdentityVerification runs the IdentityVerification workflow as a subgraph, and returns its result.
 */
 func (_c Executor) RunIdentityVerification(ctx context.Context, applicantName string, ssn string, address string, phone string) (identityVerified bool, err error) { // MARKER: RunIdentityVerification
 	var _out RunIdentityVerificationOut
@@ -349,7 +351,7 @@ func (_c Executor) RunIdentityVerification(ctx context.Context, applicantName st
 }
 
 /*
-RequestMoreInfo requests additional information for the credit review and increments the review attempt counter.
+RequestMoreInfo stands in for asking the applicant for more information, and counts how many times that was done.
 */
 func (_c Executor) RequestMoreInfo(ctx context.Context, reviewAttempts int) (reviewAttemptsOut int, err error) { // MARKER: RequestMoreInfo
 	var _out RequestMoreInfoOut
@@ -358,9 +360,9 @@ func (_c Executor) RequestMoreInfo(ctx context.Context, reviewAttempts int) (rev
 }
 
 /*
-ReviewCredit performs a manual review of borderline credit scores. For very borderline scores (550-579)
-it requests more info up to 2 times before approving; scores of 580+ are approved. Credit that was not
-verified, because the score is below 550 or its check failed, is rejected.
+ReviewCredit reviews the credit score of the applicant. It rejects credit that was not verified, because the score is below
+550 or its check failed, and approves a score of 580 or more. For a score between the two, it requests more information
+twice, and then approves.
 */
 func (_c Executor) ReviewCredit(ctx context.Context, creditScore int, creditVerified bool, reviewAttempts int) (creditVerifiedOut bool, err error) { // MARKER: ReviewCredit
 	var _out ReviewCreditOut
@@ -369,7 +371,8 @@ func (_c Executor) ReviewCredit(ctx context.Context, creditScore int, creditVeri
 }
 
 /*
-HandleCreditError handles a credit verification error by setting creditVerified to false.
+HandleCreditError runs if VerifyCredit fails with an error. It treats the credit as not verified, so that the workflow
+goes on.
 */
 func (_c Executor) HandleCreditError(ctx context.Context, onErr *errors.TracedError) (creditVerified bool, err error) { // MARKER: HandleCreditError
 	var _out HandleCreditErrorOut
@@ -378,7 +381,7 @@ func (_c Executor) HandleCreditError(ctx context.Context, onErr *errors.TracedEr
 }
 
 /*
-Decision determines whether to approve the credit application based on verification results.
+Decision approves the application if the credit, all the employers and the identity of the applicant were verified.
 */
 func (_c Executor) Decision(ctx context.Context, creditVerified bool, employmentFailures int, identityVerified bool) (approved bool, err error) { // MARKER: Decision
 	var _out DecisionOut
@@ -387,7 +390,7 @@ func (_c Executor) Decision(ctx context.Context, creditVerified bool, employment
 }
 
 /*
-IdentityVerification defines the workflow graph for the identity verification process.
+IdentityVerification verifies the identity of a person by their SSN, address and phone number, in parallel.
 */
 func (_c Executor) IdentityVerification(ctx context.Context, applicantName string, ssn string, address string, phone string) (identityVerified bool, status string, err error) { // MARKER: IdentityVerification
 	var _out IdentityVerificationOut
@@ -396,7 +399,7 @@ func (_c Executor) IdentityVerification(ctx context.Context, applicantName strin
 }
 
 /*
-IdentityVerification defines the workflow graph for the identity verification process.
+IdentityVerification verifies the identity of a person by their SSN, address and phone number, in parallel.
 */
 func (_sg Subgraph) IdentityVerification(ctx context.Context, applicantName string, ssn string, address string, phone string) (identityVerified bool, yield bool, err error) { // MARKER: IdentityVerification
 	var _out IdentityVerificationOut
@@ -408,7 +411,8 @@ func (_sg Subgraph) IdentityVerification(ctx context.Context, applicantName stri
 }
 
 /*
-CreditApproval defines the workflow graph for the full credit approval process.
+CreditApproval decides whether to approve an application for credit. It verifies the credit score, the employers and the
+identity of the applicant in parallel, reviews the credit, and approves the application if everything was verified.
 */
 func (_c Executor) CreditApproval(ctx context.Context, applicant Applicant) (approved bool, creditVerified bool, employmentFailures int, identityVerified bool, status string, err error) { // MARKER: CreditApproval
 	var _out CreditApprovalOut
@@ -417,7 +421,8 @@ func (_c Executor) CreditApproval(ctx context.Context, applicant Applicant) (app
 }
 
 /*
-CreditApproval defines the workflow graph for the full credit approval process.
+CreditApproval decides whether to approve an application for credit. It verifies the credit score, the employers and the
+identity of the applicant in parallel, reviews the credit, and approves the application if everything was verified.
 */
 func (_sg Subgraph) CreditApproval(ctx context.Context, applicant Applicant) (approved bool, creditVerified bool, employmentFailures int, identityVerified bool, yield bool, err error) { // MARKER: CreditApproval
 	var _out CreditApprovalOut

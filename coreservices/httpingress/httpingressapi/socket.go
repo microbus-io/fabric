@@ -18,11 +18,11 @@ package httpingressapi
 
 import "time"
 
-// Socket describes a live WebSocket connection.
+// Socket describes the WebSocket connection of a client, as it was when its replica of the HTTP ingress was asked.
 type Socket struct {
 	ID          string       `json:"id,omitzero" jsonschema_description:"Ingress-assigned connection ID"`
 	Address     string       `json:"address,omitzero" jsonschema_description:"Address of the connection, which its client is told too, and which ForHost takes to call that client"`
 	ConnectedAt time.Time    `json:"connectedAt,omitzero" jsonschema_description:"Time the connection opened"`
 	Labels      SocketLabels `json:"labels,omitzero" jsonschema_description:"Labels that the application gave to the connection"`
-	Draining    bool         `json:"draining,omitzero" jsonschema_description:"The client is replacing the connection, which takes calls until then"`
+	Draining    bool         `json:"draining,omitzero" jsonschema_description:"The client was asked to replace the connection, which takes calls until shortly after it did"`
 }

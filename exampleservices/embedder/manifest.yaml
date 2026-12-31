@@ -17,50 +17,52 @@
 general:
   name: Embedder
   hostname: embedder.example
-  description: Embedder is a sentence-embedding microservice backed by sentence-transformers running in a local Python subprocess via github.com/microbus-io/pyvenv.
+  description: Embedder computes sentence embeddings and the similarity of texts, with a sentence-transformers model that runs in a local Python subprocess.
   package: github.com/microbus-io/fabric/exampleservices/embedder
-  modifiedAt: "2026-12-30T00:25:10Z"
+  modifiedAt: "2026-12-31T02:51:27Z"
 
 configs:
   MaxWorkers:
     signature: MaxWorkers() (value int)
-    description: MaxWorkers caps how many calls into the Python venv may run concurrently.
+    description: |-
+      MaxWorkers is the most calls to Python that each replica of the microservice runs at the same time. Other calls wait
+      for their turn. A change takes effect when the microservice restarts.
     validation: int [1,]
     default: "2"
 
 functions:
   Embed:
     signature: Embed(text string) (vector []float64)
-    description: Embed returns the sentence-embedding vector for the input text.
+    description: |-
+      Embed returns the sentence embedding of a text, a vector that represents its meaning. Use it to search or group texts
+      by meaning. To compare two texts, use Similarity instead. Embed is available once Python is initialized on the demo
+      page.
     method: GET
     route: :443/embed
   Similarity:
     signature: Similarity(a string, b string) (score float64)
-    description: Similarity returns the cosine similarity between the embeddings of strings a and b.
+    description: |-
+      Similarity returns how close two texts are in meaning, as the cosine similarity of their embeddings. A higher score
+      means that they are closer. Similarity is available once Python is initialized on the demo page.
     method: GET
     route: :443/similarity
 
 webs:
   Demo:
-    description: Demo serves the interactive demo page for the embedder.
+    description: Demo serves a web page on which to initialize Python and try out Embed and Similarity.
     method: ANY
     route: :443/demo
   DemoInit:
     description: |-
-      DemoInit kicks off Python venv allocation in the background. It is idempotent: a second call while
-      initialization is pending or already ready returns the current status without restarting.
+      DemoInit starts Python in the background and responds with the status, without waiting for Python to be ready. If
+      Python is starting or ready already, DemoInit only responds with the status. Call it again to retry a start that
+      failed.
     method: POST
     route: :443/demo/init
   DemoStatus:
     description: |-
-      DemoStatus is a long-poll endpoint reporting venv initialization status and tailed logs. The client
-      passes its last-seen ETag via If-None-Match; the server snapshots the current status and logs, hashes
-      them into an ETag, and:
-        - returns 200 with the new ETag and body if the snapshot differs;
-        - holds the connection (polling every 500ms) until the snapshot changes;
-        - returns 204 No Content when the request is within ~1s of its deadline without any change, so the
-          client can immediately re-issue the request with the same ETag.
-
-      A fresh client (no If-None-Match) gets the current snapshot back on the first iteration.
+      DemoStatus reports the status of Python and its latest output, as a long poll. Send the ETag of the last response in
+      the If-None-Match header, and DemoStatus waits for a change before it responds. If nothing changes, it responds with
+      a 204 shortly before the request times out, and the client can ask again. Without the header, it responds at once.
     method: GET
     route: :443/demo/status

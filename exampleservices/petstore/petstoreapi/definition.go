@@ -62,7 +62,7 @@ type AddPetOut struct { // MARKER: AddPet
 	HTTPStatusCode   int  `json:"-"`
 }
 
-// GetPetById returns a single pet.
+// GetPetById returns a single pet, found by its ID.
 var GetPetById = define.Function{ // MARKER: GetPetById
 	Name: "GetPetById",
 	Host: Hostname, Method: "GET", Route: "/pet/{petId}",
@@ -80,7 +80,8 @@ type GetPetByIdOut struct { // MARKER: GetPetById
 	HTTPStatusCode   int  `json:"-"`
 }
 
-// UploadFile uploads an image of the pet.
+// UploadFile uploads an image of the pet. Send the image as the body of the request, with the content type
+// application/octet-stream. The response is an ApiResponse in JSON.
 var UploadFile = define.Web{ // MARKER: UploadFile
 	Name: "UploadFile",
 	Host: Hostname, Method: "POST", Route: "/pet/{petId}/uploadImage",

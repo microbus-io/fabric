@@ -91,25 +91,26 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Hello
 		helloapi.Hello.Name, svc.Hello,
 		sub.At(helloapi.Hello.Method, helloapi.Hello.Route),
-		sub.Description(`Hello prints a greeting.`),
+		sub.Description(`Hello prints a greeting to the name in the name query argument, or to the World if there is none.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Echo
 		helloapi.Echo.Name, svc.Echo,
 		sub.At(helloapi.Echo.Method, helloapi.Echo.Route),
-		sub.Description(`Echo back the incoming request in wire format.`),
+		sub.Description(`Echo responds with the incoming request, in the wire format of HTTP.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Ping
 		helloapi.Ping.Name, svc.Ping,
 		sub.At(helloapi.Ping.Method, helloapi.Ping.Route),
-		sub.Description(`Ping all microservices and list them.`),
+		sub.Description(`Ping pings all microservices, and lists the ID and hostname of each instance that responds.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Calculator
 		helloapi.Calculator.Name, svc.Calculator,
 		sub.At(helloapi.Calculator.Method, helloapi.Calculator.Route),
-		sub.Description(`Calculator renders a UI for a calculator. The calculation operation is delegated to another microservice in order to demonstrate a call from one microservice to another.`),
+		sub.Description(`Calculator serves a web page with a calculator. It leaves the calculation to the calculator microservice, to
+demonstrate a call from one microservice to another.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: BusPNG
@@ -121,24 +122,25 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Localization
 		helloapi.Localization.Name, svc.Localization,
 		sub.At(helloapi.Localization.Method, helloapi.Localization.Route),
-		sub.Description(`Localization prints hello in the language best matching the request's Accept-Language header.`),
+		sub.Description(`Localization prints hello in the language that best matches the Accept-Language header of the request, or in English
+if none does.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Root
 		helloapi.Root.Name, svc.Root,
 		sub.At(helloapi.Root.Method, helloapi.Root.Route),
-		sub.Description(`Root is the top-most root page.`),
+		sub.Description(`Root serves the home page of the application, at the root path of the HTTP ingress proxy.`),
 		sub.Web(),
 	)
 	svc.StartTicker(helloapi.TickTock.Name, 10*time.Second, svc.TickTock) // MARKER: TickTock
 	svc.DefineConfig(                                                     // MARKER: Greeting
 		helloapi.Greeting.Name,
-		cfg.Description(`Greeting to use.`),
+		cfg.Description(`Greeting is the word that the Hello endpoint greets with.`),
 		cfg.DefaultValue(helloapi.Greeting.Default),
 	)
 	svc.DefineConfig( // MARKER: Repeat
 		helloapi.Repeat.Name,
-		cfg.Description(`Repeat indicates how many times to display the greeting.`),
+		cfg.Description(`Repeat is the number of times that the Hello endpoint prints the greeting.`),
 		cfg.DefaultValue(helloapi.Repeat.Default),
 		cfg.Validation(helloapi.Repeat.Validation),
 	)
@@ -173,7 +175,7 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-Greeting to use.
+Greeting is the word that the Hello endpoint greets with.
 */
 func (svc *Intermediate) Greeting() (value string) { // MARKER: Greeting
 	return svc.Config(helloapi.Greeting.Name)
@@ -185,7 +187,7 @@ func (svc *Intermediate) SetGreeting(value string) (err error) { // MARKER: Gree
 }
 
 /*
-Repeat indicates how many times to display the greeting.
+Repeat is the number of times that the Hello endpoint prints the greeting.
 */
 func (svc *Intermediate) Repeat() (value int) { // MARKER: Repeat
 	_val := svc.Config(helloapi.Repeat.Name)

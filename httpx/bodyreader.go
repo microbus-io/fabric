@@ -22,15 +22,15 @@ import (
 	"slices"
 )
 
-// BodyReader is used to wrap bytes in a closer+reader
-// while allowing access to the underlying bytes.
+// BodyReader is an [io.ReadCloser] over a byte slice, for the body of a request or a response. It can be read more than
+// once, and gives access to the underlying bytes. The body of a request that a microservice receives may be of another
+// type, so check for a BodyReader before you use it as one.
 type BodyReader struct {
 	bytes  []byte
 	reader *bytes.Reader
 }
 
-// NewBodyReader creates a new closer+reader for the request body
-// while allowing access to the underlying bytes.
+// NewBodyReader creates a [BodyReader] over the bytes, which it does not copy.
 func NewBodyReader(b []byte) *BodyReader {
 	return &BodyReader{
 		bytes:  b,
@@ -38,28 +38,28 @@ func NewBodyReader(b []byte) *BodyReader {
 	}
 }
 
-// Read implements the io.Reader interface.
+// Read reads the bytes that were not read yet. It implements the [io.Reader] interface.
 func (br *BodyReader) Read(p []byte) (n int, err error) {
 	return br.reader.Read(p)
 }
 
-// Close implements the io.Closer interface.
+// Close does nothing, and the body can still be read after it. It implements the [io.Closer] interface.
 func (br *BodyReader) Close() error {
 	return nil
 }
 
-// Bytes gives access to the underlying bytes, including any that were already read.
-// The bytes may be shared with the sender and with other recipients of the same message, and must not be modified.
+// Bytes returns the underlying bytes, including any that were already read. The bytes may be shared with the sender and
+// with other recipients of the same message, and must not be modified.
 func (br *BodyReader) Bytes() []byte {
 	return br.bytes
 }
 
-// Reset resets the underlying reader to the beginning.
+// Reset moves the reader back to the first byte, so that the body can be read again.
 func (br *BodyReader) Reset() {
 	br.reader = bytes.NewReader(br.bytes)
 }
 
-// Len is the length of the underlying bytes, regardless of how many were already read.
+// Len returns the number of underlying bytes, including any that were already read.
 func (br *BodyReader) Len() int {
 	return len(br.bytes)
 }

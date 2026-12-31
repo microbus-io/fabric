@@ -24,9 +24,11 @@ import (
 	"github.com/microbus-io/fabric/frame"
 )
 
-// InternalHeaders returns a middleware that filters internal headers from entering or exiting. It also filters the
-// Connection and Keep-Alive headers, which are about the client's connection to the ingress, and Upgrade and
-// Proxy-Connection from exiting, which HTTP/2 does not allow.
+// InternalHeaders returns a middleware that removes the internal headers of the bus from the request and from the
+// response: those that start with Microbus-, and Traceparent and Tracestate. It also removes the Connection and Keep-Alive
+// headers from both, since they are about the client's connection to the ingress, and Upgrade and Proxy-Connection from
+// the response, since HTTP/2 does not allow them. Place it before any middleware that sets a Microbus- header of the
+// request, such as [ClientIP] and [Authorization].
 func InternalHeaders() Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) (err error) {

@@ -106,17 +106,18 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-Connect lets a page open a WebSocket to the HTTP ingress, and returns the allocation with which it does.
+Connect lets a page open a WebSocket to the HTTP ingress, over which it gets the messages. It returns an allocation, with
+which the page opens the WebSocket.
 */
 func (svc *Service) Connect(ctx context.Context) (allocation string, err error) { // MARKER: Connect
-	// An application whose users sign in checks here whether this one may use the chat, and returns an error if not
+	// An application whose users sign in checks here whether the user may use the chat, and returns an error if not
 	allocation, err = httpingressapi.NewClient(svc).AllocateSocket(ctx, chatroomapi.Hostname)
 	return allocation, errors.Trace(err)
 }
 
 /*
-JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. It returns the
-latest messages of the room, 100 at most, in the order in which they were sent.
+JoinRoom moves a page to a room. From then on, the page gets the messages of that room, and not those of the room that it
+was in before. JoinRoom returns the latest messages of the room, 100 at most, in the order in which they were sent.
 */
 func (svc *Service) JoinRoom(ctx context.Context, address string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) { // MARKER: JoinRoom
 	if !slices.Contains(rooms, room) {
@@ -124,7 +125,7 @@ func (svc *Service) JoinRoom(ctx context.Context, address string, room string, s
 	}
 	// An application whose rooms are not open to all checks here whether the user may enter this one
 
-	// The page gets what is sent from now on. Label it before loading the messages, so that none falls between the two
+	// Label the page before loading the messages, so that it does not miss one that is sent in between
 	err = httpingressapi.NewClient(svc).LabelSocket(ctx, address, httpingressapi.SocketLabels{labelRoom: {room}})
 	if err != nil {
 		return nil, errors.Trace(err) // The page is not in the room, and tries again
@@ -157,7 +158,7 @@ func (svc *Service) JoinRoom(ctx context.Context, address string, room string, s
 }
 
 /*
-LoadMessage returns a message of a room, for a page that was told of it without its text.
+LoadMessage returns a message of a room. The page calls it when it gets a Message event without a text.
 */
 func (svc *Service) LoadMessage(ctx context.Context, room string, id int) (user string, text string, err error) { // MARKER: LoadMessage
 	// An application whose rooms are not open to all checks here whether the user may enter this one
@@ -172,16 +173,17 @@ func (svc *Service) LoadMessage(ctx context.Context, room string, id int) (user 
 }
 
 /*
-Send sends a message to a room, and returns its ID.
+Send stores a message, and sends it to the pages in the room. It returns the ID of the message, without waiting for the
+pages to show it.
 */
 func (svc *Service) Send(ctx context.Context, room string, user string, text string) (id int, err error) { // MARKER: Send
 	if !slices.Contains(rooms, room) {
 		return 0, errors.New("no such room", http.StatusNotFound)
 	}
-	// An application whose users sign in checks here whether this one may send to the room, and takes the name from the claims of the
-	// actor rather than from the page, which can give any
+	// An application whose users sign in checks here whether the user may send to the room. It takes the name from the claims of the
+	// actor, since the page can give any name
 
-	// Stored before it is sent, so that a page that misses it loads it when it connects again
+	// Store the message before sending it, so that a page that misses it loads it when it connects again
 	newID, err := svc.db.InsertReturnID(ctx, "id",
 		"INSERT INTO chat_messages (room, user_name, message_text, sent_at) VALUES (?, ?, ?, NOW_UTC())",
 		room, user, text,
@@ -213,8 +215,8 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 }
 
 /*
-RefreshUsers asks the pages in each room who their users are, and shows the list in them. No one tells the microservice that a page
-is gone.
+RefreshUsers asks the pages in each room for the names of their users, and shows the list in those pages. It runs
+periodically, since nothing tells the microservice that a page was closed.
 */
 func (svc *Service) RefreshUsers(ctx context.Context) (err error) { // MARKER: RefreshUsers
 	jobs := make([]func(ctx context.Context) error, len(rooms))

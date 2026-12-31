@@ -15,6 +15,17 @@ limitations under the License.
 */
 
 /*
-Package httpx includes various HTTP utilities.
+Package httpx includes HTTP utilities, some for microservices and others for the framework itself.
+
+A microservice that works with HTTP directly, such as in a web handler, can use:
+  - [MarshalPayload] and [UnmarshalPayload], which write and read JSON as microservices exchange it.
+  - [Answerer], which sends more than one answer to a request.
+  - [NewRequest] and [SetRequestBody], which take a body of any type, and [QArgs], which encodes query arguments.
+  - [ResponseRecorder], which holds a response in memory, and [Copy], which writes a response to another writer.
+  - [CertStore], which serves the TLS certificates of a listener.
+
+Generated code uses [ReadInputPayload], [WriteInputPayload], [ReadOutputPayload] and [WriteOutputPayload]. The framework
+uses the types and functions that fragment messages, that write them to the bus and read them back, and that match
+routes. A microservice seldom needs these.
 */
 package httpx

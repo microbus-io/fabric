@@ -25,13 +25,16 @@ import (
 
 /*
 Cors returns a middleware that responds to CORS preflight requests (OPTIONS with Origin and
-Access-Control-Request-Method) and blocks requests from disallowed origins.
-allowedOrigin decides for a request with an Origin header. It returns the value to set in
+Access-Control-Request-Method) and refuses requests from disallowed origins with a 403.
+
+The allowedOrigin callback decides for each request that has an Origin header. It returns the value to set in
 Access-Control-Allow-Origin, whether the origin is trusted to make credentialed requests, and whether to refuse the
-request with a 403. The literal "*" value allows any origin; it is never credentialed. An empty value that is not
-refused passes the request on with no CORS headers, so browsers allow only same-origin reads of its response.
-The Authorization cookie is removed from the request of an allowed origin that is not credentialed.
-The CORS headers replace those that the rest of the chain set. Every response varies by Origin.
+request. The literal "*" value allows any origin, and is never credentialed. With an empty value that is not refused, the
+request goes on and no CORS headers are added, so browsers allow only same-origin reads of the response, unless the
+microservice sets CORS headers of its own.
+
+The Authorization cookie is removed from the request of an allowed origin that is not credentialed. The CORS headers of
+an allowed origin replace those that the rest of the chain set. Every response varies by Origin.
 */
 func Cors(
 	allowedOrigin func(r *http.Request, origin string) (allowed string, credentialed bool, refuse bool),

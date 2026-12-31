@@ -23,7 +23,8 @@ import (
 	"github.com/microbus-io/fabric/connector"
 )
 
-// RootPath returns a middleware that rewrites the root path "/" with one that can be routed to such as "/root".
+// RootPath returns a middleware that rewrites the root path "/" of a request to a path that can be routed to, such as
+// "/root". It rewrites a redirect to that path back to "/".
 func RootPath(rootPath string) Middleware {
 	if !strings.HasPrefix(rootPath, "/") {
 		rootPath = "/" + rootPath

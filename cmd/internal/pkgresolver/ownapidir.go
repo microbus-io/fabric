@@ -30,7 +30,8 @@ func isAPIPackageName(name string) bool {
 }
 
 // OwnAPIDir returns the directory of the *api package of the microservice at serviceDir: its first subdirectory, in
-// lexical order, whose name ends in "api" and which holds a definition.go. It returns "" if there is none.
+// lexical order, whose name ends in "api" and which holds a definition.go. A subdirectory named just "api" does not count.
+// OwnAPIDir returns "" without an error if there is none.
 func OwnAPIDir(serviceDir string) (string, error) {
 	entries, err := os.ReadDir(serviceDir)
 	if err != nil {

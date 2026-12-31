@@ -82,17 +82,21 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Collect
 		metricsapi.Collect.Name, svc.Collect,
 		sub.At(metricsapi.Collect.Method, metricsapi.Collect.Route),
-		sub.Description(`Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
-across replicas. A replica that fails to respond in time, or whose metrics cannot be read, is left out of the
-aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running,
-it fails with a 503.
-The secret key must be provided in an "Authorization: Bearer" header.`),
+		sub.Description(`Collect returns the latest metrics of all microservices in the Prometheus text exposition format, for a Prometheus server
+to scrape, merging each metric family across replicas. The "service" query argument limits it to the microservice with
+that hostname. The secret key must be provided in an "Authorization: Bearer" header if one is configured, and a wrong key
+is a 401.
+
+Only the replicas that run with the environment variable MICROBUS_PROMETHEUS_EXPORTER set to 1 have metrics to collect. A
+replica that fails to respond within 80% of the scrape timeout, or whose metrics cannot be read, is left out of the
+aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running, it
+fails with a 503.`),
 		sub.Web(),
 	)
 	svc.DefineConfig( // MARKER: SecretKey
 		metricsapi.SecretKey.Name,
-		cfg.Description(`SecretKey must be provided with the request to collect the metrics, in an "Authorization: Bearer" header.
-This key is required except in local development and tests.`),
+		cfg.Description(`SecretKey is the key that a request to collect the metrics must provide, in an "Authorization: Bearer" header. The key is
+optional in the LOCAL and TESTING deployments. In others, collecting the metrics fails until it is set.`),
 		cfg.Secret(),
 	)
 
@@ -126,8 +130,8 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-SecretKey must be provided with the request to collect the metrics, in an "Authorization: Bearer" header.
-This key is required except in local development and tests.
+SecretKey is the key that a request to collect the metrics must provide, in an "Authorization: Bearer" header. The key is
+optional in the LOCAL and TESTING deployments. In others, collecting the metrics fails until it is set.
 */
 func (svc *Intermediate) SecretKey() (value string) { // MARKER: SecretKey
 	return svc.Config(metricsapi.SecretKey.Name)

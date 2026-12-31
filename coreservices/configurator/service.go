@@ -42,7 +42,8 @@ var (
 /*
 Service implements the configurator.core microservice.
 
-The Configurator is a core microservice that centralizes the dissemination of configuration values to other microservices.
+The configurator holds the config values of the application, which it reads from the config files when it starts, and gives
+each microservice the values that are set for it.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -110,7 +111,9 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-Values returns the values associated with the specified config property names for the caller microservice.
+Values returns the values that are set for the caller's hostname, of the config properties with the given names. A
+property with no value set is left out. A microservice fetches its configs by itself, when it starts up and whenever it is
+told to refresh them, so there is normally no need to call Values.
 */
 func (svc *Service) Values(ctx context.Context, names []string) (values map[string]string, err error) {
 	host := frame.Of(ctx).FromHost()
@@ -127,8 +130,9 @@ func (svc *Service) Values(ctx context.Context, names []string) (values map[stri
 }
 
 /*
-Refresh tells all microservices to contact the configurator and refresh their configs.
-An error is returned if any of the microservices fails to refresh its configs.
+Refresh tells all microservices to contact the configurator and refresh their configs, and waits for them to apply the
+values that changed. An error is returned if any of the microservices fails to refresh its configs, such as because a
+value is not valid. Refresh does not read the config files again: restart the configurator for an edit to take effect.
 */
 func (svc *Service) Refresh(ctx context.Context) (err error) {
 	// Agree with the peers on the repo first, since any of them may serve the microservices
@@ -150,7 +154,8 @@ func (svc *Service) Refresh(ctx context.Context) (err error) {
 }
 
 /*
-SyncRepo is used to synchronize values among replica peers of the configurator.
+SyncRepo is used by the replicas of the configurator to agree on one set of values, that of the replica that loaded its
+config files last.
 */
 func (svc *Service) SyncRepo(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) {
 	// Only respond to peers, and not to self

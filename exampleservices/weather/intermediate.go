@@ -82,33 +82,37 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: LatLng
 		weatherapi.LatLng.Name, svc.doLatLng,
 		sub.At(weatherapi.LatLng.Method, weatherapi.LatLng.Route),
-		sub.Description(`LatLng geocodes a location name into its latitude and longitude coordinates.`),
+		sub.Description(`LatLng returns the latitude and longitude of a place, given its name. Use it to find the coordinates that Forecast
+takes.`),
 		sub.Function(weatherapi.LatLngIn{}, weatherapi.LatLngOut{}),
 	)
 	svc.Subscribe( // MARKER: Forecast
 		weatherapi.Forecast.Name, svc.doForecast,
 		sub.At(weatherapi.Forecast.Method, weatherapi.Forecast.Route),
-		sub.Description(`Forecast returns the current weather forecast for a latitude/longitude coordinate.`),
+		sub.Description(`Forecast returns the weather forecast at a latitude and longitude. If you have only the name of the place, find its
+coordinates with LatLng first.`),
 		sub.Function(weatherapi.ForecastIn{}, weatherapi.ForecastOut{}),
 	)
 	svc.Subscribe( // MARKER: Ask
 		weatherapi.Ask.Name, svc.doAsk,
 		sub.At(weatherapi.Ask.Method, weatherapi.Ask.Route),
-		sub.Description(`Ask runs the weather agent synchronously for a natural-language question and returns its answer. It executes
-the same tool-calling loop as the AskAgent workflow, but in a single synchronous Chat call to llm.core rather
-than as a durable workflow, giving the tour one browser-clickable endpoint.`),
+		sub.Description(`Ask answers a question about the weather, asked in natural language. It runs the same agent as the AskAgent workflow
+in a single synchronous call, so you can try it from a browser. Use AskAgent for a run that has to survive a restart,
+or that can outlast a request.`),
 		sub.Function(weatherapi.AskIn{}, weatherapi.AskOut{}),
 	)
 	svc.Subscribe( // MARKER: Answer
 		weatherapi.Answer.Name, svc.doAnswer,
 		sub.At(weatherapi.Answer.Method, weatherapi.Answer.Route),
-		sub.Description(`Answer runs the LLM tool-calling loop for a weather question, chaining the LatLng and Forecast tools, and returns the agent's reply.`),
+		sub.Description(`Answer is the task of the AskAgent workflow. It has an LLM answer the question, with LatLng and Forecast as its
+tools.`),
 		sub.Task(weatherapi.AnswerIn{}, weatherapi.AnswerOut{}),
 	)
 	svc.Subscribe( // MARKER: AskAgent
 		weatherapi.AskAgent.Name, svc.doAskAgent,
 		sub.At(weatherapi.AskAgent.Method, weatherapi.AskAgent.Route),
-		sub.Description(`AskAgent answers a natural-language weather question. It runs the LLM tool-calling loop as a durable workflow, letting the model geocode a location with LatLng and fetch its forecast with Forecast before composing a reply.`),
+		sub.Description(`AskAgent answers a question about the weather, asked in natural language. It is a workflow in which an LLM finds the
+coordinates of the place with LatLng and the forecast there with Forecast, and then composes the answer.`),
 		sub.Workflow(weatherapi.AskAgentIn{}, weatherapi.AskAgentOut{}),
 	)
 

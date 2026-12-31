@@ -81,7 +81,8 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Browse
 		browserapi.Browse.Name, svc.Browse,
 		sub.At(browserapi.Browse.Method, browserapi.Browse.Route),
-		sub.Description(`Browse shows a simple address bar and the source code of a URL.`),
+		sub.Description(`Browse shows an address bar and, if the query argument url is set, the source code of the page at that URL. A URL without
+a scheme, such as example.com, is fetched over https.`),
 		sub.Web(),
 	)
 

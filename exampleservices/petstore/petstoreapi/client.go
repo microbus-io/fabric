@@ -177,7 +177,7 @@ func (_c MulticastClient) AddPet(ctx context.Context, httpRequestBody *Pet) iter
 }
 
 /*
-GetPetById returns a single pet.
+GetPetById returns a single pet, found by its ID.
 */
 func (_c Client) GetPetById(ctx context.Context, petId int64) (httpResponseBody *Pet, httpStatusCode int, err error) { // MARKER: GetPetById
 	_in := GetPetByIdIn{PetId: petId}
@@ -196,7 +196,7 @@ func (_res *GetPetByIdResponse) Get() (httpResponseBody *Pet, httpStatusCode int
 }
 
 /*
-GetPetById returns a single pet.
+GetPetById returns a single pet, found by its ID.
 */
 func (_c MulticastClient) GetPetById(ctx context.Context, petId int64) iter.Seq[*GetPetByIdResponse] { // MARKER: GetPetById
 	_in := GetPetByIdIn{PetId: petId}
@@ -214,7 +214,8 @@ func (_c MulticastClient) GetPetById(ctx context.Context, petId int64) iter.Seq[
 }
 
 /*
-UploadFile uploads an image of the pet.
+UploadFile uploads an image of the pet. Send the image as the body of the request, with the content type
+application/octet-stream. The response is an ApiResponse in JSON.
 */
 func (_c Client) UploadFile(ctx context.Context, relativeURL string, body any) (res *http.Response, err error) { // MARKER: UploadFile
 	return _c.svc.Request(
@@ -229,7 +230,8 @@ func (_c Client) UploadFile(ctx context.Context, relativeURL string, body any) (
 }
 
 /*
-UploadFile uploads an image of the pet.
+UploadFile uploads an image of the pet. Send the image as the body of the request, with the content type
+application/octet-stream. The response is an ApiResponse in JSON.
 */
 func (_c MulticastClient) UploadFile(ctx context.Context, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: UploadFile
 	return _c.svc.Publish(

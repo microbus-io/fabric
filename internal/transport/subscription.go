@@ -23,7 +23,8 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-// Subscription is an expression of interest in a subject.
+// Subscription is an expression of interest in a subject, which [Conn.Subscribe] and [Conn.QueueSubscribe] return. It lasts
+// until [Subscription.Unsubscribe] or [Conn.Close].
 type Subscription struct {
 	conn              *Conn
 	next              *Subscription
@@ -35,7 +36,9 @@ type Subscription struct {
 }
 
 // Unsubscribe removes interest in the subject of the subscription. The handler can still be called after it returns,
-// for the messages that were already on their way to it.
+// for the messages that were already on their way to it. The subscription is removed from the transport even if
+// Unsubscribe returns an error, which is one that NATS reported. Calling it again, or after [Conn.Close], does nothing.
+// It is safe to call concurrently.
 func (s *Subscription) Unsubscribe() (err error) {
 	err = s.conn.unsubscribe(s)
 	return errors.Trace(err)

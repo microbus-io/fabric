@@ -31,11 +31,14 @@ import (
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
-// ParseRequestBody parses the body of an incoming request and populates the fields of a data object.
-// It supports JSON and URL-encoded form data, including media type parameters.
-// Missing and unsupported content types are ignored. Invalid Content-Type syntax and errors decoding a
-// supported payload return Bad Request.
-// Use json tags to designate the name of the argument to map to each field.
+/*
+ParseRequestBody parses the body of an incoming request into data, which is a pointer. The body is JSON or URL-encoded
+form data, by the Content-Type header. A body of any other type, or without a type, is ignored. Name the argument that
+each field of a struct is read from with a json tag.
+
+A Content-Type header that is malformed is an error with status 400, and so is a body that cannot be decoded, including
+an empty one that is declared as JSON and a form larger than 10MB.
+*/
 func ParseRequestBody(r *http.Request, data any) error {
 	contentType := r.Header.Get("Content-Type")
 	if contentType == "" {
@@ -69,11 +72,18 @@ func ParseRequestBody(r *http.Request, data any) error {
 	}
 }
 
-// ReadInputPayload parses the body, path arguments, and query arguments of an incoming request and populates them into an object.
-// The body can contain a JSON payload or URL-encoded form data. Use JSON tags to designate the name of the argument to map to each field.
-// An argument name can be hierarchical using either notation "a[b][c]" or "a.b.c", in which case it is read into the corresponding nested field.
-// An argument given in more than one place is taken from the path, else from the query, else from the body. An empty
-// path argument is not given. A query that cannot be parsed is an error with status 400.
+/*
+ReadInputPayload reads the arguments of an incoming request into the fields of a struct, which in points to. Arguments
+are read from the path, the query and the body, which can be JSON or URL-encoded form data. An argument given in more
+than one place is taken from the path, else from the query, else from the body. An empty path argument counts as not
+given. If the struct has a field named HTTPRequestBody, the body is read into that field alone.
+
+Name the argument that each field is read from with a json tag. The name of an argument in the query, the path or a form
+can lead to a nested field, in either notation: a[b][c] or a.b.c. Input that cannot be parsed, or that does not fit the
+type of its field, is an error with status 400.
+
+The path values must have been set on the request, as the framework does before it calls a handler.
+*/
 func ReadInputPayload(r *http.Request, route string, in any) (err error) {
 	// If body has an HTTPRequestBody field, parse into that field instead
 	bodyTarget := in
@@ -110,7 +120,8 @@ func ReadInputPayload(r *http.Request, route string, in any) (err error) {
 	return nil
 }
 
-// MethodWithBody returns true if the HTTP method typically accepts a request body.
+// MethodWithBody reports whether a request with the method typically has a body. That is any method other than GET, DELETE,
+// HEAD, OPTIONS and TRACE, regardless of case.
 func MethodWithBody(method string) bool {
 	switch strings.ToUpper(method) {
 	case http.MethodGet, http.MethodDelete, http.MethodHead, http.MethodOptions, http.MethodTrace:
@@ -120,8 +131,14 @@ func MethodWithBody(method string) bool {
 	}
 }
 
-// WriteInputPayload determines how to deliver the input payload, via query arguments or the body of the request.
-// It enables the HTTPRequestBody magic argument, which must be tagged json:"-" to stay out of the query.
+/*
+WriteInputPayload divides the input of a function, a struct, between the query and the body of a request. If the method
+takes a body, as [MethodWithBody] reports, the input is the body. Otherwise, it is encoded as query arguments.
+
+If the struct has a field named HTTPRequestBody and the method takes a body, that field is the body and the other fields
+are query arguments. The body is then sent as JSON, even if it is a string or a []byte. The field must be tagged
+json:"-" to stay out of the query.
+*/
 func WriteInputPayload(method string, in any) (query url.Values, body any, err error) {
 	if MethodWithBody(method) {
 		bodySource := in
@@ -159,8 +176,9 @@ func WriteInputPayload(method string, in any) (query url.Values, body any, err e
 	return query, body, nil
 }
 
-// ReadOutputPayload reads the HTTP response into the output payload.
-// It enables the HTTPResponseBody and HTTPStatusCode magic arguments.
+// ReadOutputPayload reads the JSON body of a response into the output of a function, a struct that out points to. If the
+// struct has a field named HTTPResponseBody, the body is read into that field alone. A field named HTTPStatusCode, which
+// must be a signed integer, is set to the status code of the response.
 func ReadOutputPayload(res *http.Response, out any) (err error) {
 	_decodeTarget := any(out)
 	v := reflect.ValueOf(out)
@@ -191,8 +209,10 @@ func ReadOutputPayload(res *http.Response, out any) (err error) {
 	return nil
 }
 
-// WriteOutputPayload writes the output payload to the HTTP response as JSON.
-// It enables the HTTPStatusCode and HTTPResponseBody magic arguments. A zero status uses the default response status.
+// WriteOutputPayload writes the output of a function, a struct, to the response as JSON. If the struct has a field named
+// HTTPResponseBody, that field alone is the body. A field named HTTPStatusCode sets the status code of the response, unless
+// it is zero. The field must be a signed integer, and a status code below 200 or above 999 is an error. Nothing is written
+// if the status code is not valid or the output cannot be encoded.
 func WriteOutputPayload(w http.ResponseWriter, out any) (err error) {
 	v := reflect.ValueOf(out)
 	if v.Kind() == reflect.Ptr {

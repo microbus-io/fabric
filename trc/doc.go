@@ -15,5 +15,5 @@ limitations under the License.
 */
 
 // Package trc is used for working with tracing spans.
-// It contains the options to use in Connector.StartSpan
+// It contains the options to use in Connector.StartSpan, and the [Span] that it returns.
 package trc

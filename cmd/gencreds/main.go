@@ -14,10 +14,29 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// gencreds reads a microservice bundle's source code, derives per-service
-// NATS ACL rule sets from what its code calls, and signs them into
-// <hostname>_nats.creds files using the operator's account NKey. Runs at
-// deploy time.
+/*
+Gencreds creates the NATS credentials of each microservice of an application. It reads the code of the application to find
+what each microservice calls and serves, and signs a JWT that permits that and little else. Run it when you deploy the
+application.
+
+Usage:
+
+	gencreds --bundle main/main.go --signing-key account.nk --plane microbus --out ./creds
+	gencreds --bundle main/main.go --check
+
+The signing key is a file with the seed of the account NKey of your NATS operator. The credentials of a microservice are
+written to <hostname>_nats.creds in the output directory. They include a private key, so do not commit them. They are
+valid only on the given plane, "microbus" by default, which must be the plane that the application runs on. They never
+expire unless you set --expiration. Each run gives every microservice a new user NKey. To keep the same ones between runs,
+set --persist-user-nkeys to a directory to store them in.
+
+A warning on stderr names each call that gencreds cannot grant exactly. If the code does not show in full what is called,
+the call is granted broadly, other than on port 666. If the code does not show which microservice makes the call, it is
+not granted at all.
+
+With --check, gencreds writes nothing and needs no signing key, and exits with a nonzero code if there are warnings. In
+either mode, it fails if the permissions of a microservice are too large for a JWT that NATS accepts by default.
+*/
 package main
 
 import (

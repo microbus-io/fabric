@@ -17,12 +17,14 @@
 general:
   name: Browser
   hostname: browser.example
-  description: The browser microservice implements a simple web browser that utilizes the egress proxy.
+  description: The Browser microservice shows the source code of web pages, which it fetches through the HTTP egress proxy.
   package: github.com/microbus-io/fabric/exampleservices/browser
-  modifiedAt: "2026-06-30T01:49:24Z"
+  modifiedAt: "2026-12-31T02:50:21Z"
 
 webs:
   Browse:
-    description: Browse shows a simple address bar and the source code of a URL.
+    description: |-
+      Browse shows an address bar and, if the query argument url is set, the source code of the page at that URL. A URL without
+      a scheme, such as example.com, is fetched over https.
     method: ANY
     route: /browse

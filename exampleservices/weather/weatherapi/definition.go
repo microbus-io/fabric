@@ -18,9 +18,10 @@ const Name = "Weather"
 const Version = 10
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `Weather is an LLM agent that answers natural-language weather questions by geocoding a location and fetching its forecast through sequential tool-calling.`
+const Description = `Weather is an example of an LLM agent that answers questions about the weather. The LLM looks up the coordinates of a place, and then the forecast there.`
 
-// LatLng geocodes a location name into its latitude and longitude coordinates.
+// LatLng returns the latitude and longitude of a place, given its name. Use it to find the coordinates that Forecast
+// takes.
 var LatLng = define.Function{ // MARKER: LatLng
 	Name: "LatLng",
 	Host: Hostname, Method: "ANY", Route: "/lat-lng",
@@ -38,7 +39,8 @@ type LatLngOut struct { // MARKER: LatLng
 	Lng float64 `json:"lng" jsonschema_description:"Lng is the longitude in decimal degrees"`
 }
 
-// Forecast returns the current weather forecast for a latitude/longitude coordinate.
+// Forecast returns the weather forecast at a latitude and longitude. If you have only the name of the place, find its
+// coordinates with LatLng first.
 var Forecast = define.Function{ // MARKER: Forecast
 	Name: "Forecast",
 	Host: Hostname, Method: "ANY", Route: "/forecast",
@@ -58,7 +60,8 @@ type ForecastOut struct { // MARKER: Forecast
 	PrecipitationChance int     `json:"precipitationChance" jsonschema_description:"PrecipitationChance is the chance of precipitation as a percentage from 0 to 100"`
 }
 
-// Answer runs the LLM tool-calling loop for a weather question, chaining the LatLng and Forecast tools, and returns the agent's reply.
+// Answer is the task of the AskAgent workflow. It has an LLM answer the question, with LatLng and Forecast as its
+// tools.
 var Answer = define.Task{ // MARKER: Answer
 	Name: "Answer",
 	Host: Hostname, Method: "POST", Route: ":428/answer",
@@ -75,7 +78,8 @@ type AnswerOut struct { // MARKER: Answer
 	Answer string `json:"answer"`
 }
 
-// AskAgent answers a natural-language weather question. It runs the LLM tool-calling loop as a durable workflow, letting the model geocode a location with LatLng and fetch its forecast with Forecast before composing a reply.
+// AskAgent answers a question about the weather, asked in natural language. It is a workflow in which an LLM finds the
+// coordinates of the place with LatLng and the forecast there with Forecast, and then composes the answer.
 var AskAgent = define.Workflow{ // MARKER: AskAgent
 	Name: "AskAgent",
 	Host: Hostname, Method: "GET", Route: ":428/ask-agent",
@@ -92,11 +96,9 @@ type AskAgentOut struct { // MARKER: AskAgent
 	Answer string `json:"answer" jsonschema_description:"Answer is the agent's natural-language reply"`
 }
 
-/*
-Ask runs the weather agent synchronously for a natural-language question and returns its answer. It executes
-the same tool-calling loop as the AskAgent workflow, but in a single synchronous Chat call to llm.core rather
-than as a durable workflow, giving the tour one browser-clickable endpoint.
-*/
+// Ask answers a question about the weather, asked in natural language. It runs the same agent as the AskAgent workflow
+// in a single synchronous call, so you can try it from a browser. Use AskAgent for a run that has to survive a restart,
+// or that can outlast a request.
 var Ask = define.Function{ // MARKER: Ask
 	Name: "Ask",
 	Host: Hostname, Method: "ANY", Route: "/ask",

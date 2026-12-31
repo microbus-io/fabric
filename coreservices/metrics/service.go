@@ -50,7 +50,8 @@ var (
 /*
 Service implements the metrics.core microservice.
 
-The Metrics service is a core microservice that aggregates metrics from other microservices and makes them available for collection.
+The metrics microservice collects the metrics of the other microservices into a single target for Prometheus to scrape. An
+application that pushes its metrics over OpenTelemetry does not need it.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -67,11 +68,15 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
-across replicas. A replica that fails to respond in time, or whose metrics cannot be read, is left out of the
-aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running,
-it fails with a 503.
-The secret key must be provided in an "Authorization: Bearer" header.
+Collect returns the latest metrics of all microservices in the Prometheus text exposition format, for a Prometheus server
+to scrape, merging each metric family across replicas. The "service" query argument limits it to the microservice with
+that hostname. The secret key must be provided in an "Authorization: Bearer" header if one is configured, and a wrong key
+is a 401.
+
+Only the replicas that run with the environment variable MICROBUS_PROMETHEUS_EXPORTER set to 1 have metrics to collect. A
+replica that fails to respond within 80% of the scrape timeout, or whose metrics cannot be read, is left out of the
+aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running, it
+fails with a 503.
 */
 func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Collect
 	configuredKey := svc.SecretKey()

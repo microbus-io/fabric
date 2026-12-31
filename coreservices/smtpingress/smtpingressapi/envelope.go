@@ -17,11 +17,12 @@ limitations under the License.
 package smtpingressapi
 
 /*
-Envelope is what the server that sent a message said about it, which the headers of the message need not agree with. They are
-written by its author, a Delivered-To header included, and leave out the recipients of a blind copy or a mailing list.
+Envelope is what the server that sent a message said about its delivery. The headers of the message need not agree with
+it: they are written by the author of the message, including any Delivered-To header, and do not name the recipients of
+a blind copy or a mailing list.
 
-The sender and the recipients are not verified: any client can name any address. The client's IP and TLS are what the email
-server saw.
+The sender and the recipients are not verified, since any client can name any address. The IP address and the use of TLS
+are those of the connection to the ingress, and not claims of the client.
 */
 type Envelope struct {
 	From       string   `json:"from,omitzero" jsonschema_description:"From is the address that a failure to deliver is reported to, and is empty for such a report"`

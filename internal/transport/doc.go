@@ -14,5 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package transport implements the substrate used by microservices to communicate with each other.
+/*
+Package transport carries the messages between microservices, over NATS, over the in-process short-circuit transport, or
+over both together.
+
+The connector holds one [Conn] per microservice: it opens it, subscribes handlers to subjects, sends requests and
+responses as HTTP messages, and closes it. A sent message is not acknowledged at this level. Acks, timeouts and
+fragmentation are up to the connector.
+*/
 package transport

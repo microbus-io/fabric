@@ -36,21 +36,22 @@ const Version = 357
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Calculator microservice performs simple mathematical operations.`
 
-// UsedOperators tracks the types of the arithmetic operators used.
+// UsedOperators counts the operations performed, by operator. Squaring counts as the operator ^2.
 var UsedOperators = define.Metric{ // MARKER: UsedOperators
 	Name: "UsedOperators",
 	Kind: define.Counter, Value: int(0), Labels: []string{"op"},
 	OTelName: "used_operators",
 }
 
-// SumOperations tracks the total sum of the results of all operators.
+// SumOperations is the running sum of the results of Arithmetic, by operator.
 var SumOperations = define.Metric{ // MARKER: SumOperations
 	Name: "SumOperations",
 	Kind: define.Gauge, Value: int(0), Labels: []string{"op"},
 	OTelName: "sum_operations", Observable: true,
 }
 
-// Arithmetic performs an arithmetic operation between two integers x and y given an operator op.
+// Arithmetic adds, subtracts, multiplies or divides two integers. The result of a division is an integer too, without the
+// fraction, so 7 / 2 is 3. Dividing by zero is an error, and so is an operator other than + - * /.
 var Arithmetic = define.Function{ // MARKER: Arithmetic
 	Name: "Arithmetic",
 	Host: Hostname, Method: "GET", Route: ":443/arithmetic",
@@ -90,7 +91,7 @@ type SquareOut struct { // MARKER: Square
 	Result int `json:"result" jsonschema_description:"Result is X squared"`
 }
 
-// Distance calculates the distance between two points. It demonstrates the use of the defined type Point.
+// Distance calculates the length of the straight line between two points.
 var Distance = define.Function{ // MARKER: Distance
 	Name: "Distance",
 	Host: Hostname, Method: "ANY", Route: ":443/distance",

@@ -16,9 +16,25 @@ limitations under the License.
 
 package llmapi
 
-// TurnOptions configures a single Turn invocation. Zero-valued fields fall back to provider defaults.
+/*
+TurnOptions are the options of a Turn. A field that is left at its zero value takes the default of the provider.
+
+MaxTokens limits the reply. If the reply reaches the limit, Turn returns what there is of it with the stop reason
+[StopReasonMaxTokens]. By default, Claude is given the limit of the model, and the other providers apply their own.
+
+Effort is how much the model reasons before it answers. It is sent to the provider as is, so use a level that the model
+takes:
+
+  - Claude: low, medium, high, xhigh or max
+  - ChatGPT: none, minimal, low, medium, high or xhigh
+  - Gemini: minimal, low, medium or high
+  - LiteLLM: those of the provider behind it
+
+A model may take only some of the levels of its provider, or none, and then refuses the request. ChatGPT is not sent the
+effort for a model whose name tells that it does not reason, such as gpt-4o.
+*/
 type TurnOptions struct {
-	MaxTokens   int      `json:"maxTokens,omitzero" jsonschema_description:"MaxTokens caps the response length"`
-	Temperature *float64 `json:"temperature,omitzero" jsonschema_description:"Temperature controls sampling randomness, and 0 is the least random. Leave it out for the default of the provider. Claude ignores it"`
-	Effort      string   `json:"effort,omitzero" jsonschema_description:"Effort is the reasoning-effort level, passed verbatim to the provider (Anthropic low|medium|high|xhigh|max; OpenAI none|minimal|low|medium|high|xhigh; Gemini minimal|low|medium|high; low/medium/high work on all three); empty leaves the provider default"`
+	MaxTokens   int      `json:"maxTokens,omitzero" jsonschema_description:"MaxTokens is the most tokens that the reply can have"`
+	Temperature *float64 `json:"temperature,omitzero" jsonschema_description:"Temperature is how random the answers are, and 0 is the least random. Leave it out for the default of the provider. Claude ignores it"`
+	Effort      string   `json:"effort,omitzero" jsonschema_description:"Effort is the reasoning effort, passed as is to the provider: low, medium or high, and for some models none, minimal, xhigh or max. Leave it out for the default of the provider"`
 }

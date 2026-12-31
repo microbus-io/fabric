@@ -96,26 +96,30 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Turn
 		litellmapi.Turn.Name, svc.doTurn,
 		sub.At(litellmapi.Turn.Method, litellmapi.Turn.Route),
-		sub.Description(`Turn executes a single LLM turn through the LiteLLM proxy.`),
+		sub.Description(`Turn sends a conversation to a model behind the LiteLLM proxy for a single reply, without running the tools that the
+model calls. It is meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too. The model
+is a model_name of the proxy, and is sent to it as is.`),
 		sub.Function(litellmapi.TurnIn{}, litellmapi.TurnOut{}),
 	)
 	llmapi.NewHook(svc).OnResolveProvider(svc.OnResolveProvider)                   // MARKER: OnResolveProvider
 	svc.StartTicker(litellmapi.RefreshModels.Name, 6*time.Hour, svc.RefreshModels) // MARKER: RefreshModels
 	svc.DefineConfig(                                                              // MARKER: ResponsesURL
 		litellmapi.ResponsesURL.Name,
-		cfg.Description(`ResponsesURL is the URL of the LiteLLM proxy responses endpoint.`),
+		cfg.Description(`ResponsesURL is the URL of the responses endpoint of the LiteLLM proxy.`),
 		cfg.DefaultValue(litellmapi.ResponsesURL.Default),
 		cfg.Validation(litellmapi.ResponsesURL.Validation),
 	)
 	svc.DefineConfig( // MARKER: ModelsURL
 		litellmapi.ModelsURL.Name,
-		cfg.Description(`ModelsURL is the URL of the LiteLLM proxy models-list endpoint, whose model_name entries are this provider's aliases.`),
+		cfg.Description(`ModelsURL is the URL of the list of models of the LiteLLM proxy, which tells the models that llm.core can use without
+naming this provider.`),
 		cfg.DefaultValue(litellmapi.ModelsURL.Default),
 		cfg.Validation(litellmapi.ModelsURL.Validation),
 	)
 	svc.DefineConfig( // MARKER: APIKey
 		litellmapi.APIKey.Name,
-		cfg.Description(`APIKey is the virtual key for the LiteLLM proxy.`),
+		cfg.Description(`APIKey is the virtual key for the LiteLLM proxy. Without a key, llm.core uses this provider only for a call that
+names it, which is enough for a proxy that needs no key.`),
 		cfg.Secret(),
 	)
 
@@ -183,7 +187,7 @@ func (svc *Intermediate) doTurn(w http.ResponseWriter, r *http.Request) (err err
 }
 
 /*
-ResponsesURL is the URL of the LiteLLM proxy responses endpoint.
+ResponsesURL is the URL of the responses endpoint of the LiteLLM proxy.
 */
 func (svc *Intermediate) ResponsesURL() (value string) { // MARKER: ResponsesURL
 	return svc.Config(litellmapi.ResponsesURL.Name)
@@ -195,7 +199,8 @@ func (svc *Intermediate) SetResponsesURL(value string) (err error) { // MARKER: 
 }
 
 /*
-ModelsURL is the URL of the LiteLLM proxy models-list endpoint, whose model_name entries are this provider's aliases.
+ModelsURL is the URL of the list of models of the LiteLLM proxy, which tells the models that llm.core can use without
+naming this provider.
 */
 func (svc *Intermediate) ModelsURL() (value string) { // MARKER: ModelsURL
 	return svc.Config(litellmapi.ModelsURL.Name)
@@ -207,7 +212,8 @@ func (svc *Intermediate) SetModelsURL(value string) (err error) { // MARKER: Mod
 }
 
 /*
-APIKey is the virtual key for the LiteLLM proxy.
+APIKey is the virtual key for the LiteLLM proxy. Without a key, llm.core uses this provider only for a call that
+names it, which is enough for a proxy that needs no key.
 */
 func (svc *Intermediate) APIKey() (value string) { // MARKER: APIKey
 	return svc.Config(litellmapi.APIKey.Name)

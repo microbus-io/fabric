@@ -61,7 +61,8 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 }
 
 /*
-ListFlows renders an HTML page with two tabs of flows: the open flows, and the flows closed within a window.
+ListFlows renders an HTML page with two tabs of flows: the open flows, and the flows closed within a window of 8 hours
+to 30 days. Each tab lists at most 500 flows. The workflow argument limits both to the flows of one workflow URL.
 */
 func (_c Client) ListFlows(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: ListFlows
 	if method == "" {
@@ -82,7 +83,8 @@ func (_c Client) ListFlows(ctx context.Context, method string, relativeURL strin
 }
 
 /*
-ListFlows renders an HTML page with two tabs of flows: the open flows, and the flows closed within a window.
+ListFlows renders an HTML page with two tabs of flows: the open flows, and the flows closed within a window of 8 hours
+to 30 days. Each tab lists at most 500 flows. The workflow argument limits both to the flows of one workflow URL.
 */
 func (_c MulticastClient) ListFlows(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: ListFlows
 	if method == "" {
@@ -103,7 +105,8 @@ func (_c MulticastClient) ListFlows(ctx context.Context, method string, relative
 }
 
 /*
-FlowDetail renders an HTML page with the details, DAG diagram, and step log of a flow.
+FlowDetail renders an HTML page with the details, DAG diagram, step log, input and output of a flow, and updates it while
+the flow is open. The page has the actions that apply to the flow: resume, cancel, terminate, continue or fork.
 */
 func (_c Client) FlowDetail(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: FlowDetail
 	if method == "" {
@@ -124,7 +127,8 @@ func (_c Client) FlowDetail(ctx context.Context, method string, relativeURL stri
 }
 
 /*
-FlowDetail renders an HTML page with the details, DAG diagram, and step log of a flow.
+FlowDetail renders an HTML page with the details, DAG diagram, step log, input and output of a flow, and updates it while
+the flow is open. The page has the actions that apply to the flow: resume, cancel, terminate, continue or fork.
 */
 func (_c MulticastClient) FlowDetail(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: FlowDetail
 	if method == "" {
@@ -145,7 +149,8 @@ func (_c MulticastClient) FlowDetail(ctx context.Context, method string, relativ
 }
 
 /*
-StepDetail renders an HTML page with the details of one execution step.
+StepDetail renders an HTML page with the details of one execution step, such as its input, output and error. The page
+shows the duration and the subgraph of the step, and offers to fork the flow, only if the flow argument names its flow.
 */
 func (_c Client) StepDetail(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: StepDetail
 	if method == "" {
@@ -166,7 +171,8 @@ func (_c Client) StepDetail(ctx context.Context, method string, relativeURL stri
 }
 
 /*
-StepDetail renders an HTML page with the details of one execution step.
+StepDetail renders an HTML page with the details of one execution step, such as its input, output and error. The page
+shows the duration and the subgraph of the step, and offers to fork the flow, only if the flow argument names its flow.
 */
 func (_c MulticastClient) StepDetail(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: StepDetail
 	if method == "" {
@@ -187,7 +193,8 @@ func (_c MulticastClient) StepDetail(ctx context.Context, method string, relativ
 }
 
 /*
-ListWorkflows renders an HTML page listing the workflows available in the system.
+ListWorkflows renders an HTML page with the workflows of the microservices that are running, other than those whose
+required claims the user does not satisfy.
 */
 func (_c Client) ListWorkflows(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: ListWorkflows
 	if method == "" {
@@ -208,7 +215,8 @@ func (_c Client) ListWorkflows(ctx context.Context, method string, relativeURL s
 }
 
 /*
-ListWorkflows renders an HTML page listing the workflows available in the system.
+ListWorkflows renders an HTML page with the workflows of the microservices that are running, other than those whose
+required claims the user does not satisfy.
 */
 func (_c MulticastClient) ListWorkflows(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: ListWorkflows
 	if method == "" {
@@ -229,7 +237,8 @@ func (_c MulticastClient) ListWorkflows(ctx context.Context, method string, rela
 }
 
 /*
-WorkflowDetail renders an HTML page with the structure and definition of a single workflow graph.
+WorkflowDetail renders an HTML page with the graph of a workflow, from which the workflow can be run. The path argument
+is the URL of the workflow without its https:// prefix.
 */
 func (_c Client) WorkflowDetail(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: WorkflowDetail
 	if method == "" {
@@ -250,7 +259,8 @@ func (_c Client) WorkflowDetail(ctx context.Context, method string, relativeURL 
 }
 
 /*
-WorkflowDetail renders an HTML page with the structure and definition of a single workflow graph.
+WorkflowDetail renders an HTML page with the graph of a workflow, from which the workflow can be run. The path argument
+is the URL of the workflow without its https:// prefix.
 */
 func (_c MulticastClient) WorkflowDetail(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: WorkflowDetail
 	if method == "" {
@@ -271,7 +281,8 @@ func (_c MulticastClient) WorkflowDetail(ctx context.Context, method string, rel
 }
 
 /*
-RunWorkflow renders a form to create and start a workflow with an initial state.
+RunWorkflow renders a form that runs the workflow whose URL is in the workflow argument, with an initial state in JSON or
+YAML, and then redirects to the page of the new flow.
 */
 func (_c Client) RunWorkflow(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: RunWorkflow
 	if method == "" {
@@ -292,7 +303,8 @@ func (_c Client) RunWorkflow(ctx context.Context, method string, relativeURL str
 }
 
 /*
-RunWorkflow renders a form to create and start a workflow with an initial state.
+RunWorkflow renders a form that runs the workflow whose URL is in the workflow argument, with an initial state in JSON or
+YAML, and then redirects to the page of the new flow.
 */
 func (_c MulticastClient) RunWorkflow(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: RunWorkflow
 	if method == "" {
@@ -313,7 +325,8 @@ func (_c MulticastClient) RunWorkflow(ctx context.Context, method string, relati
 }
 
 /*
-ContinueFlow renders a form to continue a completed flow with additional state.
+ContinueFlow renders a form that continues the completed flow whose key is in the flow argument, with additional state in
+JSON or YAML, and then redirects to the page of the new flow.
 */
 func (_c Client) ContinueFlow(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: ContinueFlow
 	if method == "" {
@@ -334,7 +347,8 @@ func (_c Client) ContinueFlow(ctx context.Context, method string, relativeURL st
 }
 
 /*
-ContinueFlow renders a form to continue a completed flow with additional state.
+ContinueFlow renders a form that continues the completed flow whose key is in the flow argument, with additional state in
+JSON or YAML, and then redirects to the page of the new flow.
 */
 func (_c MulticastClient) ContinueFlow(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: ContinueFlow
 	if method == "" {
@@ -355,7 +369,8 @@ func (_c MulticastClient) ContinueFlow(ctx context.Context, method string, relat
 }
 
 /*
-ResumeFlow renders a form to resume an interrupted flow with a resume payload.
+ResumeFlow renders a form that resumes the interrupted flow whose key is in the flow argument, with a resume payload in
+JSON or YAML, and then redirects to the page of the flow.
 */
 func (_c Client) ResumeFlow(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: ResumeFlow
 	if method == "" {
@@ -376,7 +391,8 @@ func (_c Client) ResumeFlow(ctx context.Context, method string, relativeURL stri
 }
 
 /*
-ResumeFlow renders a form to resume an interrupted flow with a resume payload.
+ResumeFlow renders a form that resumes the interrupted flow whose key is in the flow argument, with a resume payload in
+JSON or YAML, and then redirects to the page of the flow.
 */
 func (_c MulticastClient) ResumeFlow(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: ResumeFlow
 	if method == "" {
@@ -397,7 +413,8 @@ func (_c MulticastClient) ResumeFlow(ctx context.Context, method string, relativ
 }
 
 /*
-ForkFromStep renders a form to fork a terminal flow from a specific recorded step into a new flow with optional state overrides.
+ForkFromStep renders a form that forks a closed flow from the step whose key is in the step argument, with optional state
+overrides in JSON or YAML, and then redirects to the page of the new flow.
 */
 func (_c Client) ForkFromStep(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: ForkFromStep
 	if method == "" {
@@ -418,7 +435,8 @@ func (_c Client) ForkFromStep(ctx context.Context, method string, relativeURL st
 }
 
 /*
-ForkFromStep renders a form to fork a terminal flow from a specific recorded step into a new flow with optional state overrides.
+ForkFromStep renders a form that forks a closed flow from the step whose key is in the step argument, with optional state
+overrides in JSON or YAML, and then redirects to the page of the new flow.
 */
 func (_c MulticastClient) ForkFromStep(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: ForkFromStep
 	if method == "" {
@@ -439,7 +457,8 @@ func (_c MulticastClient) ForkFromStep(ctx context.Context, method string, relat
 }
 
 /*
-PollFlow returns a JSON status payload driving the FlowDetail live-update progress bar.
+PollFlow tells the page of FlowDetail when to redraw. It responds in JSON as soon as the flow in the flow argument differs
+from the fingerprint in the since argument or is closed, or after about 15 seconds.
 */
 func (_c Client) PollFlow(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: PollFlow
 	return _c.svc.Request(
@@ -453,7 +472,8 @@ func (_c Client) PollFlow(ctx context.Context, relativeURL string) (res *http.Re
 }
 
 /*
-PollFlow returns a JSON status payload driving the FlowDetail live-update progress bar.
+PollFlow tells the page of FlowDetail when to redraw. It responds in JSON as soon as the flow in the flow argument differs
+from the fingerprint in the since argument or is closed, or after about 15 seconds.
 */
 func (_c MulticastClient) PollFlow(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: PollFlow
 	return _c.svc.Publish(
@@ -467,7 +487,8 @@ func (_c MulticastClient) PollFlow(ctx context.Context, relativeURL string) iter
 }
 
 /*
-TaskDetail renders an HTML page with the metadata of a single task in a workflow graph.
+TaskDetail renders an HTML page with the URL and description of a task of a workflow. The workflow argument is the URL of
+the workflow, and the task argument is the name of the task in its graph.
 */
 func (_c Client) TaskDetail(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: TaskDetail
 	if method == "" {
@@ -488,7 +509,8 @@ func (_c Client) TaskDetail(ctx context.Context, method string, relativeURL stri
 }
 
 /*
-TaskDetail renders an HTML page with the metadata of a single task in a workflow graph.
+TaskDetail renders an HTML page with the URL and description of a task of a workflow. The workflow argument is the URL of
+the workflow, and the task argument is the name of the task in its graph.
 */
 func (_c MulticastClient) TaskDetail(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: TaskDetail
 	if method == "" {
@@ -509,7 +531,8 @@ func (_c MulticastClient) TaskDetail(ctx context.Context, method string, relativ
 }
 
 /*
-Dashboard renders an HTML page with operator dashboards for flows and workflows.
+Dashboard renders an HTML page with charts of the flows of the last 8 or 24 hours: their statuses, their errors, and
+how often and how long their tasks ran.
 */
 func (_c Client) Dashboard(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Dashboard
 	if method == "" {
@@ -530,7 +553,8 @@ func (_c Client) Dashboard(ctx context.Context, method string, relativeURL strin
 }
 
 /*
-Dashboard renders an HTML page with operator dashboards for flows and workflows.
+Dashboard renders an HTML page with charts of the flows of the last 8 or 24 hours: their statuses, their errors, and
+how often and how long their tasks ran.
 */
 func (_c MulticastClient) Dashboard(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Dashboard
 	if method == "" {
@@ -551,7 +575,7 @@ func (_c MulticastClient) Dashboard(ctx context.Context, method string, relative
 }
 
 /*
-Assets serves the bespa CSS and JavaScript assets at /bespa/.
+Assets serves the CSS and JavaScript of the pages, at /bespa/ of the HTTP ingress.
 */
 func (_c Client) Assets(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: Assets
 	return _c.svc.Request(
@@ -565,7 +589,7 @@ func (_c Client) Assets(ctx context.Context, relativeURL string) (res *http.Resp
 }
 
 /*
-Assets serves the bespa CSS and JavaScript assets at /bespa/.
+Assets serves the CSS and JavaScript of the pages, at /bespa/ of the HTTP ingress.
 */
 func (_c MulticastClient) Assets(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: Assets
 	return _c.svc.Publish(

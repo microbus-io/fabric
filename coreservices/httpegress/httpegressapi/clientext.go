@@ -63,8 +63,15 @@ func checkHost(req *http.Request) (err error) {
 	return nil
 }
 
-// Get makes a GET request to a URL, respecting the timeout set in the context.
-// A larger response than the egress relays by default needs the option described in [Client.Do].
+/*
+Get makes a GET request to a URL outside the application and returns the response, whatever its status. The deadline of
+ctx bounds the request. The errors are those that [Client.Do] describes.
+
+A response whose body is larger than the MaxResponseSize config of the egress, 4MB by default, is refused with a 502 error.
+To set another limit, in bytes, give the client the header Max-Response-Size as an option:
+
+	client := httpegressapi.NewClient(svc).WithOptions(pub.Header("Max-Response-Size", strconv.Itoa(500<<20))) // 500MB
+*/
 func (c Client) Get(ctx context.Context, url string) (resp *http.Response, err error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -74,8 +81,18 @@ func (c Client) Get(ctx context.Context, url string) (resp *http.Response, err e
 	return resp, errors.Trace(err)
 }
 
-// Post makes a POST request to a URL, respecting the timeout set in the context.
-// A larger response than the egress relays by default needs the option described in [Client.Do].
+/*
+Post makes a POST request to a URL outside the application and returns the response, whatever its status. The deadline of
+ctx bounds the request. The errors are those that [Client.Do] describes.
+
+The body can be nil, or an io.Reader, []byte or string, which are sent as they are. [url.Values] are sent as form data,
+and any other type as JSON. If contentType is empty, the Content-Type header is set to match the body.
+
+A response whose body is larger than the MaxResponseSize config of the egress, 4MB by default, is refused with a 502 error.
+To set another limit, in bytes, give the client the header Max-Response-Size as an option:
+
+	client := httpegressapi.NewClient(svc).WithOptions(pub.Header("Max-Response-Size", strconv.Itoa(500<<20))) // 500MB
+*/
 func (c Client) Post(ctx context.Context, url string, contentType string, body any) (resp *http.Response, err error) {
 	req, err := http.NewRequest(http.MethodPost, url, nil)
 	if err != nil {
@@ -93,26 +110,34 @@ func (c Client) Post(ctx context.Context, url string, contentType string, body a
 }
 
 /*
-Do makes a request to a URL, respecting the timeout set in the context.
+Do makes a request to a URL outside the application and returns the response, whatever its status. The deadline of ctx
+bounds the request. The context of the request itself is ignored.
+
+If there is no response to return, Do returns an error. Its status tells the usual causes apart:
+  - 400 if the request is not valid, such as one whose URL is neither http nor https.
+  - 403 if the destination is not public, such as a private or loopback address. The LOCAL and TESTING deployments allow
+    these destinations.
+  - 404 with the fault code undelivered if the egress is not in the application.
+  - 502 if the destination cannot be reached, or the egress refuses its response, such as one that is too large.
+  - 504 if the time runs out. The destination may have done the work.
 
 A response whose body is larger than the MaxResponseSize config of the egress, 4MB by default, is refused with a 502. To
-get a larger one, or to refuse a smaller one, set the header Max-Response-Size of the request to the limit, in bytes. It is
-not sent to the destination:
+get a larger one, or to refuse a smaller one, set the header Max-Response-Size of the request to the limit, in bytes. It
+is not sent to the destination:
 
 	req.Header.Set("Max-Response-Size", strconv.Itoa(500<<20)) // 500MB
 
-[Client.Get] and [Client.Post] take it as an option of the client:
+The response is held in memory whole, so you do not have to close its body. It is refused with a 502 also when it does
+not fit the memory that the egress has for all responses. Fetch a very large file in parts, with the Range header, if the
+destination supports it.
 
-	client := httpegressapi.NewClient(svc).WithOptions(pub.Header("Max-Response-Size", strconv.Itoa(500<<20)))
+The headers of the bus, such as those that begin with Microbus-, are not sent to the destination. All others are,
+including Cookie and Authorization, so remove these if you pass on the headers of an incoming request.
 
-The response is held in memory whole, and refused with a 502 also when it does not fit the memory that the egress has for
-all responses. Fetch a very large file in parts, with the Range header, if the destination supports it.
-
-As with [http.Client], the ContentLength of the response to a HEAD request is the length that its Content-Length
-header declares, that of the representation the server selected, compressed if its Content-Encoding says so, or -1
-when it declares none.
-Unlike with [http.Client], the Host of the request must be empty or that of its URL, and the response has neither its
-Request nor its Trailer set.
+As with [http.Client], redirects are followed, and the ContentLength of the response to a HEAD request is the length that
+its Content-Length header declares, or -1 if it declares none. That length is of the compressed body if the response has
+a Content-Encoding. Unlike with [http.Client], the Host of the request must be empty or that of its URL, and the
+response has neither its Request nor its Trailer set.
 */
 func (c Client) Do(ctx context.Context, req *http.Request) (resp *http.Response, err error) {
 	err = checkHost(req)

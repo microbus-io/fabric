@@ -77,7 +77,7 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 }
 
 /*
-Hello prints a greeting.
+Hello prints a greeting to the name in the name query argument, or to the World if there is none.
 */
 func (_c Client) Hello(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Hello
 	if method == "" {
@@ -98,7 +98,7 @@ func (_c Client) Hello(ctx context.Context, method string, relativeURL string, b
 }
 
 /*
-Hello prints a greeting.
+Hello prints a greeting to the name in the name query argument, or to the World if there is none.
 */
 func (_c MulticastClient) Hello(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Hello
 	if method == "" {
@@ -119,7 +119,7 @@ func (_c MulticastClient) Hello(ctx context.Context, method string, relativeURL 
 }
 
 /*
-Echo back the incoming request in wire format.
+Echo responds with the incoming request, in the wire format of HTTP.
 */
 func (_c Client) Echo(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Echo
 	if method == "" {
@@ -140,7 +140,7 @@ func (_c Client) Echo(ctx context.Context, method string, relativeURL string, bo
 }
 
 /*
-Echo back the incoming request in wire format.
+Echo responds with the incoming request, in the wire format of HTTP.
 */
 func (_c MulticastClient) Echo(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Echo
 	if method == "" {
@@ -161,7 +161,7 @@ func (_c MulticastClient) Echo(ctx context.Context, method string, relativeURL s
 }
 
 /*
-Ping all microservices and list them.
+Ping pings all microservices, and lists the ID and hostname of each instance that responds.
 */
 func (_c Client) Ping(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Ping
 	if method == "" {
@@ -182,7 +182,7 @@ func (_c Client) Ping(ctx context.Context, method string, relativeURL string, bo
 }
 
 /*
-Ping all microservices and list them.
+Ping pings all microservices, and lists the ID and hostname of each instance that responds.
 */
 func (_c MulticastClient) Ping(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Ping
 	if method == "" {
@@ -203,7 +203,8 @@ func (_c MulticastClient) Ping(ctx context.Context, method string, relativeURL s
 }
 
 /*
-Calculator renders a UI for a calculator. The calculation operation is delegated to another microservice in order to demonstrate a call from one microservice to another.
+Calculator serves a web page with a calculator. It leaves the calculation to the calculator microservice, to
+demonstrate a call from one microservice to another.
 */
 func (_c Client) Calculator(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Calculator
 	if method == "" {
@@ -224,7 +225,8 @@ func (_c Client) Calculator(ctx context.Context, method string, relativeURL stri
 }
 
 /*
-Calculator renders a UI for a calculator. The calculation operation is delegated to another microservice in order to demonstrate a call from one microservice to another.
+Calculator serves a web page with a calculator. It leaves the calculation to the calculator microservice, to
+demonstrate a call from one microservice to another.
 */
 func (_c MulticastClient) Calculator(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Calculator
 	if method == "" {
@@ -273,7 +275,8 @@ func (_c MulticastClient) BusPNG(ctx context.Context, relativeURL string) iter.S
 }
 
 /*
-Localization prints hello in the language best matching the request's Accept-Language header.
+Localization prints hello in the language that best matches the Accept-Language header of the request, or in English
+if none does.
 */
 func (_c Client) Localization(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Localization
 	if method == "" {
@@ -294,7 +297,8 @@ func (_c Client) Localization(ctx context.Context, method string, relativeURL st
 }
 
 /*
-Localization prints hello in the language best matching the request's Accept-Language header.
+Localization prints hello in the language that best matches the Accept-Language header of the request, or in English
+if none does.
 */
 func (_c MulticastClient) Localization(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Localization
 	if method == "" {
@@ -315,7 +319,7 @@ func (_c MulticastClient) Localization(ctx context.Context, method string, relat
 }
 
 /*
-Root is the top-most root page.
+Root serves the home page of the application, at the root path of the HTTP ingress proxy.
 */
 func (_c Client) Root(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Root
 	if method == "" {
@@ -336,7 +340,7 @@ func (_c Client) Root(ctx context.Context, method string, relativeURL string, bo
 }
 
 /*
-Root is the top-most root page.
+Root serves the home page of the application, at the root path of the HTTP ingress proxy.
 */
 func (_c MulticastClient) Root(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Root
 	if method == "" {

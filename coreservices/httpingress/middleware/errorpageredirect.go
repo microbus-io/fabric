@@ -27,13 +27,17 @@ import (
 	"github.com/microbus-io/fabric/httpx"
 )
 
-// ErrorPageRedirect returns a middleware that redirects HTTP errors to an error page.
-// Only the requests of a browser that navigates to a document are redirected, as indicated by Sec-Fetch-Mode:navigate and
-// Sec-Fetch-Dest:document. A browser's request without these headers, which a browser sends only to an origin that it
-// trusts, such as over HTTPS or on localhost, is taken for such a navigation.
-// The URL of the original page is passed in the "src" parameter to the error page, which the browser requests with a GET,
-// also if the original request had a body.
-// An error of the error page itself is not redirected.
+/*
+ErrorPageRedirect returns a middleware that redirects a browser to an error page, such as a login page, when a request
+ends with the status code. The path of the error page is the external one, such as /login.example/login.
+
+Only the requests of a browser that navigates to a document are redirected, as indicated by Sec-Fetch-Mode: navigate and
+Sec-Fetch-Dest: document. A browser sends these headers only to an origin that it trusts, such as over HTTPS or on
+localhost, so a browser's request without them is taken for such a navigation.
+
+The path and query of the original page are passed in the "src" parameter to the error page, which the browser requests
+with a GET, even if the original request had a body. An error of the error page itself is not redirected.
+*/
 func ErrorPageRedirect(statusCode int, errorPagePath string) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		errorPagePath = "/" + strings.TrimLeft(errorPagePath, "/")

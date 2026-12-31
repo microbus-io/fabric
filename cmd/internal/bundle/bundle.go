@@ -14,8 +14,15 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package bundle finds the microservices of an application, and what each of them calls on the bus, from the code that
-// is built into the application.
+/*
+Package bundle finds the microservices of an application, and what each of them calls on the bus, from the code that is
+built into the application. gencreds derives the NATS permissions of each microservice from it, and gentopology the edges
+of its diagram.
+
+[Resolve] reads a whole application, and [ResolveService] a single microservice. Both run the go command, so the code must
+compile. A call that the code does not show in full is granted more broadly than what it makes, or not at all, with a
+warning in [App.Warnings] that says what to change in the code.
+*/
 package bundle
 
 import (
@@ -46,17 +53,18 @@ import (
 // App is an application: the microservices that its code creates, and what they call.
 type App struct {
 	Services []*Service        // sorted by hostname
-	Dirs     map[string]string // the directory of each package that is built into the application, by import path
-	Warnings []string          // of what may be refused, sorted
+	Dirs     map[string]string // the directory of each package built into the application but the standard library's, by import path
+	Warnings []string          // of what the code does not show or what may be refused, each after its file or file:line, sorted
 }
 
-// Service is a microservice of the application.
+// Service is a microservice of the application. Packages with the same hostname, such as a microservice and a stand-in for
+// it, make one Service, which names the first of them by import path and has the calls of all.
 type Service struct {
 	Hostname string
 	Package  string           // the import path of its package
 	Dir      string           // the absolute path of its directory
 	Manifest *schema.Manifest // its manifest.yaml
-	Calls    []Call           // what it does on the bus, in the order of their positions
+	Calls    []Call           // what it does on the bus, in the order of their positions, without repeats
 }
 
 // The kinds of a call.
@@ -69,13 +77,13 @@ const (
 
 // Call is something that a microservice does on the bus.
 type Call struct {
-	Kind    string
-	Host    string // the hostname that the route is resolved against, or * for any
-	ForHost string // the ForHost of a client: empty for none, * for one that is not a literal, or the literal
-	Method  string // such as GET, or ANY
-	Route   string // as definition.go writes it, such as /path, :444/path or //host/path; * for any port and path
-	API     string // the import path of the *api package of the endpoint, or empty for a URL
-	Pos     string // file:line
+	Kind    string // Publish, Hook, Subscribe or Subgraph
+	Host    string // the hostname that the route is resolved against, * for any, or empty for the microservice's own if Subscribe
+	ForHost string // the hostname that ForHost of a client sets in place of Host: empty for none, or * if it is not a literal
+	Method  string // such as GET, or ANY, also if the code does not show it
+	Route   string // such as /path, :444/path or //host/path; * for any path on any port other than :127 and :666
+	API     string // the import path of the *api package of the endpoint, or empty for a URL or a subscription
+	Pos     string // file:line, relative to the main module, or after the import path of the package if it is in another module
 }
 
 // frameworkModule is the module of Microbus.
@@ -100,9 +108,17 @@ type goPackage struct {
 	}
 }
 
-// Resolve returns the application whose main package is in the directory of mainGo. Its microservices are those whose
-// NewService the code that it can run uses. The packages are listed with the go command, so an application has only the
-// code that is built into it, for the system and the build tags that the go command is given in its environment.
+/*
+Resolve returns the application whose main package is in the directory of the file mainGo. Its microservices are those
+whose NewService the code that the application can run uses. One that is made in another way, such as with NewMock, is left
+out without a warning.
+
+Resolve lists the packages with the go command, so the application has only the code that is built into it, for the system
+and the build tags that GOOS, GOARCH and GOFLAGS set in the environment. Set them as the deployment does.
+
+It is an error if the code does not compile, if the application has no microservices, or if one of them has no valid
+manifest.yaml. What the code does not show is a warning in [App.Warnings], and not an error.
+*/
 func Resolve(mainGo string) (*App, error) {
 	abs, err := filepath.Abs(mainGo)
 	if err != nil {
@@ -115,7 +131,9 @@ func Resolve(mainGo string) (*App, error) {
 	return resolve(filepath.Dir(abs), false)
 }
 
-// ResolveService returns the microservice in dir as an application of its own.
+// ResolveService returns the microservice in dir as an application of its own. The dir must be that of the package of a
+// microservice. The calls are those of its own code and of the packages that it imports: calls that other code makes with
+// the microservice, such as the code of a main.go, are left out.
 func ResolveService(dir string) (*App, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {

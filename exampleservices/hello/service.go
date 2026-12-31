@@ -43,7 +43,8 @@ var (
 /*
 Service implements the hello.example microservice.
 
-The Hello microservice demonstrates the various capabilities of a microservice.
+Hello is an example that shows many of the features of a microservice in one place, such as configs, web endpoints, a
+ticker, and a call to another microservice.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -63,7 +64,7 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-Hello prints a greeting.
+Hello prints a greeting to the name in the name query argument, or to the World if there is none.
 */
 func (svc *Service) Hello(w http.ResponseWriter, r *http.Request) error { // MARKER: Hello
 	// If a name is provided, add a personal touch
@@ -84,7 +85,7 @@ func (svc *Service) Hello(w http.ResponseWriter, r *http.Request) error { // MAR
 }
 
 /*
-Echo back the incoming request in wire format.
+Echo responds with the incoming request, in the wire format of HTTP.
 */
 func (svc *Service) Echo(w http.ResponseWriter, r *http.Request) error { // MARKER: Echo
 	// Prevent the http package from serializing Go-http-client/1.1 as the user-agent
@@ -97,7 +98,7 @@ func (svc *Service) Echo(w http.ResponseWriter, r *http.Request) error { // MARK
 }
 
 /*
-Ping all microservices and list them.
+Ping pings all microservices, and lists the ID and hostname of each instance that responds.
 */
 func (svc *Service) Ping(w http.ResponseWriter, r *http.Request) error { // MARKER: Ping
 	var buf bytes.Buffer
@@ -122,7 +123,8 @@ func (svc *Service) Ping(w http.ResponseWriter, r *http.Request) error { // MARK
 }
 
 /*
-Calculator renders a UI for a calculator. The calculation operation is delegated to another microservice in order to demonstrate a call from one microservice to another.
+Calculator serves a web page with a calculator. It leaves the calculation to the calculator microservice, to
+demonstrate a call from one microservice to another.
 */
 func (svc *Service) Calculator(w http.ResponseWriter, r *http.Request) error { // MARKER: Calculator
 	var buf bytes.Buffer
@@ -173,7 +175,7 @@ func (svc *Service) Calculator(w http.ResponseWriter, r *http.Request) error { /
 		if err != nil {
 			return errors.New("y must be an integer", http.StatusBadRequest)
 		}
-		// Call the calculator service using its client
+		// Call the calculator microservice using its client
 		_, _, _, result, err := calculatorapi.NewClient(svc).Arithmetic(r.Context(), xx, op, yy)
 		if err != nil {
 			buf.WriteString(html.EscapeString(err.Error()))
@@ -193,7 +195,7 @@ func (svc *Service) Calculator(w http.ResponseWriter, r *http.Request) error { /
 }
 
 /*
-TickTock is executed every 10 seconds.
+TickTock writes a message to the log every 10 seconds.
 */
 func (svc *Service) TickTock(ctx context.Context) error { // MARKER: TickTock
 	svc.LogInfo(ctx, "Ticktock")
@@ -208,7 +210,8 @@ func (svc *Service) BusPNG(w http.ResponseWriter, r *http.Request) (err error) {
 }
 
 /*
-Localization prints hello in the language best matching the request's Accept-Language header.
+Localization prints hello in the language that best matches the Accept-Language header of the request, or in English
+if none does.
 */
 func (svc *Service) Localization(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Localization
 	hello, err := svc.LoadResString(r.Context(), "Hello")
@@ -220,7 +223,7 @@ func (svc *Service) Localization(w http.ResponseWriter, r *http.Request) (err er
 }
 
 /*
-Root is the top-most root page.
+Root serves the home page of the application, at the root path of the HTTP ingress proxy.
 */
 func (svc *Service) Root(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Root
 	w.Write([]byte(`<html><body><h1>Microbus</h1></body></html>`))

@@ -24,7 +24,9 @@ import (
 	"github.com/microbus-io/fabric/connector"
 )
 
-// Timeout returns a middleware that applies a timeout to the request.
+// Timeout returns a middleware that limits the time that the rest of the chain has for a request, by the deadline of the
+// request's context. An earlier deadline stays in effect. A budget of zero or less sets no limit. In the default chain of
+// the ingress, the budget starts once the body of the request was read.
 func Timeout(budget func() time.Duration) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) (err error) {

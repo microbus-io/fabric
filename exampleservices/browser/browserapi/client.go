@@ -77,7 +77,8 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 }
 
 /*
-Browse shows a simple address bar and the source code of a URL.
+Browse shows an address bar and, if the query argument url is set, the source code of the page at that URL. A URL without
+a scheme, such as example.com, is fetched over https.
 */
 func (_c Client) Browse(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Browse
 	if method == "" {
@@ -98,7 +99,8 @@ func (_c Client) Browse(ctx context.Context, method string, relativeURL string, 
 }
 
 /*
-Browse shows a simple address bar and the source code of a URL.
+Browse shows an address bar and, if the query argument url is set, the source code of the page at that URL. A URL without
+a scheme, such as example.com, is fetched over https.
 */
 func (_c MulticastClient) Browse(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Browse
 	if method == "" {

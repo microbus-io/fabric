@@ -36,7 +36,8 @@ var (
 /*
 Service implements the eventsource.example microservice.
 
-The event source microservice fires events that are caught by the event sink microservice.
+EventSource is an example of a microservice that fires events. It fires one before and one after a user registers, for
+other microservices to react to.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -56,7 +57,7 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-Register attempts to register a new user.
+Register registers a new user by email, unless an event sink blocks the registration.
 */
 func (svc *Service) Register(ctx context.Context, email string) (allowed bool, err error) { // MARKER: Register
 	// Trigger a synchronous event to check if any event sink blocks the registration.
@@ -74,7 +75,8 @@ func (svc *Service) Register(ctx context.Context, email string) (allowed bool, e
 	// OK to register the user
 	// ...
 
-	// Trigger an asynchronous fire-and-forget event to inform all event sinks of the new registration
+	// Trigger an asynchronous fire-and-forget event to inform all event sinks of the new registration.
+	// The ctx of this handler ends when it returns, so use the one that svc.Go provides.
 	svc.Go(ctx, func(ctx context.Context) (err error) {
 		eventsourceapi.NewMulticastTrigger(svc).OnRegistered(ctx, email)
 		return nil

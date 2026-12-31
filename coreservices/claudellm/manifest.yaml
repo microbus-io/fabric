@@ -17,41 +17,53 @@
 general:
   name: ClaudeLLM
   hostname: claude.llm.core
-  description: The Claude LLM provider microservice implements the Turn endpoint for the Anthropic Claude API.
+  description: The Claude LLM provider microservice lets llm.core converse with the Claude models of Anthropic, through the Claude Messages API.
   package: github.com/microbus-io/fabric/coreservices/claudellm
-  modifiedAt: "2026-07-02T11:40:06Z"
+  modifiedAt: "2026-12-31T02:45:44Z"
 
 configs:
   MessagesURL:
     signature: MessagesURL() (value string)
-    description: MessagesURL is the URL of the Claude messages endpoint.
+    description: MessagesURL is the URL of the messages endpoint of the Claude API.
     validation: url
     default: https://api.anthropic.com/v1/messages
   ModelsURL:
     signature: ModelsURL() (value string)
-    description: ModelsURL is the URL of the Claude models-list endpoint, used to refresh the alias table with the current catalog.
+    description: |-
+      ModelsURL is the URL of the list of models of the Claude API, which tells the current models that the tiers and the
+      aliases stand for.
     validation: url
     default: https://api.anthropic.com/v1/models
   APIKey:
     signature: APIKey() (value string)
-    description: APIKey is the API key for the Claude API.
+    description: APIKey is the API key for the Claude API. Without a key, llm.core uses this provider only for a call that names it.
     secret: true
 
 functions:
   Turn:
     signature: Turn(model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage)
-    description: Turn executes a single LLM turn using the Claude provider.
+    description: |-
+      Turn sends a conversation to a Claude model for a single reply, without running the tools that the model calls. It is
+      meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too. The temperature is ignored.
+      Without a limit of tokens, the reply can be as long as the model allows, or 128,000 tokens if that is not known.
     method: POST
     route: :444/turn
 
 inboundEvents:
   OnResolveProvider:
     signature: OnResolveProvider(model string) (ok bool)
-    description: OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. This provider answers ok=true when it holds an API key and its catalog recognizes the model.
+    description: |-
+      OnResolveProvider is fired by llm.core to find a provider for a model, if the call does not name one. This provider
+      answers ok=true if it has an API key and recognizes the model, which is a tier (fast, default or smart), an alias
+      (claude-opus-latest, claude-sonnet-latest, claude-haiku-latest or claude-fable-latest), or any other name that starts
+      with claude-. A tier is recognized only if Anthropic lists a model for it. To use any other model, name this provider in
+      the call.
     package: github.com/microbus-io/fabric/coreservices/llm/llmapi
 
 tickers:
   RefreshModels:
     signature: RefreshModels()
-    description: RefreshModels periodically repopulates the model alias table from the Claude models-list API.
+    description: |-
+      RefreshModels periodically updates the models that the tiers and the aliases stand for from the list of models of the
+      Claude API. If that fails, the earlier ones stay in use.
     interval: 6h

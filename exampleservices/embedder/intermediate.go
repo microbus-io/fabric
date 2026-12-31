@@ -97,7 +97,9 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Embed
 		embedderapi.Embed.Name, svc.doEmbed,
 		sub.At(embedderapi.Embed.Method, embedderapi.Embed.Route),
-		sub.Description(`Embed returns the sentence-embedding vector for the input text.`),
+		sub.Description(`Embed returns the sentence embedding of a text, a vector that represents its meaning. Use it to search or group texts
+by meaning. To compare two texts, use Similarity instead. Embed is available once Python is initialized on the demo
+page.`),
 		sub.Manual(),
 		sub.Tag(embedderapi.Embed.Tags...),
 		sub.Function(embedderapi.EmbedIn{}, embedderapi.EmbedOut{}),
@@ -105,7 +107,8 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Similarity
 		embedderapi.Similarity.Name, svc.doSimilarity,
 		sub.At(embedderapi.Similarity.Method, embedderapi.Similarity.Route),
-		sub.Description(`Similarity returns the cosine similarity between the embeddings of strings a and b.`),
+		sub.Description(`Similarity returns how close two texts are in meaning, as the cosine similarity of their embeddings. A higher score
+means that they are closer. Similarity is available once Python is initialized on the demo page.`),
 		sub.Manual(),
 		sub.Tag(embedderapi.Similarity.Tags...),
 		sub.Function(embedderapi.SimilarityIn{}, embedderapi.SimilarityOut{}),
@@ -113,33 +116,29 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Demo
 		embedderapi.Demo.Name, svc.Demo,
 		sub.At(embedderapi.Demo.Method, embedderapi.Demo.Route),
-		sub.Description(`Demo serves the interactive demo page for the embedder.`),
+		sub.Description(`Demo serves a web page on which to initialize Python and try out Embed and Similarity.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: DemoInit
 		embedderapi.DemoInit.Name, svc.DemoInit,
 		sub.At(embedderapi.DemoInit.Method, embedderapi.DemoInit.Route),
-		sub.Description(`DemoInit kicks off Python venv allocation in the background. It is idempotent: a second call while
-initialization is pending or already ready returns the current status without restarting.`),
+		sub.Description(`DemoInit starts Python in the background and responds with the status, without waiting for Python to be ready. If
+Python is starting or ready already, DemoInit only responds with the status. Call it again to retry a start that
+failed.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: DemoStatus
 		embedderapi.DemoStatus.Name, svc.DemoStatus,
 		sub.At(embedderapi.DemoStatus.Method, embedderapi.DemoStatus.Route),
-		sub.Description(`DemoStatus is a long-poll endpoint reporting venv initialization status and tailed logs. The client
-passes its last-seen ETag via If-None-Match; the server snapshots the current status and logs, hashes
-them into an ETag, and:
-  - returns 200 with the new ETag and body if the snapshot differs;
-  - holds the connection (polling every 500ms) until the snapshot changes;
-  - returns 204 No Content when the request is within ~1s of its deadline without any change, so the
-    client can immediately re-issue the request with the same ETag.
-
-A fresh client (no If-None-Match) gets the current snapshot back on the first iteration.`),
+		sub.Description(`DemoStatus reports the status of Python and its latest output, as a long poll. Send the ETag of the last response in
+the If-None-Match header, and DemoStatus waits for a change before it responds. If nothing changes, it responds with
+a 204 shortly before the request times out, and the client can ask again. Without the header, it responds at once.`),
 		sub.Web(),
 	)
 	svc.DefineConfig( // MARKER: MaxWorkers
 		embedderapi.MaxWorkers.Name,
-		cfg.Description(`MaxWorkers caps how many calls into the Python venv may run concurrently.`),
+		cfg.Description(`MaxWorkers is the most calls to Python that each replica of the microservice runs at the same time. Other calls wait
+for their turn. A change takes effect when the microservice restarts.`),
 		cfg.DefaultValue(embedderapi.MaxWorkers.Default),
 		cfg.Validation(embedderapi.MaxWorkers.Validation),
 	)
@@ -219,7 +218,8 @@ func (svc *Intermediate) doSimilarity(w http.ResponseWriter, r *http.Request) (e
 }
 
 /*
-MaxWorkers caps how many calls into the Python venv may run concurrently.
+MaxWorkers is the most calls to Python that each replica of the microservice runs at the same time. Other calls wait
+for their turn. A change takes effect when the microservice restarts.
 */
 func (svc *Intermediate) MaxWorkers() (value int) { // MARKER: MaxWorkers
 	_val := svc.Config(embedderapi.MaxWorkers.Name)

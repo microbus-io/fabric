@@ -25,9 +25,10 @@ import (
 	"github.com/microbus-io/errors"
 )
 
-// NormalizeClaims returns the claims of a token as those who read the token decode them from JSON. It returns a 400 if
-// the claims are not an object, or if one of them holds a number of magnitude 2^53 or more, which a reader would round.
-// Nil claims are an empty object.
+// NormalizeClaims returns the claims of a token as those who read the token decode them from JSON: all numbers are of type
+// float64, for one. It returns an error with status 400 if the claims are not an object, or if one of them holds a number of
+// magnitude 2^53 or more, which a reader might round. Claims that cannot be encoded as JSON are an error with status 500.
+// Nil claims are an empty object. The claims that are passed in are not modified.
 func NormalizeClaims(claims any) (normalized map[string]any, err error) {
 	b, err := json.Marshal(claims, jsonv1.FormatDurationAsNano(true))
 	if err != nil {

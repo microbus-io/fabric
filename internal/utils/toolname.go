@@ -30,7 +30,11 @@ const maxNameLen = 24
 // ToolName returns the name an endpoint is presented under as an LLM tool: the endpoint's name followed by an
 // underscore and a 12-digit hash of its method and canonical URL, e.g. Arithmetic_770e749299d7 for Arithmetic at
 // POST calculator.example:443/arithmetic. The canonical URL is host:port/route, as in the path keys of an OpenAPI
-// document. The endpoint's name is trimmed to 24 characters, so a tool name is at most 37 characters long.
+// document. The method may be in any case.
+//
+// In the endpoint's name, a character other than an ASCII letter, a digit, an underscore or a hyphen becomes underscores, one
+// for each of its bytes, and a name that does not start with a letter gets an X in front. The result is trimmed to 24
+// characters, so a tool name is at most 37 characters long.
 func ToolName(name string, method string, canonicalURL string) string {
 	sum := sha256.Sum256([]byte(strings.ToUpper(method) + " " + canonicalURL))
 	suffix := "_" + hex.EncodeToString(sum[:6])
@@ -53,12 +57,13 @@ func ToolName(name string, method string, canonicalURL string) string {
 	return prefix + suffix
 }
 
-// ToolNames records the operation each tool name stands for, by method and canonical URL.
+// ToolNames records the operation each tool name stands for, by method and canonical URL. Create one with make or a literal,
+// and guard it with a lock if goroutines share it.
 type ToolNames map[string]string
 
 // Claim records that a tool name stands for the operation at method and canonicalURL. It reports whether the name is
-// new, and returns an error if the name already stands for a different operation, which only a collision of the hash
-// in two names whose trimmed endpoint names are equal can cause.
+// new, and returns an error if the name already stands for a different operation. For names that [ToolName] returns, that
+// takes two endpoints with the same trimmed name and the same hash.
 func (tn ToolNames) Claim(name string, method string, canonicalURL string) (bool, error) {
 	op := strings.ToUpper(method) + " " + canonicalURL
 	other, ok := tn[name]

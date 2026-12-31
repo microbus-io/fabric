@@ -85,36 +85,37 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Login
 		loginapi.Login.Name, svc.Login,
 		sub.At(loginapi.Login.Method, loginapi.Login.Route),
-		sub.Description(`Login renders a simple login screen that authenticates a user.
-Known users are hardcoded as "admin", "manager" and "user".
-The password is "password".`),
+		sub.Description(`Login renders a login form, and signs the user in when the form is submitted with valid credentials. It keeps the bearer
+token of the user in a cookie, and redirects to the path in the src argument, or to Welcome if there is none or it leads
+to another site. The known users are admin@example.com, manager@example.com and user@example.com, all with the password
+"password".`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Logout
 		loginapi.Logout.Name, svc.Logout,
 		sub.At(loginapi.Logout.Method, loginapi.Logout.Route),
-		sub.Description(`Logout renders a page that logs out the user.`),
+		sub.Description(`Logout signs the user out by removing the cookie with the bearer token, and redirects to Login.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Welcome
 		loginapi.Welcome.Name, svc.Welcome,
 		sub.At(loginapi.Welcome.Method, loginapi.Welcome.Route),
-		sub.Description(`Welcome renders a page that is shown to the user after a successful login.
-Rendering is adjusted based on the user's roles.`),
+		sub.Description(`Welcome renders the page that the user sees after signing in, with the claims and the roles of the user. It requires any
+of the three roles.`),
 		sub.RequiredClaims(loginapi.Welcome.RequiredClaims),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: AdminOnly
 		loginapi.AdminOnly.Name, svc.AdminOnly,
 		sub.At(loginapi.AdminOnly.Method, loginapi.AdminOnly.Route),
-		sub.Description(`AdminOnly is only accessible by admins.`),
+		sub.Description(`AdminOnly renders a page that only admins can open.`),
 		sub.RequiredClaims(loginapi.AdminOnly.RequiredClaims),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: ManagerOnly
 		loginapi.ManagerOnly.Name, svc.ManagerOnly,
 		sub.At(loginapi.ManagerOnly.Method, loginapi.ManagerOnly.Route),
-		sub.Description(`ManagerOnly is only accessible by managers.`),
+		sub.Description(`ManagerOnly renders a page that only managers can open.`),
 		sub.RequiredClaims(loginapi.ManagerOnly.RequiredClaims),
 		sub.Web(),
 	)

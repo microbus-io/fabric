@@ -26,7 +26,8 @@ import (
 )
 
 /*
-OnRoute returns a middleware that applies the conditional middleware only for URL paths that match the predicate.
+OnRoute returns a middleware that applies the conditional middleware only to requests whose URL path matches the
+predicate. Other requests skip it.
 The path of a request starts with the internal hostname, in lowercase and without the default port, such as
 /my.example/path, however the client wrote it.
 
@@ -47,8 +48,9 @@ func OnRoute(applyToPath func(path string) bool, conditional Middleware) Middlew
 }
 
 /*
-OnRoutePrefix returns a middleware that applies the conditional middleware only for URL paths that start with the prefix.
-As with [OnRoute], do not rely on a match for access control.
+OnRoutePrefix returns a middleware that applies the conditional middleware only to requests whose URL path starts with
+the prefix. The path starts with the internal hostname, such as /my.example/path. Do not rely on a match for access
+control, since a client may reach the endpoint by another path. Protect an endpoint with requiredClaims.
 
 	httpIngress.Middleware().Append("PrivateImages", middleware.OnRoutePrefix("/images/", middleware.CacheControl("private")))
 */
@@ -62,8 +64,10 @@ func OnRoutePrefix(pathPrefix string, conditional Middleware) Middleware {
 	}, conditional)
 }
 
-// OnRouteRegex returns a middleware that applies the conditional middleware only for URL paths that match the regexp.
-// As with [OnRoute], do not rely on a match for access control.
+// OnRouteRegex returns a middleware that applies the conditional middleware only to requests whose URL path matches the
+// regexp, anywhere in the path unless the regexp is anchored. The path starts with the internal hostname, in lowercase
+// and without the default port, such as /my.example/path. Do not rely on a match for access control, since a client may
+// reach the endpoint by another path. Protect an endpoint with requiredClaims.
 func OnRouteRegex(re *regexp.Regexp, conditional Middleware) Middleware {
 	return OnRoute(func(path string) bool {
 		return re.MatchString(path)

@@ -27,20 +27,18 @@ import (
 var _ = fmt.Stringer(QArgs{})
 
 /*
-QArgs facilitates the creation of URL query arguments for the common case where there is only
-one value per key. Values of any type are converted to a string. Keys are case-sensitive.
+QArgs builds the arguments of a URL query, for the common case where each key has a single value. A value that is not a
+string is converted with its MarshalText or String method, or else formatted as fmt.Sprint does. Keys are case-sensitive.
 
-Usage:
-
-	u := "https://example.com/path?"+QArgs{
-		"hello": "World",
+	u := "https://example.com/path?" + httpx.QArgs{
+		"hello":  "World",
 		"number": 6,
-		"id": key,
+		"id":     key,
 	}.Encode()
 */
 type QArgs map[string]any
 
-// URLValues generates a standard URL values map.
+// URLValues returns the arguments as [url.Values].
 func (q QArgs) URLValues() url.Values {
 	vals := url.Values{}
 	for k, v := range q {
@@ -51,12 +49,12 @@ func (q QArgs) URLValues() url.Values {
 	return vals
 }
 
-// Encode encodes the values into “URL encoded” form ("bar=baz&foo=quux") sorted by key.
+// Encode returns the arguments in URL-encoded form, such as "bar=baz&foo=quux", sorted by key.
 func (q QArgs) Encode() string {
 	return q.URLValues().Encode()
 }
 
-// String encodes the values into “URL encoded” form ("bar=baz&foo=quux") sorted by key.
+// String returns the arguments in URL-encoded form, as [QArgs.Encode] does.
 func (q QArgs) String() string {
 	return q.URLValues().Encode()
 }

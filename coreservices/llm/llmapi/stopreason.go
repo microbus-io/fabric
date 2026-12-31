@@ -16,17 +16,17 @@ limitations under the License.
 
 package llmapi
 
-// Normalized stop reasons returned by Turn. Each provider maps its native
-// finish_reason / stop_reason taxonomy into this set so callers branch on a
-// single vocabulary. Anything a provider returns that does not map cleanly is
-// reported as StopReasonUnknown so it surfaces as an error rather than as a
-// silent end-of-turn.
+/*
+The reasons for which a reply of an LLM ends, as Turn returns them. They are the same for all providers. Chat and
+ChatLoop return the reply after StopReasonEndTurn, StopReasonStopSequence and StopReasonRefusal, run the tools after
+StopReasonToolUse, and fail after any other.
+*/
 const (
 	StopReasonEndTurn      = "end_turn"      // Model finished naturally.
-	StopReasonToolUse      = "tool_use"      // Model returned tool calls; the caller must execute them and reissue.
-	StopReasonMaxTokens    = "max_tokens"    // Response was truncated at the token cap.
-	StopReasonStopSequence = "stop_sequence" // Model hit a configured stop string.
+	StopReasonToolUse      = "tool_use"      // Model called tools, whose results it needs in the next turn.
+	StopReasonMaxTokens    = "max_tokens"    // Reply was cut off at the limit of tokens.
+	StopReasonStopSequence = "stop_sequence" // Model reached a stop string.
 	StopReasonRefusal      = "refusal"       // Model declined to respond (content policy).
-	StopReasonPauseTurn    = "pause_turn"    // Provider-specific pause (e.g. Anthropic long-running tools).
-	StopReasonUnknown      = ""              // Provider did not report a reason, or its value did not map.
+	StopReasonPauseTurn    = "pause_turn"    // Provider paused the turn, which only Claude does.
+	StopReasonUnknown      = ""              // Provider gave no reason, or one that is not among these.
 )

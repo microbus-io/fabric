@@ -25,28 +25,29 @@ type cacheOptions struct {
 	hasMaxAge bool
 }
 
-// Option is used to customize cache operations.
+// Option customizes loading from the cache or storing in it. An option that does not apply to an operation has no effect on
+// it.
 type Option func(opts *cacheOptions)
 
-// Bump indicates whether or not a loaded element is bumped to the head of the cache, where it is the last to be evicted
-// by weight. It does not extend the life of the element.
-// Bumping is the default behavior.
-// This option is applicable to load operations.
+// Bump controls whether a loaded element is bumped to the head of the cache, where it is the last to be evicted when the
+// weight limit is exceeded. It does not extend the life of the element. The default behavior is to bump.
+// This option applies to load operations.
 func Bump(bump bool) Option {
 	return func(opts *cacheOptions) {
 		opts.Bump = bump
 	}
 }
 
-// NoBump indicates not to bump a loaded element to the head of the cache.
-// This option is applicable to load operations.
+// NoBump prevents a loaded element from being bumped to the head of the cache.
+// This option applies to load operations.
 func NoBump() Option {
 	return Bump(false)
 }
 
-// MaxAge indicates to ignore elements that were stored longer ago than this.
-// It can shorten the cache's max age but not extend it.
-// This option is applicable to load operations.
+// MaxAge indicates to discard elements that were stored longer ago than this. It can shorten the cache's max age but not
+// extend it. The load removes an element that is too old from the cache, so later loads miss it too, whatever their max
+// age. A max age of zero or less does not lift the limit: every element is then too old.
+// This option applies to load operations.
 func MaxAge(maxAge time.Duration) Option {
 	return func(opts *cacheOptions) {
 		opts.MaxAge = maxAge
@@ -54,11 +55,10 @@ func MaxAge(maxAge time.Duration) Option {
 	}
 }
 
-// Weight sets the weight of the element stored in the cache.
-// It must be 1 or greater and cannot exceed the cache's maximum weight limit.
-// The default weight is 1.
-// Elements are evicted when the total weight of all elements exceeds the cache's capacity.
-// This option is applicable to store operations.
+// Weight sets the weight of the element stored in the cache, which is 1 by default. The least recently used elements are
+// evicted when the total weight of all elements exceeds the cache's weight limit. An element that by itself weighs more
+// than the limit is not stored. A weight of zero or less is ignored.
+// This option applies to store operations.
 func Weight(weight int) Option {
 	return func(opts *cacheOptions) {
 		if weight > 0 {

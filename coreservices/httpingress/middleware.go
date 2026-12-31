@@ -27,7 +27,12 @@ import (
 	"github.com/microbus-io/fabric/internal/mem"
 )
 
-// Middleware names
+// The names of the middleware in the default chain of the ingress, in their order. Use them with the methods of the chain
+// that [Service.Middleware] returns to place middleware of your own, or to replace or delete one.
+//
+// Enter and Ready do nothing but mark a position. Middleware that you insert after Enter sees a request whose path and
+// host were admitted, before its body is read. Middleware that you insert after Ready sees a request whose body was read,
+// whose time budget is running, and whose actor is set if it has one, but no requests to open a WebSocket.
 const (
 	CharsetUTF8      = "CharsetUTF8"
 	ErrorPrinter     = "ErrorPrinter"

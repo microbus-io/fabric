@@ -17,25 +17,25 @@
 general:
   name: EventSource
   hostname: eventsource.example
-  description: The event source microservice fires events that are caught by the event sink microservice.
+  description: EventSource is an example of a microservice that fires events. It fires one before and one after a user registers, for other microservices to react to.
   package: github.com/microbus-io/fabric/exampleservices/eventsource
-  modifiedAt: "2026-06-30T01:49:25Z"
+  modifiedAt: "2026-12-31T02:51:27Z"
 
 outboundEvents:
   OnAllowRegister:
     signature: OnAllowRegister(email string) (allow bool)
-    description: OnAllowRegister is triggered before registration to check if any sink blocks it.
+    description: OnAllowRegister is fired before a user is registered, so that any event sink can block the registration.
     method: POST
     route: :417/on-allow-register
   OnRegistered:
     signature: OnRegistered(email string)
-    description: OnRegistered is triggered after successful registration.
+    description: OnRegistered is fired after a user is registered. The registration does not wait for the event sinks to handle it.
     method: POST
     route: :417/on-registered
 
 functions:
   Register:
     signature: Register(email string) (allowed bool)
-    description: Register attempts to register a new user.
+    description: Register registers a new user by email, unless an event sink blocks the registration.
     method: ANY
     route: :443/register

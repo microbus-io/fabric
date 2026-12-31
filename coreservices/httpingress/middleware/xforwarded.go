@@ -55,8 +55,8 @@ func isForwardingHeader(name string) bool {
 XForwarded returns a middleware that deletes the forwarding headers of the request: every header starting with
 X-Forwarded, Forwarded, and the headers in which common proxies pass the client's address or the host it addressed,
 such as X-Real-IP, CF-Connecting-IP and X-Original-Host. Names are matched regardless of case and of hyphens or
-underscores. Neither the middleware after it nor the microservices behind the ingress see them. The client IP travels
-in the Microbus-Client-Ip header that the ClientIP middleware sets, and links are relative.
+underscores. Neither the middleware after it nor the microservices behind the ingress see them. Place it after
+[ClientIP], which reads X-Forwarded-For and records the IP address of the client for microservices to read.
 */
 func XForwarded() Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {

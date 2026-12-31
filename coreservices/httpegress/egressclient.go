@@ -56,8 +56,8 @@ func newEgressClient(transport *http.Transport) *egressClient {
 	return c
 }
 
-// checkRedirect limits the redirects of a request to 10, as Go's default does, and removes the Referer that Go adds to one
-// that leads to another host.
+// checkRedirect stops after 10 requests in all, the first included, as Go's default does, and removes the Referer that Go
+// adds to a redirect that leads to another host.
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return errors.New("stopped after 10 redirects")

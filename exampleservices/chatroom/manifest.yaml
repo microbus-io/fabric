@@ -5,52 +5,60 @@ general:
   hostname: chatroom.example
   description: Chatroom is a chat with rooms, whose page gets the messages of its room over a WebSocket.
   package: github.com/microbus-io/fabric/exampleservices/chatroom
-  modifiedAt: "2026-12-26T23:30:39Z"
+  modifiedAt: "2026-12-31T02:50:21Z"
 
 configs:
   SQLDataSourceName:
     signature: SQLDataSourceName() (value string)
-    description: SQLDataSourceName is the connection string of the SQL database.
+    description: |-
+      SQLDataSourceName is the connection string of the SQL database. If it is empty, a LOCAL deployment keeps the messages in
+      the file local.sqlite in the working directory.
     secret: true
 
 outboundEvents:
   Message:
     signature: Message(id int, room string, user string, text string)
-    description: Message shows a message in the page, if the page is in its room. If it has no text, the page loads the message.
+    description: |-
+      Message shows a message in the page, if the page is in the room of the message. If the text is empty, the page gets the
+      message with LoadMessage.
     method: POST
     route: :435/message
   Introduce:
     signature: Introduce(room string) (user string)
-    description: Introduce returns the name of the user of the page, or no name if the page is not in the room.
+    description: Introduce asks the page for the name of its user. The page returns no name if it is not in the room.
     method: POST
     route: :435/introduce
   ShowUsers:
     signature: ShowUsers(room string, users []string)
-    description: ShowUsers shows in the page who is in a room, if the page is in it.
+    description: ShowUsers shows the names of the users in a room in the page, if the page is in that room.
     method: POST
     route: :435/show-users
 
 functions:
   Connect:
     signature: Connect() (allocation string)
-    description: Connect lets a page open a WebSocket to the HTTP ingress, and returns the allocation with which it does.
+    description: |-
+      Connect lets a page open a WebSocket to the HTTP ingress, over which it gets the messages. It returns an allocation, with
+      which the page opens the WebSocket.
     method: POST
     route: /connect
   JoinRoom:
     signature: JoinRoom(address string, room string, sinceID int) (messages []ChatMessage)
     description: |-
-      JoinRoom has a page get the messages of a room from now on, and no longer those of the room that it was in. It returns the
-      latest messages of the room, 100 at most, in the order in which they were sent.
+      JoinRoom moves a page to a room. From then on, the page gets the messages of that room, and not those of the room that it
+      was in before. JoinRoom returns the latest messages of the room, 100 at most, in the order in which they were sent.
     method: POST
     route: /join-room
   LoadMessage:
     signature: LoadMessage(room string, id int) (user string, text string)
-    description: LoadMessage returns a message of a room, for a page that was told of it without its text.
+    description: LoadMessage returns a message of a room. The page calls it when it gets a Message event without a text.
     method: POST
     route: /load-message
   Send:
     signature: Send(room string, user string, text string) (id int)
-    description: Send sends a message to a room, and returns its ID.
+    description: |-
+      Send stores a message, and sends it to the pages in the room. It returns the ID of the message, without waiting for the
+      pages to show it.
     method: POST
     route: /send
 
@@ -64,6 +72,6 @@ tickers:
   RefreshUsers:
     signature: RefreshUsers()
     description: |-
-      RefreshUsers asks the pages in each room who their users are, and shows the list in them. No one tells the microservice that a page
-      is gone.
+      RefreshUsers asks the pages in each room for the names of their users, and shows the list in those pages. It runs
+      periodically, since nothing tells the microservice that a page was closed.
     interval: 10s

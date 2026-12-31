@@ -24,7 +24,9 @@ import (
 )
 
 // GoFiles returns the paths of the non-test .go files of the microservice at dir, its subdirectories included, in
-// lexical order. It leaves out the microservice's *api package and the directories that the go command ignores.
+// lexical order. It leaves out the *api package of the microservice, and that of any microservice nested in it, and the
+// directories that are named testdata or start with a dot or an underscore. It does not apply build constraints, so a file
+// that the build leaves out is included.
 func GoFiles(dir string) (paths []string, err error) {
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

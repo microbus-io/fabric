@@ -17,13 +17,13 @@
 general:
   name: CreditFlow
   hostname: creditflow.example
-  description: CreditFlow is an example microservice that demonstrates agentic workflow features.
+  description: CreditFlow decides on applications for credit with an agentic workflow, to demonstrate what workflows can do.
   package: github.com/microbus-io/fabric/exampleservices/creditflow
-  modifiedAt: "2026-12-21T02:36:08Z"
+  modifiedAt: "2026-12-31T02:50:21Z"
 
 webs:
   Demo:
-    description: Demo serves the demo page for the credit approval workflow.
+    description: Demo serves a page with an application form. Submitting the form runs the CreditApproval workflow and shows its steps.
     method: ANY
     route: /demo
 
@@ -31,68 +31,76 @@ tasks:
   SubmitCreditApplication:
     signature: SubmitCreditApplication(applicant Applicant) (applicantName string, ssn string, address string, phone string, employers []string, creditScore int)
     description: |-
-      SubmitCreditApplication receives a credit application and unpacks the applicant into individual workflow
-      state fields.
+      SubmitCreditApplication is the first task of the CreditApproval workflow. It copies each detail of the applicant to a
+      state field of its own, for the tasks that follow.
     route: :428/submit-credit-application
   VerifyCredit:
     signature: VerifyCredit(creditScore int) (creditVerified bool)
-    description: VerifyCredit checks the applicant's credit score.
+    description: VerifyCredit verifies that the credit score of the applicant is at least 550.
     route: :428/verify-credit
   VerifyEmployment:
     signature: VerifyEmployment(applicantName string, employerName string) (employmentFailuresOut int)
-    description: VerifyEmployment checks the applicant's employment status.
+    description: |-
+      VerifyEmployment verifies one employer of the applicant, and runs once for each. It returns 1 if the name of the
+      applicant or of the employer is missing, and 0 if not. The workflow adds up the failures.
     route: :428/verify-employment
   InitIdentityVerification:
     signature: InitIdentityVerification(applicantName string, ssn string, address string, phone string)
-    description: InitIdentityVerification is the entry point for the identity verification subgraph.
+    description: |-
+      InitIdentityVerification is the first task of the IdentityVerification workflow. It does nothing itself: the
+      verifications that run in parallel need a task to start from.
     route: :428/init-identity-verification
   VerifySSN:
     signature: VerifySSN(ssn string) (ssnVerified bool)
-    description: VerifySSN checks the applicant's SSN.
+    description: VerifySSN verifies that the Social Security number has the form 123-45-6789 and does not end with 0000.
     route: :428/verify-ssn
   VerifyAddress:
     signature: VerifyAddress(address string) (addressVerified bool)
-    description: VerifyAddress checks the applicant's address.
+    description: VerifyAddress verifies the address of the applicant. To simulate a failure, give an address that contains Nowhere, or none.
     route: :428/verify-address
   VerifyPhoneNumber:
     signature: VerifyPhoneNumber(phone string) (phoneVerified bool)
-    description: VerifyPhoneNumber checks the applicant's phone number.
+    description: VerifyPhoneNumber verifies that the phone number has the form 555-123-4567 or (555) 123-4567.
     route: :428/verify-phone-number
     timeBudget: 1s
   IdentityDecision:
     signature: IdentityDecision(ssnVerified bool, addressVerified bool, phoneVerified bool) (identityVerified bool)
-    description: IdentityDecision determines whether the applicant's identity is verified based on SSN, address, and phone checks.
+    description: IdentityDecision verifies the identity of the applicant if the SSN, the address and the phone number were all verified.
     route: :428/identity-decision
   RunIdentityVerification:
     signature: RunIdentityVerification(applicantName string, ssn string, address string, phone string) (identityVerified bool)
-    description: RunIdentityVerification invokes the IdentityVerification subgraph via flow.Subgraph and adopts identityVerified.
+    description: RunIdentityVerification runs the IdentityVerification workflow as a subgraph, and returns its result.
     route: :428/run-identity-verification
   RequestMoreInfo:
     signature: RequestMoreInfo(reviewAttempts int) (reviewAttemptsOut int)
-    description: RequestMoreInfo requests additional information for the credit review and increments the review attempt counter.
+    description: RequestMoreInfo stands in for asking the applicant for more information, and counts how many times that was done.
     route: :428/request-more-info
   ReviewCredit:
     signature: ReviewCredit(creditScore int, creditVerified bool, reviewAttempts int) (creditVerifiedOut bool)
     description: |-
-      ReviewCredit performs a manual review of borderline credit scores. For very borderline scores (550-579)
-      it requests more info up to 2 times before approving; scores of 580+ are approved. Credit that was not
-      verified, because the score is below 550 or its check failed, is rejected.
+      ReviewCredit reviews the credit score of the applicant. It rejects credit that was not verified, because the score is below
+      550 or its check failed, and approves a score of 580 or more. For a score between the two, it requests more information
+      twice, and then approves.
     route: :428/review-credit
   HandleCreditError:
     signature: HandleCreditError(onErr *errors.TracedError) (creditVerified bool)
-    description: HandleCreditError handles a credit verification error by setting creditVerified to false.
+    description: |-
+      HandleCreditError runs if VerifyCredit fails with an error. It treats the credit as not verified, so that the workflow
+      goes on.
     route: :428/handle-credit-error
   Decision:
     signature: Decision(creditVerified bool, employmentFailures int, identityVerified bool) (approved bool)
-    description: Decision determines whether to approve the credit application based on verification results.
+    description: Decision approves the application if the credit, all the employers and the identity of the applicant were verified.
     route: :428/decision
 
 workflows:
   IdentityVerification:
     signature: IdentityVerification(applicantName string, ssn string, address string, phone string) (identityVerified bool)
-    description: IdentityVerification defines the workflow graph for the identity verification process.
+    description: IdentityVerification verifies the identity of a person by their SSN, address and phone number, in parallel.
     route: :428/identity-verification
   CreditApproval:
     signature: CreditApproval(applicant Applicant) (approved bool, creditVerified bool, employmentFailures int, identityVerified bool)
-    description: CreditApproval defines the workflow graph for the full credit approval process.
+    description: |-
+      CreditApproval decides whether to approve an application for credit. It verifies the credit score, the employers and the
+      identity of the applicant in parallel, reviews the credit, and approves the application if everything was verified.
     route: :428/credit-approval

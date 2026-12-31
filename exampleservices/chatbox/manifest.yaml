@@ -17,21 +17,27 @@
 general:
   name: Chatbox
   hostname: chatbox.example
-  description: Chatbox is a demo LLM provider that pattern-matches user messages to demonstrate the tool-calling flow.
+  description: Chatbox is a simulated LLM provider that needs no API key. It answers simple math questions, to demonstrate how an LLM calls tools.
   package: github.com/microbus-io/fabric/exampleservices/chatbox
-  modifiedAt: "2026-07-01T16:49:40Z"
+  modifiedAt: "2026-12-31T02:50:21Z"
 
 functions:
   Turn:
     signature: Turn(model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage)
     description: |-
-      Turn executes a single LLM turn using the chatbox demo provider.
-      It pattern-matches math questions and generates tool calls to the calculator.
+      Turn sends a conversation to the simulated model for a single reply, without running the tools that the model calls. It is
+      meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too, and name chatbox.example as
+      the provider, since llm.core does not choose it by itself.
+
+      The model replies to a math question, such as "what is 6 * 7", with a call to the calculator if it is one of the tools,
+      and with the answer if not.
     method: POST
     route: :444/turn
 
 webs:
   Demo:
-    description: Demo serves the interactive demo page for the chatbox.
+    description: |-
+      Demo serves a page on which to chat with the simulated model or with a real one. The page posts each message to the same
+      URL, and gets the conversation back as JSON.
     method: ANY
     route: //chatbox.example/demo

@@ -86,14 +86,20 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnShutdown(svc.doOnShutdown)
 	svc.SetResFS(resources.FS)
 
-	svc.DescribeCounter(smtpingressapi.RefusedEmails.OTelName, `RefusedEmails counts the messages that are refused for good because of what they hold. The reason is malformed for a
-message that cannot be parsed, or the config whose limit the message exceeds: max_line_length, max_header_size,
-max_parts or max_nesting. A message over the MaxSize is not counted.`) // MARKER: RefusedEmails
+	svc.DescribeCounter(smtpingressapi.RefusedEmails.OTelName, `RefusedEmails counts the messages that are refused for good because of what they hold. The label reason is malformed for
+a message that cannot be parsed, or else names the config whose limit the message exceeds: max_line_length,
+max_header_size, max_parts or max_nesting. A message over the MaxSize is not counted.`) // MARKER: RefusedEmails
 	svc.DefineConfig( // MARKER: Ports
 		smtpingressapi.Ports.Name,
-		cfg.Description(`Ports is a comma-separated list of the TCP ports to listen to, each a plain number listed once. A port followed by
-" tls", e.g. "25, 587 tls", offers STARTTLS using the certificates in the working directory, and does not start without
-one. Defaults to 25.`),
+		cfg.Description(`Ports is a comma-separated list of the TCP ports on which the ingress listens for email, 25 by default. Each is a plain
+number, listed once. A port followed by " tls", e.g. "25, 587 tls", lets clients encrypt the connection with STARTTLS,
+but does not require it.
+
+A port that is marked "tls" does not start without a default certificate, which is a pair of files in the working
+directory: either one named for the port, such as 587-cert.pem and 587-key.pem, or cert.pem and key.pem, for all ports.
+
+The ingress fails to start if it cannot listen on one of the ports. If the config changes while the ingress is running,
+the other ports start, and the ingress keeps trying those that failed.`),
 		cfg.DefaultValue(smtpingressapi.Ports.Default),
 		cfg.OnChanged(svc.OnChangedPorts),
 		cfg.Validator(func(ctx context.Context, _value string) error {
@@ -103,86 +109,92 @@ one. Defaults to 25.`),
 	)
 	svc.DefineConfig( // MARKER: Enabled
 		smtpingressapi.Enabled.Name,
-		cfg.Description(`Enabled determines whether the email server is started.`),
+		cfg.Description(`Enabled determines whether the ingress accepts email. It is on by default. Turning it off closes all connections,
+including those of messages in progress, which their senders send again later.`),
 		cfg.DefaultValue(smtpingressapi.Enabled.Default),
 		cfg.Validation(smtpingressapi.Enabled.Validation),
 		cfg.OnChanged(svc.OnChangedEnabled),
 	)
 	svc.DefineConfig( // MARKER: MaxSize
 		smtpingressapi.MaxSize.Name,
-		cfg.Description(`MaxSize is the maximum size of messages that will be accepted, in megabytes, and 0 refuses every message. Defaults
-to 10 megabytes.`),
+		cfg.Description(`MaxSize is the size of the largest message that is accepted, in megabytes, up to 1024 and 10 by default. A larger
+message is refused for good, and 0 refuses every message. If the MemoryLimit is lower, it applies instead.`),
 		cfg.DefaultValue(smtpingressapi.MaxSize.Default),
 		cfg.Validation(smtpingressapi.MaxSize.Validation),
 		cfg.OnChanged(svc.OnChangedMaxSize),
 	)
 	svc.DefineConfig( // MARKER: MaxClients
 		smtpingressapi.MaxClients.Name,
-		cfg.Description(`MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports, rounded
-down and at least one per port. Defaults to 128.`),
+		cfg.Description(`MaxClients is the most client connections that can be open at the same time, from 1 to 1024, and 128 by default. They
+are divided evenly among the ports, rounded down, with at least one for each port. Once a port has its share, further
+clients wait until one of its connections closes.`),
 		cfg.DefaultValue(smtpingressapi.MaxClients.Default),
 		cfg.Validation(smtpingressapi.MaxClients.Validation),
 		cfg.OnChanged(svc.OnChangedMaxClients),
 	)
 	svc.DefineConfig( // MARKER: Workers
 		smtpingressapi.Workers.Name,
-		cfg.Description(`Workers controls how many messages are processed at once, across all ports. Defaults to 32.`),
+		cfg.Description(`Workers is the most messages that are processed at the same time, across all ports, from 1 to 1024, and 32 by default.
+Processing a message includes waiting for the sinks of OnIncomingEmail. A message that arrives while all workers are
+busy waits for one.`),
 		cfg.DefaultValue(smtpingressapi.Workers.Default),
 		cfg.Validation(smtpingressapi.Workers.Validation),
 		cfg.OnChanged(svc.OnChangedWorkers),
 	)
 	svc.DefineConfig( // MARKER: MemoryLimit
 		smtpingressapi.MemoryLimit.Name,
-		cfg.Description(`MemoryLimit is the memory capacity used to hold the messages being received, in megabytes. A message that does not fit
-in what remains of it is refused with a transient 452, which its sender retries later. No message larger than all of it
-is accepted, whatever the MaxSize. Defaults to 256 megabytes.`),
+		cfg.Description(`MemoryLimit is the memory capacity used to hold the messages that are being received or processed, in megabytes, at
+least 1 and 256 by default. A message that does not fit in what remains of it is refused with a transient 452, and its
+sender retries it later. A message that is larger than all of it is refused for good, whatever the MaxSize. Only the
+size of the messages as they arrive is counted, and parsing them takes more memory.`),
 		cfg.DefaultValue(smtpingressapi.MemoryLimit.Default),
 		cfg.Validation(smtpingressapi.MemoryLimit.Validation),
 		cfg.OnChanged(svc.OnChangedMemoryLimit),
 	)
 	svc.DefineConfig( // MARKER: MaxHeaderSize
 		smtpingressapi.MaxHeaderSize.Name,
-		cfg.Description(`MaxHeaderSize is the maximum size of the header section of a message, in kilobytes. A message with a larger one is
-refused for good. Defaults to 100 kilobytes.`),
+		cfg.Description(`MaxHeaderSize is the maximum size of the header section of a message, in kilobytes, at least 1 and 100 by default. A
+message with a larger one is refused for good.`),
 		cfg.DefaultValue(smtpingressapi.MaxHeaderSize.Default),
 		cfg.Validation(smtpingressapi.MaxHeaderSize.Validation),
 	)
 	svc.DefineConfig( // MARKER: MaxParts
 		smtpingressapi.MaxParts.Name,
-		cfg.Description(`MaxParts is the maximum number of MIME parts of a message, counting its texts, its attachments and the multiparts that
-group them. A message attached to another counts as one part, whatever it holds. A message with more parts is refused
-for good. Defaults to 100.`),
+		cfg.Description(`MaxParts is the maximum number of MIME parts of a message, at least 1 and 100 by default. It counts the texts of the
+message, its attachments, and the multiparts that group them, other than the outermost. A message attached to another
+counts as one part, whatever it holds. A message with more parts is refused for good.`),
 		cfg.DefaultValue(smtpingressapi.MaxParts.Default),
 		cfg.Validation(smtpingressapi.MaxParts.Validation),
 	)
 	svc.DefineConfig( // MARKER: MaxNesting
 		smtpingressapi.MaxNesting.Name,
-		cfg.Description(`MaxNesting is the maximum depth to which the multiparts of a message may nest, where 1 allows a multipart that holds
-no other. A message that nests deeper is refused for good. Defaults to 10.`),
+		cfg.Description(`MaxNesting is the maximum depth to which the multiparts of a message may nest, from 1 to 1000, and 10 by default. A
+value of 1 allows a multipart that holds no other. A message that nests deeper is refused for good.`),
 		cfg.DefaultValue(smtpingressapi.MaxNesting.Default),
 		cfg.Validation(smtpingressapi.MaxNesting.Validation),
 	)
 	svc.DefineConfig( // MARKER: ReadTimeout
 		smtpingressapi.ReadTimeout.Name,
-		cfg.Description(`ReadTimeout specifies the timeout for fully reading a message, from the start of its transfer. The connection of a
-message that takes longer is closed, and its sender retries it. A client that sends nothing for 30 seconds is
-disconnected regardless. Defaults to 5 minutes.`),
+		cfg.Description(`ReadTimeout is the most time that receiving a message may take, from the start of its transfer, from 1 second to 24
+hours, and 5 minutes by default. The connection of a message that takes longer is closed, and its sender retries it. A
+client that sends nothing for 30 seconds is disconnected regardless.`),
 		cfg.DefaultValue(smtpingressapi.ReadTimeout.Default),
 		cfg.Validation(smtpingressapi.ReadTimeout.Validation),
 	)
 	svc.DefineConfig( // MARKER: TimeBudget
 		smtpingressapi.TimeBudget.Name,
-		cfg.Description(`TimeBudget is the time that the sinks of OnIncomingEmail are given to process a message, after it has been read. When it
-runs out, the sender is told to try again later. A message holds one of the Workers for as long. A sender is expected to
-wait 10 minutes for the reply, and one that gives up sooner sends the message again. Defaults to 20 seconds.`),
+		cfg.Description(`TimeBudget is the most time that the sinks of OnIncomingEmail may take to process a message, once it has been received,
+from 1 second to 10 minutes, and 20 seconds by default. When it runs out, the sender is told to try again later, and the
+sinks get the message again when it does. A message holds one of the Workers until its sinks are done. A sender is
+expected to wait 10 minutes for the reply, and one that gives up sooner sends the message again.`),
 		cfg.DefaultValue(smtpingressapi.TimeBudget.Default),
 		cfg.Validation(smtpingressapi.TimeBudget.Validation),
 	)
 	svc.DefineConfig( // MARKER: MaxLineLength
 		smtpingressapi.MaxLineLength.Name,
-		cfg.Description(`MaxLineLength is the maximum length of a line, whether of a command or of a message sent with DATA, in kilobytes. A
-message with a longer line is refused for good. It does not apply to a message sent in chunks with BDAT, whose lines
-only the MaxSize limits. Defaults to 100 kilobytes.`),
+		cfg.Description(`MaxLineLength is the maximum length of a line, whether of a command or of a message sent with DATA, in kilobytes, at
+least 10 and 100 by default. A message with a longer line is refused for good. The limit does not apply to a message
+sent in chunks with BDAT, whose lines are limited only by the size of the message.`),
 		cfg.DefaultValue(smtpingressapi.MaxLineLength.Default),
 		cfg.Validation(smtpingressapi.MaxLineLength.Validation),
 		cfg.OnChanged(svc.OnChangedMaxLineLength),
@@ -218,9 +230,9 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-RefusedEmails counts the messages that are refused for good because of what they hold. The reason is malformed for a
-message that cannot be parsed, or the config whose limit the message exceeds: max_line_length, max_header_size,
-max_parts or max_nesting. A message over the MaxSize is not counted.
+RefusedEmails counts the messages that are refused for good because of what they hold. The label reason is malformed for
+a message that cannot be parsed, or else names the config whose limit the message exceeds: max_line_length,
+max_header_size, max_parts or max_nesting. A message over the MaxSize is not counted.
 */
 func (svc *Intermediate) IncrementRefusedEmails(ctx context.Context, value int, reason string) (err error) { // MARKER: RefusedEmails
 	return svc.IncrementCounter(ctx, smtpingressapi.RefusedEmails.OTelName, float64(value),
@@ -229,9 +241,15 @@ func (svc *Intermediate) IncrementRefusedEmails(ctx context.Context, value int, 
 }
 
 /*
-Ports is a comma-separated list of the TCP ports to listen to, each a plain number listed once. A port followed by
-" tls", e.g. "25, 587 tls", offers STARTTLS using the certificates in the working directory, and does not start without
-one. Defaults to 25.
+Ports is a comma-separated list of the TCP ports on which the ingress listens for email, 25 by default. Each is a plain
+number, listed once. A port followed by " tls", e.g. "25, 587 tls", lets clients encrypt the connection with STARTTLS,
+but does not require it.
+
+A port that is marked "tls" does not start without a default certificate, which is a pair of files in the working
+directory: either one named for the port, such as 587-cert.pem and 587-key.pem, or cert.pem and key.pem, for all ports.
+
+The ingress fails to start if it cannot listen on one of the ports. If the config changes while the ingress is running,
+the other ports start, and the ingress keeps trying those that failed.
 */
 func (svc *Intermediate) Ports() (value smtpingressapi.PortsStr) { // MARKER: Ports
 	return smtpingressapi.PortsStr(svc.Config(smtpingressapi.Ports.Name))
@@ -243,7 +261,8 @@ func (svc *Intermediate) SetPorts(value smtpingressapi.PortsStr) (err error) { /
 }
 
 /*
-Enabled determines whether the email server is started.
+Enabled determines whether the ingress accepts email. It is on by default. Turning it off closes all connections,
+including those of messages in progress, which their senders send again later.
 */
 func (svc *Intermediate) Enabled() (value bool) { // MARKER: Enabled
 	_val := svc.Config(smtpingressapi.Enabled.Name)
@@ -257,8 +276,8 @@ func (svc *Intermediate) SetEnabled(value bool) (err error) { // MARKER: Enabled
 }
 
 /*
-MaxSize is the maximum size of messages that will be accepted, in megabytes, and 0 refuses every message. Defaults
-to 10 megabytes.
+MaxSize is the size of the largest message that is accepted, in megabytes, up to 1024 and 10 by default. A larger
+message is refused for good, and 0 refuses every message. If the MemoryLimit is lower, it applies instead.
 */
 func (svc *Intermediate) MaxSize() (value int) { // MARKER: MaxSize
 	_val := svc.Config(smtpingressapi.MaxSize.Name)
@@ -272,8 +291,9 @@ func (svc *Intermediate) SetMaxSize(value int) (err error) { // MARKER: MaxSize
 }
 
 /*
-MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports, rounded
-down and at least one per port. Defaults to 128.
+MaxClients is the most client connections that can be open at the same time, from 1 to 1024, and 128 by default. They
+are divided evenly among the ports, rounded down, with at least one for each port. Once a port has its share, further
+clients wait until one of its connections closes.
 */
 func (svc *Intermediate) MaxClients() (value int) { // MARKER: MaxClients
 	_val := svc.Config(smtpingressapi.MaxClients.Name)
@@ -287,7 +307,9 @@ func (svc *Intermediate) SetMaxClients(value int) (err error) { // MARKER: MaxCl
 }
 
 /*
-Workers controls how many messages are processed at once, across all ports. Defaults to 32.
+Workers is the most messages that are processed at the same time, across all ports, from 1 to 1024, and 32 by default.
+Processing a message includes waiting for the sinks of OnIncomingEmail. A message that arrives while all workers are
+busy waits for one.
 */
 func (svc *Intermediate) Workers() (value int) { // MARKER: Workers
 	_val := svc.Config(smtpingressapi.Workers.Name)
@@ -301,9 +323,10 @@ func (svc *Intermediate) SetWorkers(value int) (err error) { // MARKER: Workers
 }
 
 /*
-MemoryLimit is the memory capacity used to hold the messages being received, in megabytes. A message that does not fit
-in what remains of it is refused with a transient 452, which its sender retries later. No message larger than all of it
-is accepted, whatever the MaxSize. Defaults to 256 megabytes.
+MemoryLimit is the memory capacity used to hold the messages that are being received or processed, in megabytes, at
+least 1 and 256 by default. A message that does not fit in what remains of it is refused with a transient 452, and its
+sender retries it later. A message that is larger than all of it is refused for good, whatever the MaxSize. Only the
+size of the messages as they arrive is counted, and parsing them takes more memory.
 */
 func (svc *Intermediate) MemoryLimit() (value int) { // MARKER: MemoryLimit
 	_val := svc.Config(smtpingressapi.MemoryLimit.Name)
@@ -317,8 +340,8 @@ func (svc *Intermediate) SetMemoryLimit(value int) (err error) { // MARKER: Memo
 }
 
 /*
-MaxHeaderSize is the maximum size of the header section of a message, in kilobytes. A message with a larger one is
-refused for good. Defaults to 100 kilobytes.
+MaxHeaderSize is the maximum size of the header section of a message, in kilobytes, at least 1 and 100 by default. A
+message with a larger one is refused for good.
 */
 func (svc *Intermediate) MaxHeaderSize() (value int) { // MARKER: MaxHeaderSize
 	_val := svc.Config(smtpingressapi.MaxHeaderSize.Name)
@@ -332,9 +355,9 @@ func (svc *Intermediate) SetMaxHeaderSize(value int) (err error) { // MARKER: Ma
 }
 
 /*
-MaxParts is the maximum number of MIME parts of a message, counting its texts, its attachments and the multiparts that
-group them. A message attached to another counts as one part, whatever it holds. A message with more parts is refused
-for good. Defaults to 100.
+MaxParts is the maximum number of MIME parts of a message, at least 1 and 100 by default. It counts the texts of the
+message, its attachments, and the multiparts that group them, other than the outermost. A message attached to another
+counts as one part, whatever it holds. A message with more parts is refused for good.
 */
 func (svc *Intermediate) MaxParts() (value int) { // MARKER: MaxParts
 	_val := svc.Config(smtpingressapi.MaxParts.Name)
@@ -348,8 +371,8 @@ func (svc *Intermediate) SetMaxParts(value int) (err error) { // MARKER: MaxPart
 }
 
 /*
-MaxNesting is the maximum depth to which the multiparts of a message may nest, where 1 allows a multipart that holds
-no other. A message that nests deeper is refused for good. Defaults to 10.
+MaxNesting is the maximum depth to which the multiparts of a message may nest, from 1 to 1000, and 10 by default. A
+value of 1 allows a multipart that holds no other. A message that nests deeper is refused for good.
 */
 func (svc *Intermediate) MaxNesting() (value int) { // MARKER: MaxNesting
 	_val := svc.Config(smtpingressapi.MaxNesting.Name)
@@ -363,9 +386,9 @@ func (svc *Intermediate) SetMaxNesting(value int) (err error) { // MARKER: MaxNe
 }
 
 /*
-ReadTimeout specifies the timeout for fully reading a message, from the start of its transfer. The connection of a
-message that takes longer is closed, and its sender retries it. A client that sends nothing for 30 seconds is
-disconnected regardless. Defaults to 5 minutes.
+ReadTimeout is the most time that receiving a message may take, from the start of its transfer, from 1 second to 24
+hours, and 5 minutes by default. The connection of a message that takes longer is closed, and its sender retries it. A
+client that sends nothing for 30 seconds is disconnected regardless.
 */
 func (svc *Intermediate) ReadTimeout() (value time.Duration) { // MARKER: ReadTimeout
 	_val := svc.Config(smtpingressapi.ReadTimeout.Name)
@@ -379,9 +402,10 @@ func (svc *Intermediate) SetReadTimeout(value time.Duration) (err error) { // MA
 }
 
 /*
-TimeBudget is the time that the sinks of OnIncomingEmail are given to process a message, after it has been read. When it
-runs out, the sender is told to try again later. A message holds one of the Workers for as long. A sender is expected to
-wait 10 minutes for the reply, and one that gives up sooner sends the message again. Defaults to 20 seconds.
+TimeBudget is the most time that the sinks of OnIncomingEmail may take to process a message, once it has been received,
+from 1 second to 10 minutes, and 20 seconds by default. When it runs out, the sender is told to try again later, and the
+sinks get the message again when it does. A message holds one of the Workers until its sinks are done. A sender is
+expected to wait 10 minutes for the reply, and one that gives up sooner sends the message again.
 */
 func (svc *Intermediate) TimeBudget() (value time.Duration) { // MARKER: TimeBudget
 	_val := svc.Config(smtpingressapi.TimeBudget.Name)
@@ -395,9 +419,9 @@ func (svc *Intermediate) SetTimeBudget(value time.Duration) (err error) { // MAR
 }
 
 /*
-MaxLineLength is the maximum length of a line, whether of a command or of a message sent with DATA, in kilobytes. A
-message with a longer line is refused for good. It does not apply to a message sent in chunks with BDAT, whose lines
-only the MaxSize limits. Defaults to 100 kilobytes.
+MaxLineLength is the maximum length of a line, whether of a command or of a message sent with DATA, in kilobytes, at
+least 10 and 100 by default. A message with a longer line is refused for good. The limit does not apply to a message
+sent in chunks with BDAT, whose lines are limited only by the size of the message.
 */
 func (svc *Intermediate) MaxLineLength() (value int) { // MARKER: MaxLineLength
 	_val := svc.Config(smtpingressapi.MaxLineLength.Name)

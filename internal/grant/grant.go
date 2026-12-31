@@ -14,9 +14,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package grant parses the endpoints that a request declares with pub.Grant and pub.GrantURL, and matches a request to
-// them. The connector's pub options and cmd/gencreds parse them alike, so that a declaration that the run time refuses
-// is refused by --check too.
+// Package grant parses the endpoints that a request declares with pub.Grant and pub.GrantURL, and matches requests to
+// them. Both package pub and cmd/gencreds parse a declaration with [Parse], so a declaration that is malformed at run time
+// is refused by gencreds --check too. All functions of the package are safe for concurrent use.
 package grant
 
 import (
@@ -28,17 +28,23 @@ import (
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
-// Endpoint is an endpoint that a request may go to.
+// Endpoint is an endpoint that a request may go to, as [Parse] returns it.
 type Endpoint struct {
-	Text   string // as it was given
-	Method string // in upper case, or ANY
-	Host   string // in lower case, or *
-	Port   string // 0 for any but 127 and 666
-	Path   string // the path of a route, which may have path arguments
+	Text   string // The method and URL as they were given, for error messages
+	Method string // In upper case, or ANY for any method
+	Host   string // In lower case, or * for any host
+	Port   string // Never empty, or 0 for any port but 127 and 666
+	Path   string // The path of a route, unescaped, which may have path arguments
 }
 
-// Parse parses the method and the URL of an endpoint, such as "GET https://orders.example/orders/{id}". The scheme may be
-// left out.
+/*
+Parse parses the method and the URL of an endpoint, separated by a space, such as
+"GET https://orders.example/orders/{id}". The method is a standard HTTP method or ANY, in any case. The scheme may be left
+out and is then https, the port defaults to that of the scheme, and the path to /.
+
+A URL with a query, a fragment or a user is an error. So is a path argument that is not a whole segment, or a greedy one,
+such as {path...}, that is not the last segment.
+*/
 func Parse(methodURL string) (Endpoint, error) {
 	method, rawURL, ok := strings.Cut(strings.TrimSpace(methodURL), " ")
 	rawURL = strings.TrimSpace(rawURL)
@@ -85,8 +91,10 @@ func Parse(methodURL string) (Endpoint, error) {
 	}, nil
 }
 
-// Admits reports whether the endpoint admits a request with the method to the URL. The host of the request is compared
-// as the connector routes it, without the segments of an instance ID, a locality or an extension in front.
+// Admits reports whether the endpoint admits a request with the method to the URL, whose path arguments must be filled in
+// already. The method and the host are compared without regard to case, and the path with regard to it. The host of the
+// request is compared as the connector routes it, without the id-, loc- and ext- segments in front that address an
+// instance or a locality, or carry data for the handler. Only the port of the URL matters, and not its scheme.
 func (e Endpoint) Admits(method string, u *url.URL) bool {
 	if e.Method != "ANY" && e.Method != strings.ToUpper(method) {
 		return false
@@ -111,7 +119,10 @@ func (e Endpoint) Admits(method string, u *url.URL) bool {
 	return MatchPath(e.Path, u.Path)
 }
 
-// MatchPath reports whether a request to the path reaches a subscription to the route's path.
+// MatchPath reports whether a request to the path reaches a subscription to the route's path. Both are unescaped, as in the
+// Path of a [url.URL]. A path argument such as {id}, or a segment that is *, matches any one segment, even an empty one. A
+// greedy argument at the end, such as {path...}, matches one or more. Other segments match only if they are equal, with
+// regard to case, and a trailing slash counts as an empty segment: /orders and /orders/ do not match.
 func MatchPath(routePath string, path string) bool {
 	routeParts := strings.Split(strings.TrimPrefix(routePath, "/"), "/")
 	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")

@@ -14,8 +14,17 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package toolschema describes the input and output of an endpoint offered as a tool to an LLM or an MCP client, as JSON
-// Schemas derived from the endpoint's operation in an OpenAPI document.
+/*
+Package toolschema offers an endpoint as a tool to an LLM or an MCP client, from the endpoint's operation in an OpenAPI
+document such as [openapi.Render] makes.
+
+[TakesObject] tells whether the endpoint can be a tool. [Input] and [Output] return the JSON Schemas of its arguments and
+its reply. [QueryArguments] and [SplitArguments] split the arguments of a call between the query and the body of the
+request, and [TakeAttachments] takes the images and other files out of the reply.
+
+The functions do not change the document. The schemas that they return share data with it, so do not modify a schema that
+is in use, nor the document.
+*/
 package toolschema
 
 import (
@@ -40,8 +49,9 @@ const (
 	defPrefix       = "#/$defs/"
 )
 
-// TakesObject reports whether the operation's input can be a JSON object, as the arguments of a tool call always are.
-// An operation whose request body is a list or a scalar cannot be called as a tool.
+// TakesObject reports whether the operation's input can be a JSON object, as the arguments of a tool call always are. An
+// operation whose JSON request body is a list or a scalar cannot be called as a tool. One without a JSON request body can,
+// and so can one whose body has a schema that names no type, such as that of an any.
 func TakesObject(doc *openapi.Document, op *openapi.Operation) bool {
 	body := bodySchema(doc, op)
 	if body == nil {
@@ -50,9 +60,16 @@ func TakesObject(doc *openapi.Document, op *openapi.Operation) bool {
 	return body.Type == "object" || body.Type == "" && body.Ref == "" && !isBoolean(body, false)
 }
 
-// Input returns the JSON Schema of the input of an operation that TakesObject, an object whose properties are the
-// operation's parameters and the fields of its request body, if there is one. The schema stands on its own: the types it
-// refers to are inlined, other than recursive ones, which are under its $defs. The properties keep their order.
+/*
+Input returns the JSON Schema of the input of an operation. Call it only if [TakesObject] is true of the operation.
+
+The schema is of an object whose properties are the operation's parameters, followed by the fields of its JSON request
+body, if there is one, each in their order. If a parameter and a field have the same name, the property is that of the
+field. The path parameters of a workflow are left out, since they are not fields of its state. If there are both
+parameters and a body, so are the limits that the body sets on the number and the names of its fields.
+
+The schema stands on its own: the types it refers to are inlined, other than recursive ones, which are under its $defs.
+*/
 func Input(doc *openapi.Document, op *openapi.Operation) *jsonschema.Schema {
 	input := parametersSchema(op)
 	body := bodySchema(doc, op)
@@ -77,8 +94,10 @@ func Input(doc *openapi.Document, op *openapi.Operation) *jsonschema.Schema {
 	return schema
 }
 
-// QueryArguments returns the names of the arguments of an operation that a call sends in the query of its request: the
-// parameters of the operation that its request body has no field for. There are none if it has no request body.
+// QueryArguments returns the names of the arguments of an operation that a call sends in the query of its request, to give
+// to [SplitArguments]. They are the parameters of the operation that its JSON request body has no field for, those in its
+// path included, other than the path parameters of a workflow. There are none if the operation has no JSON request body,
+// since a call then sends all its arguments in the body.
 func QueryArguments(doc *openapi.Document, op *openapi.Operation) (names []string) {
 	body := bodySchema(doc, op)
 	if body == nil {
@@ -96,8 +115,11 @@ func QueryArguments(doc *openapi.Document, op *openapi.Operation) (names []strin
 	return names
 }
 
-// SplitArguments splits the arguments of a tool call, a JSON object, between the query and the body of its request.
-// The query gets the queryArguments, other than those that are null, which are taken for not given.
+// SplitArguments splits the arguments of a tool call, a JSON object, between the query and the body of its request. The
+// query gets the queryArguments, which are those that [QueryArguments] returned, and the body gets the rest. A query
+// argument that is null, or an empty list or object, is taken for not given. Without queryArguments, the body is the
+// arguments as they are, without a check. Otherwise, arguments that are neither a JSON object nor null, or that repeat a
+// name, are an error.
 func SplitArguments(arguments jsontext.Value, queryArguments []string) (query url.Values, body jsontext.Value, err error) {
 	if len(queryArguments) == 0 {
 		return nil, arguments, nil
@@ -127,7 +149,8 @@ func SplitArguments(arguments jsontext.Value, queryArguments []string) (query ur
 }
 
 // Output returns the JSON Schema of the JSON that an operation returns when it succeeds, or nil if the document does not
-// describe any. It stands on its own, as that of Input does, but need not be of an object.
+// describe any, as for a web handler. The schema need not be of an object. It stands on its own: the types it refers to are
+// inlined, other than recursive ones, which are under its $defs.
 func Output(doc *openapi.Document, op *openapi.Operation) *jsonschema.Schema {
 	res := op.Responses["2XX"]
 	if res == nil {

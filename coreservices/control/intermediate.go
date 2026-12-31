@@ -97,34 +97,41 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Ping
 		controlapi.Ping.Name, svc.doPing,
 		sub.At(controlapi.Ping.Method, controlapi.Ping.Route),
-		sub.Description(`Ping responds to the message with a pong.`),
+		sub.Description(`Ping responds with a pong, which is always 0. Multicast it to the hostname "all" to find the microservices that are up:
+the frame of each response tells which replica it is from.`),
 		sub.NoQueue(),
 		sub.Function(controlapi.PingIn{}, controlapi.PingOut{}),
 	)
 	svc.Subscribe( // MARKER: ConfigRefresh
 		controlapi.ConfigRefresh.Name, svc.doConfigRefresh,
 		sub.At(controlapi.ConfigRefresh.Method, controlapi.ConfigRefresh.Route),
-		sub.Description(`ConfigRefresh pulls the latest config values from the configurator microservice.`),
+		sub.Description(`ConfigRefresh has the microservice fetch its config values from the configurator, and apply those that changed. It fails
+if the configurator does not answer, or if a value is not valid or cannot be applied. To refresh all microservices, call
+Refresh of the configurator instead.`),
 		sub.NoQueue(),
 		sub.Function(controlapi.ConfigRefreshIn{}, controlapi.ConfigRefreshOut{}),
 	)
 	svc.Subscribe( // MARKER: Trace
 		controlapi.Trace.Name, svc.doTrace,
 		sub.At(controlapi.Trace.Method, controlapi.Trace.Route),
-		sub.Description(`Trace forces exporting the indicated tracing span.`),
+		sub.Description(`Trace has the microservice export the spans that it still holds of the trace with the given ID, and those of it that end
+soon after. It has an effect only in the PROD deployment, where a trace is otherwise exported only on certain errors.`),
 		sub.NoQueue(),
 		sub.Function(controlapi.TraceIn{}, controlapi.TraceOut{}),
 	)
 	svc.Subscribe( // MARKER: OpenAPI
 		controlapi.OpenAPI.Name, svc.doOpenAPI,
 		sub.At(controlapi.OpenAPI.Method, controlapi.OpenAPI.Route),
-		sub.Description(`OpenAPI returns the OpenAPI 3.1 document of the microservice. Returns endpoints across all ports filtered by the caller's claims; consumers (portal/MCP) apply any port-based filtering at their ingress boundary.`),
+		sub.Description(`OpenAPI returns the OpenAPI 3.1 document of the microservice. It describes the functions, web handlers, tasks and
+workflows that the caller's claims allow it to call, on all ports other than the private port 127. Leave out those on
+internal ports before showing the document to external clients.`),
 		sub.Function(controlapi.OpenAPIIn{}, controlapi.OpenAPIOut{}),
 	)
 	svc.Subscribe( // MARKER: Metrics
 		controlapi.Metrics.Name, svc.Metrics,
 		sub.At(controlapi.Metrics.Method, controlapi.Metrics.Route),
-		sub.Description(`Metrics returns the Prometheus metrics collected by the microservice.`),
+		sub.Description(`Metrics returns the Prometheus metrics collected by the microservice. It responds with a 501 unless the microservice runs
+with the environment variable MICROBUS_PROMETHEUS_EXPORTER set to 1.`),
 		sub.NoQueue(),
 		sub.Web(),
 	)

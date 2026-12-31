@@ -26,21 +26,21 @@ import (
 	"github.com/microbus-io/errors"
 )
 
-// PrivateKeyStr is the value of the PrivateKey and AltPrivateKey configs: an Ed25519 private key in PEM or raw base64
-// format.
+// PrivateKeyStr is an Ed25519 private key in PKCS #8 format, either as PEM or as the base64 of the PEM without its header and
+// footer. It is the value of the PrivateKey, AltPrivateKey and CompromisedPrivateKey configs. An empty value stands for no key.
 type PrivateKeyStr string
 
-// String returns the value as a plain string.
+// String returns the value as a plain string, which holds the private key: do not log it.
 func (k PrivateKeyStr) String() string {
 	return string(k)
 }
 
-// Key decodes the key. It returns nil if the value is empty.
+// Key decodes the private key. It returns nil without an error if the value is empty.
 func (k PrivateKeyStr) Key() (key ed25519.PrivateKey, err error) {
 	return decodeEd25519Key(string(k))
 }
 
-// Validate returns an error if the key does not decode.
+// Validate returns an error if the value is not empty and does not decode to an Ed25519 private key.
 func (k PrivateKeyStr) Validate() error {
 	_, err := k.Key()
 	return err // No trace

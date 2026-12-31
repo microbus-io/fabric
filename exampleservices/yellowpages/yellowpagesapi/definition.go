@@ -34,16 +34,18 @@ const Name = "YellowPages"
 const Version = 20
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `YellowPages persists persons in a SQL database.`
+const Description = `YellowPages is an example of a microservice that keeps its data in a SQL database. It is a directory of persons, with their names, emails and birthdays.`
 
-// SQLDataSourceName is the connection string of the SQL database.
+// SQLDataSourceName is the connection string of the SQL database. If it is empty, a LOCAL deployment keeps the data in the
+// file local.sqlite in the working directory.
 var SQLDataSourceName = define.Config{ // MARKER: SQLDataSourceName
 	Name:   "SQLDataSourceName",
 	Value:  string(""),
 	Secret: true,
 }
 
-// Create creates a new person, returning its key.
+// Create adds a person to the directory and returns the key of the new person. It fails with a 409 error if another
+// person has the same email.
 var Create = define.Function{ // MARKER: Create
 	Name: "Create",
 	Host: Hostname, Method: "ANY", Route: "/create",
@@ -78,7 +80,9 @@ type LoadOut struct { // MARKER: Load
 	Found  bool    `json:"found"`
 }
 
-// Store updates an existing person, identified by its key, and reports whether it was found.
+// Store updates an existing person, identified by its key, and reports whether it was found. It replaces all of the
+// person's details, so load the person first to change only some of them. It fails with a 409 error if another person
+// has the same email.
 var Store = define.Function{ // MARKER: Store
 	Name: "Store",
 	Host: Hostname, Method: "ANY", Route: "/store",
@@ -112,7 +116,8 @@ type DeleteOut struct { // MARKER: Delete
 	Deleted bool `json:"deleted"`
 }
 
-// List returns the persons matching the query, ordered by key.
+// List returns the persons matching the query, ordered by key. Use it to look up a person by name or email, or to page
+// through all persons.
 var List = define.Function{ // MARKER: List
 	Name: "List",
 	Host: Hostname, Method: "ANY", Route: "/list",
@@ -129,7 +134,8 @@ type ListOut struct { // MARKER: List
 	Persons []*Person `json:"persons"`
 }
 
-// CreateREST creates a new person via REST, returning its key.
+// CreateREST adds a person to the directory. It responds with the key of the new person and status 201, or with status
+// 409 if another person has the same email.
 var CreateREST = define.Function{ // MARKER: CreateREST
 	Name: "CreateREST",
 	Host: Hostname, Method: "POST", Route: "/persons",
@@ -147,7 +153,7 @@ type CreateRESTOut struct { // MARKER: CreateREST
 	HTTPStatusCode int `json:"-"`
 }
 
-// LoadREST loads a person by key via REST.
+// LoadREST returns the person with the given key, or responds with status 404 if there is none.
 var LoadREST = define.Function{ // MARKER: LoadREST
 	Name: "LoadREST",
 	Host: Hostname, Method: "GET", Route: "/persons/{personKey}",
@@ -165,7 +171,8 @@ type LoadRESTOut struct { // MARKER: LoadREST
 	HTTPStatusCode   int     `json:"-"`
 }
 
-// StoreREST updates an existing person via REST.
+// StoreREST updates the person with the given key, and replaces all of the person's details. It responds with status
+// 204, with status 404 if there is no such person, or with status 409 if another person has the same email.
 var StoreREST = define.Function{ // MARKER: StoreREST
 	Name: "StoreREST",
 	Host: Hostname, Method: "PUT", Route: "/persons/{personKey}",
@@ -183,7 +190,8 @@ type StoreRESTOut struct { // MARKER: StoreREST
 	HTTPStatusCode int `json:"-"`
 }
 
-// DeleteREST deletes an existing person via REST.
+// DeleteREST deletes the person with the given key. It responds with status 204, or with status 404 if there is no such
+// person.
 var DeleteREST = define.Function{ // MARKER: DeleteREST
 	Name: "DeleteREST",
 	Host: Hostname, Method: "DELETE", Route: "/persons/{personKey}",
@@ -200,7 +208,8 @@ type DeleteRESTOut struct { // MARKER: DeleteREST
 	HTTPStatusCode int `json:"-"`
 }
 
-// ListREST lists persons matching the query via REST.
+// ListREST returns the persons matching the query, ordered by key. Use it to look up a person by name or email, or to
+// page through all persons.
 var ListREST = define.Function{ // MARKER: ListREST
 	Name: "ListREST",
 	Host: Hostname, Method: "GET", Route: "/persons",

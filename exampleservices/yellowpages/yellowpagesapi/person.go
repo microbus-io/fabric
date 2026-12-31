@@ -34,7 +34,7 @@ type Person struct {
 	UpdatedAt time.Time `json:"updatedAt,omitzero" jsonschema_description:"UpdatedAt is set by the database"`
 }
 
-// Validate checks the invariants that span more than one field. It runs after the dv8 field tags are enforced.
+// Validate checks that the birthday is not in the future. It runs in addition to the rules of the dv8 tags.
 func (p *Person) Validate(ctx context.Context) error {
 	if p == nil {
 		return errors.New("nil person")

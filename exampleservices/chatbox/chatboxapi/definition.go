@@ -35,10 +35,16 @@ const Name = "Chatbox"
 const Version = 10
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
-const Description = `Chatbox is a demo LLM provider that pattern-matches user messages to demonstrate the tool-calling flow.`
+const Description = `Chatbox is a simulated LLM provider that needs no API key. It answers simple math questions, to demonstrate how an LLM calls tools.`
 
-// Turn executes a single LLM turn using the chatbox demo provider.
-// It pattern-matches math questions and generates tool calls to the calculator.
+/*
+Turn sends a conversation to the simulated model for a single reply, without running the tools that the model calls. It is
+meant to be called by llm.core: use its Chat or ChatLoop instead, which run the tools too, and name chatbox.example as
+the provider, since llm.core does not choose it by itself.
+
+The model replies to a math question, such as "what is 6 * 7", with a call to the calculator if it is one of the tools,
+and with the answer if not.
+*/
 var Turn = define.Function{ // MARKER: Turn
 	Name: "Turn",
 	Host: Hostname, Method: "POST", Route: ":444/turn",
@@ -55,12 +61,13 @@ type TurnIn struct { // MARKER: Turn
 
 // TurnOut are the output arguments of Turn.
 type TurnOut struct { // MARKER: Turn
-	ItemsOut   []llmapi.Item `json:"items" jsonschema_description:"items is the LLM's response turn"`
-	StopReason string        `json:"stopReason" jsonschema_description:"StopReason is the normalized reason the turn ended"`
-	Usage      llmapi.Usage  `json:"usage" jsonschema_description:"Usage is the token consumption"`
+	ItemsOut   []llmapi.Item `json:"items" jsonschema_description:"Items are the messages and the tool calls of the reply"`
+	StopReason string        `json:"stopReason" jsonschema_description:"StopReason is why the turn ended: tool_use if the model calls a tool, or else end_turn"`
+	Usage      llmapi.Usage  `json:"usage" jsonschema_description:"Usage counts the turn, but no tokens, since the model is simulated"`
 }
 
-// Demo serves the interactive demo page for the chatbox.
+// Demo serves a page on which to chat with the simulated model or with a real one. The page posts each message to the same
+// URL, and gets the conversation back as JSON.
 var Demo = define.Web{ // MARKER: Demo
 	Name: "Demo",
 	Host: Hostname, Method: "ANY", Route: "//chatbox.example/demo",

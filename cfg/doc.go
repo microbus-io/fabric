@@ -16,7 +16,7 @@ limitations under the License.
 
 /*
 Package cfg is used for defining configuration properties.
-It contains the options to use in Connector.DefineConfig, and ConfigStore, which holds the values that config files
-set and resolves the value of a property for a host.
+It contains the options to use in Connector.DefineConfig. It also contains [ConfigStore], with which the framework reads
+the config files and resolves the value of a property for a host.
 */
 package cfg
