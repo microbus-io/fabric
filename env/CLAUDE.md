@@ -10,7 +10,15 @@ Do not keep the loaded values in an in-memory shadow store that only `env.Get` c
 
 Format is independent of semantics. The package adopts dotenv *semantics* (write to OS env) but keeps the YAML *format* for visual consistency with `config.yaml` - both project-local config files use the same parser, the same `.local.yaml` override convention, and the same operator mental model. Switching to flat `KEY=VALUE` text would have matched the rest of the dotenv ecosystem more literally but at the cost of fragmenting the project's config-file conventions. The first-line comment block in env.yaml communicates intent ("environment variables") well enough.
 
-The yaml schema is deliberately flat - top-level keys map to env var names. There is no nested section (`os:`, `internal:`, etc.). Every entry mirrors to OS env. Anything that's not a flat string scalar is ignored.
+The yaml schema is deliberately flat - top-level keys map to env var names. There is no nested section (`os:`, `internal:`, etc.). Every entry mirrors to OS env.
+
+### A file that is not a flat map is skipped whole, with a warning
+
+A list, a nested map or malformed YAML in a file leaves out all of it, rather than apply the part that could be read. `Load` runs
+in `init`, before there is a logger, so it keeps the paths for the connector to log as warnings at startup (`SkippedFiles`). Do not add the error of the YAML
+decoder to them: it can quote the value, which may be a secret.
+It is not a reason to refuse to start, as it is for `config.yaml`: the walk up to the root also finds files named `env.yaml` that
+are not of Microbus, such as those of Conda, whose lists do not decode.
 
 ### Real OS env wins over yaml (dotenv convention)
 

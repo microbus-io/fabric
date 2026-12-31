@@ -18,6 +18,7 @@ package env
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/microbus-io/errors"
@@ -89,4 +90,36 @@ func TestEnv_OSOverridesFile(t *testing.T) {
 	assert.True(ok)
 	_, ok = Lookup("Y5981245Y")
 	assert.False(ok)
+}
+
+func TestEnv_SkippedFiles(t *testing.T) {
+	// No parallel - changes the working directory
+	assert := testarossa.For(t)
+	defer Load()
+	t.Chdir(t.TempDir())
+	defer os.Unsetenv("LE5981245X")
+
+	for content, ok := range map[string]bool{
+		"LE5981245X: value\n":                    true,
+		"":                                       true,
+		"# Nothing yet\n":                        true,
+		"LE5981245X: value\nLIST:\n  - a\n":      false,
+		"LE5981245X: value\nMAP:\n  a: b\n":      false,
+		"LE5981245X: value\n  bad: [indentation": false,
+	} {
+		os.Unsetenv("LE5981245X")
+		err := os.WriteFile("env.yaml", []byte(content), 0o644)
+		assert.NoError(err)
+		Load()
+		files := SkippedFiles()
+		if ok {
+			assert.Len(files, 0, content)
+			continue
+		}
+		_, set := Lookup("LE5981245X")
+		assert.False(set, "a file that is not a map of values is skipped whole")
+		if assert.Len(files, 1, content) {
+			assert.Equal("env.yaml", filepath.Base(files[0]))
+		}
+	}
 }

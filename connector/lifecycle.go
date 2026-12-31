@@ -212,6 +212,9 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 		return errors.Trace(err)
 	}
 	c.LogInfo(ctx, "Startup")
+	for _, file := range env.SkippedFiles() {
+		c.LogWarn(ctx, "Skipped env file that is not a map of names to values", "file", file)
+	}
 
 	// Connect to the transport.
 	err = c.transportConn.Open(ctx, c.hostname, c.deployment == PROD, c)

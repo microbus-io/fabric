@@ -19,8 +19,11 @@ limitations under the License.
 package env
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 
@@ -34,8 +37,9 @@ type pushEntry struct {
 }
 
 var (
-	pushed = map[string][]pushEntry{}
-	mux    sync.Mutex
+	pushed  = map[string][]pushEntry{}
+	skipped []string // Files, by the last Load
+	mux     sync.Mutex
 )
 
 func init() {
@@ -52,6 +56,8 @@ func init() {
 //
 // Load is called automatically when the package is initialized. Calling it again only adds variables that are not set: a
 // value set by an earlier call is neither updated when a file changes nor unset when its key is removed.
+//
+// A file that is not a map of names to single values is skipped whole, and [SkippedFiles] returns its path.
 func Load() {
 	wd, err := os.Getwd()
 	if err != nil {
@@ -73,6 +79,7 @@ func Load() {
 		)
 	}
 
+	var unreadable []string
 	merged := map[string]string{}
 	// Iterate low-to-high so high-priority writes overwrite earlier ones.
 	for i := len(pathsHighToLow) - 1; i >= 0; i-- {
@@ -84,6 +91,9 @@ func Load() {
 		err = yaml.NewDecoder(file).Decode(&kv)
 		file.Close()
 		if err != nil {
+			if !errors.Is(err, io.EOF) { // An empty file
+				unreadable = append(unreadable, pathsHighToLow[i])
+			}
 			continue
 		}
 		for k, v := range kv {
@@ -98,6 +108,18 @@ func Load() {
 			os.Setenv(k, v)
 		}
 	}
+
+	mux.Lock()
+	skipped = unreadable
+	mux.Unlock()
+}
+
+// SkippedFiles returns the path of each env.yaml or env.local.yaml file that the last call of [Load] skipped because it could
+// not read it as a map of names to single values. A microservice logs a warning of each when it starts.
+func SkippedFiles() []string {
+	mux.Lock()
+	defer mux.Unlock()
+	return slices.Clone(skipped)
 }
 
 // Lookup returns the value of the environment variable, and whether it is set. It is the same as [os.LookupEnv], which also
