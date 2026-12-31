@@ -388,6 +388,10 @@ func setDeepValue(v reflect.Value, e *deepEntry, element bool) error {
 			return nil
 		}
 	}
+	if v.Kind() == reflect.Interface && !v.IsNil() && v.Elem().Kind() != reflect.Pointer {
+		// encoding/json decodes into the value that an interface holds, by its type, rather than replace it
+		v.SetZero()
+	}
 	// encoding/json decodes any other type, from a fresh buffer that its unmarshalers may keep
 	target := v.Addr().Interface()
 	holdsText := v.Kind() == reflect.Interface || hasOwnDecoder(v.Type())

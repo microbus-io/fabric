@@ -33,8 +33,8 @@ import (
 
 /*
 ParseRequestBody decodes the body of an incoming request into data, which must be a pointer. It reads application/json
-on any method and application/x-www-form-urlencoded on POST, PUT and PATCH. Use json tags to name the fields of a
-struct. Other content types and a missing Content-Type are ignored.
+and application/x-www-form-urlencoded, whatever the method. Use json tags to name the fields of a struct. Other content
+types and a missing Content-Type are ignored.
 
 A malformed Content-Type or a decoding failure returns 400. An empty JSON body is a decoding failure. Form decoding
 uses [http.Request.ParseForm], including its default 10 MB body limit when no other limit is set.
@@ -62,14 +62,32 @@ func ParseRequestBody(r *http.Request, data any) error {
 		}
 		return errors.Trace(json.Unmarshal(b, data, payloadOptions), http.StatusBadRequest)
 	case "application/x-www-form-urlencoded":
-		err = r.ParseForm()
+		form, err := parseFormBody(r)
 		if err != nil {
 			return errors.Trace(err, http.StatusBadRequest)
 		}
-		return errors.Trace(DecodeDeepObject(r.PostForm, data), http.StatusBadRequest)
+		return errors.Trace(DecodeDeepObject(form, data), http.StatusBadRequest)
 	default:
 		return nil
 	}
+}
+
+// parseFormBody parses the URL-encoded form in the body of a request of any method. [http.Request.ParseForm] reads the body
+// of a POST, PUT or PATCH only, so it is given a request of any other method as a POST.
+func parseFormBody(r *http.Request) (form url.Values, err error) {
+	switch r.Method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch:
+	default:
+		if r.Body == nil {
+			return nil, nil
+		}
+		post := *r
+		post.Method = http.MethodPost
+		post.Form, post.PostForm = nil, nil // Set if the form was parsed already, without the body
+		r = &post
+	}
+	err = r.ParseForm()
+	return r.PostForm, errors.Trace(err)
 }
 
 /*

@@ -824,3 +824,64 @@ func TestHttpx_OutputPayloadBytes(t *testing.T) {
 	assert.NoError(err)
 	assert.Equal([]byte("\x89PNG"), out.HTTPResponseBody)
 }
+
+// TestHttpx_ParseFormOfAnyMethod checks that a form in the body is parsed whatever the method, as JSON is.
+func TestHttpx_ParseFormOfAnyMethod(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE", "GET", "OPTIONS"} {
+		for contentType, body := range map[string]string{
+			"application/x-www-form-urlencoded": "a=1&b[c]=x",
+			"application/json":                  `{"a":1,"b":{"c":"x"}}`,
+		} {
+			r, err := http.NewRequest(method, "https://example.com/path?a=2", strings.NewReader(body))
+			assert.NoError(err)
+			r.Header.Set("Content-Type", contentType)
+			var data struct {
+				A int `json:"a"`
+				B struct {
+					C string `json:"c"`
+				} `json:"b"`
+			}
+			err = ParseRequestBody(r, &data)
+			if assert.NoError(err, "%s %s", method, contentType) {
+				assert.Equal(1, data.A, "%s %s", method, contentType)
+				assert.Equal("x", data.B.C, "%s %s", method, contentType)
+			}
+		}
+		r, err := http.NewRequest(method, "https://example.com/path", strings.NewReader("a=%zz"))
+		assert.NoError(err)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		err = ParseRequestBody(r, &struct{}{})
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err), method)
+
+		r, err = http.NewRequest(method, "https://example.com/path", http.NoBody)
+		assert.NoError(err)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		err = ParseRequestBody(r, &struct{}{})
+		assert.NoError(err, method)
+	}
+}
+
+// TestHttpx_QueryOverridesAnyOfBody checks that a query argument replaces what the body set in an empty interface,
+// whatever the type of either.
+func TestHttpx_QueryOverridesAnyOfBody(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, body := range []string{`{"x":1}`, `[1,2]`, `"s"`, `5`, `true`, `null`} {
+		for query, expected := range map[string]any{"5": 5.0, "text": "text", "true": true, "null": nil} {
+			r, err := http.NewRequest("POST", "https://example.com/path?v="+query, strings.NewReader(`{"v":`+body+`}`))
+			assert.NoError(err)
+			r.Header.Set("Content-Type", "application/json")
+			var in struct {
+				V any `json:"v"`
+			}
+			err = ReadInputPayload(r, "/path", &in)
+			if assert.NoError(err, "%s then %s", body, query) {
+				assert.Equal(expected, in.V, "%s then %s", body, query)
+			}
+		}
+	}
+}

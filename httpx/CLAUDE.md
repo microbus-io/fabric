@@ -90,6 +90,9 @@ one, nor have the clients fill the path from the input: a value with a slash, or
 refused in a path. A bare `null` in the path likewise leaves what the body set where the type cannot be nil, such as a
 number, as it does in the query.
 
+A form in the body is read whatever the method, as JSON is, since a `DELETE` whose arguments are silently ignored would
+act on their zero values. `http.Request.ParseForm` reads that of a `POST`, `PUT` or `PATCH` only (`parseFormBody`).
+
 The query overrides the body one path at a time. Each argument sets only the value it names, so `m[k][y]=2` changes
 `y` in the body's `m["k"]` and keeps its other fields, and `tags[1]=b` replaces one element of the body's slice.
 
@@ -297,7 +300,10 @@ beyond its length, as `encoding/json` does.
 
 Only an empty interface has no type to decide by. It becomes a slice when the keys under it are exactly the indexes
 `"0"`, `"1"`, ..., `"n-1"`, and a map otherwise, so `x[0]=a&x[1]=b&x[2]=c` decodes into `any` as `["a","b","c"]` and
-`x[1]=b` alone as `{"1":"b"}`. An interface that already holds a map or a slice keeps it and is updated in place.
+`x[1]=b` alone as `{"1":"b"}`. An interface that already holds a map or a slice keeps it and is updated in place by the
+arguments under it. An argument for the interface itself replaces what it holds: it is cleared first, since
+`encoding/json/v2` decodes into the value that an interface holds by the type of that value, which would make `v=5` the
+text `"5"` where the body had a text, and an error where it had an object.
 
 ### `DecodeDeepObject` sets each argument at its path
 

@@ -70,6 +70,9 @@ func NewFragResponse(r *http.Response, fragmentSize int64) (*FragResponse, error
 			if err != nil {
 				return nil, errors.Trace(err)
 			}
+			if n == 0 && len(result.bodyFragments) > 0 {
+				break // The body ended with the fragment before
+			}
 			result.bodyFragments = append(result.bodyFragments, buf.Bytes())
 			if n < fragmentSize {
 				break

@@ -74,6 +74,9 @@ func NewFragRequest(r *http.Request, fragmentSize int64) (*FragRequest, error) {
 			if err != nil {
 				return nil, errors.Trace(err)
 			}
+			if n == 0 && len(result.bodyFragments) > 0 {
+				break // The body ended with the fragment before
+			}
 			result.bodyFragments = append(result.bodyFragments, buf.Bytes())
 			if n < fragmentSize {
 				break
@@ -109,10 +112,13 @@ func (fr *FragRequest) Fragment(index int) (f *http.Request, err error) {
 	n := int64(len(body))
 
 	// Prepare the HTTP request
-	fragment, err := http.NewRequest(fr.origRequest.Method, fr.origRequest.URL.String(), bytes.NewReader(body))
+	fragment, err := http.NewRequestWithContext(
+		fr.origRequest.Context(), fr.origRequest.Method, fr.origRequest.URL.String(), bytes.NewReader(body),
+	)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
+	fragment.Host = fr.origRequest.Host
 	for k, vv := range fr.origRequest.Header {
 		fragment.Header[k] = vv
 	}

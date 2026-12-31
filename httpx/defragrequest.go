@@ -35,6 +35,7 @@ type DefragRequest struct {
 	fragments    map[int]*http.Request
 	maxIndex     int
 	arrived      int
+	integrated   *http.Request // Set once, since integrating changes the first fragment
 	lastActivity atomic.Int64
 	mux          sync.Mutex
 }
@@ -54,13 +55,17 @@ func (st *DefragRequest) LastActivity() time.Duration {
 }
 
 // Integrated returns the whole request, or nil without an error if not all of its fragments were added yet. The request
-// is the first fragment, whose body and Content-Length header are replaced, so take it only once. Closing its body does
-// not close the bodies of the fragments, which remain the caller's to close.
+// is the first fragment, whose body and Content-Length header are replaced. Calling Integrated again returns the same
+// request, whose body can be read only once. Closing its body does not close the bodies of the fragments, which remain the
+// caller's to close.
 func (st *DefragRequest) Integrated() (integrated *http.Request, err error) {
 	st.mux.Lock()
 	defer st.mux.Unlock()
 	if st.arrived == 0 || st.arrived != st.maxIndex {
 		return nil, nil
+	}
+	if st.integrated != nil {
+		return st.integrated, nil
 	}
 	// Serialize the bodies of all fragments
 	bodies := []io.Reader{}
@@ -101,6 +106,7 @@ func (st *DefragRequest) Integrated() (integrated *http.Request, err error) {
 	if st.maxIndex > 1 {
 		firstFragment.GetBody = nil
 	}
+	st.integrated = firstFragment
 	return firstFragment, nil
 }
 

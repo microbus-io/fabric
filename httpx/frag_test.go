@@ -400,3 +400,90 @@ func TestHttpx_FragResponseZero(t *testing.T) {
 	_, err := NewFragResponse(r, 0)
 	assert.Contains(err, "non-positive")
 }
+
+// TestHttpx_FragExactMultiple checks that a body whose length is a multiple of the size of a fragment is not followed by
+// an empty fragment, whatever the type of its reader.
+func TestHttpx_FragExactMultiple(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, tc := range []struct {
+		body string
+		n    int
+	}{
+		{"", 1}, {"abc", 1}, {"abcd", 1}, {"abcde", 2}, {"abcdefgh", 2}, {"abcdefghi", 3},
+	} {
+		req, err := http.NewRequest("POST", "https://www.example.com", io.NopCloser(strings.NewReader(tc.body)))
+		assert.NoError(err)
+		fragReq, err := NewFragRequest(req, 4)
+		if assert.NoError(err) {
+			assert.Equal(tc.n, fragReq.N(), tc.body)
+		}
+		res := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(tc.body))}
+		fragRes, err := NewFragResponse(res, 4)
+		if assert.NoError(err) {
+			assert.Equal(tc.n, fragRes.N(), tc.body)
+		}
+	}
+}
+
+// TestHttpx_FragRequestKeepsContextAndHost checks that each fragment has the context and the host of the request.
+func TestHttpx_FragRequestKeepsContextAndHost(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	req, err := http.NewRequestWithContext(t.Context(), "POST", "https://www.example.com", strings.NewReader("abcde"))
+	assert.NoError(err)
+	req.Host = "other.example.com"
+	frag, err := NewFragRequest(req, 4)
+	if !assert.NoError(err) {
+		return
+	}
+	for i := 1; i <= frag.N(); i++ {
+		f, err := frag.Fragment(i)
+		if assert.NoError(err) {
+			assert.Equal(t.Context(), f.Context())
+			assert.Equal("other.example.com", f.Host)
+		}
+	}
+}
+
+// TestHttpx_DefragIntegratedTwice checks that asking again for the integrated message returns the same one.
+func TestHttpx_DefragIntegratedTwice(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	defragReq, defragRes := NewDefragRequest(), NewDefragResponse()
+	for i, body := range []string{"abcd", "efgh"} {
+		req, err := http.NewRequest("POST", "https://www.example.com", NewBodyReader([]byte(body)))
+		assert.NoError(err)
+		req.ContentLength = int64(len(body))
+		frame.Of(req).SetFragment(i+1, 2)
+		_, err = defragReq.Add(req)
+		assert.NoError(err)
+		res := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: NewBodyReader([]byte(body)), ContentLength: int64(len(body))}
+		frame.Of(res).SetFragment(i+1, 2)
+		_, err = defragRes.Add(res)
+		assert.NoError(err)
+	}
+	for range 2 {
+		req, err := defragReq.Integrated()
+		if assert.NoError(err) {
+			assert.Equal(int64(8), req.ContentLength)
+			assert.Equal("8", req.Header.Get("Content-Length"))
+		}
+		res, err := defragRes.Integrated()
+		if assert.NoError(err) {
+			assert.Equal(int64(8), res.ContentLength)
+			assert.Equal("8", res.Header.Get("Content-Length"))
+		}
+	}
+	req, _ := defragReq.Integrated()
+	b, err := io.ReadAll(req.Body)
+	assert.NoError(err)
+	assert.Equal("abcdefgh", string(b))
+	res, _ := defragRes.Integrated()
+	b, err = io.ReadAll(res.Body)
+	assert.NoError(err)
+	assert.Equal("abcdefgh", string(b))
+}
