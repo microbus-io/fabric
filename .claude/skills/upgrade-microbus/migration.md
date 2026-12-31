@@ -110,3 +110,8 @@ Tell the user, as far as it applies to the project:
   at least one element, since `dv8` accepts an empty one. Use `len>0` for one that must not be empty.
 - Clients outside the application get the fields that were missing from the replies when they were zero. One that refuses a
   field that it does not know needs a change.
+- `gencreds` no longer takes a call for one of a microservice because the code is in its directory. If a helper there keeps
+  the microservice in a field or a variable whose type is an interface, its calls get a warning and no permission, so they
+  would fail in production. Run
+  `go run github.com/microbus-io/fabric/cmd/gencreds --bundle main/main.go --check`, and resolve the warnings as
+  `.claude/rules/acl.txt` describes.

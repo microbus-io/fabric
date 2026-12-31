@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -316,10 +317,9 @@ func unused(ctx context.Context, svc *beta.Service) error {
 			files: map[string]string{"main.go": mainGo + `
 func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
 func startBeta(ctx context.Context, svc *beta.Service) error {
-	return helpers.NewStore(svc).Save(ctx) // WARN: may be granted to alpha.fixture, whose code it is
+	return helpers.NewStore(svc).Save(ctx)
 }
 `},
-			grants: []string{"alpha.fixture: PUB beta.fixture POST :444/save"},
 		},
 		{
 			name: "a microservice whose hostname is set",
@@ -710,10 +710,7 @@ func RunAll(ctx context.Context, svc service.Publisher, jobs ...interface {
 func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
 func startBeta(ctx context.Context, svc *beta.Service) error { return helpers.Save(ctx, svc) }
 `},
-			grants: []string{
-				"alpha.fixture: PUB beta.fixture POST :444/save", // SaveDefault, in the code of alpha
-				"beta.fixture: PUB beta.fixture POST :444/save",  // Save, which beta gives itself to
-			},
+			grants: []string{"beta.fixture: PUB beta.fixture POST :444/save"},
 		},
 		{
 			name: "functions that the application does not run",
@@ -1073,35 +1070,61 @@ func TestResolveService(t *testing.T) {
 	assert.Contains(routes, "SUBSCRIBE :666/mint")
 }
 
-func TestResolve_OwnerNotInApp(t *testing.T) {
+func TestResolve_UnusedFunctionOfMicroservice(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	// alpha's code calls with a microservice that it does not show, and alpha is not in the application
-	app, _, _ := resolveCase(t, map[string]string{"main.go": `package main
-
-import (
-	"context"
-
-	"FIX/alpha"
-	"FIX/alpha/helpers"
-	"FIX/beta"
-	"github.com/microbus-io/fabric/application"
-)
-
-var _ = alpha.Service{}
-
-func main() {
-	b := beta.NewService()
-	b.SetOnStartup(func(ctx context.Context) error { return helpers.SaveDefault(ctx) })
-	application.New().Add(b)
-}
+	// Alpha's helpers have functions whose calls would get a warning, and the application calls none of these
+	app, _, _ := resolveCase(t, map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return helpers.Save(ctx, svc) }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
 `})
-	assert.Contains(strings.Join(app.Warnings, "\n"), "alpha/helpers/helpers.go:37: this call is made in the code of alpha.fixture, which is not in this application")
-	for _, s := range app.Services {
-		for _, c := range s.Calls {
-			assert.NotEqual(Publish, c.Kind, "%v", c)
-		}
+	assert.NotContains(strings.Join(app.Warnings, "\n"), "helpers.go:"+lineOfHelper(t, "betaapi.NewClient(Default)")+":")
+	assert.NotContains(strings.Join(app.Warnings, "\n"), "helpers.go:"+lineOfHelper(t, "betaapi.NewClient(config.Bus)")+":")
+}
+
+// lineOfHelper returns the number of the line of the code in the helpers of alpha.
+func lineOfHelper(t *testing.T, code string) string {
+	file, err := os.ReadFile("testdata/alpha/helpers/helpers.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _, ok := strings.Cut(string(file), code)
+	if !ok {
+		t.Fatalf("no '%s' in the helpers", code)
+	}
+	return strconv.Itoa(strings.Count(before, "\n") + 1)
+}
+
+func TestResolve_CodeOfMicroserviceGivenAnother(t *testing.T) {
+	t.Parallel()
+
+	// A call in the code of alpha whose microservice the code does not show is not taken for a call of alpha
+	for name, tc := range map[string]struct {
+		call string
+		line string // the code of the call in helpers.go
+	}{
+		"field of an argument":     {`return helpers.Run(ctx, helpers.Config{Bus: svc})`, `betaapi.NewClient(config.Bus)`},
+		"field of a receiver":      {`return helpers.Saver{Bus: svc}.Do(ctx)`, `betaapi.NewClient(s.Bus)`},
+		"field that code keeps":    {`return helpers.NewStore(svc).Save(ctx)`, `betaapi.NewClient(s.svc)`},
+		"package variable":         {`helpers.Default = svc; return helpers.SaveDefault(ctx)`, `betaapi.NewClient(Default)`},
+		"function literal, on 666": {`return helpers.Mint(ctx, svc)`, `pub.POST("https://beta.fixture:666/mint")`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert := testarossa.For(t)
+			app, _, _ := resolveCase(t, map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error { ` + tc.call + ` }
+`})
+			pos := "alpha/helpers/helpers.go:" + lineOfHelper(t, tc.line)
+			assert.Contains(strings.Join(app.Warnings, "\n"), pos+": this call may be refused, because the code does not show the microservice that makes it")
+			for _, s := range app.Services {
+				for _, c := range s.Calls {
+					assert.False(strings.HasSuffix(c.Pos, pos), "%s: %v", s.Hostname, c)
+				}
+			}
+		})
 	}
 }
 

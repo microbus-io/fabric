@@ -21,6 +21,7 @@ import (
 	"context"
 
 	"github.com/microbus-io/fabric/cmd/internal/bundle/testdata/beta/betaapi"
+	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/service"
 )
 
@@ -50,4 +51,30 @@ func NewStore(svc service.Publisher) *Store {
 // Save saves with the microservice that the store keeps.
 func (s *Store) Save(ctx context.Context) error {
 	return betaapi.NewClient(s.svc).Save(ctx, "x")
+}
+
+// Config has the microservice that Run saves with.
+type Config struct {
+	Bus service.Publisher
+}
+
+// Run saves with the microservice of the config.
+func Run(ctx context.Context, config Config) error {
+	return betaapi.NewClient(config.Bus).Save(ctx, "x")
+}
+
+// Saver saves with the microservice of its field.
+type Saver struct {
+	Bus service.Publisher
+}
+
+// Do saves with the microservice of the saver.
+func (s Saver) Do(ctx context.Context) error {
+	return betaapi.NewClient(s.Bus).Save(ctx, "x")
+}
+
+// Mint calls a trust root with the microservice that it is given, in a function literal.
+var Mint = func(ctx context.Context, svc service.Publisher) error {
+	_, err := svc.Request(ctx, pub.POST("https://beta.fixture:666/mint"))
+	return err
 }

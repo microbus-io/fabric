@@ -100,10 +100,9 @@ const (
 
 // source is what a call is made with.
 type source struct {
-	kind    sourceKind
-	host    string
-	param   int
-	byOwner bool // known only because the code is in the directory of the microservice
+	kind  sourceKind
+	host  string
+	param int
 }
 
 // action is a call that the code makes with a microservice. One without a kind grants nothing, and only warns.
@@ -813,7 +812,7 @@ func isOwnHostPrefix(prefix string) bool {
 
 // srcOf returns the microservice that a call is made with. Its type tells it if it is that of a microservice. Otherwise
 // it is a parameter of the function, or the microservice of the client of a method of the client, which its callers
-// tell. In the code of a microservice, whatever else it is, is that microservice, and elsewhere it is unknown.
+// tell. Anything else is unknown, also in the code of a microservice, which another can give itself to.
 func (a *analyzer) srcOf(fc *funcCtx, e ast.Expr) source {
 	e = ast.Unparen(e)
 	info := fc.pkg.info
@@ -834,9 +833,6 @@ func (a *analyzer) srcOf(fc *funcCtx, e ast.Expr) source {
 		if fc.recv != nil && x.Sel.Name == "svc" && isVar(info, x.X, fc.recv) {
 			return source{kind: recv}
 		}
-	}
-	if fc.pkg.owner != nil {
-		return source{kind: known, host: fc.pkg.owner.Hostname, byOwner: true}
 	}
 	return source{}
 }
@@ -948,7 +944,6 @@ func (a *analyzer) resolve(services []*Service) {
 		}
 	}
 
-	a.keptByOwner()
 	for _, use := range a.executors {
 		if a.reachable(use.holder) {
 			a.warn(at(use.pos, "the calls of this executor get no grant, because the Executor is for tests; run the workflow with the foreman, or as a subgraph"))
@@ -1007,34 +1002,9 @@ func (a *analyzer) discover() {
 	}
 }
 
-// keptByOwner warns of a microservice that code outside a microservice gives to a function of that microservice's code,
-// which does not make calls with it as a parameter. That code may keep it, such as in a field, and its calls with it are
-// then taken for those of the microservice whose code it is.
-func (a *analyzer) keptByOwner() {
-	for _, s := range a.sites {
-		fn, cp := a.funcs[s.callee].fn, a.funcs[s.callee].pkg
-		if fn == nil || cp == nil || cp.owner == nil || s.fc.pkg.owner == cp.owner || !a.reachable(s.fc.key) {
-			continue
-		}
-		sig := fn.Type().(*types.Signature)
-		for i, arg := range s.args {
-			if i >= sig.Params().Len() || !a.carriesBus(s.fc.pkg.info.TypeOf(arg)) || !canRequest(sig.Params().At(i).Type()) {
-				continue
-			}
-			isFollowed := false
-			for _, x := range a.summaries[s.callee] {
-				isFollowed = isFollowed || x.src.kind == param && x.src.param == i
-			}
-			if !isFollowed {
-				a.warn(at(s.pos, "the calls that %s makes with the microservice that it is given may be granted to %s, whose code it is, rather than to the one that makes them; give it a microservice by its type, or make the calls with the parameter", fn.Name(), cp.owner.Hostname))
-				break
-			}
-		}
-	}
-}
-
-// reachability finds the functions that the application can run: those of the microservices of the hosts, its main and
-// init functions, the methods, since an interface can call them, and the functions that these call or use as values.
+// reachability finds the functions that the application can run: the NewService of the microservices of the hosts, its
+// main and init functions, the methods, since an interface can call them, and the functions that these call or use as
+// values.
 func (a *analyzer) reachability(hosts map[string]bool) {
 	a.reach = map[string]bool{"": true}
 	edges := map[string][]string{}
@@ -1056,9 +1026,9 @@ func (a *analyzer) reachability(hosts map[string]bool) {
 	mark("")
 	for key, d := range a.funcs {
 		fn, cp := d.fn, d.pkg
-		isOwn := cp != nil && cp.owner != nil && hosts[cp.owner.Hostname]
+		isNewService := fn.Name() == "NewService" && cp != nil && cp.owner != nil && cp.owner.Package == pkgPath(fn) && hosts[cp.owner.Hostname]
 		isEntry := fn.Name() == "init" || fn.Name() == "main" && pkgPath(fn) == a.mainPath
-		if isOwn || isEntry || fn.Type().(*types.Signature).Recv() != nil {
+		if isNewService || isEntry || fn.Type().(*types.Signature).Recv() != nil {
 			mark(key)
 		}
 	}
@@ -1113,9 +1083,6 @@ func (a *analyzer) settle(x *action, s *site) {
 	}
 	if x.src.kind == known {
 		if !a.inApp[x.src.host] {
-			if x.src.byOwner {
-				a.warn(at(x.call.Pos, "this call is made in the code of %s, which is not in this application, so it is granted to none; make it with the microservice by its type, or with one that the function is given", x.src.host))
-			}
 			return
 		}
 		if x.viaParam && isTrustRoot(x.call) {

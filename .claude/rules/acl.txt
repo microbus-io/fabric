@@ -28,7 +28,9 @@ Most code needs no declaration, if it is written so that the call can be read:
 `gencreds` finds the microservice that makes a call from what the call is made with: the `svc` of `xapi.NewClient(svc)`, of
 `xapi.NewHook(svc)` and of `svc.Request(...)`.
 
-- In the directory of a microservice, that is the microservice.
+- In the methods of a microservice, `svc` is the microservice by its type. If a helper in its directory keeps it, such as in a
+  field, give the field its type, `*Service` or `*Intermediate`, and not an interface such as `service.Publisher`. A helper in
+  a package of its own cannot import that type, so pass the microservice to each of its functions as a parameter.
 - Elsewhere, such as in `main.go` or in the package of a claims transformer, take the microservice by its type:
   `func enrich(ctx context.Context, svc *accesstoken.Service, claims jwt.MapClaims) error`.
 - A shared function may take any microservice as a parameter, such as `func Load(ctx context.Context, svc service.Publisher)`.
@@ -36,10 +38,10 @@ Most code needs no declaration, if it is written so that the call can be read:
   by its type, or as a parameter of its own. Call the function: one that is kept in a variable or passed as a value, or a
   method that can be called through an interface, gets a warning, since its callers cannot be found. So does a function
   literal that takes the microservice: take it as a parameter of a named function instead.
-- A microservice that the code keeps in a variable, a field, a map or an interface is not followed, and its calls get a
-  warning. Pass it as a parameter instead.
-- A call on port `:666` is permitted only where the code names the microservice by its type, or in its directory, and not
-  through a parameter of a shared function. It is for trust roots, such as minting tokens.
+- A microservice that the code keeps in a variable, a field or a map whose type is an interface is not followed, also in the
+  directory of a microservice, and its calls get a warning. Pass it as a parameter, or keep it by its type.
+- A call on port `:666` is permitted only where the code names the microservice by its type, and not through a parameter of a
+  shared function. It is for trust roots, such as minting tokens.
 
 ## Declare What It Does Not Show
 
@@ -93,8 +95,6 @@ compiler checks: a declaration of an endpoint that is renamed or removed then fa
 - **A subscription or a hook that cannot be read:** make it with the microservice by its type, and with a literal route.
 - **A file that the build leaves out:** run `gencreds` with the `GOOS`, `GOARCH` and build tags of the deployment.
 - **A microservice made with `connector.New`** gets no credentials. Make it a microservice with a package of its own.
-- **A microservice given to the code of another microservice, which keeps it:** pass it as a parameter of the function that
-  makes the calls, or take it by its type there.
 - **A microservice given to a dependency that is not read:** make the requests in the code of the project.
 - **An executor outside tests:** the `Executor` is for tests. Run the workflow with the foreman, or as a subgraph.
 - **A hostname that the code sets:** the credentials are signed for the hostname of `definition.go`, so the microservice

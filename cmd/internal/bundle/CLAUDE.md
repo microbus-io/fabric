@@ -53,13 +53,12 @@ A call is made with something: the argument of `xapi.NewClient(svc)`, `NewMultic
    used in any other way, such as given to a function or taken as a method value, and a client that the method keeps in a
    variable, are not followed, and get a warning where the method is called. A method written by hand that returns a client
    is granted as a client that is kept.
-4. **In the code of a microservice**, its package and the packages in its directory other than its `*api` package, whatever
-   else it is, is that microservice. A parameter comes first, so that a helper in the directory of one microservice that
-   another gives itself to is the other's. A call that this rule gives to a microservice that the application does not have
-   gets a warning, since some other microservice makes it. So does code outside a microservice that gives one to a function
-   of that microservice's code which does not make calls with it as a parameter (`keptByOwner`): that code may keep it, such
-   as in a field, and its calls would be taken for its owner's.
-5. **Anything else is unknown**, and the call gets a warning, never a grant.
+4. **Anything else is unknown**, and the call gets a warning, never a grant.
+
+The code of a microservice, its package and the packages in its directory, is no exception. Do not take a call there for one
+of that microservice because its code makes it: another microservice can reach that code, in a field of an argument, a
+package variable, or a call of a function literal, and its calls, `:666` included, would be granted to the owner of the code
+without a warning. A microservice that keeps itself, such as in a field of a helper, does so by its own type.
 
 Do not follow a microservice through variables, fields, maps or interfaces, nor take it from the code around the call. Following
 names through the syntax grants calls to the wrong microservice, `:666` included, or to none without a warning: a value taken
@@ -71,14 +70,15 @@ that can be called through an interface, gets a warning, since its callers canno
 packages of the application declare, those that the code writes out, such as a parameter of type `interface{ Run() }`, and the
 instances of generic ones, whose methods with a type parameter match a method of that name.
 
-**Code that the application does not run gives neither a grant nor a warning** (`reachability`), so a shared function that only
-another application of the project uses is not counted there, `:666` included. The code of the application's microservices,
-its `main` and `init` functions, and every method, since an interface can call it, can run, and so can whatever they call or
-use as a value.
+**Code that the application does not run gives neither a grant nor a warning** (`reachability`), so a shared function
+that only another application of the project uses is not counted there, `:666` included, nor is a function in the
+directory of a microservice that nothing calls. The `NewService` of the application's microservices, its `main` and
+`init` functions, and every method, since an interface can call it, can run, and so can whatever they call or use as a
+value.
 
 **A call on `:666` through a parameter is not granted**, and gets a warning. It is the right to mint tokens with any claims, and a
 new caller of a shared function would gain it without a call to the trust root in its own code. It is granted only where the
-type of the microservice or its directory names it. A method of a client written by hand passes it on only for an endpoint of
+type of the microservice names it. A method of a client written by hand passes it on only for an endpoint of
 the client's own microservice, which its caller names as plainly as by calling the endpoint: `_c.Mint` in `accesstokenapi`.
 A request that it makes with `_c.svc`, or a client of another microservice, is made through it as through a parameter. A
 call on `:666` with a `ForHost` that is not a literal is not granted either, and gets a warning, since it would be granted
