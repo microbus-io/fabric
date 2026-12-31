@@ -95,7 +95,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 
 	// If the last item is a tool result, format it as a response
 	if last.ToolResult != nil {
-		// The result is left out of the JSON when it is 0, so tell that the calculator answered by the operator that it echoes
+		// The echo of the operator tells the calculator's answer from that of another tool
 		var out calculatorapi.ArithmeticOut
 		err = json.Unmarshal([]byte(last.ToolResult.Output), &out)
 		if err == nil && out.OpEcho != "" {

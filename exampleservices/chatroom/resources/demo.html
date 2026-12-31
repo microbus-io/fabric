@@ -117,7 +117,7 @@
 			if (failure) {
 				throw failure // The client connects again, if onConnected made the call
 			}
-			const { messages = [] } = result // An empty list is left out
+			const { messages = [] } = result
 			for (const message of messages) {
 				showMessage(message)
 				room.loadedID = message.id
