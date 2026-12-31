@@ -214,6 +214,24 @@ mandatory teardown never returns, skipping the final telemetry flush and ignorin
 deactivation would also leave the subscription's in-process route live, so callers in the same process could still
 reach a handler the connector considers off.
 
+### Nothing is held back to send after an outage
+
+By default, nats.go buffers up to 8MB of messages while it reconnects, and sends them once it is back. A request would
+then run long after its sender got an ack timeout, with a full time budget, since the budget is relative, and a sender
+that tried again would have the work done twice. So the buffer is off (`ReconnectBufSize(-1)`), and nats.go rejects a
+publish while it reconnects. A publish that is already blocked inside nats.go, such as on the lock that it holds during
+the handshake, can still succeed once it is connected. The buffer has a limit in bytes only, and none in time. Do not
+check the status of the connection before a publish instead: it can go down in between, and the request would be
+buffered all the same.
+
+The error is a `503` with the fault code `undelivered`, since the message was not sent. Without the fault code, the
+foreman would fail a step for good rather than send it again.
+
+A response is lost too if it is ready during an outage, and its caller waits out its time budget or takes the responder
+for gone. That is the price of a transport that holds nothing. Do not have a send wait for the connection to come back,
+for a moment or for as long as the caller may wait: replies that wait hold their bytes without a limit, and hold up a
+shutdown. If lost replies prove costly, a queue for replies alone, with a limit in bytes and an expiry, is the way.
+
 ### `Latency()` drives the connector's ack timeout
 
 The connector calls `Latency()` after `Open` and uses the result as its `ackTimeout`. The transport returns:

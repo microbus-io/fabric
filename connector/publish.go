@@ -77,6 +77,8 @@ Request also returns an error, whose fault code you can read with [errors.FaultC
     undelivered.
   - The microservice that takes the request is shutting down, or the body of the request stops arriving before it is
     complete: a 503 with the fault code undelivered. The handler did not run.
+  - The request is rejected because the microservice is reconnecting to NATS: a 503 with the fault code undelivered.
+    The request is not sent, also not later.
   - The time budget runs out, also while the body of the request or the response is still arriving: a 504.
   - The work is cut off, because the responder shuts down or goes silent, or because its response stops arriving before
     it is complete: a 503 with the fault code severed. The work may have been done. A silent responder is detected after
@@ -126,6 +128,9 @@ the fault code undelivered, and its handler did not run. A responder whose work 
 stops arriving, or that goes silent, yields a 503 error with the fault code severed, and the work may have been done.
 Silence is detected after about 20 seconds, but not in the LOCAL deployment, nor if the time budget is 20 seconds or
 less.
+
+If the request is rejected because the microservice is reconnecting to NATS, it is not sent, also not later, and the
+iteration yields a 503 error with the fault code undelivered.
 
 A responder that sends several answers can yield some of them and then fail, time out or be cancelled. The iteration then
 yields an error for each of its answers that is missing, or a single one if their number is not known.

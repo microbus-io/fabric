@@ -34,6 +34,13 @@ anything up, such as on an init error. Past that point, its error path cleans up
 (transport, OTel providers) by running the shutdown steps, which end in `shutDown`, on a budget of its own, as
 described in "A failed startup cleans up on a budget of its own" below.
 
+### Nothing is held back to send after an outage of NATS
+
+The transport holds nothing back to send after an outage (`internal/transport/CLAUDE.md`), so requests, acks and replies
+fail when nats.go rejects the publish during a reconnect. A request whose ack cannot be sent is not handled, so the
+caller, who takes it for undelivered, is right. A multicast yields an error, rather than nothing, which would look as if
+no one subscribed: the SMTP ingress would accept an email that no sink got.
+
 ### PROD refuses an unencrypted transport
 
 In PROD, the connector has the transport use NATS only with TLS, so `Startup` fails before it presents its credentials

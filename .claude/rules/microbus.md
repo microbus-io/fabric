@@ -558,10 +558,11 @@ parsing the message. Read it with `errors.FaultCode(err)`. It survives wrapping 
 external clients outside `LOCAL` and `TESTING`. The framework marks two of the errors it raises:
 
 - `undelivered`: the request did not reach a handler, or none that it reached had an answer. It is a `503` when the
-  microservice that took the request refused it, because it was shutting down or the body did not arrive in full. It is
-  a `404` that says `no answer` when every microservice that acked the request had nothing to answer. It is a `404` too
-  when none acked the request in time, which almost always means that none took it, but an ack that is late or lost on
-  the bus can hide one that did, whose handler then runs. So retry after a `404` only what is safe to repeat. Only the
+  microservice that took the request refused it, because it was shutting down or the body did not arrive in full, or
+  when the request was rejected because its sender is reconnecting to NATS, in which case it is not sent. It is a `404`
+  that says `no answer` when every microservice that acked the request had nothing to answer. It is a `404` too when
+  none acked the request in time, which almost always means that none took it, but an ack that is late or lost on the
+  bus can hide one that did, whose handler then runs. So retry after a `404` only what is safe to repeat. Only the
   microservice that made the request sees the fault code: a handler that returns it replies to its own caller without
   the code, and with a `502` in place of a `404`, so a `404` from a microservice is always its own answer, such as a
   record that does not exist. To answer otherwise when a dependency is missing, check for `undelivered` where the call

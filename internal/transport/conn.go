@@ -50,6 +50,16 @@ type refCountedNATSConn struct {
 	secure   bool // Connects only with TLS, also when it reconnects
 }
 
+// publish sends a message to NATS. If nats.go rejects it because it is reconnecting, the error is a 503 with the fault code
+// undelivered, and the message is not sent later. A publish that blocks inside nats.go can still succeed after it reconnects.
+func (c *refCountedNATSConn) publish(subject string, data []byte) error {
+	err := c.Publish(subject, data)
+	if errors.Is(err, nats.ErrReconnectBufExceeded) { // What nats.go returns while it reconnects, since its buffer is off
+		return errors.New("disconnected from NATS", http.StatusServiceUnavailable, "[undelivered]")
+	}
+	return errors.Trace(err)
+}
+
 // Logger is what the transport logs to, with the context that was given to [Conn.Open]. It must be safe for concurrent use.
 // Transports with the same NATS configuration share a connection, whose events go to the logger of the one that made the
 // connection, even after that one closes.
@@ -230,6 +240,7 @@ func (c *Conn) Open(ctx context.Context, hostname string, requireTLS bool, logge
 
 	// Other options
 	opts = append(opts, nats.MaxReconnects(-1), nats.IgnoreAuthErrorAbort()) // Never give up reconnecting
+	opts = append(opts, nats.ReconnectBufSize(-1))                           // Never send a message after an outage
 	if logger != nil {
 		opts = append(opts, nats.ErrorHandler(func(c *nats.Conn, s *nats.Subscription, err error) {
 			sub := ""
@@ -387,7 +398,9 @@ func (c *Conn) Secure() bool {
 //
 // A nil error does not mean that anyone received the request, and there is none if the subject has no subscribers. An
 // error is returned if the transport is not open, or if the request cannot be serialized or is larger than
-// [Conn.MaxPayload]. Do not use httpReq again after the call: a handler in the process may have received the object itself.
+// [Conn.MaxPayload]. If nats.go rejects the publish because it is reconnecting, the error is a 503 with the fault code
+// undelivered, and the request is not sent later. Do not use httpReq again after the call: a handler in the process may
+// have received the object itself.
 func (c *Conn) Publish(subject string, httpReq *http.Request) (err error) {
 	natsConn := c.natsConn.Load()
 	shortCircuitEnabled := c.shortCircuitEnabled.Load()
@@ -404,7 +417,7 @@ func (c *Conn) Publish(subject string, httpReq *http.Request) (err error) {
 		if err != nil {
 			return errors.Trace(err)
 		}
-		err = natsConn.Publish(subject, buf.Bytes())
+		err = natsConn.publish(subject, buf.Bytes())
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -429,7 +442,9 @@ func (c *Conn) Publish(subject string, httpReq *http.Request) (err error) {
 //
 // A nil error does not mean that anyone received the request, and there is none if the subject has no subscribers. An
 // error is returned if the transport is not open, or if the request cannot be serialized or, over NATS, is larger than
-// [Conn.MaxPayload]. Do not use httpReq again after the call: a handler in the process may have received the object itself.
+// [Conn.MaxPayload]. If nats.go rejects the publish because it is reconnecting, the error is a 503 with the fault code
+// undelivered, and the request is not sent later. Do not use httpReq again after the call: a handler in the process may
+// have received the object itself.
 func (c *Conn) Request(subject string, httpReq *http.Request) (err error) {
 	natsConn := c.natsConn.Load()
 	shortCircuitEnabled := c.shortCircuitEnabled.Load()
@@ -459,7 +474,7 @@ func (c *Conn) Request(subject string, httpReq *http.Request) (err error) {
 		if err != nil {
 			return errors.Trace(err)
 		}
-		err = natsConn.Publish(subject, buf.Bytes())
+		err = natsConn.publish(subject, buf.Bytes())
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -474,7 +489,9 @@ func (c *Conn) Request(subject string, httpReq *http.Request) (err error) {
 //
 // A nil error does not mean that anyone received the response, and there is none if the subject has no subscribers. An
 // error is returned if the transport is not open, or if the response cannot be serialized or, over NATS, is larger than
-// [Conn.MaxPayload]. Do not use httpRes again after the call: a handler in the process may have received the object itself.
+// [Conn.MaxPayload]. If nats.go rejects the publish because it is reconnecting, the error is a 503 with the fault code
+// undelivered, and the response is not sent later. Do not use httpRes again after the call: a handler in the process may
+// have received the object itself.
 func (c *Conn) Response(subject string, httpRes *http.Response) (err error) {
 	natsConn := c.natsConn.Load()
 	shortCircuitEnabled := c.shortCircuitEnabled.Load()
@@ -504,7 +521,7 @@ func (c *Conn) Response(subject string, httpRes *http.Response) (err error) {
 		if err != nil {
 			return errors.Trace(err)
 		}
-		err = natsConn.Publish(subject, buf.Bytes())
+		err = natsConn.publish(subject, buf.Bytes())
 		if err != nil {
 			return errors.Trace(err)
 		}
