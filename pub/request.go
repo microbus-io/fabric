@@ -28,8 +28,8 @@ import (
 	"github.com/microbus-io/fabric/internal/grant"
 )
 
-// Request is used to construct an HTTP request that can be sent over the bus.
-// Although technically public, it is used internally and should not be constructed by microservices directly.
+// Request is an outgoing request that options configure. It is meant for the framework. Rather than construct one, pass
+// the options to Connector.Request or Connector.Publish.
 type Request struct {
 	Method        string
 	URL           string
@@ -43,7 +43,8 @@ type Request struct {
 	grants    [][]grant.Endpoint // the endpoints that each GrantURL admits
 }
 
-// NewRequest constructs a new request from the provided options.
+// NewRequest creates a request and applies the options to it, as [Request.Apply] does. Unless an option says otherwise,
+// the request is a multicast and its method is POST.
 func NewRequest(options ...Option) (*Request, error) {
 	req := &Request{
 		Method:    "POST",
@@ -57,8 +58,10 @@ func NewRequest(options ...Option) (*Request, error) {
 	return req, nil
 }
 
-// Apply the provided options to the request, in order. A URL left with whitespace in its query is an error with
-// status 400.
+// Apply applies the options to the request in order, and stops at the first one that returns an error. It then fills
+// the path arguments of the URL from the query arguments of the same names. A URL left with whitespace in its query is
+// an error with status 400. A request that does not match each of its grants, which [Grant] and [GrantURL] declare, is
+// an error too.
 func (req *Request) Apply(options ...Option) error {
 	for _, opt := range options {
 		err := opt(req)
@@ -93,7 +96,7 @@ func (req *Request) Apply(options ...Option) error {
 	return nil
 }
 
-// Canonical returns the fully-qualified canonical path of the request, without the query arguments.
+// Canonical returns the full URL of the request, including its hostname, without the query arguments.
 func (req *Request) Canonical() string {
 	qm := strings.Index(req.URL, "?")
 	if qm >= 0 {

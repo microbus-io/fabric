@@ -15,7 +15,18 @@ limitations under the License.
 */
 
 /*
-Package pub is used for the publishing of requests.
-It contains the options to use in Connector.Publish
+Package pub provides the options that configure an outgoing request.
+
+Pass the options to Connector.Request or Connector.Publish, or to the WithOptions method of a generated client:
+
+	res, err := svc.Request(ctx,
+		pub.GET("https://orders.example/orders/{id}"),
+		pub.QueryArg("id", orderID),
+		pub.Timeout(10*time.Second),
+	)
+
+A request starts out with the actor, the baggage, the client IP address and the Accept-Language header of the context
+that it is made on. The options are then applied in order, and can replace any of these. If an option is in error, the
+request is not sent, and the call that makes the request returns or yields the error.
 */
 package pub

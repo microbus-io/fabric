@@ -28,8 +28,8 @@ func NewSoloResponseQueue(r *Response) iter.Seq[*Response] {
 	}
 }
 
-// ResponseQueue is a mutex-protected FIFO queue of *Response that supports
-// push, close, and an iterator pattern for pulling responses.
+// ResponseQueue is a first-in, first-out queue of responses that is safe for concurrent use. It is meant for the
+// framework, which collects the responses to a multicast in one.
 type ResponseQueue struct {
 	mu     sync.Mutex
 	cond   *sync.Cond
@@ -38,7 +38,7 @@ type ResponseQueue struct {
 	closed bool
 }
 
-// NewResponseQueue creates a new ResponseQueue.
+// NewResponseQueue creates an empty queue with room for sz responses. The queue grows beyond that as needed.
 func NewResponseQueue(sz int) *ResponseQueue {
 	q := &ResponseQueue{}
 	if sz > 0 {
@@ -64,7 +64,8 @@ func (q *ResponseQueue) Close() {
 	q.cond.Broadcast()
 }
 
-// Len returns the number of responses in the queue.
+// Len returns the number of responses that were pushed to the queue, including those that [ResponseQueue.Q] already
+// yielded.
 func (q *ResponseQueue) Len() int {
 	q.mu.Lock()
 	n := len(q.queue)
@@ -72,8 +73,8 @@ func (q *ResponseQueue) Len() int {
 	return n
 }
 
-// PeekHead blocks until at least one response is in the queue, then returns it.
-// It returns nil if the queue is closed with no responses.
+// PeekHead blocks until a first response is pushed to the queue, then returns it without removing it. It returns nil if
+// the queue is closed with no responses, or if [ResponseQueue.Q] already yielded the first response.
 func (q *ResponseQueue) PeekHead() *Response {
 	q.mu.Lock()
 	for len(q.queue) == 0 && !q.closed {
@@ -87,8 +88,9 @@ func (q *ResponseQueue) PeekHead() *Response {
 	return r
 }
 
-// Q returns an iterator that yields responses in FIFO order.
-// It blocks when the queue is drained until more responses are pushed or the queue is closed.
+// Q returns an iterator that yields the responses in the order they were pushed. It blocks when it runs out of
+// responses, until more are pushed or the queue is closed. Each response is yielded once, so a second iteration
+// continues where the first one stopped.
 func (q *ResponseQueue) Q() iter.Seq[*Response] {
 	return func(yield func(*Response) bool) {
 		for {

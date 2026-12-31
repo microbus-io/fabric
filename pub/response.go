@@ -20,28 +20,27 @@ import (
 	"net/http"
 )
 
-// Response is a union of an http.Response and an error.
-// An error that a responder returned comes with the http.Response it was decoded from, and the error of a responder
-// that acknowledged the request but did not respond to it in time, with that of the acknowledgement. The frame of
-// either identifies the responder, such as by frame.Of(res).FromHost().
+// Response is a response to a request: an [http.Response], an error, or both. If the error concerns a particular
+// responder, such as one that returned an error or did not respond in time, it comes with an [http.Response] whose
+// frame identifies the responder, such as by frame.Of(res).FromHost().
 type Response struct {
 	res *http.Response
 	err error
 }
 
-// Get returns the http.Response and the error stored in the composite Response.
-// The http.Response of an error only identifies the responder, and is nil if the error is not that of a responder.
+// Get returns the [http.Response] and the error of the response. If the error is not nil, the [http.Response] only
+// serves to identify the responder, by its frame, and is nil if the error does not concern a particular responder.
 func (r *Response) Get() (*http.Response, error) {
 	return r.res, r.err
 }
 
-// NewErrorResponse creates a new response containing an error, and an http.Response whose frame identifies the
-// responder that the error is of, or nil if it is not that of a responder.
+// NewErrorResponse creates a response that holds an error. If the error concerns a particular responder, res is an
+// [http.Response] whose frame identifies the responder. Otherwise, res is nil.
 func NewErrorResponse(res *http.Response, err error) *Response {
 	return &Response{res: res, err: err}
 }
 
-// NewHTTPResponse creates a new response containing an http.Response.
+// NewHTTPResponse creates a response that holds an [http.Response] and no error.
 func NewHTTPResponse(res *http.Response) *Response {
 	return &Response{res: res}
 }

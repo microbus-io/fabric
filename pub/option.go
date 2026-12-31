@@ -33,10 +33,11 @@ import (
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
-// Option is used to construct a request in Connector.Publish.
+// Option configures an outgoing request. Pass options to Connector.Request, to Connector.Publish or to the WithOptions
+// method of a generated client, which apply them in order.
 type Option func(req *Request) error
 
-// Method sets the method of the request.
+// Method sets the method of the request, which is POST by default. The method is case-insensitive.
 func Method(method string) Option {
 	method = strings.ToUpper(method)
 	return func(req *Request) error {
@@ -45,7 +46,17 @@ func Method(method string) Option {
 	}
 }
 
-// URL sets the URL of the request.
+/*
+URL sets the URL of the request, such as https://orders.example/orders/{id}. The URL must include a hostname. Without a
+port, the request goes to port 443, or to port 80 if the URL starts with http://.
+
+A path argument in curly braces, such as {id}, is filled with the value of the query argument of the same name, which
+[QueryArg] sets. The argument is then left out of the query. If there is no such query argument, the path argument is
+left empty.
+
+URL replaces the URL that an earlier option set, but keeps the query arguments that [QueryArg], [QueryString] and
+[Query] added.
+*/
 func URL(url string) Option {
 	return func(req *Request) error {
 		u, err := httpx.ParseURL(url)
@@ -61,8 +72,15 @@ func URL(url string) Option {
 	}
 }
 
-// RelativeURL sets the URL of the request in relation to one already set earlier.
-// It may change the path, query and fragment, but not the scheme, host or port.
+/*
+RelativeURL changes the URL that an earlier option set by resolving a reference against it, such as "?page=2" or
+"../other", as a browser resolves a link. The reference may change the path, query and fragment, but one that names a
+scheme, host or port is an error. An empty reference leaves the URL as it is.
+
+The query of the URL is replaced with that of the reference, unless the reference is empty or only a fragment. This
+drops the arguments that earlier options added to the query, including those meant to fill path arguments, so place
+[QueryArg] after RelativeURL.
+*/
 func RelativeURL(relative string) Option {
 	return func(req *Request) error {
 		ref, err := url.Parse(relative)
@@ -82,13 +100,14 @@ func RelativeURL(relative string) Option {
 }
 
 /*
-Confine refuses the request unless it goes to the endpoint at the route on the host, with the endpoint's method.
-The request must keep the endpoint's host and port, and a path that the route matches once its path arguments are
-filled. A route on port 0 admits any port but 127 and 666, and the method ANY or an empty method admits any method. The host
-must be a hostname alone, without a port, user, path, query or fragment.
+Confine refuses the request unless it goes to the endpoint at the route on the host, with the endpoint's method. The
+request must keep the endpoint's host and port, and a path that the route matches once its path arguments are filled. A
+route on port 0 admits any port but 127 and 666, and the method ANY or an empty method admits any method. The host must
+be a hostname alone, without a port, user, path, query or fragment.
 
-Confine checks the request as the options before it left it, so it must follow every option that sets the method or
-the URL.
+Confine checks the request as the options before it left it, so it must follow every option that sets the method or the
+URL. It is meant for the generated clients, which add it to each of their requests, after the options that you give to
+WithOptions. An option that points a generated client at another endpoint is therefore an error.
 */
 func Confine(method string, host string, route string) Option {
 	return func(req *Request) error {
@@ -135,17 +154,19 @@ func Confine(method string, host string, route string) Option {
 
 /*
 GrantURL declares the endpoints that the request may go to, and refuses the request unless it goes to one of them. Each
-is given by its method and its URL, as the MethodURL of an endpoint gives them:
+endpoint is given by its method and its URL, as the MethodURL of its definition returns them:
 
 	pub.GrantURL("GET https://orders.example/orders/{id}", "ANY https://*:0/{path...}")
 
-The scheme may be left out. The method ANY admits any method, the host * any host, and port 0 any port but 127 and 666. A path
-argument such as {id} admits any segment, and a greedy one such as {path...} at its end one or more. The host of the
-request is compared as the connector routes it, without the segments of an instance ID or a locality in front.
+The scheme may be left out. The method ANY admits any method, the host * any host, and port 0 any port but 127 and 666.
+A path argument such as {id} admits any segment, and a greedy one such as {path...} at its end one or more. If the URL
+of the request addresses one instance or locality of a microservice, only the hostname of the microservice is compared.
+For the address of a WebSocket client, that is the hostname of the HTTP ingress. Without any endpoints, GrantURL refuses
+every request.
 
-NATS credentials that cmd/gencreds derives from the code grant the request the endpoints that it declares, where the
-code does not show the URL. The options of a request may grant more than once, and the request must then match each.
-The order of the options does not matter.
+If the code does not show the URL of the request, cmd/gencreds derives the NATS permissions of the microservice from the
+endpoints declared here. The options of a request may include more than one grant, and the request must then match each
+of them. A grant may come before or after the options that set the method and the URL.
 */
 func GrantURL(methodURLs ...string) Option {
 	return func(req *Request) error {
@@ -162,8 +183,17 @@ func GrantURL(methodURLs ...string) Option {
 	}
 }
 
-// Grant declares the endpoints that the request may go to, as [GrantURL] does, by their definitions, such as
-// pub.Grant(ordersapi.Load, ordersapi.Store).
+/*
+Grant declares the endpoints that the request may go to, by their definitions, and refuses the request unless it goes to
+one of them:
+
+	pub.Grant(ordersapi.Load, ordersapi.Store)
+
+If the code does not show the URL of the request, cmd/gencreds derives the NATS permissions of the microservice from the
+endpoints declared here. The options of a request may include more than one grant, and the request must then match each
+of them. A grant may come before or after the options that set the method and the URL. Without any endpoints, Grant
+refuses every request.
+*/
 func Grant(endpoints ...interface{ MethodURL() string }) Option {
 	methodURLs := make([]string, len(endpoints))
 	for i, endpoint := range endpoints {
@@ -172,7 +202,8 @@ func Grant(endpoints ...interface{ MethodURL() string }) Option {
 	return GrantURL(methodURLs...)
 }
 
-// GET sets the method and URL of the request.
+// GET sets the method of the request to GET, and sets its URL, which must include a hostname. A path argument in the
+// URL, such as {id}, is filled with the value of the query argument of the same name.
 func GET(url string) Option {
 	return func(req *Request) error {
 		err := URL(url)(req)
@@ -184,7 +215,8 @@ func GET(url string) Option {
 	}
 }
 
-// DELETE sets the method and URL of the request.
+// DELETE sets the method of the request to DELETE, and sets its URL, which must include a hostname. A path argument in
+// the URL, such as {id}, is filled with the value of the query argument of the same name.
 func DELETE(url string) Option {
 	return func(req *Request) error {
 		err := URL(url)(req)
@@ -196,7 +228,8 @@ func DELETE(url string) Option {
 	}
 }
 
-// HEAD sets the method and URL of the request.
+// HEAD sets the method of the request to HEAD, and sets its URL, which must include a hostname. A path argument in the
+// URL, such as {id}, is filled with the value of the query argument of the same name.
 func HEAD(url string) Option {
 	return func(req *Request) error {
 		err := URL(url)(req)
@@ -208,7 +241,8 @@ func HEAD(url string) Option {
 	}
 }
 
-// POST sets the method and URL of the request.
+// POST sets the method of the request to POST, and sets its URL, which must include a hostname. A path argument in the
+// URL, such as {id}, is filled with the value of the query argument of the same name.
 func POST(url string) Option {
 	return func(req *Request) error {
 		err := URL(url)(req)
@@ -220,7 +254,8 @@ func POST(url string) Option {
 	}
 }
 
-// PUT sets the method and URL of the request.
+// PUT sets the method of the request to PUT, and sets its URL, which must include a hostname. A path argument in the
+// URL, such as {id}, is filled with the value of the query argument of the same name.
 func PUT(url string) Option {
 	return func(req *Request) error {
 		err := URL(url)(req)
@@ -232,7 +267,8 @@ func PUT(url string) Option {
 	}
 }
 
-// PATCH sets the method and URL of the request.
+// PATCH sets the method of the request to PATCH, and sets its URL, which must include a hostname. A path argument in
+// the URL, such as {id}, is filled with the value of the query argument of the same name.
 func PATCH(url string) Option {
 	return func(req *Request) error {
 		err := URL(url)(req)
@@ -244,7 +280,10 @@ func PATCH(url string) Option {
 	}
 }
 
-// Header sets the header of the request. It overwrites any previously set values.
+// Header sets a header of the request. It replaces any previously set values, including those that the request takes
+// from its context, such as Accept-Language. An empty value removes the header. The framework ignores a Host header,
+// since the host is that of the URL, and replaces the control headers that identify the request and its sender, such as
+// Microbus-From-Host.
 func Header(name string, value string) Option {
 	return func(req *Request) error {
 		if value != "" {
@@ -256,7 +295,8 @@ func Header(name string, value string) Option {
 	}
 }
 
-// AddHeader adds a value to the header of the request. It is appended to any previously added values.
+// AddHeader adds a value to a header of the request, after any values that the header already has. An empty value adds
+// nothing.
 func AddHeader(name string, value string) Option {
 	return func(req *Request) error {
 		if value != "" {
@@ -266,10 +306,14 @@ func AddHeader(name string, value string) Option {
 	}
 }
 
-// CopyHeaders copies all headers from an upstream request, under their canonical names, so that two spellings of one
-// name become one header.
-// The header values are not copied: the request takes ownership of them, and they must not be modified afterwards,
-// even after the call returns.
+/*
+CopyHeaders copies all the given headers to the request, such as those of an incoming request. A header that is copied
+replaces the values that the request has for it, and the other headers of the request remain. Names are made canonical,
+so that two spellings of one name become one header.
+
+The header values are not copied: the request takes ownership of them, and they must not be modified afterwards, even
+after the call returns.
+*/
 func CopyHeaders(headers http.Header) Option {
 	return func(req *Request) error {
 		copied := make(http.Header, len(headers))
@@ -288,7 +332,10 @@ func CopyHeaders(headers http.Header) Option {
 	}
 }
 
-// Baggage sets a baggage header of the request. It overwrites any previously set value.
+// Baggage sets a name=value pair that is passed to the microservice that handles the request, and on to the
+// microservices that it calls in turn. The microservices read it with [frame.Frame.Baggage]. The name is
+// case-insensitive. Baggage replaces any previously set value of the name, including one that the request takes from
+// its context. An empty value removes it.
 func Baggage(name string, value string) Option {
 	return func(req *Request) error {
 		if value != "" {
@@ -300,7 +347,8 @@ func Baggage(name string, value string) Option {
 	}
 }
 
-// ContentLength sets the Content-Length header of the request.
+// ContentLength sets the Content-Length header of the request. There is no need for it with [Body]: when the request is
+// sent, the header of a request with a body is set to the actual length of the body.
 func ContentLength(len int) Option {
 	return func(req *Request) error {
 		req.Header.Set("Content-Length", strconv.Itoa(len))
@@ -308,8 +356,14 @@ func ContentLength(len int) Option {
 	}
 }
 
-// QueryArg adds the query argument to the request.
-// The same argument may have multiple values.
+/*
+QueryArg adds an argument to the query of the request. The same argument may have multiple values: adding it again adds
+a value and keeps the earlier one. An empty string adds nothing.
+
+A value that is not a string is converted with its MarshalText or String method, or else formatted as fmt.Sprint does.
+The name and the value are escaped as needed. If the URL has a path argument of the same name, such as {id}, the
+argument fills it instead, with the last value if there are several.
+*/
 func QueryArg(name string, value any) Option {
 	if value == "" {
 		return Noop()
@@ -335,8 +389,9 @@ func QueryArg(name string, value any) Option {
 	}
 }
 
-// Query adds the encoded query arguments to the request.
-// The same argument may have multiple values.
+// QueryString adds query arguments that are already encoded, such as "a=1&b=2", without a leading question mark, to
+// those that the request has. The same argument may have multiple values. An empty string adds nothing. Whitespace that
+// is not escaped is an error.
 func QueryString(encodedQueryArgs string) Option {
 	if encodedQueryArgs == "" {
 		return Noop()
@@ -361,7 +416,8 @@ func QueryString(encodedQueryArgs string) Option {
 	}
 }
 
-// Query adds arguments to the request.
+// Query adds arguments to those that the query of the request has. The same argument may have multiple values. The
+// names and values are escaped as needed.
 func Query(args url.Values) Option {
 	if len(args) == 0 {
 		return Noop()
@@ -369,13 +425,20 @@ func Query(args url.Values) Option {
 	return QueryString(args.Encode())
 }
 
-// Body sets the body of the request. A nil body sets none.
-// Arguments of type io.Reader, io.ReadCloser, []byte and string are serialized in binary form.
-// url.Values is serialized as form data.
-// All other types are serialized as JSON.
-// The Content-Type Content-Length headers will be set to match the body if they can be determined and unless already set.
-// A []byte or an [httpx.BodyReader] is not copied: the request takes ownership of its bytes, and they must not be
-// modified or reused afterwards, even after the call returns. Pass a clone to keep using the original.
+/*
+Body sets the body of the request, in place of any earlier one, by its type:
+  - A nil body, including a nil pointer, map or slice, sends no body.
+  - An io.Reader, []byte or string is sent as is. A reader is read to its end, and closed if it is an io.Closer.
+  - [url.Values] and [httpx.QArgs] are serialized as form data.
+  - All other types are serialized as JSON.
+
+The Content-Type header is set to match the body unless the request already has one. That of an io.Reader, []byte or
+string is detected from its content. The Content-Length header is set to the length of the body, or removed if the body
+is empty.
+
+A []byte or an [httpx.BodyReader] is not copied: the request takes ownership of its bytes, and they must not be modified
+or reused afterwards, even after the call returns. Pass a clone to keep using the original.
+*/
 func Body(body any) Option {
 	return func(req *Request) error {
 		r, _ := http.NewRequest("POST", "", nil)
@@ -397,17 +460,21 @@ func Body(body any) Option {
 	}
 }
 
-// ContentType sets the Content-Type header.
+// ContentType sets the Content-Type header of the request, in place of the type that [Body] determines. An empty value
+// removes the header.
 func ContentType(contentType string) Option {
 	return Header("Content-Type", contentType)
 }
 
-// Languages sets the Accept-Language header.
+// Languages sets the Accept-Language header of the request to the languages, in order of preference, such as "fr-CA",
+// "en". It replaces the languages that the request takes from its context. Without any languages, it removes the
+// header.
 func Languages(language ...string) Option {
 	return Header("Accept-Language", strings.Join(language, ", "))
 }
 
-// Unicast indicates that a single response is expected from this request.
+// Unicast makes Connector.Publish expect a single response to the request, and wait for it before it returns. If
+// several arrive, Publish yields the first. Connector.Request always makes a unicast.
 func Unicast() Option {
 	return func(req *Request) error {
 		req.Multicast = false
@@ -415,7 +482,8 @@ func Unicast() Option {
 	}
 }
 
-// Multicast indicates that a multiple responses are expected from this request.
+// Multicast lets any number of microservices respond to the request, or none. This is the default of Connector.Publish.
+// The option has no effect on Connector.Request, which always makes a unicast.
 func Multicast() Option {
 	return func(req *Request) error {
 		req.Multicast = true
@@ -423,19 +491,24 @@ func Multicast() Option {
 	}
 }
 
-// Noop does nothing.
+// Noop returns an option that does nothing.
 func Noop() Option {
 	return func(_ *Request) error {
 		return nil
 	}
 }
 
-// Actor sets the actor of the request as an unsigned JWT with the given claims.
-// The claims object is marshaled to JSON and used as the JWT payload.
-// A nil claims object clears the actor.
-// The claims must be a JSON object, and may not hold a number of magnitude 2^53 or more, as the access token service requires.
-// Unsigned tokens are only accepted in the TESTING deployment.
-// Use [Token] with a signed JWT from the access token service in production code.
+/*
+Actor sets the actor of the request as an unsigned JWT with the given claims, in place of the actor that the request
+takes from its context. The claims are marshaled to JSON and used as the JWT payload. Passing nil clears the actor, but a
+nil map or pointer sets an actor without claims.
+
+Unsigned tokens are for tests: they are only accepted in the TESTING deployment, and the request fails with a 401 error
+in any other. Use [Token] with a signed JWT from the access token service in production code.
+
+Claims that do not marshal to a JSON object are an error, and so is a claim that holds a number of magnitude 2^53 or
+more, which the access token service refuses too. Write such a number as a string.
+*/
 func Actor(claims any) Option {
 	return func(req *Request) error {
 		if claims == nil {
@@ -459,8 +532,14 @@ func Actor(claims any) Option {
 	}
 }
 
-// Token sets the JWT associated with the actor of the request. It overwrites any previously set value.
-// The token must be a signed JWT. An empty string clears the token.
+/*
+Token sets the actor of the request to that of a signed JWT that the access token service minted. It replaces any
+previously set actor, including the one that the request takes from its context. An empty string clears the actor.
+
+A string that does not have the form of a JWT is an error. The token is verified by the microservice that receives the
+request, which refuses one that is not valid with a 401 error. That includes the JWT of another issuer, such as an
+external identity provider.
+*/
 func Token(actorJWT string) Option {
 	return func(req *Request) error {
 		if actorJWT == "" {
@@ -475,7 +554,7 @@ func Token(actorJWT string) Option {
 	}
 }
 
-// Options is a meta-option that applies a list of options in order.
+// Options combines a list of options into one, which applies them in order and stops at the first one that is in error.
 func Options(opts ...Option) Option {
 	return func(req *Request) error {
 		for _, opt := range opts {
@@ -488,7 +567,20 @@ func Options(opts ...Option) Option {
 	}
 }
 
-// Timeout sets a timeout for the request.
+/*
+Timeout sets the time budget of the request, which is the most time that sending it and waiting for its responses may
+take. The time budget starts once the options are applied, so the time that [Body] takes to read a reader does not
+count. If the deadline of the context comes sooner, it applies instead, and the time budget is never longer than 15
+minutes. Without a timeout, the time budget is the time left until the deadline of the context, or 15 minutes if it has
+none.
+
+If the time budget runs out, the request fails with a 504 error, though the handler may still complete the work. A
+multicast still yields the responses that arrived in time. A timeout that leaves too little time for a network round
+trip and the reply fails the request with a 504 error without sending it. The framework estimates that time at about 320
+milliseconds on a NATS cluster, and from the measured latency on a single NATS server.
+
+Timeout replaces the timeout that an earlier option set. A zero timeout stands for none, and a negative one is ignored.
+*/
 func Timeout(timeout time.Duration) Option {
 	return func(req *Request) error {
 		if timeout >= 0 {
