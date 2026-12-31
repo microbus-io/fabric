@@ -239,7 +239,11 @@ func (c *Connector) SetHostname(hostname string) error {
 		}
 	}
 	for _, s := range c.subs.Values() {
-		err := c.checkSubOverlap(s)
+		err := c.checkPrivatePort(s)
+		if err != nil {
+			return c.captureInitErr(errors.Trace(err))
+		}
+		err = c.checkSubOverlap(s)
 		if err != nil {
 			return c.captureInitErr(errors.Trace(err))
 		}
@@ -338,7 +342,7 @@ Plane returns the prefix of all communications sent or received by this microser
 communication among a group of microservices over a NATS cluster that is shared with other microservices.
 
 An application that runs with RunInTest sets a random plane. If none is explicitly set, it is the value of the
-MICROBUS_PLANE environment variable. If that is not set either, it is a hash of the test's name under go test.
+MICROBUS_PLANE environment variable. If that is not set either, it is unique to the running test under go test.
 Otherwise, in LOCAL, it is the lowercase name of the directory of the project's go.mod, or a hash of that name if it
 contains characters other than letters and digits. In any other deployment, or if there is no go.mod, it is "microbus".
 Until the microservice starts up, only a value that was explicitly set is returned.
@@ -374,7 +378,8 @@ func (c *Connector) setPlane(plane string) error {
 
 /*
 SetLocality sets the geographic locality of the microservice, which is used to optimize routing. It must be called
-before the microservice starts up, and overrides the MICROBUS_LOCALITY environment variable.
+before the microservice starts up, and overrides the MICROBUS_LOCALITY environment variable. Setting an empty value
+clears this override.
 
 Localities are hierarchical with the broadest identifier first, separated by hyphens, similar to AWS region/AZ
 identifiers such as "us-west-b-1" or arbitrarily "europe-italy-rome". Only lowercase letters, numbers and hyphens are
@@ -393,6 +398,10 @@ func (c *Connector) SetLocality(locality string) error {
 
 // setLocality validates the locality and sets it.
 func (c *Connector) setLocality(locality string) error {
+	if locality == "" {
+		c.locality = ""
+		return nil
+	}
 	switch strings.ToUpper(locality) {
 	case "AWS", "GCP":
 		locality = strings.ToLower(locality)

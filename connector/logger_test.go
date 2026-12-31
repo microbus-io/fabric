@@ -19,6 +19,7 @@ package connector
 import (
 	stderrors "errors"
 	"log/slog"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -168,4 +169,54 @@ func TestConnector_LogTraceRouting(t *testing.T) {
 	assert.Contains(console.String(), "trace=")
 	assert.Contains(otel.String(), "with span")
 	assert.NotContains(otel.String(), "trace=")
+}
+
+// secretText is a value that is redacted from the logs.
+type secretText string
+
+func (s secretText) LogValue() slog.Value { return slog.StringValue("redacted") }
+
+// TestConnector_ColorfulLogAttributes checks that the console of the LOCAL deployment prints the attributes that are
+// added to a logger, but not those that identify the microservice, and that it redacts what other handlers do.
+func TestConnector_ColorfulLogAttributes(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	var buf strings.Builder
+	colors := regexp.MustCompile("\033\\[[0-9;]*m")
+	line := func() string {
+		s := colors.ReplaceAllString(buf.String(), "")
+		buf.Reset()
+		return s
+	}
+	root := slog.New(&colorfulLogHandler{out: &buf}).With("plane", "p", "service", "my.service", "id", "id-123")
+	root.Info("Hello", "k", "v")
+	printed := line()
+	assert.Contains(printed, "my.service")
+	assert.Contains(printed, "k=v")
+	assert.NotContains(printed, "id-123")
+
+	job := root.With("job", 1)
+	left, right := job.With("side", "left"), job.With("side", "right")
+	left.Info("Hello", "k", "v")
+	printed = line()
+	assert.Contains(printed, "job=1 side=left k=v")
+	assert.NotContains(printed, "id-123")
+	right.Info("Hello")
+	assert.Contains(line(), "job=1 side=right")
+
+	job.WithGroup("http").With("method", "GET").Info("Hello", "code", 200)
+	assert.Contains(line(), "job=1 http.method=GET http.code=200")
+
+	root.Info("Hello", "password", secretText("hunter2"))
+	printed = line()
+	assert.Contains(printed, "password=redacted")
+	assert.NotContains(printed, "hunter2")
+
+	// Also in a group, at any depth
+	login := slog.Group("login", "user", "me", slog.Group("with", "password", secretText("hunter2")))
+	root.With(login).Info("Hello", login)
+	printed = line()
+	assert.Contains(printed, "login.user=me login.with.password=redacted login.user=me login.with.password=redacted")
+	assert.NotContains(printed, "hunter2")
 }

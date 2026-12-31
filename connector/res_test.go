@@ -21,6 +21,8 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"regexp"
 	"testing"
 
 	"github.com/microbus-io/errors"
@@ -134,4 +136,46 @@ func TestConnector_LoadResStrings(t *testing.T) {
 	assert.NoError(err)
 	assert.Contains(textMap, "Hello")
 	assert.Equal("Hello", textMap["Hello"])
+}
+
+// TestConnector_ServeResFileETag checks that the entity tag of a resource file is a quoted string, as HTTP requires,
+// and that a request that names it in any of the valid ways gets a 304.
+func TestConnector_ServeResFileETag(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	con := New("serve.res.file.etag.connector")
+	con.SetResFSDir("testdata")
+	method := "GET"
+	serve := func(ifNoneMatch ...string) *http.Response {
+		r := httptest.NewRequest(method, "/", nil)
+		for _, v := range ifNoneMatch {
+			r.Header.Add("If-None-Match", v)
+		}
+		w := httptest.NewRecorder()
+		err := con.ServeResFile("res.txt", w, r)
+		assert.NoError(err)
+		return w.Result()
+	}
+
+	res := serve()
+	assert.Equal(http.StatusOK, res.StatusCode)
+	eTag := res.Header.Get("ETag")
+	assert.True(regexp.MustCompile(`^"[0-9a-f]{64}"$`).MatchString(eTag), eTag)
+
+	assert.Equal(http.StatusNotModified, serve(eTag).StatusCode)
+	assert.Equal(http.StatusNotModified, serve("W/"+eTag).StatusCode)
+	assert.Equal(http.StatusNotModified, serve(`"other", `+eTag).StatusCode)
+	assert.Equal(http.StatusNotModified, serve(`"other"`, eTag).StatusCode)
+	assert.Equal(http.StatusNotModified, serve("*").StatusCode)
+	assert.Equal(http.StatusOK, serve(`"other"`).StatusCode)
+	assert.Equal(http.StatusOK, serve(`"other, *, tag"`).StatusCode)
+	assert.Equal(http.StatusOK, serve("").StatusCode)
+
+	// Only a request that reads is told to use what it has
+	method = "HEAD"
+	assert.Equal(http.StatusNotModified, serve(eTag).StatusCode)
+	method = "POST"
+	assert.Equal(http.StatusPreconditionFailed, serve(eTag).StatusCode)
+	assert.Equal(http.StatusOK, serve(`"other"`).StatusCode)
 }

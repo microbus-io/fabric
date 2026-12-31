@@ -103,7 +103,7 @@ returns an error with the status code 404.
 The Content-Type is detected from the content of the file unless you set the header first. Set it for formats that
 are not detected, such as CSS, JavaScript, JSON and SVG. The browser may cache the response for an hour,
 and for another hour while it revalidates it, unless you set the Cache-Control header first. It carries an ETag, and a
-request whose If-None-Match header matches it gets a 304 without the content.
+request whose If-None-Match header matches it gets a 304 without the content, or a 412 if its method is not GET or HEAD.
 */
 func (c *Connector) ServeResFile(name string, w http.ResponseWriter, r *http.Request) error {
 	b, err := fs.ReadFile(c.resourcesFS, name)
@@ -112,7 +112,7 @@ func (c *Connector) ServeResFile(name string, w http.ResponseWriter, r *http.Req
 	}
 	hash := sha256.New()
 	hash.Write(b)
-	eTag := hex.EncodeToString(hash.Sum(nil))
+	eTag := `"` + hex.EncodeToString(hash.Sum(nil)) + `"`
 	w.Header().Set("Etag", eTag)
 	cacheControl := w.Header().Get("Cache-Control")
 	if cacheControl == "" {
@@ -123,8 +123,12 @@ func (c *Connector) ServeResFile(name string, w http.ResponseWriter, r *http.Req
 		contentType = http.DetectContentType(b)
 		w.Header().Set("Content-Type", contentType)
 	}
-	if r.Header.Get("If-None-Match") == eTag {
-		w.WriteHeader(http.StatusNotModified)
+	if matchesETag(r.Header.Values("If-None-Match"), eTag) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusNotModified)
+		} else {
+			w.WriteHeader(http.StatusPreconditionFailed)
+		}
 		return nil
 	}
 	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
@@ -133,6 +137,22 @@ func (c *Connector) ServeResFile(name string, w http.ResponseWriter, r *http.Req
 		return errors.Trace(err)
 	}
 	return nil
+}
+
+// matchesETag reports whether the values of an If-None-Match header name the entity tag, which has no comma in it. Weak tags
+// match too, as HTTP requires of this header. The wildcard counts only by itself, since a quoted tag can contain ", *,".
+func matchesETag(ifNoneMatch []string, eTag string) bool {
+	for _, value := range ifNoneMatch {
+		if strings.TrimSpace(value) == "*" {
+			return true
+		}
+		for candidate := range strings.SplitSeq(value, ",") {
+			if strings.TrimPrefix(strings.TrimSpace(candidate), "W/") == eTag {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 /*

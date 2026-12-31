@@ -320,10 +320,11 @@ func TestConnector_RefreshesDoNotOverlap(t *testing.T) {
 	}()
 	<-entered
 
-	// A refresh queued behind it gives up once its request runs out of time
+	// A refresh queued behind it gives up once its context ends. A direct call has no reply that its caller's own timeout
+	// can overtake
 	mockCfg.set(map[string]string{"A": "3"})
-	shortCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-	err = mockCfg.refresh(shortCtx, con.Hostname())
+	shortCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	err = con.refreshConfig(shortCtx, true)
 	cancel()
 	if assert.Error(err) {
 		assert.Contains(err.Error(), "still running")

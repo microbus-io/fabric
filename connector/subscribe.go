@@ -17,8 +17,6 @@ limitations under the License.
 package connector
 
 import (
-	"bufio"
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/ed25519"
@@ -87,14 +85,18 @@ would reach either one at random, or both. For example, "/orders/search" overlap
 method, and ":0/{path...}" overlaps with the built-in endpoints on port 888.
 
 Subscribe returns an error if the hostname of the microservice is not set, if the handler is nil, if the name is invalid
-or already registered, if an option is invalid, if there is not exactly one feature option, or if the route overlaps with
-that of another subscription.
+or already registered, if an option is invalid, if there is not exactly one feature option, if the route is to port 127 of
+another host, or if the route overlaps with that of another subscription.
 */
 func (c *Connector) Subscribe(name string, handler sub.HTTPHandler, options ...sub.Option) error {
 	if c.hostname == "" {
 		return c.captureInitErr(errors.New("hostname is not set"))
 	}
 	newSub, err := sub.NewSubscription(name, c.hostname, handler, options...)
+	if err != nil {
+		return c.captureInitErr(errors.Trace(err))
+	}
+	err = c.checkPrivatePort(newSub)
 	if err != nil {
 		return c.captureInitErr(errors.Trace(err))
 	}
@@ -125,6 +127,16 @@ func (c *Connector) Subscribe(name string, handler sub.HTTPHandler, options ...s
 	if activate {
 		c.waitForSub()
 		c.notifyOnNewSubs(newSub)
+	}
+	return nil
+}
+
+// checkPrivatePort returns an error if the subscription is to the private port of a host other than this microservice's.
+func (c *Connector) checkPrivatePort(s *sub.Subscription) error {
+	if s.Port == utils.PrivatePort && !strings.EqualFold(s.Host, c.hostname) {
+		return errors.New("route of subscription '%s' is to port %s of '%s', which is private to that host", s.Name, s.Port, s.Host,
+			"route", s.Method+" "+s.Canonical(),
+		)
 	}
 	return nil
 }
@@ -690,22 +702,8 @@ func (c *Connector) deactivateSub(s *sub.Subscription) error {
 // Acks are sent as soon as a request is received to let the caller know it is being processed. The ack names the
 // interval of the heartbeats that the responder will send, if any.
 func (c *Connector) ackRequest(msg *transport.Msg, s *sub.Subscription, heartbeat time.Duration) (err error) {
-	httpReq := msg.Request
-	if httpReq == nil {
-		// Parse only the headers of the request
-		headerData := msg.Data
-		eoh := bytes.Index(headerData, []byte("\r\n\r\n"))
-		if eoh >= 0 {
-			headerData = headerData[:eoh+4]
-		}
-		httpReq, err = http.ReadRequest(bufio.NewReaderSize(bytes.NewReader(headerData), 64))
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-
 	// Get return address
-	frm := frame.Of(httpReq)
+	frm := frame.Of(msg.Request)
 	fromHost := frm.FromHost()
 	if fromHost == "" {
 		return errors.New("empty " + frame.HeaderFromHost + " header")
@@ -863,13 +861,6 @@ func (c *Connector) handleRequest(
 	handlerStartTime := time.Now()
 
 	httpReq := msg.Request
-	if httpReq == nil {
-		// Parse the request
-		httpReq, err = httpx.ReadRequest(msg.Data)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
 	if httpReq.Header.Get("User-Agent") == "Go-http-client/1.1" {
 		// Remove the default user-agent set by the http package
 		httpReq.Header.Del("User-Agent")

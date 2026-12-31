@@ -376,3 +376,44 @@ func TestConnector_DuplicateSelect(t *testing.T) {
 	ts.ForceFlush(ctx) // Flush the queue
 	assert.Equal(1, countExported)
 }
+
+// TestConnector_SelectAgainAfterTTL checks that a trace that is selected again after its selection expired exports the
+// spans that were buffered in between.
+func TestConnector_SelectAgainAfterTTL(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	var exported []string
+	ts := newSelectiveProcessor(&exporter{
+		Callback: func(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
+			for _, span := range spans {
+				exported = append(exported, span.Name())
+			}
+			return nil
+		},
+	}, 16)
+	traceProvider := sdktrace.NewTracerProvider(
+		sdktrace.WithSampler(sdktrace.AlwaysSample()),
+		sdktrace.WithSpanProcessor(ts),
+	)
+	tracer := traceProvider.Tracer("")
+
+	parentCtx, parent := tracer.Start(ctx, "parent")
+	traceID := parent.SpanContext().TraceID().String()
+	assert.True(ts.Select(traceID))
+
+	ts.clockOffset += time.Second * (maxTTLSeconds + 1)
+	_, child := tracer.Start(parentCtx, "child")
+	child.End()
+	ts.ForceFlush(ctx)
+	assert.Len(exported, 0)
+
+	assert.True(ts.Select(traceID))
+	ts.ForceFlush(ctx)
+	assert.Equal([]string{"child"}, exported)
+
+	parent.End()
+	ts.ForceFlush(ctx)
+	assert.Equal([]string{"child", "parent"}, exported)
+}

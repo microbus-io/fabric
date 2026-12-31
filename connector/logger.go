@@ -20,8 +20,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -199,7 +201,7 @@ func (c *Connector) initLogger(ctx context.Context) (err error) {
 	var console slog.Handler
 	switch c.Deployment() {
 	case LOCAL:
-		console = &colorfulLogHandler{}
+		console = &colorfulLogHandler{out: os.Stderr}
 	case TESTING:
 		console = slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
 			AddSource: false,
@@ -418,7 +420,10 @@ func dumpRecordError(deployment string, rec slog.Record) {
 
 // colorfulLogHandler renders colorized, human-readable log lines, used as the terminal handler in the LOCAL deployment.
 type colorfulLogHandler struct {
-	attrs []slog.Attr
+	out      io.Writer
+	identity []slog.Attr // The first attributes added, which identify the microservice. Only its hostname is printed
+	attrs    []slog.Attr // Those added later
+	prefix   string      // The names of the open groups, each followed by a dot
 }
 
 func (h *colorfulLogHandler) Enabled(ctx context.Context, _ slog.Level) bool {
@@ -462,7 +467,7 @@ func (h *colorfulLogHandler) Handle(ctx context.Context, rec slog.Record) error 
 
 	// Service
 	service := ""
-	for _, a := range h.attrs {
+	for _, a := range h.identity {
 		if a.Key == "service" {
 			service = a.Value.String()
 			break
@@ -488,16 +493,28 @@ func (h *colorfulLogHandler) Handle(ctx context.Context, rec slog.Record) error 
 		}
 		return true
 	}
-	rec.Attrs(func(a slog.Attr) bool {
-		if a.Key == "trace" && allZeros(a.Value.String()) {
-			return true
+	var printAttr func(a slog.Attr)
+	printAttr = func(a slog.Attr) {
+		value := a.Value.Resolve()
+		if value.Kind() == slog.KindGroup {
+			// One by one, since the text of a group has the unresolved values of its attributes
+			for _, member := range value.Group() {
+				if a.Key != "" {
+					member.Key = a.Key + "." + member.Key
+				}
+				printAttr(member)
+			}
+			return
+		}
+		orig := value.String()
+		if a.Key == "trace" && allZeros(orig) {
+			return
 		}
 		w.WriteString(" ")
 		w.WriteString(Blue)
 		w.WriteString(a.Key)
 		w.WriteString(Gray)
 		w.WriteString("=")
-		orig := a.Value.String()
 		quoted := strconv.Quote(orig)
 		quoted = quoted[1 : len(quoted)-1]
 		if quoted != orig {
@@ -511,24 +528,48 @@ func (h *colorfulLogHandler) Handle(ctx context.Context, rec slog.Record) error 
 			w.WriteString(White)
 			w.WriteString(orig)
 		}
+	}
+	for _, a := range h.attrs {
+		printAttr(a)
+	}
+	rec.Attrs(func(a slog.Attr) bool {
+		printAttr(h.qualify(a))
 		return true
 	})
 
 	w.WriteString(Reset)
 	w.WriteString("\n")
 
-	os.Stderr.Write(w.Bytes())
+	h.out.Write(w.Bytes())
 	return nil
 }
 
+// qualify returns the attribute with its name preceded by those of the open groups.
+func (h *colorfulLogHandler) qualify(a slog.Attr) slog.Attr {
+	a.Key = h.prefix + a.Key
+	return a
+}
+
 func (h *colorfulLogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return &colorfulLogHandler{
-		attrs: append(h.attrs, attrs...),
+	clone := *h
+	if h.identity == nil {
+		clone.identity = attrs
+		return &clone
 	}
+	clone.attrs = slices.Clip(h.attrs) // Loggers derived from the same one must not share what is appended
+	for _, a := range attrs {
+		clone.attrs = append(clone.attrs, h.qualify(a))
+	}
+	return &clone
 }
 
 func (h *colorfulLogHandler) WithGroup(name string) slog.Handler {
-	return h
+	if name == "" {
+		return h
+	}
+	clone := *h
+	clone.prefix += name + "."
+	return &clone
 }
 
 var _ slog.Handler = &colorfulLogHandler{}

@@ -92,20 +92,19 @@ func (e *selectiveProcessor) OnEnd(s sdktrace.ReadOnlySpan) {
 }
 
 // Select pushes all buffered matching the identified trace to the downstream processor as well as future spans.
-// A false return value indicates that the trace had already been selected.
+// A false return value indicates that the trace is already selected, and that the selection has not expired.
 func (e *selectiveProcessor) Select(traceID string) (ok bool) {
 	// Insert into the selected maps so future spans with this trace ID are delegated on receipt
 	now := e.now()
-	lastSelected := e.lastSelected.Swap(now)
 	e.mux.Lock()
 	e.lockCount++
+	if e.lastSelected.Swap(now) < now-maxTTLSeconds {
+		// The last selection was too long ago, so all of them expired
+		e.selected1 = make(map[string]bool, maxSelected/2)
+		e.selected2 = make(map[string]bool, maxSelected/2)
+	}
 	selectedAlready := e.selected1[traceID] || e.selected2[traceID]
 	if !selectedAlready {
-		if lastSelected < now-maxTTLSeconds {
-			// Last selection was too long ago, so can clear both maps
-			e.selected1 = make(map[string]bool, maxSelected/2)
-			e.selected2 = make(map[string]bool, maxSelected/2)
-		}
 		if len(e.selected1) >= maxSelected/2 {
 			// 1 is full, so shift it to 2 and clear it
 			e.selected2 = e.selected1

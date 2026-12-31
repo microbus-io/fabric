@@ -21,8 +21,10 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -551,16 +553,12 @@ func TestConnector_MetricExporters(t *testing.T) {
 
 	// Create the web server
 	var counter atomic.Int32
-	httpServer := &http.Server{
-		Addr: ":5555",
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			counter.Add(1)
-			io.ReadAll(r.Body)
-			r.Body.Close()
-			w.WriteHeader(http.StatusOK)
-		}),
-	}
-	go httpServer.ListenAndServe()
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		counter.Add(1)
+		io.ReadAll(r.Body)
+		r.Body.Close()
+		w.WriteHeader(http.StatusOK)
+	}))
 	defer httpServer.Close()
 
 	// The generic OTLP endpoint drives all three signals - traces, metrics, and logs - so each connector lifecycle
@@ -568,7 +566,7 @@ func TestConnector_MetricExporters(t *testing.T) {
 
 	// Both Prometheus and OTel exporters
 	env.Push("MICROBUS_PROMETHEUS_EXPORTER", "1")
-	env.Push("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:5555")
+	env.Push("OTEL_EXPORTER_OTLP_ENDPOINT", httpServer.URL)
 
 	con := New("metric.exporters.connector")
 	err := con.Startup(ctx)
@@ -594,7 +592,7 @@ func TestConnector_MetricExporters(t *testing.T) {
 
 	// Only OTel exporter
 	env.Push("MICROBUS_PROMETHEUS_EXPORTER", "0")
-	env.Push("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:5555")
+	env.Push("OTEL_EXPORTER_OTLP_ENDPOINT", httpServer.URL)
 
 	con = New("metric.exporters.connector")
 	err = con.Startup(ctx)
@@ -703,4 +701,44 @@ func TestConnector_OTLPSlowEndpoint(t *testing.T) {
 		// bounds at ~1s per exporter. Allow headroom for connector drain and slow CI.
 		assert.True(shutdownElapsed < 5*time.Second, "shutdown must not hang on slow OTel collector, took %s", shutdownElapsed)
 	}
+}
+
+// TestConnector_MetricAttributeTypes checks that an attribute of any type tells the series apart.
+func TestConnector_MetricAttributeTypes(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	type color string
+	type level int
+	var nilStringer *url.URL
+	con := New("metric.attribute.types.connector")
+	for _, tc := range []struct {
+		value    any
+		expected any
+	}{
+		{"text", "text"},
+		{5, int64(5)},
+		{int32(-5), int64(-5)},
+		{uint8(5), int64(5)},
+		{uint64(math.MaxUint64), "18446744073709551615"},
+		{float32(0.1), 0.1},
+		{true, true},
+		{color("red"), "red"},
+		{level(3), int64(3)},
+		{time.Second, "1s"},
+		{errors.New("oops"), "oops"},
+		{struct{ X int }{7}, "{7}"},
+		{nilStringer, "<nil>"},
+		{[]color{"a b"}, []string{"a b"}},
+		{[]color{"a", "b"}, []string{"a", "b"}},
+		{[]int32{1, 2}, []string{"1", "2"}},
+	} {
+		kvs := makeAttributes(nil, []any{"k", tc.value})
+		if assert.Len(kvs, 1, "%T", tc.value) {
+			assert.Equal(tc.expected, kvs[0].Value.AsInterface(), "%T", tc.value)
+		}
+	}
+	assert.Len(makeAttributes(nil, []any{"k", nil}), 0)
+	_, err := con.makeAttributeSetOption([]any{"k", nilStringer})
+	assert.NoError(err)
 }

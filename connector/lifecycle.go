@@ -33,6 +33,7 @@ import (
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/service"
 	"github.com/microbus-io/fabric/trc"
 	"go.opentelemetry.io/otel/trace"
@@ -90,11 +91,11 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 			c.lifetimeCancel()
 		}
 	}()
-	if c.hostname == "" {
-		return errors.New("hostname is not set")
-	}
 	if c.initErr != nil {
 		return errors.Trace(c.initErr)
+	}
+	if c.hostname == "" {
+		return errors.New("hostname is not set")
 	}
 
 	// Identify the environment deployment
@@ -132,10 +133,7 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 			}
 		}
 		if c.plane == "" && c.underTest {
-			// Generate a unique plane from the test name
-			h := sha256.New()
-			h.Write([]byte(c.underTestName))
-			c.plane = strings.ToLower(hex.EncodeToString(h.Sum(nil)[:8]))
+			c.plane = planeOfTest(c.underTestName, testRunID)
 		}
 		if c.plane == "" && c.deployment == LOCAL {
 			c.plane = projectPlane()
@@ -721,12 +719,14 @@ func (c *Connector) launch(parent context.Context, ctx context.Context, f func(c
 		})
 		if err != nil {
 			c.LogError(subCtx, "Goroutine", "error", err)
+			// OpenTelemetry: record the error
+			span.SetError(err)
 		}
+		span.End() // Before the shutdown can stop waiting for the goroutine and take the tracer down
 		if done != nil {
 			done()
 		}
 		c.lifetimeOps.Add(-1)
-		span.End()
 	}()
 }
 
@@ -768,6 +768,16 @@ func (c *Connector) Parallel(ctx context.Context, jobs ...func(ctx context.Conte
 		}
 	}
 	return nil
+}
+
+// testRunID tells this run of the tests of a package apart from others.
+var testRunID = utils.RandomIdentifier(12)
+
+// planeOfTest returns a plane that the connectors of one test share, but not with those of another test, nor with those
+// of the same test in another run at the same time.
+func planeOfTest(testName string, runID string) string {
+	h := sha256.Sum256([]byte(runID + "|" + testName))
+	return hex.EncodeToString(h[:8])
 }
 
 // projectPlane returns the plane of the project that contains the working directory, or an empty string if there is
@@ -855,6 +865,7 @@ func determineCloudLocality(cloudProvider string) (locality string, err error) {
 	if err != nil {
 		return "", errors.Trace(err)
 	}
+	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		return "", errors.New("determining %s AZ", strings.ToUpper(cloudProvider))
 	}

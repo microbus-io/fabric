@@ -19,6 +19,8 @@ package connector
 import (
 	"context"
 	"errors"
+	"github.com/microbus-io/fabric/pub"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -162,3 +164,74 @@ func spanStatus(s trc.Span) int {
 	status := reflect.ValueOf(s).FieldByName("internal").Elem().Elem().FieldByName("status")
 	return int(status.FieldByName("Code").Uint())
 }
+
+// TestConnector_ForceTraceLeavesNoSpans checks that the requests that ask the other microservices to export a trace do
+// not add spans of their own to it.
+func TestConnector_ForceTraceLeavesNoSpans(t *testing.T) {
+	// No parallel - Setting envars
+	env.Push("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "nil")
+	defer env.Pop("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("force.trace.leaves.no.spans.connector")
+	err := con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer con.Shutdown(ctx)
+
+	ended := make(chan string, 16)
+	(*con.traceProvider.Load()).RegisterSpanProcessor(&endedSpans{names: ended})
+
+	spanCtx, span := con.StartSpan(ctx, "operation")
+	for _, host := range []string{con.Hostname(), "all"} {
+		for e := range con.Publish(spanCtx, pub.GET("https://"+host+":888/trace?id="+span.TraceID())) {
+			_, err := e.Get()
+			assert.NoError(err)
+		}
+	}
+	span.End()
+	assert.Equal("operation", <-ended)
+	assert.Len(ended, 0)
+}
+
+// TestConnector_GoErrorOnSpan checks that the span of a goroutine records the error that it returns.
+func TestConnector_GoErrorOnSpan(t *testing.T) {
+	// No parallel - Setting envars
+	env.Push("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "nil")
+	defer env.Pop("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("go.error.on.span.connector")
+	err := con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	var failed, succeeded trc.Span
+	con.Go(ctx, func(ctx context.Context) (err error) {
+		failed = con.Span(ctx)
+		return errors.New("oops")
+	})
+	con.Go(ctx, func(ctx context.Context) (err error) {
+		succeeded = con.Span(ctx)
+		return nil
+	})
+	err = con.Shutdown(ctx) // Waits for the goroutines
+	assert.NoError(err)
+	assert.Equal(1, spanStatus(failed))
+	assert.NotEqual(1, spanStatus(succeeded))
+}
+
+// endedSpans is a span processor that reports the names of the spans that end.
+type endedSpans struct {
+	names chan string
+}
+
+func (p *endedSpans) OnStart(parent context.Context, s sdktrace.ReadWriteSpan) {}
+func (p *endedSpans) OnEnd(s sdktrace.ReadOnlySpan)                            { p.names <- s.Name() }
+func (p *endedSpans) Shutdown(ctx context.Context) error                       { return nil }
+func (p *endedSpans) ForceFlush(ctx context.Context) error                     { return nil }

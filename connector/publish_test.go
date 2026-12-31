@@ -2413,6 +2413,7 @@ func TestConnector_ResponseQueueTiming(t *testing.T) {
 	// No parallel - asserts arrivals inside tight 100ms windows; brittle under CPU contention.
 	assert := testarossa.For(t)
 	ctx := t.Context()
+	plane := utils.RandomIdentifier(12) // A connector that is created on a goroutine does not get the plane of the test
 
 	n := 8
 
@@ -2425,6 +2426,7 @@ func TestConnector_ResponseQueueTiming(t *testing.T) {
 		go func() {
 			cons[i] = New("response.queue.timing.connector")
 			cons[i].SetDeployment(TESTING)
+			cons[i].SetPlane(plane)
 			cons[i].Subscribe("Multicast",
 				func(w http.ResponseWriter, r *http.Request) error {
 					time.Sleep(time.Duration(100*i+100) * time.Millisecond)
@@ -2488,6 +2490,7 @@ func TestConnector_UnicastToNoQueue(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 	ctx := t.Context()
+	plane := utils.RandomIdentifier(12) // A connector that is created on a goroutine does not get the plane of the test
 
 	n := 8
 	var wg sync.WaitGroup
@@ -2497,6 +2500,7 @@ func TestConnector_UnicastToNoQueue(t *testing.T) {
 		go func() {
 			cons[i] = New("unicast.to.no.queue.connector")
 			cons[i].SetDeployment(TESTING)
+			cons[i].SetPlane(plane)
 			cons[i].Subscribe("NoQueue",
 				func(w http.ResponseWriter, r *http.Request) error {
 					return nil

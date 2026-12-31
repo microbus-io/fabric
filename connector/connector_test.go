@@ -407,3 +407,48 @@ func TestConnector_ExternalizeURL(t *testing.T) {
 	ctxForwarded := frame.ContextWithFrameOf(t.Context(), h)
 	assert.Equal("/my.service/some/resource", con.ExternalizeURL(ctxForwarded, "/some/resource"))
 }
+
+// TestConnector_InvalidHostnameFailsStartup checks that a startup that fails for an invalid hostname says so.
+func TestConnector_InvalidHostnameFailsStartup(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	err := New("BAD_HOST").Startup(t.Context())
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "BAD_HOST")
+	}
+	err = NewConnector().Startup(t.Context())
+	assert.Contains(err, "hostname is not set")
+}
+
+func TestConnector_ClearLocality(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	con := New("clear.locality.connector")
+	assert.NoError(con.SetLocality("us-west"))
+	assert.Equal("us-west", con.Locality())
+	assert.NoError(con.SetLocality(""))
+	assert.Equal("", con.Locality())
+	assert.Error(con.SetLocality("us_west"))
+	assert.NoError(con.SetLocality("us-east"))
+}
+
+// TestConnector_PlaneOfTestRun checks that the connectors of a test share a plane, but not with another run of the test.
+func TestConnector_PlaneOfTestRun(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	assert.Equal(planeOfTest("TestFoo", "run1"), planeOfTest("TestFoo", "run1"))
+	assert.NotEqual(planeOfTest("TestFoo", "run1"), planeOfTest("TestBar", "run1"))
+	assert.NotEqual(planeOfTest("TestFoo", "run1"), planeOfTest("TestFoo", "run2"))
+
+	alpha, beta := New("alpha.plane.of.test.run.connector"), New("beta.plane.of.test.run.connector")
+	for _, con := range []*Connector{alpha, beta} {
+		err := con.Startup(t.Context())
+		if assert.NoError(err) {
+			defer con.Shutdown(t.Context())
+		}
+	}
+	assert.Equal(alpha.Plane(), beta.Plane())
+}

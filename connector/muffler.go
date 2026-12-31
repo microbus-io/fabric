@@ -27,7 +27,7 @@ import (
 var _ = sdktrace.Sampler(&muffler{})
 
 // muffler is an OpenTelemetry span sampler that excludes noisy spans.
-// It filters out span created for metric collection and for forcing a trace.
+// It filters out the spans created for metric collection.
 type muffler struct {
 }
 
@@ -39,16 +39,11 @@ func newMuffler() *muffler {
 // ShouldSample returns a SamplingResult based on a decision made from the passed parameters.
 func (smp *muffler) ShouldSample(p sdktrace.SamplingParameters) sdktrace.SamplingResult {
 	sample := true
-	if p.Name == ":888/trace" {
-		// Do not sample the force trace broadcasts
-		sample = false
-	} else {
-		// Do not sample Prometheus requests to the metrics core microservice
-		// :8080/metrics.core/collect or :8080/metrics.core:443/collect
-		if _, path, ok := strings.Cut(p.Name, "/"); ok {
-			if path == "metrics.core/collect" || path == "metrics.core:443/collect" {
-				sample = false
-			}
+	// Do not sample Prometheus requests to the metrics core microservice
+	// :8080/metrics.core/collect or :8080/metrics.core:443/collect
+	if _, path, ok := strings.Cut(p.Name, "/"); ok {
+		if path == "metrics.core/collect" || path == "metrics.core:443/collect" {
+			sample = false
 		}
 	}
 	return sdktrace.SamplingResult{

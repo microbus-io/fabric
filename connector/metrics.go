@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -48,11 +49,6 @@ type metricInstrument struct {
 	Counter   metric.Float64Counter
 	Gauge     metric.Float64Gauge
 	Histogram metric.Float64Histogram
-
-	// Legacy support
-	Labels       []string
-	GaugeVal     float64
-	GaugeValLock sync.Mutex
 
 	// Just-in-time instantiation
 	Kind        string // counter, gauge, histogram
@@ -493,8 +489,8 @@ func (c *Connector) inferMetricUnit(name string, desc string) (unit string) {
 // IncrementCounter adds a value to a counter metric that was defined with [Connector.DescribeCounter]. A negative value
 // is an error. If metrics are not configured, nothing is recorded.
 //
-// Attributes are pairs of a name and a value, which can be a string, int, int64, float64 or bool, a slice of one of these,
-// or a [fmt.Stringer].
+// Attributes are pairs of a name and a value. A value that is not a string, number, bool or a slice of these is recorded as
+// its text, and a nil value is left out.
 func (c *Connector) IncrementCounter(ctx context.Context, name string, val float64, attributes ...any) (err error) {
 	if val < 0 {
 		return errors.New("counter '%s' can't be subtracted from", name)
@@ -545,8 +541,8 @@ func (c *Connector) IncrementCounter(ctx context.Context, name string, val float
 // RecordGauge sets the current value of a gauge metric that was defined with [Connector.DescribeGauge]. If metrics
 // are not configured, nothing is recorded.
 //
-// Attributes are pairs of a name and a value, which can be a string, int, int64, float64 or bool, a slice of one of these,
-// or a [fmt.Stringer].
+// Attributes are pairs of a name and a value. A value that is not a string, number, bool or a slice of these is recorded as
+// its text, and a nil value is left out.
 func (c *Connector) RecordGauge(ctx context.Context, name string, val float64, attributes ...any) (err error) {
 	var gauge metric.Float64Gauge
 	c.metricLock.RLock()
@@ -594,8 +590,8 @@ func (c *Connector) RecordGauge(ctx context.Context, name string, val float64, a
 // RecordHistogram adds a value to the distribution of a histogram metric that was defined with
 // [Connector.DescribeHistogram]. If metrics are not configured, nothing is recorded.
 //
-// Attributes are pairs of a name and a value, which can be a string, int, int64, float64 or bool, a slice of one of these,
-// or a [fmt.Stringer].
+// Attributes are pairs of a name and a value. A value that is not a string, number, bool or a slice of these is recorded as
+// its text, and a nil value is left out.
 func (c *Connector) RecordHistogram(ctx context.Context, name string, val float64, attributes ...any) (err error) {
 	var histogram metric.Float64Histogram
 	c.metricLock.RLock()
@@ -641,6 +637,38 @@ func (c *Connector) RecordHistogram(ctx context.Context, name string, val float6
 	return nil
 }
 
+// attributeValueOfKind returns the value of an attribute by the kind of its type: a named type or another size of number
+// is recorded as its basic type is, a slice as the texts of its elements, and anything else as its text.
+func attributeValueOfKind(v any) attribute.Value {
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.String:
+		return attribute.StringValue(rv.String())
+	case reflect.Bool:
+		return attribute.BoolValue(rv.Bool())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return attribute.Int64Value(rv.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		if rv.Uint() <= math.MaxInt64 {
+			return attribute.Int64Value(int64(rv.Uint()))
+		}
+	case reflect.Float32:
+		// By its shortest text, so that 0.1 is not recorded as 0.10000000149011612
+		f, _ := strconv.ParseFloat(strconv.FormatFloat(rv.Float(), 'g', -1, 32), 64)
+		return attribute.Float64Value(f)
+	case reflect.Float64:
+		return attribute.Float64Value(rv.Float())
+	case reflect.Slice, reflect.Array:
+		// By element, since the text of a slice does not tell where each one ends
+		texts := make([]string, rv.Len())
+		for i := range texts {
+			texts[i] = fmt.Sprint(rv.Index(i))
+		}
+		return attribute.StringSliceValue(texts)
+	}
+	return attribute.StringValue(fmt.Sprint(v))
+}
+
 var kvPool = sync.Pool{
 	New: func() any {
 		b := make([]attribute.KeyValue, 0, 20)
@@ -655,8 +683,12 @@ func (c *Connector) makeAttributeSetOption(attributes []any) (metric.Measurement
 	defer kvPool.Put(ptrSlice)
 	// The common identity attributes are injected by the decorated meter (decoratedMeterProvider), so only the
 	// per-call attributes are assembled here.
-	kvAttributes := (*ptrSlice)[:0]
+	attrSet := attribute.NewSet(makeAttributes((*ptrSlice)[:0], attributes)...)
+	return metric.WithAttributeSet(attrSet), nil
+}
 
+// makeAttributes appends the attributes, in the standard slog name=value pairs pattern, to a slice.
+func makeAttributes(kvAttributes []attribute.KeyValue, attributes []any) []attribute.KeyValue {
 	for i := 0; i < len(attributes); i++ {
 		var v any
 		k, ok := attributes[i].(string)
@@ -670,6 +702,8 @@ func (c *Connector) makeAttributeSetOption(attributes []any) (metric.Measurement
 			i++
 		}
 		switch vv := v.(type) {
+		case nil:
+			// Left out
 		case string:
 			kvAttributes = append(kvAttributes, attribute.String(k, vv))
 		case int:
@@ -690,10 +724,11 @@ func (c *Connector) makeAttributeSetOption(attributes []any) (metric.Measurement
 			kvAttributes = append(kvAttributes, attribute.Float64Slice(k, vv))
 		case []bool:
 			kvAttributes = append(kvAttributes, attribute.BoolSlice(k, vv))
-		case fmt.Stringer:
-			kvAttributes = append(kvAttributes, attribute.Stringer(k, vv))
+		case error, fmt.Stringer:
+			kvAttributes = append(kvAttributes, attribute.String(k, fmt.Sprint(vv)))
+		default:
+			kvAttributes = append(kvAttributes, attribute.KeyValue{Key: attribute.Key(k), Value: attributeValueOfKind(vv)})
 		}
 	}
-	attrSet := attribute.NewSet(kvAttributes...)
-	return metric.WithAttributeSet(attrSet), nil
+	return kvAttributes
 }

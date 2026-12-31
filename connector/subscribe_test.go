@@ -1365,14 +1365,10 @@ func BenchmarkConnection_AckRequest(b *testing.B) {
 	f.SetFromID("me")
 	f.SetMessageID("123456")
 
-	var buf bytes.Buffer
-	req.Write(&buf)
-	msgData := buf.Bytes()
-
 	b.ResetTimer()
 	for b.Loop() {
 		con.ackRequest(&transport.Msg{
-			Data: msgData,
+			Request: req,
 		}, &sub.Subscription{}, 0)
 	}
 
@@ -1380,7 +1376,7 @@ func BenchmarkConnection_AckRequest(b *testing.B) {
 	// goarch: arm64
 	// pkg: github.com/microbus-io/fabric/connector
 	// cpu: Apple M1 Pro
-	// BenchmarkConnection_AckRequest-10    	  202579	      5860 ns/op	    2508 B/op	      46 allocs/op
+	// BenchmarkConnection_AckRequest-10    	  908668	      4988 ns/op	     768 B/op	      10 allocs/op
 }
 
 func TestConnector_PathArguments(t *testing.T) {
@@ -4694,4 +4690,28 @@ func TestConnector_PrivatePort(t *testing.T) {
 		assert.Contains(string(body), "any-port")
 		assert.NotContains(string(body), ":127")
 	}
+}
+
+// TestConnector_PrivatePortOfAnotherHost checks that a microservice cannot subscribe to the private port of any host but
+// its own.
+func TestConnector_PrivatePortOfAnotherHost(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	handler := func(w http.ResponseWriter, r *http.Request) error { return nil }
+	for _, route := range []string{"//other.host:127/sync", "//*:127/sync", "//all:127/sync"} {
+		con := New("private.port.of.another.host.connector")
+		err := con.Subscribe("Sync", handler, sub.At("POST", route), sub.Web())
+		if assert.Error(err, route) {
+			assert.Contains(err.Error(), "127")
+		}
+		assert.Error(con.Startup(t.Context()), route)
+	}
+
+	con := New("private.port.of.another.host.connector")
+	assert.NoError(con.Subscribe("Relative", handler, sub.At("POST", ":127/relative"), sub.Web()))
+	assert.NoError(con.Subscribe("OtherPort", handler, sub.At("POST", "//other.host:444/sync"), sub.Web()))
+	assert.NoError(con.SetHostname("renamed.private.port.connector"))
+	assert.NoError(con.Subscribe("Absolute", handler, sub.At("POST", "//renamed.private.port.connector:127/absolute"), sub.Web()))
+	assert.Error(con.SetHostname("private.port.of.another.host.connector")) // An absolute route does not move along
 }

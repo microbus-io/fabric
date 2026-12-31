@@ -267,9 +267,10 @@ takes minutes to load is not a fault.
 The plane prefixes every NATS subject this connector subscribes to or publishes on, allowing multiple Microbus apps to
 coexist on the same NATS infrastructure without crosstalk. Three uses:
 
-- **Test parallelism.** When no plane is set and the binary is running under `go test`, the plane is derived from
-  `sha256(testFuncName)[:8]`. Concurrent `go test` runs against the same NATS cluster therefore cannot leak messages
-  into each other.
+- **Test parallelism.** When no plane is set and the binary is running under `go test`, the plane is a hash of the name
+  of the test and of a random ID of the process (`planeOfTest`). The connectors of one test therefore share a plane, and
+  tests that run at the same time against one NATS server do not hear each other, also when they are two runs of the same
+  test, such as from two worktrees.
 - **Multi-tenant prod.** Multiple production apps can share NATS infrastructure by each setting their own plane.
 - **Default development.** In `LOCAL`, the default plane is named after the project: the directory that contains
   `go.mod`, found by walking up from the working directory, lowercased, or a hash of that name when it has
@@ -870,7 +871,10 @@ ones on `<plane>.private.127.*.<dest>.>`. NATS deny-precedence semantics would o
 ### The private port is for the replicas of a microservice
 
 Only the replicas of a microservice may call its endpoints on `:127`, such as those by which they share a cache or hand
-work to each other. Two layers see to it:
+work to each other. `Subscribe` refuses a route to `:127` of another host, or of every host (`checkPrivatePort`): it could
+take no call, and would add a `500` to the answers when the replicas of that host call each other. Do not extend this
+check to other ports, since the framework does not judge which routes a developer picks. Two layers refuse a call from
+another microservice:
 
 - **The connector that gets the request refuses it,** with a `500` that names both microservices, unless its verified source
   ("Verified source on receive") is the connector's own hostname. This works in every deployment and over both transports,
@@ -1181,10 +1185,14 @@ In `PROD`, spans are not exported eagerly. `selectiveProcessor` buffers ended sp
 buffer is scanned and matching spans are flushed downstream. Future spans on that trace ID are also flushed.
 
 The selected-trace-IDs map uses a two-generation rotation (`selected1`, `selected2`) primarily as a memory cap - old
-entries roll out without an explicit TTL sweep. Buffer capacity is fixed at 8192 spans per microservice.
+entries roll out without an explicit TTL sweep. All selections expire together, 20 seconds after the last one of any
+trace, and `Select` clears those that expired before it looks the trace up, so that a request that is forced early and
+fails late exports what was buffered in between. Buffer capacity is fixed at 8192 spans per microservice.
 
 `ForceTrace` broadcasts to `https://all:888/trace?id=...` so every microservice with spans on that trace exports its
-share - without this fan-out only the connector that hit the error would flush.
+share - without this fan-out only the connector that hit the error would flush. The endpoint is `sub.NoTrace()`, or every
+microservice would add a span of the broadcast to the trace it exports. The sampler (`muffler`) cannot leave these spans
+out: it decides only on root spans, and that of a request takes after its caller's.
 
 An error a handler returns forces its trace only with a 5xx status other than `503`, a time budget that ran out
 included (`TestConnector_ErrorGrading`). Most 4xx are
