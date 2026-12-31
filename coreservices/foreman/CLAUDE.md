@@ -253,8 +253,8 @@ per-day archive about a minute after it closes and drops a whole day once the re
 tables hold the open flows and little else. `Retention` (default 30, the engine's) and `FlowExpiration` (default
 off) are configs read once before `Startup`, and must match across replicas: any replica may drop an expired day
 or expire a flow, so the smallest value in the fleet wins. The bus surface follows the engine's split by state:
-`ListOpen`, `ListRecentlyClosed` and `ListClosed` (none paginates; `ListClosed` needs a window of at most 31
-days), `Delete`/`Purge` remove only closed flows (`Terminate` an open one first), and `PurgeBefore` drops whole
+`ListOpen`, `ListRecentlyClosed` and `ListClosed` (only `ListClosed` can be paged, backward by its archive time, and it
+needs a window of at most 31 days), `Delete`/`Purge` remove only closed flows (`Terminate` an open one first), and `PurgeBefore` drops whole
 archive days, which is the cheap bulk removal; `Purge` deletes row by row and is for erasing specific records. A
 flow that closes leaves `ListOpen` at once but reaches `ListClosed` only when it is archived, about a minute later,
 so `ListRecentlyClosed` covers the gap: a caller wanting every closed flow calls it, then `ListClosed`, and drops
@@ -310,5 +310,6 @@ through `workflow.ResultCarrier(flow)`, then calls `workflow.ValidateResult`, wh
 `flow.Redeliver`, the host's alone. The generated task handlers mirror the carriers, so the state crosses the wire
 once per step rather than twice; the engine reads back only the task's changes and control signals either way.
 The carrier is versioned (`"v": 1`), so a foreman and a microservice built against different dwarf releases fail
-the step loudly rather than misreading each other: roll the foreman and every task-bearing microservice out
-together on a dwarf bump.
+the step loudly rather than misreading each other, but only if the format changed under a new version. Dwarf can add a
+field under the same one, as it did for the name of an interrupt, so roll the foreman and every task-bearing
+microservice out together on a dwarf bump.

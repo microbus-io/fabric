@@ -19,7 +19,8 @@ DEST   = v1.56.0
 
 The fields of Out structs are in the reply also when they are zero, other than a nil pointer (1), which code that reads replies as JSON can
 notice (2). The `Temperature` of an LLM call is a pointer (3). The `dv8` module is stricter about its tags, and treats
-pointers differently (4). Then tell the user what else changed (5).
+pointers differently (4). An interrupt of a workflow has a name, by which it is answered (5). Then tell the user what else
+changed, and how to upgrade the databases of the foreman (6).
 
 ### 1. Take `omitzero` Off the Out Structs (Scripted)
 
@@ -102,10 +103,68 @@ work in the handler:
 - `len` on an `any`
 - A `default` that does not fit the type of the field, such as `default=300` on an `int8`
 
-### 5. Tell the User
+### 5. Name the Interrupts of Workflows (Grep-Guided)
+
+Skip this step if the project has no workflows. The section "Subgraphs and Interrupts" of `.claude/rules/workflows.txt` has the
+rules that the new code follows.
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude \
+  '\.Interrupt\(|\.Resume\(|MockResume\(|InterruptPayload|InterruptRequested|StoppedTaskName' .
+grep -rnE --exclude='*.go' --exclude-dir=vendor --exclude-dir=.claude --exclude-dir=.git --exclude-dir=node_modules \
+  'foreman\.core(:444)?/resume|interruptPayload|stoppedTaskName' .
+```
+
+- **`flow.Interrupt` takes a name first.** Pass `""`, which generates a unique one and is always safe. Choose a name only if
+  something outside the flow has to know it in advance.
+- **`Resume` of `foremanapi` takes the name after the flow key,** and the key is that of the flow whose task asks, which can be a
+  subgraph. `Interrupts` returns both:
+
+  ```go
+  interrupts, err := foremanapi.NewClient(svc).Interrupts(ctx, flowKey)
+  // ...
+  err = foremanapi.NewClient(svc).Resume(ctx, interrupts[0].FlowKey, interrupts[0].Name, resumeData)
+  ```
+
+  If several branches can wait at once, choose the interrupt that the answer is for by its `TaskName` or its `Payload`, and ask the
+  user if the code does not tell. If a page shows the question, have it send the name along with the answer, so that a second
+  click does not answer the next question. A second answer to the same interrupt is a `409`.
+- **`InterruptPayload` of a `FlowOutcome` is gone,** and the `State` of an interrupted flow is empty, also for `SnapshotAndParse`,
+  `AwaitAndParse` and `PollAndParse`. Read the `Payload` that `Interrupts` returns, and call `Step` with its `StepKey` for the state
+  that the task saw. `InterruptPayload` of a `FlowStep` stays.
+- **`StoppedTaskName` of `FlowSummary` and `Query` is gone.** `History` shows which steps failed, and `Interrupts` which tasks wait.
+- **`InterruptRequested` of `workflow.RawFlow`** returns the name before the payload.
+- **A mock of `Resume`** takes the name too, and a test in which a flow waits needs one of `Interrupts` if it mocks the foreman.
+
+`go vet` finds all of these other than a read of the `State` of an interrupted flow. It does not find the next two either, which fail
+the step or the flow when they run:
+
+- **A task that calls `flow.Interrupt` or `flow.Subgraph` a second time in one run,** a typed `NewSubgraph(flow)` client included.
+  The second call used to return the first result again, and is now an error. Keep the result in a variable, or move the
+  second question or child to a task of its own.
+
+  ```bash
+  grep -rnE --include='service.go' --exclude-dir=vendor --exclude-dir=.claude '\.Interrupt\(|\.Subgraph\(|NewSubgraph\(' .
+  ```
+
+- **A graph in which a branch of a fan-out ends at a task without transitions,** or in which the name of the graph or of a task
+  contains a `|`. It is refused when a flow is created. Give the task a transition to the fan-in.
+
+### 6. Tell the User
 
 Tell the user, as far as it applies to the project:
 
+- **The databases of the foreman need statements that are run by hand,** if the project keeps them, in a maintenance window: stop
+  every microservice, run the statements under "Upgrading" in the
+  [release notes of Dwarf v0.25.0](https://github.com/microbus-io/dwarf/releases/tag/v0.25.0) for their database on every shard, the
+  tables of the archive included, and start the new version. The foreman does not check that they were run. Flows that are open, or
+  that wait on an interrupt, continue after it. In `LOCAL`, delete `shard_1.local.sqlite` and the files beside it instead, if its
+  flows are not needed.
+- **The `Shards` config of `foreman.core`** takes the names `index`, `dsn`, `maxConnections`, `weight` and `cordoned`, in that exact
+  case. Look for it in the `config.yaml` files of the project, and ask the user to check the values that are kept elsewhere. A value
+  written with names such as `"Index"` or `"DSN"`, which v1.54.0 and v1.55.0 required, keeps the foreman from starting.
+- `ListClosed` of the foreman can return more flows than `Query.Limit`, by a few hundred on a busy system. Cut the result where the
+  limit matters.
 - The OpenAPI documents list the fields of the replies as required, other than pointers. A `notzero` list or map is no longer described as having
   at least one element, since `dv8` accepts an empty one. Use `len>0` for one that must not be empty.
 - Clients outside the application get the fields that were missing from the replies when they were zero. One that refuses a
