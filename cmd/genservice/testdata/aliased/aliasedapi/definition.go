@@ -72,9 +72,10 @@ var Origin = define.Config{
 
 // Lag is a gauge whose value is a duration.
 var Lag = define.Metric{
-	Name:  "Lag",
-	Kind:  define.Gauge,
-	Value: time.Duration(0),
+	Name:     "Lag",
+	Kind:     define.Gauge,
+	Value:    time.Duration(0),
+	OTelName: "aliased_lag_seconds",
 }
 
 // Wait waits within a fractional time budget.

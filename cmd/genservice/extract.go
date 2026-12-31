@@ -520,6 +520,9 @@ func validateAttrs(svc *service, ft feature) error {
 	if ft.kind == "Metric" && metricKind(ft.attrs["Kind"]) == "histogram" && len(bucketElements(ft.attrs["Buckets"])) == 0 {
 		return fmt.Errorf("Buckets field of %s is required for a histogram: set the upper bounds of its buckets, such as []float64{0.1, 1, 10}", ft.name)
 	}
+	if ft.kind == "Metric" && attrString(ft.attrs, "OTelName") == "" {
+		return fmt.Errorf("OTelName field of %s is required: set it to the name of your application followed by that of the metric, such as \"myapplication_%s\"", ft.name, snakeCase(ft.name))
+	}
 	return nil
 }
 

@@ -5,7 +5,7 @@ general:
   hostname: aliased.example
   description: The aliased microservice is a fixture exercising aliased imports.
   package: github.com/microbus-io/fabric/cmd/genservice/testdata/aliased
-  modifiedAt: "2026-12-12T14:50:17Z"
+  modifiedAt: "2099-01-01T00:00:00Z"
 
 configs:
   Timeout:
@@ -26,6 +26,7 @@ metrics:
     signature: Lag(value time.Duration)
     description: Lag is a gauge whose value is a duration.
     kind: gauge
+    otelName: aliased_lag_seconds
 
 functions:
   Wait:

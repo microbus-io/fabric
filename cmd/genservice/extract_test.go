@@ -259,7 +259,7 @@ func TestParseServiceAcceptsLiteralAttributes(t *testing.T) {
 		"var C = define.Config{Name: \"C\", Value: time.Duration(0), Default: \"5s\", Validation: `dur [1s,]`, Secret: true, Callback: false}\n" +
 		"var S = define.Config{Name: \"S\", Value: Policy{}, Validation: \"json\"}\n" +
 		"var M = define.Metric{Name: \"M\", Kind: define.Histogram, Value: float64(0), Buckets: []float64{0.1, 1e3, -1, 2 * 5}, Labels: []string{\"op\"}, OTelName: \"m_seconds\", Observable: true}\n" +
-		"var N = define.Metric{Name: \"N\", Kind: \"counter\", Value: int(0)}\n" +
+		"var N = define.Metric{Name: \"N\", Kind: \"counter\", Value: int(0), OTelName: \"n\"}\n" +
 		"var T = define.Ticker{Name: \"T\", Interval: \"30s\"}\n" +
 		"type Policy struct{}\n" +
 		"type FIn struct{}\n" +
@@ -297,12 +297,12 @@ func TestParseServiceValueTypes(t *testing.T) {
 		{`define.Config{Name: "V", Value: 0.0}`, "float64"},
 		{`define.Config{Name: "V", Value: false}`, "bool"},
 		{`define.Config{Name: "V", Value: time.Duration(0)}`, "time.Duration"},
-		{`define.Metric{Name: "V", Kind: define.Counter}`, "int"},
-		{`define.Metric{Name: "V", Kind: define.Counter, Value: 0}`, "int"},
-		{`define.Metric{Name: "V", Kind: define.Gauge, Value: 0.0}`, "float64"},
-		{`define.Metric{Name: "V", Kind: define.Gauge, Value: float64(0)}`, "float64"},
-		{`define.Metric{Name: "V", Kind: define.Gauge, Value: uint32(0)}`, "uint32"},
-		{`define.Metric{Name: "V", Kind: define.Gauge, Value: time.Duration(0)}`, "time.Duration"},
+		{`define.Metric{Name: "V", Kind: define.Counter, OTelName: "m"}`, "int"},
+		{`define.Metric{Name: "V", Kind: define.Counter, Value: 0, OTelName: "m"}`, "int"},
+		{`define.Metric{Name: "V", Kind: define.Gauge, Value: 0.0, OTelName: "m"}`, "float64"},
+		{`define.Metric{Name: "V", Kind: define.Gauge, Value: float64(0), OTelName: "m"}`, "float64"},
+		{`define.Metric{Name: "V", Kind: define.Gauge, Value: uint32(0), OTelName: "m"}`, "uint32"},
+		{`define.Metric{Name: "V", Kind: define.Gauge, Value: time.Duration(0), OTelName: "m"}`, "time.Duration"},
 		{"define.Config{Name: \"V\", Value: A(\"\")}\ntype A = B\ntype B = string", "string"},
 		{"define.Config{Name: \"V\", Value: A(0)}\ntype A = time.Duration", "time.Duration"},
 	} {
@@ -327,8 +327,8 @@ func TestParseServiceAcceptsNilSlices(t *testing.T) {
 	for _, decl := range []string{
 		`define.Function{Name: "F", Host: Hostname, Method: "GET", Route: "/f", Tags: nil, In: FIn{}, Out: FOut{}}`,
 		`define.Web{Name: "F", Host: Hostname, Method: "GET", Route: "/f", Tags: nil}`,
-		`define.Metric{Name: "F", Kind: define.Counter, Value: int(0), Labels: nil}`,
-		`define.Metric{Name: "F", Kind: define.Gauge, Value: int(0), Buckets: nil}`,
+		`define.Metric{Name: "F", Kind: define.Counter, Value: int(0), Labels: nil, OTelName: "m"}`,
+		`define.Metric{Name: "F", Kind: define.Gauge, Value: int(0), Buckets: nil, OTelName: "m"}`,
 	} {
 		_, err := parseService(writeDefinition(t, "var F = "+decl+"\ntype FIn struct{}\ntype FOut struct{}\n"))
 		assert.NoError(err, decl)
@@ -421,6 +421,19 @@ func TestParseServiceRequiresMetricKind(t *testing.T) {
 	_, err := parseService(writeDefinition(t, "var M = define.Metric{Name: \"M\", Value: int(0)}"))
 	if assert.Error(err) {
 		assert.Contains(err.Error(), "Kind field of M is required")
+	}
+}
+
+// TestParseServiceRequiresMetricOTelName pins that a metric must declare its OpenTelemetry name, without which nothing
+// can be recorded.
+func TestParseServiceRequiresMetricOTelName(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, name := range []string{"", `, OTelName: ""`} {
+		_, err := parseService(writeDefinition(t, "var QueueDepth = define.Metric{Name: \"QueueDepth\", Kind: define.Gauge, Value: int(0)"+name+"}"))
+		if assert.Error(err) {
+			assert.Contains(err.Error(), "OTelName field of QueueDepth is required")
+			assert.Contains(err.Error(), "myapplication_queue_depth")
+		}
 	}
 }
 
@@ -942,7 +955,7 @@ func TestParseServiceRejectsUnusableMetricLabels(t *testing.T) {
 			assert.Contains(err.Error(), "becomes a parameter of its recorder", labels)
 		}
 	}
-	_, err := parseService(writeDefinition(t, `var M = define.Metric{Name: "M", Kind: define.Counter, Value: int(0), Labels: []string{"http_method", "status", "error", "len"}}`))
+	_, err := parseService(writeDefinition(t, `var M = define.Metric{Name: "M", Kind: define.Counter, OTelName: "m", Value: int(0), Labels: []string{"http_method", "status", "error", "len"}}`))
 	assert.NoError(err)
 }
 
