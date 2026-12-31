@@ -369,8 +369,9 @@ func (_c MulticastClient) ContinueFlow(ctx context.Context, method string, relat
 }
 
 /*
-ResumeFlow renders a form that resumes the interrupted flow whose key is in the flow argument, with a resume payload in
-JSON or YAML, and then redirects to the page of the flow.
+ResumeFlow renders a form that answers one of the interrupts that the flow whose key is in the flow argument waits on, with
+a resume payload in JSON or YAML, and then redirects to the page of the flow. The interrupts of its subgraphs are among
+them.
 */
 func (_c Client) ResumeFlow(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: ResumeFlow
 	if method == "" {
@@ -391,8 +392,9 @@ func (_c Client) ResumeFlow(ctx context.Context, method string, relativeURL stri
 }
 
 /*
-ResumeFlow renders a form that resumes the interrupted flow whose key is in the flow argument, with a resume payload in
-JSON or YAML, and then redirects to the page of the flow.
+ResumeFlow renders a form that answers one of the interrupts that the flow whose key is in the flow argument waits on, with
+a resume payload in JSON or YAML, and then redirects to the page of the flow. The interrupts of its subgraphs are among
+them.
 */
 func (_c MulticastClient) ResumeFlow(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: ResumeFlow
 	if method == "" {

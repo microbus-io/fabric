@@ -17,6 +17,7 @@ import (
 
 // Dashboard tuning.
 const (
+	dashboardFlowsLimit   = 500 // cap on the open flows, and on the closed ones
 	dashboardHistoryLimit = 200 // cap History fan-out per page render
 	dashboardBuckets      = 48  // time buckets per chart across the window
 	dashboardTopTasks     = 20  // heatmap row cap, top by step count
@@ -159,9 +160,30 @@ func buildStatusTimelineChart(flows []foremanapi.FlowSummary, window time.Durati
 	return drawChart(cfg)
 }
 
-// buildErrorTimelineChart renders failed/terminated/cancelled flow events as a scatter,
-// y-axis = task name, x-axis = UpdatedAt.
-func buildErrorTimelineChart(flows []foremanapi.FlowSummary, window time.Duration) *chart.ChartWidget {
+// isErrorStatus reports whether a flow or a step with the status went wrong or was stopped.
+func isErrorStatus(status string) bool {
+	return status == workflow.StatusFailed || status == workflow.StatusTerminated || status == workflow.StatusCancelled
+}
+
+// errorSteps returns the steps that failed, were terminated or were cancelled. A step that called a subgraph is left out
+// if a step of the subgraph accounts for it.
+func errorSteps(steps []foremanapi.FlowStep) (out []foremanapi.FlowStep) {
+	for _, s := range steps {
+		inSubgraph := errorSteps(s.SubHistory)
+		out = append(out, inSubgraph...)
+		if isErrorStatus(s.Status) && len(inSubgraph) == 0 {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// buildErrorTimelineChart renders the steps that failed, were terminated or were cancelled as a scatter, y-axis = task
+// name, x-axis = UpdatedAt. histories[i] is the history of histFlows[i], or nil if it was not read. A flow in which no
+// step accounts for its status shows as one event with no task.
+func buildErrorTimelineChart(
+	flows []foremanapi.FlowSummary, histFlows []foremanapi.FlowSummary, histories [][]foremanapi.FlowStep, window time.Duration,
+) *chart.ChartWidget {
 	end := time.Now().UTC()
 	start := end.Add(-window)
 
@@ -173,16 +195,23 @@ func buildErrorTimelineChart(flows []foremanapi.FlowSummary, window time.Duratio
 	}
 	var events []ev
 	taskCounts := map[string]int{}
+	add := func(at time.Time, task string, status string, msg string) {
+		if at.Before(start) || at.After(end) {
+			return
+		}
+		events = append(events, ev{x: at.UnixMilli(), y: task, status: status, msg: msg})
+		taskCounts[task]++
+	}
+	explained := map[string]bool{}
+	for i, h := range histories {
+		for _, s := range errorSteps(h) {
+			add(s.UpdatedAt, s.TaskName, s.Status, s.Error)
+			explained[histFlows[i].FlowKey] = true
+		}
+	}
 	for _, f := range flows {
-		if f.Status != workflow.StatusFailed && f.Status != workflow.StatusTerminated && f.Status != workflow.StatusCancelled {
+		if !isErrorStatus(f.Status) || explained[f.FlowKey] {
 			continue
-		}
-		if f.UpdatedAt.Before(start) || f.UpdatedAt.After(end) {
-			continue
-		}
-		task := f.StoppedTaskName
-		if task == "" {
-			task = "(no task)"
 		}
 		msg := f.Error
 		if msg == "" {
@@ -191,10 +220,7 @@ func buildErrorTimelineChart(flows []foremanapi.FlowSummary, window time.Duratio
 		if msg == "" {
 			msg = f.CancelReason
 		}
-		events = append(events, ev{
-			x: f.UpdatedAt.UnixMilli(), y: task, status: f.Status, msg: msg,
-		})
-		taskCounts[task]++
+		add(f.UpdatedAt, "(no task)", f.Status, msg)
 	}
 
 	taskOrder := topKeysByCount(taskCounts, dashboardTopErrorRows)

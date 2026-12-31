@@ -132,14 +132,19 @@ func mockSeatAgent(seat string) *llm.Mock {
 	return llmMock
 }
 
-// proposedFlight returns the flight on which the flow is parked.
-func proposedFlight(t *testing.T, outcome *workflow.FlowOutcome) (flight flightbookingapi.Flight) {
-	ok, err := outcome.InterruptPayload.Get("flight", &flight)
-	testarossa.For(t).Expect(
+// proposedFlight returns the flight on which the flow is parked, and the name of the interrupt that waits for a decision.
+func proposedFlight(t *testing.T, client foremanapi.Client, flowKey string) (flight flightbookingapi.Flight, name string) {
+	assert := testarossa.For(t)
+	interrupts, err := client.Interrupts(t.Context(), flowKey)
+	if !assert.NoError(err) || !assert.Len(interrupts, 1) {
+		return flight, ""
+	}
+	ok, err := interrupts[0].Payload.Get("flight", &flight)
+	assert.Expect(
 		ok, true,
 		err, nil,
 	)
-	return flight
+	return flight, interrupts[0].Name
 }
 
 func TestFlightBooking_BookFlight_AcceptFirst(t *testing.T) { // MARKER: BookFlight
@@ -170,10 +175,11 @@ func TestFlightBooking_BookFlight_AcceptFirst(t *testing.T) { // MARKER: BookFli
 	outcome, err := foremanClient.Await(ctx, flowKey)
 	assert.NoError(err)
 	assert.Equal(outcome.Status, workflow.StatusInterrupted)
-	assert.Equal(proposedFlight(t, outcome).Destination, "London")
+	flight, name := proposedFlight(t, foremanClient, flowKey)
+	assert.Equal(flight.Destination, "London")
 
 	// Accept it; the flow chooses a seat via the child agent and confirms the booking.
-	err = foremanClient.Resume(ctx, flowKey, map[string]any{"accepted": true})
+	err = foremanClient.Resume(ctx, flowKey, name, map[string]any{"accepted": true})
 	assert.NoError(err)
 	outcome, err = foremanClient.Await(ctx, flowKey)
 	assert.NoError(err)
@@ -214,19 +220,21 @@ func TestFlightBooking_BookFlight_KeepSearching(t *testing.T) { // MARKER: BookF
 	outcome, err := foremanClient.Await(ctx, flowKey)
 	assert.NoError(err)
 	assert.Equal(outcome.Status, workflow.StatusInterrupted)
-	first := proposedFlight(t, outcome)
+	first, firstName := proposedFlight(t, foremanClient, flowKey)
 
 	// Keep searching: the flow loops back and proposes a different flight.
-	err = foremanClient.Resume(ctx, flowKey, map[string]any{"accepted": false})
+	err = foremanClient.Resume(ctx, flowKey, firstName, map[string]any{"accepted": false})
 	assert.NoError(err)
 	outcome, err = foremanClient.Await(ctx, flowKey)
 	assert.NoError(err)
 	assert.Equal(outcome.Status, workflow.StatusInterrupted)
-	second := proposedFlight(t, outcome)
+	second, secondName := proposedFlight(t, foremanClient, flowKey)
 	assert.NotEqual(second.FlightNo, first.FlightNo)
 
-	// Accept the second candidate.
-	err = foremanClient.Resume(ctx, flowKey, map[string]any{"accepted": true})
+	// Accept the second candidate. A late decision on the first does not reach it.
+	err = foremanClient.Resume(ctx, flowKey, firstName, map[string]any{"accepted": true})
+	assert.Equal(http.StatusConflict, errors.StatusCode(err))
+	err = foremanClient.Resume(ctx, flowKey, secondName, map[string]any{"accepted": true})
 	assert.NoError(err)
 	outcome, err = foremanClient.Await(ctx, flowKey)
 	assert.NoError(err)
@@ -309,11 +317,17 @@ func TestFlightBooking_Demo(t *testing.T) { // MARKER: Demo
 		assert.HTMLMatch(body, "TD SMALL", `"exhausted":false`) // What a step changed is in the history
 		flowKey := demoFlowKey(body)
 
-		body = postDemo(t, client, url.Values{"flowKey": {flowKey}, "decision": {"keep"}})
+		assert.Contains(body, `name="interruptName" value="decision-0"`)
+
+		body = postDemo(t, client, url.Values{"flowKey": {flowKey}, "interruptName": {"decision-0"}, "decision": {"keep"}})
 		assert.HTMLMatch(body, "TD B", "^Meridian ME221$")
 		assert.Equal(flowKey, demoFlowKey(body))
 
-		body = postDemo(t, client, url.Values{"flowKey": {flowKey}, "decision": {"accept"}})
+		// A second click on the page of the first flight does not book the second
+		body = postDemo(t, client, url.Values{"flowKey": {flowKey}, "interruptName": {"decision-0"}, "decision": {"accept"}})
+		assert.HTMLMatch(body, "TD B", "^Meridian ME221$")
+
+		body = postDemo(t, client, url.Values{"flowKey": {flowKey}, "interruptName": {"decision-1"}, "decision": {"accept"}})
 		assert.HTMLMatch(body, "P.booked", "^Booked Meridian ME221 ")
 		assert.HTMLMatch(body, "PRE.mermaid", "ConfirmBooking")
 	})
@@ -339,7 +353,7 @@ func TestFlightBooking_Demo(t *testing.T) { // MARKER: Demo
 		assert := testarossa.For(t)
 
 		// The failure is an error of the endpoint, not a page
-		_, err := client.Demo(ctx, "POST", "", url.Values{"flowKey": {"no-such-flow"}, "decision": {"accept"}})
+		_, err := client.Demo(ctx, "POST", "", url.Values{"flowKey": {"no-such-flow"}, "interruptName": {"decision-0"}, "decision": {"accept"}})
 		assert.Error(err)
 	})
 }
@@ -395,7 +409,7 @@ func TestFlightBooking_DemoStillRunning(t *testing.T) { // MARKER: Demo
 	assert.NotEqual("", flowKey)
 
 	// The page keeps the key of the flow, with which to check on it again
-	body = postDemo(t, client.WithOptions(pub.Timeout(2*time.Second)), url.Values{"flowKey": {flowKey}, "decision": {"accept"}})
+	body = postDemo(t, client.WithOptions(pub.Timeout(2*time.Second)), url.Values{"flowKey": {flowKey}, "interruptName": {"decision-0"}, "decision": {"accept"}})
 	assert.Contains(body, "still working")
 	assert.Equal(flowKey, demoFlowKey(body))
 
@@ -458,8 +472,11 @@ func TestFlightBooking_AwaitDecision(t *testing.T) { // MARKER: AwaitDecision
 			err, nil,
 		)
 		raw := workflow.RawFlow{Flow: out}
-		payload, ok := raw.InterruptRequested()
-		assert.True(ok)
+		name, payload, ok := raw.InterruptRequested()
+		assert.Expect(
+			name, "decision-1",
+			ok, true,
+		)
 		var flight flightbookingapi.Flight
 		_, err = payload.Get("flight", &flight)
 		assert.Expect(
@@ -502,7 +519,7 @@ func TestFlightBooking_ChooseSeat(t *testing.T) { // MARKER: ChooseSeat
 		assert.NoError(err)
 		_, err = foremanClient.Await(ctx, flowKey)
 		assert.NoError(err)
-		err = foremanClient.Resume(ctx, flowKey, map[string]any{"accepted": true})
+		err = foremanClient.Resume(ctx, flowKey, "decision-0", map[string]any{"accepted": true})
 		assert.NoError(err)
 		var out flightbookingapi.BookFlightOut
 		outcome, err := foremanClient.AwaitAndParse(ctx, flowKey, &out)

@@ -208,7 +208,7 @@ func TestForeman_Resume(t *testing.T) { // MARKER: Resume
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			err := client.Resume(ctx, flowKey, resumeData)
+			err := client.Resume(ctx, flowKey, interruptName, resumeData)
 			assert.NoError(err)
 		})
 	*/
@@ -1102,4 +1102,41 @@ func TestForeman_UndeliveredTasks(t *testing.T) { // MARKER: UndeliveredTasks
 		}
 	}
 	assert.Equal(map[string]string{"retry": "1", "giveup": "1"}, counts)
+}
+
+func TestForeman_Interrupts(t *testing.T) { // MARKER: Interrupts
+	t.Parallel()
+	ctx := t.Context()
+	_ = ctx
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// Initialize the tester client
+	tester := connector.New("tester.client")
+	client := foremanapi.NewClient(tester)
+	_ = client
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		tester,
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			interrupts, err := client.Interrupts(ctx, flowKey)
+			assert.Expect(
+				interrupts, expectedInterrupts,
+				err, nil,
+			)
+		})
+	*/
 }

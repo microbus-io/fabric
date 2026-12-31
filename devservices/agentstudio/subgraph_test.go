@@ -77,7 +77,7 @@ func TestAgentStudio_SubgraphChildActions(t *testing.T) {
 		})(c)
 		task("W", ":428/w", func(f *workflow.Flow) error {
 			var resume map[string]any
-			f.Interrupt(map[string]any{"need": "input"}, &resume)
+			f.Interrupt("need-input", map[string]any{"need": "input"}, &resume)
 			return nil
 		})(c)
 		task("K", ":428/k", func(f *workflow.Flow) error {
@@ -158,7 +158,7 @@ func TestAgentStudio_SubgraphChildActions(t *testing.T) {
 	t.Run("child_of_an_open_root", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		// The child completed, but Resume, Terminate and Continue take the root's key, and Fork needs the root closed
+		// The child completed, but Cancel, Terminate and Continue take the root's key, and Fork needs the root closed
 		page := flowPage(t, childKey)
 		assert.Contains(page, "Root flow")
 		assert.True(continueDisabled(page))
@@ -186,7 +186,7 @@ func TestAgentStudio_SubgraphChildActions(t *testing.T) {
 	t.Run("closed_root", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		err := fm.Resume(ctx, rootKey, map[string]any{"answer": 1})
+		err := fm.Resume(ctx, rootKey, "need-input", map[string]any{"answer": 1})
 		if !assert.NoError(err) {
 			return
 		}

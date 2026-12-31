@@ -15,7 +15,7 @@ const Hostname = "flightbooking.example"
 const Name = "FlightBooking"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 9
+const Version = 10
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `FlightBooking is an example of an agentic workflow that waits for a human. It searches for flights, proposes them to the traveler one at a time, and has an LLM pick a seat on the flight that the traveler accepts.`
@@ -160,8 +160,8 @@ type PickSeatOut struct { // MARKER: PickSeat
 }
 
 // BookFlight books a flight between two cities, with a human in the loop. It proposes one flight at a time, and each
-// time pauses with the flight in its interrupt payload. Resume it with {"accepted": true} to book that flight, or with
-// {"accepted": false} to go on to the next one. Once a flight is accepted, BookFlight chooses a seat by the traveler's
+// time pauses with an interrupt whose payload has the flight. Answer it with {"accepted": true} to book that flight, or
+// with {"accepted": false} to go on to the next one. Once a flight is accepted, BookFlight chooses a seat by the traveler's
 // preference and returns the confirmation. If there are no flights left to propose, it completes without a booking.
 var BookFlight = define.Workflow{ // MARKER: BookFlight
 	Name: "BookFlight",

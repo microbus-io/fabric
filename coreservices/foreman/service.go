@@ -156,8 +156,9 @@ for the flow with Await or Poll. There is no separate start step; for a deferred
 flow.Interrupt and Resume it when ready. The flow's tasks run as the caller's actor, or with no actor if the caller has
 none.
 
-Create fails with a 503 if no microservice serves the workflow. After a 504, the flow may exist all the same, and
-creating it again may start a second flow.
+Create fails with a 503 if no microservice serves the workflow. The flow may exist all the same after a 504, after a 500
+if the request ended or the database connection was lost while the flow was being saved, and after a 503 if the foreman
+was shutting down. Creating it again may then start a second flow.
 
 An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
 that large as a string.
@@ -173,9 +174,8 @@ func (svc *Service) Create(ctx context.Context, workflowURL string, initialState
 
 /*
 Snapshot returns the current outcome of a flow without waiting: its status, and what goes with it. A completed, failed or
-cancelled flow has its final state, with the error or the reason. An interrupted flow has its state at the interrupt and
-the payload of the interrupt. A running flow has no state yet, and a terminated one has only the reason. An unknown key
-is a 404.
+cancelled flow has its final state, with the error or the reason. A running or interrupted flow has no state yet, and a
+terminated one has only the reason. Call Interrupts for what an interrupted flow waits on. An unknown key is a 404.
 */
 func (svc *Service) Snapshot(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) { // MARKER: Snapshot
 	return svc.engine.Snapshot(ctx, flowKey)
@@ -191,29 +191,41 @@ func (svc *Service) Fingerprint(ctx context.Context, flowKey string) (fingerprin
 }
 
 /*
-Resume resolves the interrupt reported by Snapshot. After all pending interrupts are resolved, the flow can run
-again. The interrupted task starts from the top and receives resumeData from its call to flow.Interrupt. To keep
-that data in the flow's state, the task must write it there.
+Resume answers the interrupt that a flow waits on under a name: the one that its task passed to flow.Interrupt, or the
+generated one that Interrupts lists. The interrupted task starts from the top and receives resumeData from its call to
+flow.Interrupt. To keep that data in the flow's state, the task must write it there. The flow runs again once all its
+interrupts are answered.
 
-Use the root flow key even when the interrupt is in a subgraph. A flow that is not interrupted or is being
-terminated returns 409. If Resume returns 504, check the flow before retrying. The first call may have resolved its
-interrupt and a second call may resolve the next one.
+Use the key of the flow whose task asks, which for a task of a subgraph is the key of the subgraph and not that of the
+root. Interrupts returns it, and so does flow.FlowKey in the task.
+
+An answer can come before its question. If no task of the flow has asked under the name yet, Resume keeps the answer and
+the task receives it when it asks. A misspelled name, or the key of the wrong flow, therefore returns no error, and the
+interrupt goes on waiting: Interrupts tells.
+
+A second answer to the same interrupt is a 409, as is a flow that is closed or being terminated. If a call fails with a 503
+or its response is lost, it is safe to repeat: if the first call took effect, the second is normally a 409. If the task has
+called flow.Retry since and asks again under the same name, the second call answers that new question.
 
 An integer of 2^53 or more in resumeData is rounded, even if it comes from an int64 field. Pass an ID that can be
 that large as a string.
 */
-func (svc *Service) Resume(ctx context.Context, flowKey string, resumeData any) (err error) { // MARKER: Resume
-	return svc.engine.Resume(ctx, flowKey, resumeData)
+func (svc *Service) Resume(ctx context.Context, flowKey string, interruptName string, resumeData any) (err error) { // MARKER: Resume
+	return svc.engine.Resume(ctx, flowKey, interruptName, resumeData)
 }
 
 /*
 Cancel requests graceful cancellation of a root flow. It returns when the request is recorded. Use Await to wait for
 the outcome.
 
-Tasks already running may finish. Affected steps that have yet to run, including ones waiting on a timer or an
-interrupt, take their onError transition with a cancellation error. A handler that catches the cancellation can
-continue the flow. If no handler recovers an affected step, the flow ends cancelled unless an unrecovered task
-failure makes it fail.
+Tasks already running finish and keep their results. Every step that starts after the call, including one that waits on
+a timer or an interrupt, takes its onError transition with a cancellation error instead of running its task. A handler
+that catches the cancellation runs and continues the flow, and neither it nor the steps after it are cancelled. If no
+handler recovers an affected step, the flow ends cancelled unless an unrecovered task failure makes it fail. A flow whose
+last step is running completes.
+
+A task that was running at the time of the call can still interrupt the flow, which then waits for the answer. Once it is
+answered, the step receives the cancellation, and the answer is not used.
 
 Cancelling a closed flow or calling Cancel again has no effect. Use Terminate to stop a flow that continued after
 cancellation.
@@ -234,8 +246,10 @@ FairnessWeight unless one is set.
 An integer of 2^53 or more in stateOverrides is rounded, even if it comes from an int64 field. Pass an ID that can be
 that large as a string.
 
-An open flow or a flow scheduled for deletion returns 409. On a 504 the fork may already exist, and retrying can
-create another one.
+A step of an open flow is a 409, also one in a subgraph that has closed while its root is open. A step of a deleted flow is
+a 404, or a 409 if the flow was deleted before it was archived and is not removed yet. The fork may exist all the same
+after a 504, after a 500 if the request ended or the database connection was lost while the fork was being saved, and after
+a 503 if the foreman was shutting down. Retrying can then create another one.
 */
 func (svc *Service) Fork(ctx context.Context, stepKey string, stateOverrides any, opts *workflow.FlowOptions) (newFlowKey string, err error) { // MARKER: Fork
 	ro, err := svc.resolveOptions(opts)
@@ -255,8 +269,8 @@ func (svc *Service) History(ctx context.Context, flowKey string) (steps []forema
 
 /*
 Step returns one execution step with its data, which History omits: the state that its task received, the changes that it
-made and the payload of its interrupt. It leaves out when the step started and the subgraph that it called, which only
-History returns.
+made and the payload of its latest interrupt, which stays after the interrupt is answered. It leaves out when the step
+started and the subgraph that it called, which only History returns.
 */
 func (svc *Service) Step(ctx context.Context, stepKey string) (step *foremanapi.FlowStep, err error) { // MARKER: Step
 	return svc.engine.Step(ctx, stepKey)
@@ -264,8 +278,8 @@ func (svc *Service) Step(ctx context.Context, stepKey string) (step *foremanapi.
 
 /*
 ListOpen lists the open (running or interrupted) flows matching the query, most recently updated first. Query.Limit is
-required, and there is no pagination. Query.FromTime and Query.ToTime optionally bound when the status of a flow last
-changed. A flow that closes leaves this list at once for ListRecentlyClosed.
+required, and there is no pagination. Query.FromTime and Query.ToTime optionally bound when a flow last changed its status
+or raised another interrupt. A flow that closes leaves this list at once for ListRecentlyClosed.
 */
 func (svc *Service) ListOpen(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) { // MARKER: ListOpen
 	return svc.engine.ListOpen(ctx, query)
@@ -274,8 +288,12 @@ func (svc *Service) ListOpen(ctx context.Context, query foremanapi.Query) (flows
 /*
 ListClosed lists the archived closed (completed, failed, terminated or cancelled) flows matching the query, most recently
 archived first. A flow is archived about a minute after it closes, and is in ListRecentlyClosed until then. Query.Limit,
-Query.FromTime and Query.ToTime are required, and there is no pagination. The times bound when a flow was archived, and
-may reach at most 31 days of the archive.
+Query.FromTime and Query.ToTime are required. The times bound when a flow was archived, and may reach at most 31 days of
+the archive.
+
+ListClosed never splits the flows that were archived in the same millisecond, so it can return more than Limit, by a few
+hundred on a busy system. To page backward, set Query.ToTime to the ArchivedAt of the last flow and call again, until a
+call returns fewer than Limit.
 */
 func (svc *Service) ListClosed(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) { // MARKER: ListClosed
 	return svc.engine.ListClosed(ctx, query)
@@ -292,7 +310,8 @@ func (svc *Service) Delete(ctx context.Context, flowKey string) (err error) { //
 /*
 Purge removes the closed flows that ListClosed lists for the query, and their subgraphs, oldest archived first.
 Query.Limit, Query.FromTime and Query.ToTime are required, and Limit caps the flows removed per call. Call it until done
-is true. Open flows are never touched, nor are flows that closed but are not archived yet. Use Purge to remove specific
+is true. If Purge returns an error, removed still counts the flows that it removed: call it again for the rest. Open
+flows are never touched, nor are flows that closed but are not archived yet. Use Purge to remove specific
 flows, and PurgeBefore to remove whole days.
 */
 func (svc *Service) Purge(ctx context.Context, query foremanapi.Query) (removed int, done bool, err error) { // MARKER: Purge
@@ -301,8 +320,10 @@ func (svc *Service) Purge(ctx context.Context, query foremanapi.Query) (removed 
 
 /*
 PurgeBefore drops the archive's records of every UTC day before the one containing the given time, on every shard,
-whatever the retention. A time after today is a 400. Open flows, and closed ones that are not archived yet, are not
-affected.
+whatever the retention. Open flows, and closed ones that are not archived yet, are not affected.
+
+A time after today is a 400, and drops nothing. After any other error some days may be dropped and others not: call
+PurgeBefore again with the same time to drop the rest.
 */
 func (svc *Service) PurgeBefore(ctx context.Context, before time.Time) (err error) { // MARKER: PurgeBefore
 	return svc.engine.PurgeBefore(ctx, before)
@@ -310,7 +331,8 @@ func (svc *Service) PurgeBefore(ctx context.Context, before time.Time) (err erro
 
 /*
 ShardInfo returns the health of every database shard: whether it answers, and how fast. A shard that does not answer is
-returned with its error, and does not fail the call.
+returned with its error, and does not fail the call. Neither does a request that runs out of time: the shards that have not
+answered by then are returned with an error, so a time budget that is too short makes healthy shards look down.
 */
 func (svc *Service) ShardInfo(ctx context.Context) (shards []foremanapi.ShardSummary, err error) { // MARKER: ShardInfo
 	return svc.engine.ShardInfo(ctx)
@@ -350,9 +372,10 @@ func (svc *Service) Poll(ctx context.Context, flowKey string) (outcome *workflow
 Run starts a new flow and waits until it closes or is interrupted. Check the status of the returned outcome for a
 workflow failure. The flow's tasks run as the caller's actor, if any.
 
-If the wait expires, Run returns 408 and the flow can continue. A 503 during shutdown or a 504 can also leave a flow
-behind. Run returns no flow key on these errors, and retrying may start a second flow. To keep a handle once creation
-succeeds, call Create, save its key and wait with Await or Poll.
+If the wait expires, Run returns 408 and the flow can continue. A 504, a 503 if the foreman was shutting down, and a 500
+if the request ended or the database connection was lost while the flow was being saved, can also leave a flow behind. Run
+returns no flow key on these errors, and retrying may start a second flow. To keep a handle once creation succeeds, call
+Create, save its key and wait with Await or Poll.
 
 An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
 that large as a string.
@@ -371,9 +394,12 @@ func (svc *Service) Run(ctx context.Context, workflowURL string, initialState an
 
 /*
 Continue starts a new flow with the stored graph and final state of the completed root flow. It folds additionalState
-into that state using the graph's reducers. Save the returned key to continue a chain of flows. Repeating a call,
-including after a 504, can create another successor. A flow that has not completed or is scheduled for deletion
-returns 409.
+into that state using the graph's reducers. Save the returned key to continue a chain of flows. A flow that has not
+completed is a 409. A deleted flow is a 404, or a 409 if it was deleted before it was archived and is not removed yet.
+
+Each call that succeeds creates another successor. The new flow may exist all the same after a 504, after a 500 if the
+request ended or the database connection was lost while the flow was being saved, and after a 503 if the foreman was
+shutting down. Retrying can then create another one.
 
 The new flow runs as the actor of the flow that it continues, whoever calls Continue. An option that is left unset, or nil
 opts, keeps that of the flow that it continues, except that DeleteOnCompletion is never kept, and that another FairnessKey
@@ -419,4 +445,17 @@ unknown key is a 404.
 */
 func (svc *Service) Summary(ctx context.Context, flowKey string) (summary *foremanapi.FlowSummary, err error) { // MARKER: Summary
 	return svc.engine.Summary(ctx, flowKey)
+}
+
+/*
+Interrupts lists the interrupts that a flow waits on, its own and those of its subgraphs, in the order in which their
+steps were created. Each has the key of the flow that asks, the name of the interrupt, and the payload that the task gave
+to flow.Interrupt. Pass the flow key and the name to Resume to answer it. A flow is interrupted from its first interrupt
+on, while its other branches still run, so more can follow.
+
+The key of a subgraph lists the interrupts of that subgraph and those below it. The list is empty for a flow that waits on
+nothing, a closed one included, and for one that is being terminated. It is not paged. An unknown key is a 404.
+*/
+func (svc *Service) Interrupts(ctx context.Context, flowKey string) (interrupts []foremanapi.Interrupt, err error) { // MARKER: Interrupts
+	return svc.engine.Interrupts(ctx, flowKey)
 }

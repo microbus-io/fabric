@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
@@ -520,8 +521,18 @@ func TestAgentStudio_ResumeFlow(t *testing.T) { // MARKER: ResumeFlow
 	client := agentstudioapi.NewClient(tester)
 
 	foremanMock := foreman.NewMock()
-	foremanMock.MockResume(func(ctx context.Context, flowKey string, resumeData any) (err error) {
-		if flowKey != "f1" {
+	foremanMock.MockInterrupts(func(ctx context.Context, flowKey string) (interrupts []foremanapi.Interrupt, err error) {
+		if flowKey == "waits-on-nothing" {
+			return nil, nil
+		}
+		payload, _ := workflow.NewState("question", "Ship it?")
+		return []foremanapi.Interrupt{
+			{FlowKey: flowKey, Name: "manager", TaskName: "AskManager", Payload: payload},
+			{FlowKey: "child", Name: "director", TaskName: "AskDirector"},
+		}, nil
+	})
+	foremanMock.MockResume(func(ctx context.Context, flowKey string, interruptName string, resumeData any) (err error) {
+		if flowKey+"|"+interruptName != "f1|manager" && flowKey+"|"+interruptName != "child|director" {
 			return errors.New("refused by the foreman", http.StatusConflict)
 		}
 		testarossa.For(t).Equal(map[string]any{"answer": 42.0}, resumeData)
@@ -540,15 +551,34 @@ func TestAgentStudio_ResumeFlow(t *testing.T) { // MARKER: ResumeFlow
 	t.Run("accepted", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		res := submitForm(t, client.ResumeFlow, url.Values{"flow": {"f1"}}, `{"answer":42}`)
+		page := drawPage(t, client.ResumeFlow, "?flow=f1")
+		assert.Contains(page, "AskManager - manager")
+		assert.Contains(page, "AskDirector - director")
+		assert.Contains(page, "Ship it?")
+
+		res := submitForm(t, client.ResumeFlow, url.Values{"flow": {"f1"}, "interrupt": {"f1|manager"}}, `{"answer":42}`)
 		assert.Contains(res, "/agentstudio.dev/flows/f1")
+
+		// The interrupt of a subgraph is answered by the key of the subgraph, and leads back to the page of the root
+		res = submitForm(t, client.ResumeFlow, url.Values{"flow": {"f1"}, "interrupt": {"child|director"}}, `{"answer":42}`)
+		assert.Contains(res, "/agentstudio.dev/flows/f1")
+	})
+
+	t.Run("nothing_to_answer", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		page := drawPage(t, client.ResumeFlow, "?flow=waits-on-nothing")
+		assert.Contains(page, "waits on nothing")
+		res := submitForm(t, client.ResumeFlow, url.Values{"flow": {"waits-on-nothing"}}, `{"answer":42}`)
+		assert.Contains(replaced(page, res), "no interrupt to answer")
 	})
 
 	t.Run("refusal_is_reported", func(t *testing.T) {
 		assert := testarossa.For(t)
 
+		// Answered by someone else since the page was drawn
 		page := drawPage(t, client.ResumeFlow, "?flow=other")
-		res := submitForm(t, client.ResumeFlow, url.Values{"flow": {"other"}}, `{"answer":42}`)
+		res := submitForm(t, client.ResumeFlow, url.Values{"flow": {"other"}, "interrupt": {"other|gone"}}, `{"answer":42}`)
 		assert.Contains(replaced(page, res), "refused by the foreman")
 	})
 }
@@ -721,12 +751,11 @@ func TestAgentStudio_Dashboard(t *testing.T) { // MARKER: Dashboard
 	foremanMock.MockListClosed(func(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) {
 		closed := time.Now().Add(-time.Hour)
 		return []foremanapi.FlowSummary{{
-			FlowKey:         "f1",
-			Status:          workflow.StatusFailed,
-			StoppedTaskName: "ShipOrder",
-			Error:           `no value for {{ customer }} in "greeting"`,
-			CreatedAt:       closed.Add(-time.Minute),
-			UpdatedAt:       closed,
+			FlowKey:   "f1",
+			Status:    workflow.StatusFailed,
+			Error:     `no value for {{ customer }} in "greeting"`,
+			CreatedAt: closed.Add(-time.Minute),
+			UpdatedAt: closed,
 		}}, nil
 	})
 	foremanMock.MockHistory(func(ctx context.Context, flowKey string) (steps []foremanapi.FlowStep, err error) {
@@ -756,11 +785,65 @@ func TestAgentStudio_Dashboard(t *testing.T) { // MARKER: Dashboard
 		assert.Contains(drawPage(t, client.Dashboard, ""), `no value for {{ customer }} in \"greeting\"`)
 	})
 
+	t.Run("sample", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		assert.NotContains(drawPage(t, client.Dashboard, ""), "Showing a sample")
+
+		foremanMock.MockListOpen(func(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) {
+			return make([]foremanapi.FlowSummary, dashboardHistoryLimit), nil
+		})
+		defer foremanMock.MockListOpen(func(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) {
+			return nil, nil
+		})
+		assert.Contains(drawPage(t, client.Dashboard, ""), "Showing a sample: 201 flows, and the tasks of 200 of them")
+	})
+
 	t.Run("duration_excludes_the_wait_to_start", func(t *testing.T) {
 		assert := testarossa.For(t)
 
 		assert.Contains(drawPage(t, client.Dashboard, ""), "[1234,1234,1234,1234,1234]")
 	})
+}
+
+// TestAgentStudio_ErrorTimeline checks that the chart of the errors has an event for each step that went wrong.
+func TestAgentStudio_ErrorTimeline(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	at := time.Now().Add(-time.Hour)
+	step := func(task string, status string, msg string, subHistory ...foremanapi.FlowStep) foremanapi.FlowStep {
+		return foremanapi.FlowStep{TaskName: task, Status: status, Error: msg, UpdatedAt: at, SubHistory: subHistory}
+	}
+	flows := []foremanapi.FlowSummary{
+		{FlowKey: "fanout", Status: workflow.StatusFailed, Error: "flow-error", UpdatedAt: at},
+		{FlowKey: "subgraph", Status: workflow.StatusFailed, UpdatedAt: at},
+		{FlowKey: "unread", Status: workflow.StatusCancelled, CancelReason: "reason-of-unread", UpdatedAt: at},
+	}
+	histories := [][]foremanapi.FlowStep{
+		{
+			step("Split", workflow.StatusCompleted, ""),
+			step("BranchA", workflow.StatusFailed, "error-of-a"),
+			step("BranchB", workflow.StatusFailed, "error-of-b"),
+		},
+		{
+			step("CallsFailing", workflow.StatusFailed, "passed-on", step("Inner", workflow.StatusFailed, "error-of-inner")),
+			step("CallsWorking", workflow.StatusFailed, "error-of-caller", step("Fine", workflow.StatusCompleted, "")),
+		},
+		nil,
+	}
+	var page strings.Builder
+	err := buildErrorTimelineChart(flows, flows, histories, 8*time.Hour).Draw(&page, httptest.NewRequest("GET", "/", nil))
+	assert.NoError(err)
+	for _, shown := range []string{
+		"BranchA - error-of-a", "BranchB - error-of-b", "Inner - error-of-inner", "CallsWorking - error-of-caller",
+		"(no task) - reason-of-unread",
+	} {
+		assert.Contains(page.String(), shown)
+	}
+	for _, hidden := range []string{"flow-error", "passed-on", "Split", "Fine"} {
+		assert.NotContains(page.String(), hidden)
+	}
 }
 
 func TestAgentStudio_Assets(t *testing.T) { // MARKER: Assets

@@ -82,6 +82,20 @@ func TestForeman_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
+	t.Run("interrupts", func(t *testing.T) { // MARKER: Interrupts
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.InterruptsIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockInterrupts(func(ctx context.Context, flowKey string) (interrupts []foremanapi.Interrupt, err error) {
+			return
+		})
+		_, err := _local.mock.Interrupts(ctx, _sublocal.in.FlowKey)
+		_sublocal.assert.NoError(err)
+	})
+
 	t.Run("resume", func(t *testing.T) { // MARKER: Resume
 		_sublocal := struct {
 			assert *testarossa.Asserter
@@ -89,10 +103,10 @@ func TestForeman_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockResume(func(ctx context.Context, flowKey string, resumeData any) (err error) {
+		_local.mock.MockResume(func(ctx context.Context, flowKey string, interruptName string, resumeData any) (err error) {
 			return
 		})
-		err := _local.mock.Resume(ctx, _sublocal.in.FlowKey, _sublocal.in.ResumeData)
+		err := _local.mock.Resume(ctx, _sublocal.in.FlowKey, _sublocal.in.InterruptName, _sublocal.in.ResumeData)
 		_sublocal.assert.NoError(err)
 	})
 

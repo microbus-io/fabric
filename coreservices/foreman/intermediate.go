@@ -34,7 +34,8 @@ type ToDo interface {
 	Create(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (flowKey string, err error)             // MARKER: Create
 	Snapshot(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error)                                              // MARKER: Snapshot
 	Fingerprint(ctx context.Context, flowKey string) (fingerprint string, status string, err error)                                       // MARKER: Fingerprint
-	Resume(ctx context.Context, flowKey string, resumeData any) (err error)                                                               // MARKER: Resume
+	Interrupts(ctx context.Context, flowKey string) (interrupts []foremanapi.Interrupt, err error)                                        // MARKER: Interrupts
+	Resume(ctx context.Context, flowKey string, interruptName string, resumeData any) (err error)                                         // MARKER: Resume
 	Cancel(ctx context.Context, flowKey string, reason string) (err error)                                                                // MARKER: Cancel
 	Terminate(ctx context.Context, flowKey string, reason string) (err error)                                                             // MARKER: Terminate
 	Fork(ctx context.Context, stepKey string, stateOverrides any, opts *workflow.FlowOptions) (newFlowKey string, err error)              // MARKER: Fork
@@ -95,6 +96,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 			foremanapi.CreateIn{},             // MARKER: Create
 			foremanapi.SnapshotIn{},           // MARKER: Snapshot
 			foremanapi.FingerprintIn{},        // MARKER: Fingerprint
+			foremanapi.InterruptsIn{},         // MARKER: Interrupts
 			foremanapi.ResumeIn{},             // MARKER: Resume
 			foremanapi.CancelIn{},             // MARKER: Cancel
 			foremanapi.TerminateIn{},          // MARKER: Terminate
@@ -124,8 +126,9 @@ for the flow with Await or Poll. There is no separate start step; for a deferred
 flow.Interrupt and Resume it when ready. The flow's tasks run as the caller's actor, or with no actor if the caller has
 none.
 
-Create fails with a 503 if no microservice serves the workflow. After a 504, the flow may exist all the same, and
-creating it again may start a second flow.
+Create fails with a 503 if no microservice serves the workflow. The flow may exist all the same after a 504, after a 500
+if the request ended or the database connection was lost while the flow was being saved, and after a 503 if the foreman
+was shutting down. Creating it again may then start a second flow.
 
 An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
 that large as a string.`),
@@ -135,9 +138,8 @@ that large as a string.`),
 		foremanapi.Snapshot.Name, svc.doSnapshot,
 		sub.At(foremanapi.Snapshot.Method, foremanapi.Snapshot.Route),
 		sub.Description(`Snapshot returns the current outcome of a flow without waiting: its status, and what goes with it. A completed, failed or
-cancelled flow has its final state, with the error or the reason. An interrupted flow has its state at the interrupt and
-the payload of the interrupt. A running flow has no state yet, and a terminated one has only the reason. An unknown key
-is a 404.`),
+cancelled flow has its final state, with the error or the reason. A running or interrupted flow has no state yet, and a
+terminated one has only the reason. Call Interrupts for what an interrupted flow waits on. An unknown key is a 404.`),
 		sub.Function(foremanapi.SnapshotIn{}, foremanapi.SnapshotOut{}),
 	)
 	svc.Subscribe( // MARKER: Fingerprint
@@ -148,16 +150,36 @@ flow or of its nested subgraphs is created or updated, or when the flow starts t
 poll a flow for progress, and read Snapshot or History only when the hash differs from the last one.`),
 		sub.Function(foremanapi.FingerprintIn{}, foremanapi.FingerprintOut{}),
 	)
+	svc.Subscribe( // MARKER: Interrupts
+		foremanapi.Interrupts.Name, svc.doInterrupts,
+		sub.At(foremanapi.Interrupts.Method, foremanapi.Interrupts.Route),
+		sub.Description(`Interrupts lists the interrupts that a flow waits on, its own and those of its subgraphs, in the order in which their
+steps were created. Each has the key of the flow that asks, the name of the interrupt, and the payload that the task gave
+to flow.Interrupt. Pass the flow key and the name to Resume to answer it. A flow is interrupted from its first interrupt
+on, while its other branches still run, so more can follow.
+
+The key of a subgraph lists the interrupts of that subgraph and those below it. The list is empty for a flow that waits on
+nothing, a closed one included, and for one that is being terminated. It is not paged. An unknown key is a 404.`),
+		sub.Function(foremanapi.InterruptsIn{}, foremanapi.InterruptsOut{}),
+	)
 	svc.Subscribe( // MARKER: Resume
 		foremanapi.Resume.Name, svc.doResume,
 		sub.At(foremanapi.Resume.Method, foremanapi.Resume.Route),
-		sub.Description(`Resume resolves the interrupt reported by Snapshot. After all pending interrupts are resolved, the flow can run
-again. The interrupted task starts from the top and receives resumeData from its call to flow.Interrupt. To keep
-that data in the flow's state, the task must write it there.
+		sub.Description(`Resume answers the interrupt that a flow waits on under a name: the one that its task passed to flow.Interrupt, or the
+generated one that Interrupts lists. The interrupted task starts from the top and receives resumeData from its call to
+flow.Interrupt. To keep that data in the flow's state, the task must write it there. The flow runs again once all its
+interrupts are answered.
 
-Use the root flow key even when the interrupt is in a subgraph. A flow that is not interrupted or is being
-terminated returns 409. If Resume returns 504, check the flow before retrying. The first call may have resolved its
-interrupt and a second call may resolve the next one.
+Use the key of the flow whose task asks, which for a task of a subgraph is the key of the subgraph and not that of the
+root. Interrupts returns it, and so does flow.FlowKey in the task.
+
+An answer can come before its question. If no task of the flow has asked under the name yet, Resume keeps the answer and
+the task receives it when it asks. A misspelled name, or the key of the wrong flow, therefore returns no error, and the
+interrupt goes on waiting: Interrupts tells.
+
+A second answer to the same interrupt is a 409, as is a flow that is closed or being terminated. If a call fails with a 503
+or its response is lost, it is safe to repeat: if the first call took effect, the second is normally a 409. If the task has
+called flow.Retry since and asks again under the same name, the second call answers that new question.
 
 An integer of 2^53 or more in resumeData is rounded, even if it comes from an int64 field. Pass an ID that can be
 that large as a string.`),
@@ -169,10 +191,14 @@ that large as a string.`),
 		sub.Description(`Cancel requests graceful cancellation of a root flow. It returns when the request is recorded. Use Await to wait for
 the outcome.
 
-Tasks already running may finish. Affected steps that have yet to run, including ones waiting on a timer or an
-interrupt, take their onError transition with a cancellation error. A handler that catches the cancellation can
-continue the flow. If no handler recovers an affected step, the flow ends cancelled unless an unrecovered task
-failure makes it fail.
+Tasks already running finish and keep their results. Every step that starts after the call, including one that waits on
+a timer or an interrupt, takes its onError transition with a cancellation error instead of running its task. A handler
+that catches the cancellation runs and continues the flow, and neither it nor the steps after it are cancelled. If no
+handler recovers an affected step, the flow ends cancelled unless an unrecovered task failure makes it fail. A flow whose
+last step is running completes.
+
+A task that was running at the time of the call can still interrupt the flow, which then waits for the answer. Once it is
+answered, the step receives the cancellation, and the answer is not used.
 
 Cancelling a closed flow or calling Cancel again has no effect. Use Terminate to stop a flow that continued after
 cancellation.`),
@@ -203,8 +229,10 @@ FairnessWeight unless one is set.
 An integer of 2^53 or more in stateOverrides is rounded, even if it comes from an int64 field. Pass an ID that can be
 that large as a string.
 
-An open flow or a flow scheduled for deletion returns 409. On a 504 the fork may already exist, and retrying can
-create another one.`),
+A step of an open flow is a 409, also one in a subgraph that has closed while its root is open. A step of a deleted flow is
+a 404, or a 409 if the flow was deleted before it was archived and is not removed yet. The fork may exist all the same
+after a 504, after a 500 if the request ended or the database connection was lost while the fork was being saved, and after
+a 503 if the foreman was shutting down. Retrying can then create another one.`),
 		sub.Function(foremanapi.ForkIn{}, foremanapi.ForkOut{}),
 	)
 	svc.Subscribe( // MARKER: History
@@ -218,16 +246,16 @@ the steps that called them. The state, changes and interrupt payload of the step
 		foremanapi.Step.Name, svc.doStep,
 		sub.At(foremanapi.Step.Method, foremanapi.Step.Route),
 		sub.Description(`Step returns one execution step with its data, which History omits: the state that its task received, the changes that it
-made and the payload of its interrupt. It leaves out when the step started and the subgraph that it called, which only
-History returns.`),
+made and the payload of its latest interrupt, which stays after the interrupt is answered. It leaves out when the step
+started and the subgraph that it called, which only History returns.`),
 		sub.Function(foremanapi.StepIn{}, foremanapi.StepOut{}),
 	)
 	svc.Subscribe( // MARKER: ListOpen
 		foremanapi.ListOpen.Name, svc.doListOpen,
 		sub.At(foremanapi.ListOpen.Method, foremanapi.ListOpen.Route),
 		sub.Description(`ListOpen lists the open (running or interrupted) flows matching the query, most recently updated first. Query.Limit is
-required, and there is no pagination. Query.FromTime and Query.ToTime optionally bound when the status of a flow last
-changed. A flow that closes leaves this list at once for ListRecentlyClosed.`),
+required, and there is no pagination. Query.FromTime and Query.ToTime optionally bound when a flow last changed its status
+or raised another interrupt. A flow that closes leaves this list at once for ListRecentlyClosed.`),
 		sub.Function(foremanapi.ListOpenIn{}, foremanapi.ListOpenOut{}),
 	)
 	svc.Subscribe( // MARKER: ListClosed
@@ -235,8 +263,12 @@ changed. A flow that closes leaves this list at once for ListRecentlyClosed.`),
 		sub.At(foremanapi.ListClosed.Method, foremanapi.ListClosed.Route),
 		sub.Description(`ListClosed lists the archived closed (completed, failed, terminated or cancelled) flows matching the query, most recently
 archived first. A flow is archived about a minute after it closes, and is in ListRecentlyClosed until then. Query.Limit,
-Query.FromTime and Query.ToTime are required, and there is no pagination. The times bound when a flow was archived, and
-may reach at most 31 days of the archive.`),
+Query.FromTime and Query.ToTime are required. The times bound when a flow was archived, and may reach at most 31 days of
+the archive.
+
+ListClosed never splits the flows that were archived in the same millisecond, so it can return more than Limit, by a few
+hundred on a busy system. To page backward, set Query.ToTime to the ArchivedAt of the last flow and call again, until a
+call returns fewer than Limit.`),
 		sub.Function(foremanapi.ListClosedIn{}, foremanapi.ListClosedOut{}),
 	)
 	svc.Subscribe( // MARKER: ListRecentlyClosed
@@ -268,7 +300,8 @@ terminated is removed once it closes. The flowKey must be that of the root flow,
 		sub.At(foremanapi.Purge.Method, foremanapi.Purge.Route),
 		sub.Description(`Purge removes the closed flows that ListClosed lists for the query, and their subgraphs, oldest archived first.
 Query.Limit, Query.FromTime and Query.ToTime are required, and Limit caps the flows removed per call. Call it until done
-is true. Open flows are never touched, nor are flows that closed but are not archived yet. Use Purge to remove specific
+is true. If Purge returns an error, removed still counts the flows that it removed: call it again for the rest. Open
+flows are never touched, nor are flows that closed but are not archived yet. Use Purge to remove specific
 flows, and PurgeBefore to remove whole days.`),
 		sub.Function(foremanapi.PurgeIn{}, foremanapi.PurgeOut{}),
 	)
@@ -276,15 +309,18 @@ flows, and PurgeBefore to remove whole days.`),
 		foremanapi.PurgeBefore.Name, svc.doPurgeBefore,
 		sub.At(foremanapi.PurgeBefore.Method, foremanapi.PurgeBefore.Route),
 		sub.Description(`PurgeBefore drops the archive's records of every UTC day before the one containing the given time, on every shard,
-whatever the retention. A time after today is a 400. Open flows, and closed ones that are not archived yet, are not
-affected.`),
+whatever the retention. Open flows, and closed ones that are not archived yet, are not affected.
+
+A time after today is a 400, and drops nothing. After any other error some days may be dropped and others not: call
+PurgeBefore again with the same time to drop the rest.`),
 		sub.Function(foremanapi.PurgeBeforeIn{}, foremanapi.PurgeBeforeOut{}),
 	)
 	svc.Subscribe( // MARKER: ShardInfo
 		foremanapi.ShardInfo.Name, svc.doShardInfo,
 		sub.At(foremanapi.ShardInfo.Method, foremanapi.ShardInfo.Route),
 		sub.Description(`ShardInfo returns the health of every database shard: whether it answers, and how fast. A shard that does not answer is
-returned with its error, and does not fail the call.`),
+returned with its error, and does not fail the call. Neither does a request that runs out of time: the shards that have not
+answered by then are returned with an error, so a time budget that is too short makes healthy shards look down.`),
 		sub.Function(foremanapi.ShardInfoIn{}, foremanapi.ShardInfoOut{}),
 	)
 	svc.Subscribe( // MARKER: Await
@@ -309,9 +345,10 @@ so a caller bridging an open-ended flow to a bounded request can answer within i
 		sub.Description(`Run starts a new flow and waits until it closes or is interrupted. Check the status of the returned outcome for a
 workflow failure. The flow's tasks run as the caller's actor, if any.
 
-If the wait expires, Run returns 408 and the flow can continue. A 503 during shutdown or a 504 can also leave a flow
-behind. Run returns no flow key on these errors, and retrying may start a second flow. To keep a handle once creation
-succeeds, call Create, save its key and wait with Await or Poll.
+If the wait expires, Run returns 408 and the flow can continue. A 504, a 503 if the foreman was shutting down, and a 500
+if the request ended or the database connection was lost while the flow was being saved, can also leave a flow behind. Run
+returns no flow key on these errors, and retrying may start a second flow. To keep a handle once creation succeeds, call
+Create, save its key and wait with Await or Poll.
 
 An integer of 2^53 or more in initialState is rounded, even if it comes from an int64 field. Pass an ID that can be
 that large as a string.`),
@@ -321,9 +358,12 @@ that large as a string.`),
 		foremanapi.Continue.Name, svc.doContinue,
 		sub.At(foremanapi.Continue.Method, foremanapi.Continue.Route),
 		sub.Description(`Continue starts a new flow with the stored graph and final state of the completed root flow. It folds additionalState
-into that state using the graph's reducers. Save the returned key to continue a chain of flows. Repeating a call,
-including after a 504, can create another successor. A flow that has not completed or is scheduled for deletion
-returns 409.
+into that state using the graph's reducers. Save the returned key to continue a chain of flows. A flow that has not
+completed is a 409. A deleted flow is a 404, or a 409 if it was deleted before it was archived and is not removed yet.
+
+Each call that succeeds creates another successor. The new flow may exist all the same after a 504, after a 500 if the
+request ended or the database connection was lost while the flow was being saved, and after a 503 if the foreman was
+shutting down. Retrying can then create another one.
 
 The new flow runs as the actor of the flow that it continues, whoever calls Continue. An option that is left unset, or nil
 opts, keeps that of the flow that it continues, except that DeleteOnCompletion is never kept, and that another FairnessKey
@@ -341,16 +381,17 @@ when the foreman sent the step again, "giveup" when the RedeliveryHorizon was sp
 		foremanapi.Shards.Name,
 		cfg.Description(`Shards lists the databases that hold flows and their steps. Use these fields in each entry:
 
-  - Index identifies the shard in flow keys. Use a unique positive integer and keep the mapping from Index to DSN
+  - index identifies the shard in flow keys. Use a unique positive integer and keep the mapping from index to dsn
     consistent across replicas and restarts.
-  - DSN is the database connection string, used as written.
-  - MaxConnections is how many connections the replicas that run the steps of the shard share. Every other replica
+  - dsn is the database connection string. It is used as written, except that times in MySQL and MariaDB are always
+    in UTC, whatever its loc parameter.
+  - maxConnections is how many connections the replicas that run the steps of the shard share. Every other replica
     opens one or two of its own. Use 0 to derive the number from the database.
-  - Weight is the shard's share of new flows, relative to the other shards. An omitted or zero weight means 1. While
+  - weight is the shard's share of new flows, relative to the other shards. An omitted or zero weight means 1. While
     the weights of all shards that are not cordoned are 1, a replica places new flows on the shards whose steps it
     runs, if there are any. With any other weight, every replica spreads its new flows over the shards by weight.
-  - Cordoned excludes the shard from placement for Create and Run. Existing flows, their subgraphs, continuations
-    and forks can still use the shard.
+  - cordoned excludes the shard from placement for Create and Run, which fail with a 503 while every shard is
+    cordoned. Existing flows, their subgraphs, continuations and forks can still use the shard.
 
 Changes take effect on restart. To add a shard, restart every replica with the new shard cordoned, then restart
 them with it available for placement. To retire a shard, cordon it on every replica and remove its entry once its
@@ -372,7 +413,8 @@ fail to start. TESTING uses a test database regardless of this setting.`),
 		foremanapi.Workers.Name,
 		cfg.Description(`Workers is the maximum number of steps that each replica executes at the same time. Leave it at -1 to derive the maximum
 from the connections and the measured round-trip time of each shard. At 0, the replica creates flows, waits for them and
-serves reads, but never executes a task. A change takes effect on restart.`),
+serves reads, but never executes a task, expires a flow or maintains the archive, which it leaves to the other replicas.
+A change takes effect on restart.`),
 		cfg.DefaultValue(foremanapi.Workers.Default),
 		cfg.Validation(foremanapi.Workers.Validation),
 	)
@@ -504,12 +546,23 @@ func (svc *Intermediate) doFingerprint(w http.ResponseWriter, r *http.Request) (
 	return err // No trace
 }
 
+// doInterrupts handles marshaling for Interrupts.
+func (svc *Intermediate) doInterrupts(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Interrupts
+	var in foremanapi.InterruptsIn
+	var out foremanapi.InterruptsOut
+	err = marshalFunction(w, r, foremanapi.Interrupts.Route, &in, &out, func(_ any, _ any) error {
+		out.Interrupts, err = svc.Interrupts(r.Context(), in.FlowKey)
+		return err // No trace
+	})
+	return err // No trace
+}
+
 // doResume handles marshaling for Resume.
 func (svc *Intermediate) doResume(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Resume
 	var in foremanapi.ResumeIn
 	var out foremanapi.ResumeOut
 	err = marshalFunction(w, r, foremanapi.Resume.Route, &in, &out, func(_ any, _ any) error {
-		err = svc.Resume(r.Context(), in.FlowKey, in.ResumeData)
+		err = svc.Resume(r.Context(), in.FlowKey, in.InterruptName, in.ResumeData)
 		return err // No trace
 	})
 	return err // No trace
@@ -718,16 +771,17 @@ func (svc *Intermediate) IncrementUndeliveredTasks(ctx context.Context, value in
 /*
 Shards lists the databases that hold flows and their steps. Use these fields in each entry:
 
-  - Index identifies the shard in flow keys. Use a unique positive integer and keep the mapping from Index to DSN
+  - index identifies the shard in flow keys. Use a unique positive integer and keep the mapping from index to dsn
     consistent across replicas and restarts.
-  - DSN is the database connection string, used as written.
-  - MaxConnections is how many connections the replicas that run the steps of the shard share. Every other replica
+  - dsn is the database connection string. It is used as written, except that times in MySQL and MariaDB are always
+    in UTC, whatever its loc parameter.
+  - maxConnections is how many connections the replicas that run the steps of the shard share. Every other replica
     opens one or two of its own. Use 0 to derive the number from the database.
-  - Weight is the shard's share of new flows, relative to the other shards. An omitted or zero weight means 1. While
+  - weight is the shard's share of new flows, relative to the other shards. An omitted or zero weight means 1. While
     the weights of all shards that are not cordoned are 1, a replica places new flows on the shards whose steps it
     runs, if there are any. With any other weight, every replica spreads its new flows over the shards by weight.
-  - Cordoned excludes the shard from placement for Create and Run. Existing flows, their subgraphs, continuations
-    and forks can still use the shard.
+  - cordoned excludes the shard from placement for Create and Run, which fail with a 503 while every shard is
+    cordoned. Existing flows, their subgraphs, continuations and forks can still use the shard.
 
 Changes take effect on restart. To add a shard, restart every replica with the new shard cordoned, then restart
 them with it available for placement. To retire a shard, cordon it on every replica and remove its entry once its
@@ -754,7 +808,8 @@ func (svc *Intermediate) SetShards(value []foremanapi.ShardSpec) (err error) { /
 /*
 Workers is the maximum number of steps that each replica executes at the same time. Leave it at -1 to derive the maximum
 from the connections and the measured round-trip time of each shard. At 0, the replica creates flows, waits for them and
-serves reads, but never executes a task. A change takes effect on restart.
+serves reads, but never executes a task, expires a flow or maintains the archive, which it leaves to the other replicas.
+A change takes effect on restart.
 */
 func (svc *Intermediate) Workers() (value int) { // MARKER: Workers
 	_val := svc.Config(foremanapi.Workers.Name)

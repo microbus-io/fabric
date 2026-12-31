@@ -260,6 +260,7 @@ type stateForm struct {
 	label  string
 	button string
 	opener string                          // The state variable of the parent page that opens the form
+	fields []any                           // The fields to show above the state, if any
 	commit func(state any) (string, error) // Returns the key of the flow to go to
 }
 
@@ -269,7 +270,7 @@ func drawStateForm(w http.ResponseWriter, r *http.Request, f stateForm) (err err
 		WithRows(15).
 		WithWidth("100%").
 		WithTrimSpaces(false)
-	inputForm := wf.Form().Add(
+	inputForm := wf.Form().Add(f.fields...).Add(
 		wf.Field().AddLeft(f.label).AddRight(stateInput),
 		wf.ButtonText("").WithHref("^?"+f.opener+"=").Add("Cancel"),
 		wf.ButtonFilled("submit").Add(f.button),

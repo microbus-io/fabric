@@ -143,8 +143,8 @@ them all.`),
 		flightbookingapi.BookFlight.Name, svc.doBookFlight,
 		sub.At(flightbookingapi.BookFlight.Method, flightbookingapi.BookFlight.Route),
 		sub.Description(`BookFlight books a flight between two cities, with a human in the loop. It proposes one flight at a time, and each
-time pauses with the flight in its interrupt payload. Resume it with {"accepted": true} to book that flight, or with
-{"accepted": false} to go on to the next one. Once a flight is accepted, BookFlight chooses a seat by the traveler's
+time pauses with an interrupt whose payload has the flight. Answer it with {"accepted": true} to book that flight, or
+with {"accepted": false} to go on to the next one. Once a flight is accepted, BookFlight chooses a seat by the traveler's
 preference and returns the confirmation. If there are no flights left to propose, it completes without a booking.`),
 		sub.Workflow(flightbookingapi.BookFlightIn{}, flightbookingapi.BookFlightOut{}),
 	)

@@ -31,19 +31,25 @@ The example teaches the graph-composition vs. subgraph distinction on purpose:
 ### The Interrupt/Resume loop
 
 `AwaitDecision` is the heart of the example. On first dispatch it calls `flow.Interrupt` with the proposed flight
-as the payload and returns, parking the flow in `interrupted` status. The `Demo` page reads the payload,
-presents the flight, and calls `foreman.Resume(flowKey, {accepted})`. On re-entry the task reads the decision:
+as the payload and returns, parking the flow in `interrupted` status. The `Demo` page reads the payload from
+`foreman.Interrupts`, presents the flight, and calls `foreman.Resume(flowKey, interruptName, {accepted})`. On re-entry the
+task reads the decision:
 accept takes the normal transition to `ChooseSeat`; keep-searching advances `flightIndex` and drives
 `flow.Goto("ProposeFlight")` to loop back and propose the next candidate. `ProposeFlight` uses a `Switch` to end
 the search at `NoFlights` once the candidate list is exhausted (no flights on the route, or every candidate
 declined).
+
+The interrupt is named after the index of the flight, since the task runs once for each flight and a name can be used once in
+a flow. The buttons carry the name of the interrupt that the page shows, so a second click, or a click in a page that is out
+of date, cannot accept the flight that is proposed next. The foreman refuses it with a `409`, and the page then shows where
+the flow stands.
 
 ### Why the Demo owns the foreman dependency
 
 A workflow's provider must not import `foremanapi` to run its own graph (the foreman is infrastructure in front
 of the workflow, not a downstream dependency). This microservice is the documented exception: it *owns the
 triggering surface* - the `Demo` web page is the UI that starts and resumes the flow - so the `foremanapi`
-`Create` / `Poll` / `Resume` calls live in the `Demo` handler, which is triggering code, not workflow-provider
+`Create` / `Poll` / `Interrupts` / `Resume` calls live in the `Demo` handler, which is triggering code, not workflow-provider
 code. That is the same self-contained-service shortcut `creditflow`'s demo uses. In a real system the booking UI
 would be its own microservice and this one would expose only the graph and tasks.
 
@@ -51,7 +57,7 @@ would be its own microservice and this one would expose only the graph and tasks
 
 Interrupt/Resume is inherently stateful and multi-round: search, propose a candidate, await a human decision,
 then propose the next or book. A single stateless functional URL cannot round-trip that, because the flow parks
-and must be resumed by `flowKey`. The `Demo` page carries the `flowKey` in a hidden form field across the
+and must be resumed by `flowKey`. The `Demo` page carries the `flowKey` and the name of the interrupt in hidden form fields across the
 Accept / Keep-searching buttons so the traveler never copy-pastes it, which is why the tour stop is a web UI and
 not a pair of clickable functional endpoints.
 

@@ -98,7 +98,9 @@ func (svc *Service) AwaitDecision(ctx context.Context, flow *workflow.Flow, curr
 	var resume struct {
 		Accepted bool `json:"accepted"`
 	}
-	yield, err := flow.Interrupt(map[string]any{"flight": currentFlight, "index": flightIndex}, &resume)
+	// The name of an interrupt is unique in its flow, and this task asks once for each flight
+	name := fmt.Sprintf("decision-%d", flightIndex)
+	yield, err := flow.Interrupt(name, map[string]any{"flight": currentFlight, "index": flightIndex}, &resume)
 	if err != nil {
 		return false, flightIndex, errors.Trace(err)
 	}
@@ -155,8 +157,8 @@ func (svc *Service) NoFlights(ctx context.Context, flow *workflow.Flow) (confirm
 
 /*
 BookFlight books a flight between two cities, with a human in the loop. It proposes one flight at a time, and each
-time pauses with the flight in its interrupt payload. Resume it with {"accepted": true} to book that flight, or with
-{"accepted": false} to go on to the next one. Once a flight is accepted, BookFlight chooses a seat by the traveler's
+time pauses with an interrupt whose payload has the flight. Answer it with {"accepted": true} to book that flight, or
+with {"accepted": false} to go on to the next one. Once a flight is accepted, BookFlight chooses a seat by the traveler's
 preference and returns the confirmation. If there are no flights left to propose, it completes without a booking.
 */
 func (svc *Service) BookFlight(ctx context.Context) (graph *workflow.Graph, err error) { // MARKER: BookFlight
@@ -287,6 +289,7 @@ type demoData struct {
 	FlowKey        string
 	Running        bool
 	Proposed       bool
+	InterruptName  string
 	Flight         flightbookingapi.Flight
 	Booked         bool
 	Confirmation   string
@@ -316,7 +319,16 @@ func (svc *Service) loadOutcome(ctx context.Context, flowKey string, data *demoD
 	case !outcome.Stopped():
 		data.Running = true
 	case outcome.Status == workflow.StatusInterrupted:
-		data.Proposed, err = outcome.InterruptPayload.Get("flight", &data.Flight)
+		interrupts, err := foremanapi.NewClient(svc).Interrupts(ctx, flowKey)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		if len(interrupts) == 0 {
+			data.Running = true // Answered in the meantime, such as in another tab
+			break
+		}
+		data.InterruptName = interrupts[0].Name
+		data.Proposed, err = interrupts[0].Payload.Get("flight", &data.Flight)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -391,9 +403,12 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 				return errors.New("flow not found", http.StatusNotFound)
 			}
 			if decision != "" {
-				// Resume the parked flow with the traveler's accept/keep-searching decision
-				err = foremanapi.NewClient(svc).Resume(ctx, flowKey, map[string]any{"accepted": decision == "accept"})
-				if err != nil {
+				// Resume the parked flow with the traveler's accept/keep-searching decision on the flight that the page
+				// showed. After a double click, or in a page that is out of date, the decision was already made, and the
+				// page shows where the flow stands.
+				answer := map[string]any{"accepted": decision == "accept"}
+				err = foremanapi.NewClient(svc).Resume(ctx, flowKey, r.FormValue("interruptName"), answer)
+				if err != nil && errors.StatusCode(err) != http.StatusConflict {
 					return errors.Trace(err)
 				}
 			}

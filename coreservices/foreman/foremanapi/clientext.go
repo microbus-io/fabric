@@ -79,8 +79,8 @@ func (_c Client) PollAndParse(ctx context.Context, flowKey string, result any) (
 }
 
 // SnapshotAndParse returns the current outcome of the flow without waiting, and unmarshals its State into result, unless
-// result is nil. The State of a running or a terminated flow is empty, which leaves result untouched. If State cannot be
-// unmarshaled, the outcome is returned along with the error.
+// result is nil. The State of a running, an interrupted or a terminated flow is empty, which leaves result untouched. If
+// State cannot be unmarshaled, the outcome is returned along with the error.
 func (_c Client) SnapshotAndParse(ctx context.Context, flowKey string, result any) (outcome *workflow.FlowOutcome, err error) {
 	outcome, err = _c.Snapshot(ctx, flowKey)
 	if err != nil {

@@ -126,8 +126,9 @@ JSON or YAML, and then redirects to the page of the new flow.`),
 	svc.Subscribe( // MARKER: ResumeFlow
 		agentstudioapi.ResumeFlow.Name, svc.ResumeFlow,
 		sub.At(agentstudioapi.ResumeFlow.Method, agentstudioapi.ResumeFlow.Route),
-		sub.Description(`ResumeFlow renders a form that resumes the interrupted flow whose key is in the flow argument, with a resume payload in
-JSON or YAML, and then redirects to the page of the flow.`),
+		sub.Description(`ResumeFlow renders a form that answers one of the interrupts that the flow whose key is in the flow argument waits on, with
+a resume payload in JSON or YAML, and then redirects to the page of the flow. The interrupts of its subgraphs are among
+them.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: ForkFromStep

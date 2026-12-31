@@ -13,7 +13,9 @@ not-booked message.
 
 Expose the human-in-the-loop interaction as a `/demo` web page (Interrupt/Resume is stateful and multi-round, so
 a single functional URL cannot round-trip it): the page starts the flow, presents each proposed flight, and its
-Accept / Keep-searching buttons resume the parked flow, carrying the flow key in a hidden field. If the workflow is still
+Accept / Keep-searching buttons resume the parked flow, carrying the flow key and the name of the interrupt in hidden
+fields. Name the interrupt after the index of the flight, so that a decision on one flight cannot reach the next, and
+show where the flow stands if the decision was already made. If the workflow is still
 running when the request must end, the page offers a button to check again. It also shows the history of the flow, with what
 each step changed, and its diagram. The demo owns
 the `foremanapi` trigger because it is the triggering surface, matching the `creditflow` demo's shortcut.

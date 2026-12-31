@@ -321,8 +321,8 @@ func (_c Executor) PickSeat(ctx context.Context, seatPreference string, availabl
 
 /*
 BookFlight books a flight between two cities, with a human in the loop. It proposes one flight at a time, and each
-time pauses with the flight in its interrupt payload. Resume it with {"accepted": true} to book that flight, or with
-{"accepted": false} to go on to the next one. Once a flight is accepted, BookFlight chooses a seat by the traveler's
+time pauses with an interrupt whose payload has the flight. Answer it with {"accepted": true} to book that flight, or
+with {"accepted": false} to go on to the next one. Once a flight is accepted, BookFlight chooses a seat by the traveler's
 preference and returns the confirmation. If there are no flights left to propose, it completes without a booking.
 */
 func (_c Executor) BookFlight(ctx context.Context, origin string, destination string, seatPreference string) (confirmation string, airline string, flightNo string, seat string, status string, err error) { // MARKER: BookFlight
@@ -333,8 +333,8 @@ func (_c Executor) BookFlight(ctx context.Context, origin string, destination st
 
 /*
 BookFlight books a flight between two cities, with a human in the loop. It proposes one flight at a time, and each
-time pauses with the flight in its interrupt payload. Resume it with {"accepted": true} to book that flight, or with
-{"accepted": false} to go on to the next one. Once a flight is accepted, BookFlight chooses a seat by the traveler's
+time pauses with an interrupt whose payload has the flight. Answer it with {"accepted": true} to book that flight, or
+with {"accepted": false} to go on to the next one. Once a flight is accepted, BookFlight chooses a seat by the traveler's
 preference and returns the confirmation. If there are no flights left to propose, it completes without a booking.
 */
 func (_sg Subgraph) BookFlight(ctx context.Context, origin string, destination string, seatPreference string) (confirmation string, airline string, flightNo string, seat string, yield bool, err error) { // MARKER: BookFlight

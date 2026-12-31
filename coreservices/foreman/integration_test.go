@@ -203,7 +203,7 @@ func TestForemanIntegration(t *testing.T) {
 		})
 		subscribeTask(c, "I", ":428/i", func(f *workflow.Flow) error {
 			var resume map[string]any
-			yield, _ := f.Interrupt(map[string]any{"need": "info"}, &resume)
+			yield, _ := f.Interrupt("info", map[string]any{"need": "info"}, &resume)
 			if yield {
 				return nil
 			}
@@ -238,7 +238,7 @@ func TestForemanIntegration(t *testing.T) {
 		})
 		subscribeTask(c, "CI", ":428/ci", func(f *workflow.Flow) error {
 			var resume map[string]any
-			f.Interrupt(map[string]any{"need": "info"}, &resume)
+			f.Interrupt("", map[string]any{"need": "info"}, &resume)
 			return nil
 		})
 
@@ -651,11 +651,17 @@ func TestForemanIntegration(t *testing.T) {
 		if !assert.NoError(err) {
 			return
 		}
-		// Await returns when the flow stops, and an interrupt is a stop: interrupted with the payload.
+		// Await returns when the flow stops, and an interrupt is a stop
 		assert.Equal(workflow.StatusInterrupted, out.Status)
-		assert.Equal("info", out.InterruptPayload.GetString("need"))
+		interrupts, err := client.Interrupts(ctx, flowKey)
+		if assert.NoError(err) && assert.Len(interrupts, 1) {
+			assert.Equal(flowKey, interrupts[0].FlowKey)
+			assert.Equal("info", interrupts[0].Name)
+			assert.Equal("I", interrupts[0].TaskName)
+			assert.Equal("info", interrupts[0].Payload.GetString("need"))
+		}
 
-		if !assert.NoError(client.Resume(ctx, flowKey, map[string]any{"answer": 42})) {
+		if !assert.NoError(client.Resume(ctx, flowKey, "info", map[string]any{"answer": 42})) {
 			return
 		}
 		final, err := client.Await(ctx, flowKey)
@@ -664,6 +670,40 @@ func TestForemanIntegration(t *testing.T) {
 		}
 		assert.Equal(workflow.StatusCompleted, final.Status)
 		assert.Equal(42, final.State.GetInt("answer"))
+
+		// The interrupt takes one answer
+		err = client.Resume(ctx, flowKey, "info", map[string]any{"answer": 43})
+		assert.Equal(http.StatusConflict, errors.StatusCode(err))
+		interrupts, err = client.Interrupts(ctx, flowKey)
+		if assert.NoError(err) {
+			assert.Len(interrupts, 0)
+		}
+	})
+
+	t.Run("interrupt_of_a_subgraph_is_answered_by_its_own_key", func(t *testing.T) {
+		assert := testarossa.For(t)
+		rootKey, err := client.Create(ctx, host+":428/cancel-parent", nil, nil)
+		if !assert.NoError(err) {
+			return
+		}
+		_, err = client.Await(ctx, rootKey)
+		if !assert.NoError(err) {
+			return
+		}
+		interrupts, err := client.Interrupts(ctx, rootKey)
+		if !assert.NoError(err) || !assert.Len(interrupts, 1) {
+			return
+		}
+		assert.NotEqual(rootKey, interrupts[0].FlowKey)
+		assert.NotEqual("", interrupts[0].Name) // Generated, since the task gave none
+		err = client.Resume(ctx, interrupts[0].FlowKey, interrupts[0].Name, nil)
+		if !assert.NoError(err) {
+			return
+		}
+		out, err := client.Await(ctx, rootKey)
+		if assert.NoError(err) {
+			assert.Equal(workflow.StatusCompleted, out.Status)
+		}
 	})
 
 	t.Run("cancel_running_flow", func(t *testing.T) {

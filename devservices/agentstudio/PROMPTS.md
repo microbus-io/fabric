@@ -4,8 +4,7 @@ Create a new microservice `agentstudio` in `devservices/` with hostname `agentst
 
 Add the following web endpoints:
 - At `/flows`, show the flows (sourced from `foreman.core`) in two tabs, each a matrix table with columns for
-  status, the task the flow stopped at (`StoppedTaskName`, empty while running), workflow name, error, and an
-  action to drill in. The "Open" tab lists the running and interrupted flows (`ListOpen`). The "Closed" tab lists
+  status, workflow name, error, and an action to drill in. The "Open" tab lists the running and interrupted flows (`ListOpen`). The "Closed" tab lists
   the flows closed within a window picked from a dropdown (8 hours, 24 hours by default, 7 days, 30 days): those not
   archived yet (`ListRecentlyClosed`), then the archived ones (`ListClosed`), dropping duplicates by flow key, with
   the time each closed. Keep the open and closed lists in separate tabs. Pagination and
@@ -21,7 +20,9 @@ Add the following web endpoints:
 - At `/workflows`, list the workflows that the OpenAPI documents of all microservices declare. At
   `/workflows/{workflowURL...}`, show the graph as a Mermaid diagram, with a side panel for the task that is clicked and
   a "Run" form.
-- At `/dashboard`, show charts for the last 8 or 24 hours: flows by status, errors, task activity and task duration.
+- At `/dashboard`, show charts for the last 8 or 24 hours: flows by status, errors, task activity and task duration. Read
+  at most 500 open and 500 closed flows and the histories of 200, those that went wrong first, and say so when the page
+  shows a sample. The errors are the steps that failed, were terminated or were cancelled, by task.
 
 Use the [bespa](https://github.com/microbus-io/bespa) library to render the pages. The microservice refuses to
 start outside the `LOCAL` and `TESTING` deployments.
@@ -32,8 +33,9 @@ On the flow detail page, offer app-bar actions gated by the flow's status: Resum
 Cancel (`foreman.Cancel`) and a forceful Terminate (`foreman.Terminate`) while running or interrupted;
 Fork once the flow is terminal (`completed`, `failed`, `terminated`, or `cancelled`), and Continue
 (`foreman.Continue` of this flow's key) once it is `completed`. Run, Resume, Continue and Fork open a form that takes a
-state in JSON or YAML, and show in the form why the foreman refused. Resume, Cancel, Terminate and Continue take a root
-flow's key, so read the flow's `Summary`: on a subgraph child, hide Resume, Cancel and Terminate, disable Continue,
+state in JSON or YAML, and show in the form why the foreman refused. The Resume form offers the interrupts that the flow
+and its subgraphs wait on (`Interrupts`), with their payloads, and answers the chosen one. Cancel, Terminate and Continue
+take a root flow's key, so read the flow's `Summary`: on a subgraph child, hide Cancel and Terminate, disable Continue,
 and show a link to the root flow among the global properties. Fork needs the root closed, so offer it on a flow
 page, and on a step's page, only once the root's status (read through `Summary`) is terminal. A flow stays open for a
 moment after either stop is asked of it: while its outcome reports `Terminating`, hide Resume, Cancel and Terminate,

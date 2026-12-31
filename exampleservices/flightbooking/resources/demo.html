@@ -81,11 +81,13 @@
         <p>
             <form class="inline" method="POST">
                 <input type="hidden" name="flowKey" value="{{ .FlowKey }}">
+                <input type="hidden" name="interruptName" value="{{ .InterruptName }}">
                 <input type="hidden" name="decision" value="accept">
                 <input type="submit" class="accept" value="Accept this flight">
             </form>
             <form class="inline" method="POST">
                 <input type="hidden" name="flowKey" value="{{ .FlowKey }}">
+                <input type="hidden" name="interruptName" value="{{ .InterruptName }}">
                 <input type="hidden" name="decision" value="keep">
                 <input type="submit" class="keep" value="Keep searching">
             </form>

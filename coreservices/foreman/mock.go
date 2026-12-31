@@ -18,7 +18,8 @@ type Mock struct {
 	mockCreate             func(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (flowKey string, err error)                // MARKER: Create
 	mockSnapshot           func(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error)                                                   // MARKER: Snapshot
 	mockFingerprint        func(ctx context.Context, flowKey string) (fingerprint string, status string, err error)                                               // MARKER: Fingerprint
-	mockResume             func(ctx context.Context, flowKey string, resumeData any) (err error)                                                                  // MARKER: Resume
+	mockInterrupts         func(ctx context.Context, flowKey string) (interrupts []foremanapi.Interrupt, err error)                                               // MARKER: Interrupts
+	mockResume             func(ctx context.Context, flowKey string, interruptName string, resumeData any) (err error)                                            // MARKER: Resume
 	mockCancel             func(ctx context.Context, flowKey string, reason string) (err error)                                                                   // MARKER: Cancel
 	mockTerminate          func(ctx context.Context, flowKey string, reason string) (err error)                                                                   // MARKER: Terminate
 	mockFork               func(ctx context.Context, stepKey string, stateOverrides any, opts *workflow.FlowOptions) (newFlowKey string, err error)               // MARKER: Fork
@@ -101,16 +102,30 @@ func (svc *Mock) Fingerprint(ctx context.Context, flowKey string) (fingerprint s
 	return fingerprint, status, errors.Trace(err)
 }
 
+// MockInterrupts sets up a mock handler for Interrupts.
+func (svc *Mock) MockInterrupts(handler func(ctx context.Context, flowKey string) (interrupts []foremanapi.Interrupt, err error)) *Mock { // MARKER: Interrupts
+	svc.mockInterrupts = handler
+	return svc
+}
+
+// Interrupts executes the mock handler.
+func (svc *Mock) Interrupts(ctx context.Context, flowKey string) (interrupts []foremanapi.Interrupt, err error) { // MARKER: Interrupts
+	if svc.mockInterrupts != nil {
+		interrupts, err = svc.mockInterrupts(ctx, flowKey)
+	}
+	return interrupts, errors.Trace(err)
+}
+
 // MockResume sets up a mock handler for Resume.
-func (svc *Mock) MockResume(handler func(ctx context.Context, flowKey string, resumeData any) (err error)) *Mock { // MARKER: Resume
+func (svc *Mock) MockResume(handler func(ctx context.Context, flowKey string, interruptName string, resumeData any) (err error)) *Mock { // MARKER: Resume
 	svc.mockResume = handler
 	return svc
 }
 
 // Resume executes the mock handler.
-func (svc *Mock) Resume(ctx context.Context, flowKey string, resumeData any) (err error) { // MARKER: Resume
+func (svc *Mock) Resume(ctx context.Context, flowKey string, interruptName string, resumeData any) (err error) { // MARKER: Resume
 	if svc.mockResume != nil {
-		err = svc.mockResume(ctx, flowKey, resumeData)
+		err = svc.mockResume(ctx, flowKey, interruptName, resumeData)
 	}
 	return errors.Trace(err)
 }

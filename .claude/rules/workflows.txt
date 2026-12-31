@@ -138,6 +138,8 @@ graph) rejects:
 - A fan-out source with no downstream `SetFanIn` node ("fan-out source ... has no fan-in node downstream").
 - A path that reaches `workflow.End` while parallel branches are still open ("transition to END ... has unpopped
   fan-out frames").
+- A branch that ends at a task with no transitions. Give the task a transition to the fan-in. Outside a fan-out, a last
+  task without transitions completes the flow.
 
 A graph that fans out but never calls `SetFanIn` compiles and passes `go vet` - it fails only at run time when the
 foreman fetches and validates the graph. Adding the fan-out without the matching fan-in is the single most common way
@@ -289,7 +291,7 @@ return nil
 
 ```go
 var resume map[string]any
-yield, err := flow.Interrupt(map[string]any{"request": "userInput"}, &resume)
+yield, err := flow.Interrupt("", map[string]any{"request": "userInput"}, &resume) // "" generates a name
 if err != nil {
     return errors.Trace(err)
 }
@@ -299,13 +301,15 @@ if yield {
 // resume carries the Resume payload
 ```
 
+**The name of an interrupt is unique in its flow.** A second step that interrupts under a name that another step of the flow has used, answered or not, fails, and the failure does not go to its `onError`. Pass `""` to have a unique name generated, such as `interrupt-81234-3`, which `foremanapi.Interrupts` returns. Choose a name only when something outside the flow must know it in advance, such as a link in an email or a webhook, and make each one distinct: add the item in a `forEach` (`"approval-" + item`), and the round in a loop. A subgraph is a flow of its own, so it can use a fixed name also when it is called many times. A chosen name is 1 to 512 printable ASCII characters other than `|`, does not begin or end with a space, and does not have the form of a generated one.
+
 | | `flow.Interrupt()` | `flow.Subgraph()` |
 |---|---|---|
 | **Signal** | Park, wait for external `Resume` | Park, wait for child workflow |
 | **Foreman** | Parks the step | Parks the step and launches the child |
-| **On completion** | `Resume(flowKey, data)` re-dispatches the step | The child's terminal outcome re-dispatches the step |
+| **On completion** | `Resume(flowKey, interruptName, data)` re-dispatches the step | The child's terminal outcome re-dispatches the step |
 | **Re-entry signal** | `yield=false`, the Resume payload in `&resume` | `yield=false`, the child's final state in `&out` (success) or its failure as `err` |
-| **Failure mode** | No child to fail; `err` only for a payload that does not marshal, resume data that does not unmarshal into `&resume`, or a second park in the step | A failed child, or one that could not start, delivered to parent as `err`; parent decides retry/route/propagate |
+| **Failure mode** | No child to fail; `err` only for an invalid name, a payload that does not marshal, resume data that does not unmarshal into `&resume`, or a second call in the run | A failed child, or one that could not start, delivered to parent as `err`; parent decides retry/route/propagate |
 
 **A child that cannot start comes back as `err`, like a failed one.** When no microservice answers the workflow's URL the error is a 503, a workflow that requires claims is a 401 if the flow runs with no actor and a 403 if its actor does not satisfy them, a graph that does not exist is a 404, an invalid graph is a 500, an invalid field name in the child's input is a 400, a graph that did not load within what was left of the task's time budget is a 408, and a subgraph more than 64 levels below the root flow is a 508; no child flow is created. If the flow is cancelled before the child starts, the first call yields as usual, and `err` is the cancellation on re-entry, which has no status of its own: check for it with `workflow.IsCancelled(err)` before reading the status. Returning `err` takes the task's `onError` transition, or fails the step. To wait out a 503, arm `flow.Retry`: the next run's `Subgraph` call starts the child again. Either way the task runs again from the top, so code before its `Subgraph` call runs a second time.
 
@@ -324,11 +328,13 @@ Keep fields the body sets with `flow.Set*` out of the task's outputs to avoid ov
 
 **Returning an error discards the dispatch's flow-state changes.** External effects already performed remain in effect. The generated handler is `out.X, err = svc.Task(...); if err != nil { return err }; err = flow.Set("x", &out.X); ...; encode(flow)`. When the task returns a non-nil `err`, the handler returns *before* both the `flow.Set` of each output arg and the flow re-encoding, so **neither the output args nor any `flow.Set`/`flow.Del` the task made in that dispatch reach the foreman** - the step fails, the pre-step state is kept intact, and routing goes to `OnError` if wired. A returned zero value (e.g. `return nil, err`) therefore does *not* overwrite the state var; the error preempts the write entirely. This is the mirror image of the park case above: success-with-yield re-encodes the flow so pre-park writes survive, whereas an error discards them. Consequence for authoring: you cannot return an error *and* persist state in the same dispatch. If a failure path must record something (a status, a partial result), the task has to succeed (`return nil`) and signal the failure through state plus `flow.Goto`, not through `err`.
 
-**A step parks at most once, interrupt XOR subgraph, until a `Retry` starts it over.** On a later run of the same step, a call of the other kind returns an error, and another call of the same kind does not park: it returns the first result again, even if its payload or URL is different. Sequential side-trips are sequential tasks in the graph, not multiple parks in one task. The guard fires in two places: the `Flow` rejects a second park synchronously with an error from the parker; the foreman re-checks the returned flow after the task returns (trust boundary for a bypassed parker).
+**A step parks at most once, interrupt XOR subgraph, until a `Retry` starts it over.** In one run, a task calls `flow.Interrupt` once or `flow.Subgraph` once, the typed `NewSubgraph(flow)` client included. Any second call, of either kind, returns an error, also after the answer or the child's result has come and whatever its name, payload or URL. Keep the result in a variable to read it twice, and use another step to ask a second question or to run a second child: sequential side-trips are sequential tasks in the graph, not multiple parks in one task. The guard fires in two places: the `Flow` rejects a second park synchronously with an error from the parker; the foreman re-checks the returned flow after the task returns (trust boundary for a bypassed parker).
+
+**Every run of a step must come to the same `Interrupt` or `Subgraph` call,** until a `Retry` starts it over. On re-entry the name, payload, URL and input of the call are ignored, so a run that takes another branch gets the answer to the first question, or the result of the first child, and nothing detects it. Choose the call only by what stays the same between the runs, such as a field of the step's input that the task does not write. Do not choose it by a field that the task sets before it yields, since that write is kept, nor by the clock or a random value.
 
 **No auto-merge.** The child's final state is returned to the calling task as `out`, not merged into the caller's state. Merging it in, if at all, is the calling task's job: it picks the fields it wants from `out` and sets them into its own state, with `flow.Set` or as its outputs.
 
-**Interrupts propagate up through the subgraph chain to the root flow.** A child subgraph can call `flow.Interrupt`; the foreman walks the surgraph chain up to the root, the external awaiter of the root flow sees the interrupt with the child's payload, and `Resume` propagates back down to the leaf. The parent's calling step stays parked across the whole interrupt/resume cycle; the parent task does **not** re-run for it, only when the child completes or fails.
+**Interrupts propagate up through the subgraph chain to the root flow.** A child subgraph can call `flow.Interrupt`; the foreman walks the surgraph chain up to the root, so the external awaiter of the root flow sees it `interrupted`. `foremanapi.Interrupts` with the root's key lists the child's interrupt, with the `FlowKey` of the child, and `Resume` takes that key and not the root's. The parent's calling step stays parked across the whole interrupt/resume cycle; the parent task does **not** re-run for it, only when the child completes or fails.
 
 **Cancellation covers the whole tree.** `Cancel` takes the root flow's key and covers every subgraph beneath it: the task that asks for a subgraph after the `Cancel`, or that waits on one, runs once more and its `onError` receives the cancellation. There is no "recover from a bad child" via cancel-of-child; that need is served by the failure-as-`err` path (a child whose task ran out of its time budget surfaces as `err` with a 504, parent does `flow.Retry`, an `OnError` route, or propagates).
 
@@ -539,7 +545,7 @@ If a task exceeds its budget, the call to it ends with a `504`, which takes the 
 
 ### Pattern 1: Interrupt and External Resume
 
-Use when some external signal will indicate completion (a callback from an async service, a webhook arrival, human approval). The task triggers the long-running operation, then calls `flow.Interrupt(payload, &resume)` and returns while `yield` is true. The worker is freed immediately and the flow parks in `interrupted` status. Some other process (an inbound event sink, a webhook handler, a UI action) calls `foremanapi.Resume(flowKey, data)` when the operation completes; the task then runs again from the top, and `flow.Interrupt` returns `yield=false` with `data` unmarshaled into `&resume`. The resume data is not merged into the state.
+Use when some external signal will indicate completion (a callback from an async service, a webhook arrival, human approval). The task triggers the long-running operation, then calls `flow.Interrupt(name, payload, &resume)` and returns while `yield` is true. The worker is freed immediately and the flow parks in `interrupted` status. Some other process (an inbound event sink, a webhook handler, a UI action) calls `foremanapi.Resume(flowKey, interruptName, data)` when the operation completes; the task then runs again from the top, and `flow.Interrupt` returns `yield=false` with `data` unmarshaled into `&resume`. The resume data is not merged into the state.
 
 ```go
 func (svc *Service) WaitForApproval(ctx context.Context, flow *workflow.Flow, requestID string) (approved bool, err error) {
@@ -551,7 +557,7 @@ func (svc *Service) WaitForApproval(ctx context.Context, flow *workflow.Flow, re
     var resume struct {
         Approved bool `json:"approved"`
     }
-    yield, err := flow.Interrupt(map[string]any{"requestID": requestID}, &resume)
+    yield, err := flow.Interrupt("approval-"+requestID, map[string]any{"requestID": requestID}, &resume)
     if err != nil || yield {
         return false, err
     }
@@ -562,7 +568,9 @@ func (svc *Service) WaitForApproval(ctx context.Context, flow *workflow.Flow, re
 `ensureApprovalRequest` creates the request at most once per step key, through a uniqueness constraint on the key
 or a provider idempotency key. The step key survives the park, so the re-entry after `Resume` finds the same
 request, while a `Goto` loop back to this task is a new step that asks again. Another process calls `Resume` when
-the approval completes. The flow can remain parked for an unbounded time.
+the approval completes, with the key from `flow.FlowKey()` and the name of the interrupt, which can be sent out with the
+request. An answer that comes before the task has asked is kept, and the task takes it when it asks. The flow can
+remain parked for an unbounded time.
 
 ### Pattern 2: Polling with Sleep and Retry
 
@@ -595,7 +603,7 @@ func (svc *Service) PollJobStatus(ctx context.Context, flow *workflow.Flow, jobI
 
 `flow.Retry(initialDelay, delayMultiplier, maxIntervalDelay, jitter, giveUpAfter)` is bounded by **the total of its backoff delays, not a count and not the time since the step was created**: it returns `yield` true while the delays it has asked for, the next one included, add up to at most `giveUpAfter`, and false once they would exceed it, when the task returns its own error. It arms nothing and returns an error, which the task returns as it is, when the step runs after its flow was cancelled (an error `workflow.IsCancelled` recognizes) or for an invalid argument (a `400`). Time the step spends queued, running or sleeping does not count, so a task that wants its run time bounded keeps its own budget. A zero `initialDelay` never reaches the bound, so bound immediate retries by `flow.Attempt()`. The delay before attempt N is `min(initialDelay * delayMultiplier^N, maxIntervalDelay)`: a zero `initialDelay` retries immediately, a `delayMultiplier` of 1.0 gives a fixed interval, and a zero `maxIntervalDelay` leaves it uncapped. `jitter`, from 0 to 1, is the share of each delay that is random, so that steps that fail together, such as when a dependency goes down, do not all come back together: 0.2 waits between 80% and 100% of the delay. It only shortens a delay, and the bound counts the delays before it. To wait at least as long as a dependency asks, such as in a `Retry-After`, call `flow.Sleep` for that time, which is added to the delay and never shortened, rather than pass it as `initialDelay`. Pass `giveUpAfter <= 0` for no horizon, and to bound by count instead, pass `0` and gate on `flow.Attempt()`. `Retry` carries no condition of its own, so the task writes the retryable predicate in the surrounding `if`; timeout-only retry calls it when `errors.StatusCode(err)` is `http.StatusGatewayTimeout`, the `504` of a time budget that ran out on a call to a microservice, or `http.StatusRequestTimeout`, the `408` with which the foreman's `Run` and `Await` end a wait that ran out.
 
-**A step is what `Retry` repeats.** The next run starts over: its `Interrupt` asks the human again, and its `Subgraph` runs a new child. So a task that must keep an answer does only the asking, and the work that may need retrying, such as a call that can be rate-limited, goes in the next step, which reads the answer from the state.
+**A step is what `Retry` repeats.** The next run starts over: its `Interrupt` asks the human again, and its `Subgraph` runs a new child. It can ask under the same name, but if the first answer was sent twice, the second copy can then answer the new question. So a task that must keep an answer does only the asking, and the work that may need retrying, such as a call that can be rate-limited, goes in the next step, which reads the answer from the state.
 
 `flow.Redeliver` is not for tasks. The foreman uses it to send a step again when it could not deliver it: no microservice took the task, its actor's token could not be minted for the moment, or the task's work was cut off, because its microservice shut down or went away. It keeps trying, with a backoff that doubles from a second to an hour, for up to its `RedeliveryHorizon` config, 96 hours by default, and waits past the step's deadline after work that was cut off. A task that calls it fails its step.
 
@@ -629,9 +637,9 @@ microservices that host tasks and before the ingresses, so that it starts once t
 import "github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 
 // Run a workflow synchronously (create-and-run + await). Returns a *workflow.FlowOutcome with
-// Status, State, plus the populated side-channel for terminal/parked statuses (Error when
-// Status="failed", InterruptPayload when Status="interrupted", TerminateReason when Status="terminated",
-// CancelReason when Status="cancelled").
+// Status, State, plus the populated side-channel for terminal statuses (Error when Status="failed",
+// TerminateReason when Status="terminated", CancelReason when Status="cancelled"). The State of an interrupted flow
+// is empty: Interrupts returns what it waits on.
 // The Go-level err is for transport/foreman/timeout failures only; a workflow that fails surfaces
 // as outcome.Status == "failed" with outcome.Error populated.
 // Use Run in tests and for short flows. If the time budget of the request runs out first, Run fails with a 408 and the
@@ -657,8 +665,13 @@ err = foremanapi.NewClient(svc).Cancel(ctx, flowID, "user requested")
 // flow has no final state. The reason is surfaced as outcome.TerminateReason.
 err = foremanapi.NewClient(svc).Terminate(ctx, flowID, "superseded")
 
-// Resume an interrupted flow with new data
-err = foremanapi.NewClient(svc).Resume(ctx, flowID, resumeData)
+// List what an interrupted flow waits on, its subgraphs included, and answer. Several branches can wait at once, and
+// each is answered by the key of the flow that asks and the name of its interrupt, in any order. A second answer to the
+// same interrupt is a 409. A misspelled name is not an error: the answer is kept for a task that may still ask.
+interrupts, err := foremanapi.NewClient(svc).Interrupts(ctx, flowID)
+for _, in := range interrupts {
+    err = foremanapi.NewClient(svc).Resume(ctx, in.FlowKey, in.Name, resumeData)
+}
 
 // Continue a completed flow with new input (multi-turn pattern). Returns a new running flow that starts from
 // the completed flow's final state, and runs as the same actor. The caller keeps the chain: continue the key the
@@ -794,7 +807,7 @@ about to wait, so it (or a step just ahead of it) reports "pending" first.
 ## Debugging Workflows
 
 - `foremanapi.NewClient(svc).History(ctx, flowID)` - the steps of a flow in order, with their status, timing and errors, and nested subgraph history, without their data
-- `foremanapi.NewClient(svc).Step(ctx, stepKey)` - one step with its data: the state that it got and the changes that it made
+- `foremanapi.NewClient(svc).Step(ctx, stepKey)` - one step with its data: the state that it got, the changes that it made and the payload of its latest interrupt
 - `foremanapi.NewClient(svc).Fork(ctx, stepKey, stateOverrides, opts)` - re-run a closed flow from the chosen step, with modified state, as a new self-contained flow that runs as the actor of the original. With nil `opts`, it keeps the priority, fairness and time budget of the original. The fork copies only what re-running the step needs, so its `History` starts there: read the earlier steps from the original. A fork from a step inside a fan-out branch keeps the other branches as the original ended them, so one that failed is still lost: fork at the fan-out to re-run them all. The original flow is immutable; Fork never mutates it. A terminal flow is recovered only by forking, not by an in-place restart.
 
 ## Listing, Retaining and Removing Flows
@@ -804,8 +817,9 @@ A flow is **open** while it is running or interrupted, and **closed** once it ha
 - `ListOpen(ctx, query)` - the open flows, most recently updated first. `Query.Limit` is required.
 - `ListRecentlyClosed(ctx, query)` - the closed flows not archived yet, most recently closed first. `Query.Limit` is required.
 - `ListClosed(ctx, query)` - the archived flows, most recently archived first. `Query.Limit`, `Query.FromTime` and `Query.ToTime` are required, and the window may reach at most 31 days.
-- None paginates: each returns the first `Limit` across all shards. A flow that closes leaves `ListOpen` at once and is in `ListRecentlyClosed` until it is archived, then in `ListClosed`. To combine the two lists, call `ListRecentlyClosed` and then `ListClosed`, and drop duplicates by `FlowKey`. A flow that is deleted without archiving is never in `ListClosed`.
-- `Summary(ctx, flowKey)` - one flow's summary by its key, open or closed, archived or not. `Subgraph`, `RootFlowKey` and `ParentStepKey` tell a subgraph child from a root: `Resume`, `Cancel`, `Terminate`, `Delete` and `Continue` take the root's key.
+- `ListOpen` and `ListRecentlyClosed` return the first `Limit` across all shards, with no pagination. `ListClosed` can return more than `Limit`, since it never splits the flows that were archived in the same millisecond. To page it backward, set `ToTime` to the `ArchivedAt` of the last flow, until a call returns fewer than `Limit`.
+- A flow that closes leaves `ListOpen` at once and is in `ListRecentlyClosed` until it is archived, then in `ListClosed`. To combine the two lists, call `ListRecentlyClosed` and then `ListClosed`, and drop duplicates by `FlowKey`. A flow that is deleted without archiving is never in `ListClosed`.
+- `Summary(ctx, flowKey)` - one flow's summary by its key, open or closed, archived or not. `Subgraph`, `RootFlowKey` and `ParentStepKey` tell a subgraph child from a root: `Cancel`, `Terminate`, `Delete` and `Continue` take the root's key.
 - `Delete(ctx, flowKey)` removes one closed flow; an open flow is a 409, so `Terminate` it first. A `Delete` right after the `Terminate` takes effect once the flow closes.
 - `Purge(ctx, query)` removes what `ListClosed` lists for the query, at most `Limit` flows a call; call it until `done`. It is for erasing specific records. `PurgeBefore(ctx, t)` drops whole archive days, the cheap way to remove in bulk.
 

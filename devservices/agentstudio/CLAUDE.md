@@ -102,10 +102,24 @@ switcher is dynamic, so only the active tab's lists are fetched. The dashboard m
 buckets flows by creation time and the order of the lists does not matter there.
 
 **Continue is enabled only on a completed root flow.** `Continue` builds on exactly the flow it is given, so the
-button is gated on the flow's own status; continuing the same flow twice makes two successors. `Resume`, `Cancel`,
-`Terminate` and `Continue` all take a root's key and refuse a subgraph child's, so the flow page reads the flow's
-`Summary`: on a subgraph child it hides Resume, Cancel and Terminate, disables Continue, and links to the root
-flow, where those actions apply.
+button is gated on the flow's own status; continuing the same flow twice makes two successors. `Cancel`, `Terminate`
+and `Continue` take a root's key and refuse a subgraph child's, so the flow page reads the flow's `Summary`: on a
+subgraph child it hides Cancel and Terminate, disables Continue, and links to the root flow, where those actions apply.
+
+**The Resume form says which interrupt it answers.** Several branches can wait at once, so the form lists what `Interrupts`
+returns for the flow, those of its subgraphs included, and submits the key of the flow that asks with the name of the
+interrupt. One that is no longer listed when the form is submitted was answered since. It is still sent, so that the
+foreman's refusal shows in the form.
+
+## Dashboard
+
+**The dashboard shows a sample, which suits development and not production.** It reads up to 500 open and 500 closed flows,
+and the histories of 200 of them, and says so when it leaves some out. The flows that went wrong come first, since the
+chart of the errors reads the histories: it has an event for each step that failed, was terminated or was cancelled, with
+the task and the error of the step. A flow whose history was not read, or has no such step, is one event with no task.
+
+Do not turn the errors by task into a metric instead. A graph can be built per flow, so the names of its tasks have no
+bound, and each would be a time series. In production, the traces have a span for each task, with its error.
 
 **Fork is offered only once the tree's root is closed.** `Fork` takes a step anywhere in a tree, a subgraph child's
 included, but refuses with a 409 while the root is open. Neither a subgraph child's own status nor a step's tells

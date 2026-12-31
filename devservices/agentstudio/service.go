@@ -350,7 +350,7 @@ func (svc *Service) Dashboard(w http.ResponseWriter, r *http.Request) (err error
 	now := time.Now()
 	flows, err := foremanapi.NewClient(svc).ListOpen(r.Context(), foremanapi.Query{
 		FromTime: now.Add(-window),
-		Limit:    500,
+		Limit:    dashboardFlowsLimit,
 	})
 	if err != nil {
 		return errors.Trace(err)
@@ -358,15 +358,28 @@ func (svc *Service) Dashboard(w http.ResponseWriter, r *http.Request) (err error
 	closed, err := svc.listClosedFlows(r.Context(), foremanapi.Query{
 		FromTime: now.Add(-window),
 		ToTime:   now,
-		Limit:    500,
+		Limit:    dashboardFlowsLimit,
 	})
 	if err != nil {
 		return errors.Trace(err)
 	}
 	flows = append(flows, closed...)
 
-	// Bound the History fan-out so a busy environment doesn't blow up the page.
-	histFlows := flows
+	// A page that leaves flows out says so
+	sampled := len(flows)-len(closed) >= dashboardFlowsLimit || len(closed) >= dashboardFlowsLimit ||
+		len(flows) > dashboardHistoryLimit
+
+	// Bound the History fan-out so a busy environment doesn't blow up the page. The flows that went wrong come first, for
+	// the chart of the errors.
+	var histFlows, others []foremanapi.FlowSummary
+	for _, f := range flows {
+		if isErrorStatus(f.Status) {
+			histFlows = append(histFlows, f)
+		} else {
+			others = append(others, f)
+		}
+	}
+	histFlows = append(histFlows, others...)
 	if len(histFlows) > dashboardHistoryLimit {
 		histFlows = histFlows[:dashboardHistoryLimit]
 	}
@@ -391,7 +404,7 @@ func (svc *Service) Dashboard(w http.ResponseWriter, r *http.Request) (err error
 		AddOption("24h", "Last 24 hours")
 
 	statusChart := buildStatusTimelineChart(flows, window)
-	errorChart := buildErrorTimelineChart(flows, window)
+	errorChart := buildErrorTimelineChart(flows, histFlows, histories, window)
 	heatmapChart := buildTaskHeatmapChart(histories, window)
 	boxplotChart := buildTaskBoxplotChart(histories)
 
@@ -399,6 +412,8 @@ func (svc *Service) Dashboard(w http.ResponseWriter, r *http.Request) (err error
 		wf.AppBar("Dashboard"),
 		svc.navBar(r),
 		wf.Toolbar().AddLeft(windowDropdown).RedrawIfChanged(r, "window"),
+		wf.TextStyle(fmt.Sprintf("Showing a sample: %d flows, and the tasks of %d of them", len(flows), len(histFlows))).
+			WithColorDeemphasized().HideIf(!sampled).RedrawIfChanged(r, "window"),
 		wf.Splitter(1, 1).
 			AddToCol(0, statusChart).
 			AddToCol(1, errorChart).
@@ -600,10 +615,6 @@ func (svc *Service) addFlowRows(
 		if errCell == "" {
 			errCell = f.CancelReason
 		}
-		statusCell := wf.Collection(statusChip(f.Status))
-		if f.StoppedTaskName != "" && f.Status != workflow.StatusCompleted {
-			statusCell.Add(" at ", wf.QuickSearchUnderliner(f.StoppedTaskName))
-		}
 		tbl.Add(wf.Row().Add(
 			wf.DateTime(at(f).Local()),
 			wf.DateOrTime(at(f).Local()),
@@ -612,7 +623,7 @@ func (svc *Service) addFlowRows(
 				wf.HTMLUnsafe("<br>"),
 				wf.TextStyle(f.WorkflowName).WithColorDeemphasized(),
 			),
-			statusCell,
+			statusChip(f.Status),
 			wf.Duration(flowDuration(f)),
 			wf.QuickSearchUnderliner(utils.TruncateString(errCell, 80)),
 		))
@@ -659,7 +670,7 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 	if err != nil {
 		return errors.Trace(err)
 	}
-	// Resume, Cancel, Terminate and Continue take the root's key and refuse a subgraph child's
+	// Cancel, Terminate and Continue take the root's key and refuse a subgraph child's
 	var rootFlowKey string
 	summary, err := foremanapi.NewClient(svc).Summary(r.Context(), flowKey)
 	if err != nil && errors.StatusCode(err) != http.StatusNotFound {
@@ -889,7 +900,7 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 	appBar.AddRight(wf.ButtonText("resume").
 		WithHref("?resume=1").
 		Add(wf.Icon("play_arrow"), "Resume").
-		HideIf(subgraph || currentStatus != workflow.StatusInterrupted || terminating).
+		HideIf(currentStatus != workflow.StatusInterrupted || terminating).
 		RedrawIfChanged(r, "flowrefresh"))
 	appBar.AddRight(wf.ButtonText("cancel").
 		WithHref("?cancel=1").
@@ -968,6 +979,9 @@ func (svc *Service) StepDetail(w http.ResponseWriter, r *http.Request) (err erro
 	)
 	if step.Attempt > 0 {
 		overview.Add(wf.Field().AddLeft("Attempt").AddRight(wf.Text(fmt.Sprintf("%d", step.Attempt))))
+	}
+	if step.InterruptName != "" {
+		overview.Add(wf.Field().AddLeft("Interrupt").AddRight(wf.Text(step.InterruptName)))
 	}
 	if step.HasStarted() && !step.StartedAt.IsZero() && !step.UpdatedAt.IsZero() {
 		overview.Add(wf.Field().AddLeft("Duration").AddRight(
@@ -1223,21 +1237,62 @@ func (svc *Service) ForkFromStep(w http.ResponseWriter, r *http.Request) (err er
 }
 
 /*
-ResumeFlow renders a form that resumes the interrupted flow whose key is in the flow argument, with a resume payload in
-JSON or YAML, and then redirects to the page of the flow.
+ResumeFlow renders a form that answers one of the interrupts that the flow whose key is in the flow argument waits on, with
+a resume payload in JSON or YAML, and then redirects to the page of the flow. The interrupts of its subgraphs are among
+them.
 */
 func (svc *Service) ResumeFlow(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ResumeFlow
 	flowKey := strings.TrimSpace(wf.StateOf(r).Get("flow"))
 	if flowKey == "" {
 		return errors.New("flow is required", http.StatusBadRequest)
 	}
+	interrupts, err := foremanapi.NewClient(svc).Interrupts(r.Context(), flowKey)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	// The value of an option is the key of the flow that asks and the name of the interrupt, which cannot contain a |
+	value := ""
+	if len(interrupts) > 0 {
+		value = interrupts[0].FlowKey + "|" + interrupts[0].Name
+	}
+	dropdown := wf.Dropdown("interrupt", value).WithRequired(true)
+	submitted := dropdown.Value(r)
+	fields := []any{wf.Field().AddLeft("Interrupt").AddRight(dropdown)}
+	if submitted == "" {
+		fields = []any{wf.Field().AddLeft("Interrupt").AddRight(wf.Text("The flow waits on nothing"))}
+	}
+	listed := false
+	for _, in := range interrupts {
+		value := in.FlowKey + "|" + in.Name
+		listed = listed || value == submitted
+		dropdown.AddOption(value, in.TaskName+" - "+in.Name)
+		if in.Payload.Len() == 0 {
+			continue
+		}
+		payload, err := json.Marshal(in.Payload, json.Deterministic(true))
+		if err != nil {
+			return errors.Trace(err)
+		}
+		style := func(s string) any { return wf.Text(s) }
+		fields = append(fields, stateField(r, stateKeyFor("expPayload", value), "Payload of "+in.Name, string(payload), style))
+	}
+	if !listed && submitted != "" {
+		// Answered since the form was drawn. The foreman refuses a second answer, and the form shows why.
+		_, name, _ := strings.Cut(submitted, "|")
+		dropdown.AddOption(submitted, name)
+	}
 	return drawStateForm(w, r, stateForm{
 		title:  "Resume flow",
 		label:  "Resume payload",
 		button: "Resume",
 		opener: "resume",
+		fields: fields,
 		commit: func(state any) (string, error) {
-			return flowKey, foremanapi.NewClient(svc).Resume(r.Context(), flowKey, state)
+			askingFlowKey, name, ok := strings.Cut(submitted, "|")
+			if !ok {
+				return "", errors.New("there is no interrupt to answer", http.StatusConflict)
+			}
+			return flowKey, foremanapi.NewClient(svc).Resume(r.Context(), askingFlowKey, name, state)
 		},
 	})
 }

@@ -15,7 +15,7 @@ const Hostname = "agentstudio.dev"
 const Name = "AgentStudio"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 22
+const Version = 23
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `AgentStudio is a developer console for running workflows and inspecting their flows. It starts only in the LOCAL and TESTING deployments.`
@@ -84,8 +84,9 @@ var ContinueFlow = define.Web{ // MARKER: ContinueFlow
 }
 
 /*
-ResumeFlow renders a form that resumes the interrupted flow whose key is in the flow argument, with a resume payload in
-JSON or YAML, and then redirects to the page of the flow.
+ResumeFlow renders a form that answers one of the interrupts that the flow whose key is in the flow argument waits on, with
+a resume payload in JSON or YAML, and then redirects to the page of the flow. The interrupts of its subgraphs are among
+them.
 */
 var ResumeFlow = define.Web{ // MARKER: ResumeFlow
 	Name: "ResumeFlow",
