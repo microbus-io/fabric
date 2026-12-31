@@ -14,5 +14,5 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package dlru implements an LRU cache that is distributed among the peers of a microservice.
+// Package dlru implements an LRU cache that is distributed among the replicas of a microservice.
 package dlru

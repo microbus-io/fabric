@@ -80,8 +80,8 @@ const checkpointBeforeDiscover = "beforeDiscover"
 
 /*
 Cache is a distributed LRU cache sharded among the replicas of a microservice. Each key is held by a single owning
-replica, chosen by rendezvous hashing, and every operation on the key is routed to that owner. A key has at most 16KB.
-Use a hash in place of a longer one.
+replica, chosen by rendezvous hashing, and every operation on the key is routed to that owner. A key that is empty or
+longer than 16KB is an error. Use a hash in place of a longer key.
 
 A microservice creates its cache with NewDistribCache in OnStartup, and closes it in OnShutdown:
 
@@ -138,10 +138,14 @@ type Cache struct {
 // nameRule is the form of a cache's name: a letter, then letters or digits.
 var nameRule = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`)
 
-// NewCache starts a new cache for the microservice under a name, a letter followed by letters or digits. The cache
-// lives at :127/dcache/<name>, a port that only the replicas of the microservice may call, and its subscriptions are
-// named Dcache<Name>All and Dcache<Name>One. A microservice creates its cache with NewDistribCache rather than
-// NewCache. By default, the cache size limit is set to 32MB and the TTL to 1 hour.
+/*
+NewCache starts a new cache for the microservice under the given name. To create the cache of a microservice, call
+Connector.NewDistribCache instead, which also sets the limits of the cache. NewCache sets the memory limit of each
+replica to 32MB and the max age to 1 hour.
+
+The name must be a letter followed by letters or digits. The cache lives at :127/dcache/<name>, on a port that only
+the replicas of the microservice may call, and its subscriptions are named Dcache<Name>All and Dcache<Name>One.
+*/
 func NewCache(ctx context.Context, svc Service, name string) (*Cache, error) {
 	if !nameRule.MatchString(name) {
 		return nil, errors.New("invalid cache name '%s', must be a letter followed by letters or digits", name)
@@ -171,15 +175,16 @@ func NewCache(ctx context.Context, svc Service, name string) (*Cache, error) {
 	return c, nil
 }
 
-// LocalCache returns the underlying LRU cache that is backing the cache in this peer.
-// Modifying the local cache is unadvisable and may result in inconsistencies.
-// Access is provided mainly for testing purposes.
+// LocalCache returns the LRU cache that holds this replica's shard of the cache. It is provided mainly for testing.
+// Avoid modifying it, since that may result in inconsistencies.
 func (c *Cache) LocalCache() *lru.Cache[string, []byte] {
 	return c.localCache
 }
 
-// SetMaxAge sets the age limit of elements in this cache, counted from when they were stored.
-// Loading an element does not extend its life.
+// SetMaxAge sets the age limit of elements in this replica's shard of the cache, counted from when they were stored.
+// Loading an element does not extend its life. By default, the limit also applies to the loads that this replica makes
+// from other shards, so set the same limit on every replica. A ttl of zero or less empties the shard and keeps it from
+// storing anything.
 func (c *Cache) SetMaxAge(ttl time.Duration) error {
 	err := c.localCache.SetMaxAge(ttl)
 	if err != nil {
@@ -188,13 +193,14 @@ func (c *Cache) SetMaxAge(ttl time.Duration) error {
 	return nil
 }
 
-// MaxAge returns the age limit of elements in this cache, counted from when they were stored.
+// MaxAge returns the age limit of elements in this replica's shard of the cache, counted from when they were stored.
 func (c *Cache) MaxAge() time.Duration {
 	return c.localCache.MaxAge()
 }
 
 // SetMaxMemory limits the memory used by this replica's shard of the cache, in bytes. An element counts for its key and
-// value, and for about 160 bytes more that it takes to keep it.
+// value, and for about 160 bytes more that it takes to keep it. An element larger than the limit is not stored, and
+// storing it returns no error. A limit of zero or less empties the shard and keeps it from storing anything.
 func (c *Cache) SetMaxMemory(bytes int) error {
 	err := c.localCache.SetMaxWeight(bytes)
 	if err != nil {
@@ -203,7 +209,8 @@ func (c *Cache) SetMaxMemory(bytes int) error {
 	return nil
 }
 
-// SetMaxMemoryMB limits the memory used by this replica's shard of the cache, in megabytes.
+// SetMaxMemoryMB limits the memory used by this replica's shard of the cache, in megabytes. It is otherwise the same as
+// [Cache.SetMaxMemory].
 func (c *Cache) SetMaxMemoryMB(megaBytes int) error {
 	err := c.SetMaxMemory(megaBytes << 20)
 	if err != nil {
@@ -217,8 +224,8 @@ func (c *Cache) MaxMemory() int {
 	return c.localCache.MaxWeight()
 }
 
-// SetPingInterval sets how often this replica rediscovers its peers. The next rediscovery is due one new interval
-// after the call.
+// SetPingInterval sets how often this replica rediscovers its peers, which is every minute by default. The next
+// rediscovery is due one new interval after the call. An interval of zero or less is an error.
 func (c *Cache) SetPingInterval(interval time.Duration) error {
 	if interval <= 0 {
 		return errors.New("non-positive interval")
@@ -328,10 +335,11 @@ func (c *Cache) recordShard(ctx context.Context) {
 	_ = c.svc.RecordGauge(ctx, "microbus_cache_memory_bytes", float64(weight), "cache", c.name)
 }
 
-// Close takes this replica off the cache. It drops its local shard and stops accepting writes, announces its
-// departure, and unsubscribes. The goodbye is bounded by ctx and by two seconds, and skipped if ctx is already done;
-// peers then find out by rediscovery. Close waits for a rediscovery in flight to end no longer than ctx allows.
-// Close fails if another call is closing the cache, and does nothing once it is closed.
+// Close takes this replica off the cache. It drops the elements in the replica's shard, stops accepting writes,
+// announces the departure to the peers, and unsubscribes. The announcement takes at most two seconds, or less if ctx ends
+// sooner. If ctx is already done, Close skips the announcement, and the peers find out by rediscovery. Close also waits
+// for a rediscovery in flight to end, but no longer than ctx allows. Close returns an error if another call is closing
+// the cache, and does nothing once the cache is closed.
 func (c *Cache) Close(ctx context.Context) error {
 	if c.stop != nil {
 		c.stop()
@@ -403,12 +411,13 @@ func checkKey(key string) error {
 }
 
 /*
-Store an element in the cache, at the replica that owns the key.
+Store puts an element in the cache, at the replica that owns the key.
 
-A store that the owner refuses, because the replica is joining or leaving or because this replica's view of the
-members is behind, invalidates the key on every replica instead, as if the element had been evicted. A store that
-the owner does not answer has an unknown outcome: the owner is reset so the store cannot take effect later, and
-Store returns an error if the owner does not confirm the reset.
+The owner refuses a store while it is joining or leaving, or if this replica's view of the members is behind. Store then
+invalidates the key on every replica instead, as if the element had been evicted. If the owner does not answer, the
+outcome of the store is unknown, so Store resets the owner, which empties its shard and keeps the store from taking
+effect later. If the reset cannot be confirmed, Store returns an error with the status code 503, and the store may still
+take effect.
 */
 func (c *Cache) Store(ctx context.Context, key string, value []byte, options ...StoreOption) error {
 	err := checkKey(key)
@@ -460,8 +469,8 @@ func (c *Cache) store(ctx context.Context, key string, value []byte, run *comput
 	return nil
 }
 
-// Delete removes a key from the replica that owns it, with the same handling of a refused or unanswered request as
-// Store.
+// Delete removes an element from the cache, at the replica that owns the key. Deleting a key that is not in the cache is
+// not an error. A delete that the owner refuses or does not answer is handled as a store is, by [Cache.Store].
 func (c *Cache) Delete(ctx context.Context, key string) error {
 	err := checkKey(key)
 	if err != nil {
@@ -587,8 +596,9 @@ func (c *Cache) unanswered(ctx context.Context, key string, owner string, ownerA
 	return nil
 }
 
-// Load an element from the cache, from the replica that owns the key. A key whose owner is joining, leaving, or not
-// reachable, or whose owner disagrees on the ownership, is a miss.
+// Load returns an element of the cache, from the replica that owns the key, and marks it as the most recently used
+// unless the options include [NoBump]. A key whose owner is joining, leaving, or not reachable, or whose owner disagrees
+// on the ownership, is a miss rather than an error.
 func (c *Cache) Load(ctx context.Context, key string, options ...LoadOption) (value []byte, ok bool, err error) {
 	err = checkKey(key)
 	if err != nil {
@@ -694,8 +704,9 @@ func (c *Cache) loadFrom(ctx context.Context, owner string, q url.Values) (value
 	return value, true, 0, nil
 }
 
-// Clear empties the cache on every replica. A replica that does not ack is taken to be gone. Clear sends nothing if
-// ctx is already done, and neither do DeletePrefix and DeleteContains.
+// Clear empties the cache on every replica. A replica that does not ack is taken to be gone, and is not an error. If ctx
+// is already done, Clear removes nothing and returns the error of ctx, as do [Cache.DeletePrefix] and
+// [Cache.DeleteContains].
 func (c *Cache) Clear(ctx context.Context) error {
 	err := ctx.Err()
 	if err != nil {
@@ -712,9 +723,9 @@ func (c *Cache) Clear(ctx context.Context) error {
 	return nil
 }
 
-// DeletePrefix deletes every key with the given prefix from all replicas. Because matching keys are
-// spread across owners, it broadcasts and each replica walks its own keys (O(N)); reserve it for
-// cache-invalidation events, not routine deletes.
+// DeletePrefix deletes every key with the given prefix from all replicas. Because matching keys are spread across the
+// replicas, each replica has to walk all of its own keys (O(N)), so reserve DeletePrefix for cache-invalidation events
+// rather than routine deletes. An empty prefix is an error, and so is one longer than 16KB.
 func (c *Cache) DeletePrefix(ctx context.Context, keyPrefix string) error {
 	if keyPrefix == "" {
 		return errors.New("missing prefix")
@@ -726,8 +737,8 @@ func (c *Cache) DeletePrefix(ctx context.Context, keyPrefix string) error {
 	return nil
 }
 
-// DeleteContains deletes every key containing the given substring from all replicas. Like
-// DeletePrefix, it broadcasts and each replica walks its own keys (O(N)).
+// DeleteContains deletes every key containing the given substring from all replicas. As with [Cache.DeletePrefix], each
+// replica walks all of its own keys (O(N)). An empty substring is an error, and so is one longer than 16KB.
 func (c *Cache) DeleteContains(ctx context.Context, keySubstring string) error {
 	if keySubstring == "" {
 		return errors.New("missing substring")
@@ -761,8 +772,8 @@ func (c *Cache) deletePredicate(ctx context.Context, kind string, match string) 
 	return nil
 }
 
-// Weight is about how many bytes of memory all the shards of the cache use. Each key lives on a single owner,
-// so the broadcast sums disjoint local weights into the cluster-wide total.
+// Weight returns about how many bytes of memory all the shards of the cache use together. It asks every replica for the
+// weight of its shard and adds them up.
 func (c *Cache) Weight(ctx context.Context) (int, error) {
 	total, err := c.sum(ctx, "weight")
 	if err != nil {
@@ -771,8 +782,8 @@ func (c *Cache) Weight(ctx context.Context) (int, error) {
 	return total, nil
 }
 
-// Len is the total number of elements stored in all the shards of the cache. Each key lives on a
-// single owner, so the broadcast sums disjoint local counts into the cluster-wide total.
+// Len returns the total number of elements stored in all the shards of the cache. It asks every replica for the number
+// of elements in its shard and adds them up, which counts each element once, since a key lives on a single replica.
 func (c *Cache) Len(ctx context.Context) (int, error) {
 	total, err := c.sum(ctx, "len")
 	if err != nil {
@@ -805,12 +816,14 @@ func (c *Cache) sum(ctx context.Context, action string) (int, error) {
 	return total, nil
 }
 
-// Hits returns the total number of cache hits. This number can technically overflow.
+// Hits returns the total number of cache hits among the loads that this replica made, whichever replica holds the
+// element. This number can technically overflow.
 func (c *Cache) Hits() int {
 	return int(c.hits.Load())
 }
 
-// Misses returns the total number of cache misses. This number can technically overflow.
+// Misses returns the total number of cache misses among the loads that this replica made, whichever replica owns the
+// key. This number can technically overflow.
 func (c *Cache) Misses() int {
 	return int(c.misses.Load())
 }
@@ -941,7 +954,7 @@ func (c *Cache) Peek(ctx context.Context, key string, value any, options ...Load
 	return true, nil
 }
 
-// Has checks if an element is in the cache, without marking it as the most recently used.
+// Has reports whether an element is in the cache, without marking it as the most recently used.
 func (c *Cache) Has(ctx context.Context, key string, options ...LoadOption) (found bool, err error) {
 	if key == "" {
 		return false, errors.New("missing key")
@@ -955,23 +968,26 @@ func (c *Cache) Has(ctx context.Context, key string, options ...LoadOption) (fou
 }
 
 /*
-LoadOrCompute returns the value for key from the cache. On miss, maker is called to produce the
+LoadOrCompute returns the value for key from the cache. On a miss, maker is called to produce the
 value, which is stored in the cache and returned. Concurrent callers in the same process for the
 same key share a single maker invocation, preventing cache stampede, and each gets its own copy of the value.
+A caller that misses after the key was written does not join a maker that began before the write, except while the
+replica that owns the key is not answering.
 
 If maker returns an error, the value is not cached, the error is returned to all waiters, and the
 next caller will retry. A value that cannot be stored, such as while its owner is unreachable, is returned
-nonetheless, and the next caller computes it again. Stampede protection is per-process: with N peers, up to
+nonetheless, and the next caller computes it again. Stampede protection is per-process: with N replicas, up to
 N concurrent maker invocations may occur on a cold key.
 
 The shared maker runs with the context of the caller that first entered it. If that context ends before
 the value is ready, one of the waiters takes over with its own maker and context. A waiter whose own context
-ends first returns its error.
+ends first returns the error of that context.
 
 A value whose key is written while the maker runs, by any replica, is returned to the callers that were waiting
 for it but not cached, since the maker may have read what the write replaces. In contrast, a Store that follows a
 Load always applies, so prefer LoadOrCompute to the two when the key may be written in between. A value that is
-being stored at the moment of a DeletePrefix or DeleteContains may still be cached, for as long as its max age.
+being stored at the moment of a [Cache.DeletePrefix] or [Cache.DeleteContains] may still be cached, for as long as the
+max age of the cache.
 */
 func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx context.Context) ([]byte, error), options ...StoreOption) (value []byte, err error) {
 	err = checkKey(key)
@@ -1022,22 +1038,25 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 	return c.computeOnce(ctx, key, rev, compute, store) // No trace
 }
 
-// GetOrCompute retrieves the value for key from the cache. On miss, maker is called to produce the
-// value, which is stored in the cache and returned. Concurrent callers in the same process for the
-// same key share a single maker invocation, preventing cache stampede.
-//
-// The value parameter must be a pointer to []byte, string, or an object that can be unmarshaled from
-// JSON. Maker returns the typed value to be marshaled and stored.
-//
-// If maker returns an error, the value is not cached, the error is returned to all waiters, and the
-// next caller will retry. A value that cannot be stored, such as while its owner is unreachable, is returned
-// nonetheless, and the next caller computes it again.
-//
-// The shared maker runs with the context of the caller that first entered it. If that context ends before
-// the value is ready, one of the waiters takes over with its own maker and context. A waiter whose own context
-// ends first returns its error.
-//
-// A value whose key is written while the maker runs is not cached, as LoadOrCompute explains.
+/*
+GetOrCompute retrieves the value for key from the cache. On a miss, maker is called to produce the
+value, which is stored in the cache and returned. Concurrent callers in the same process for the
+same key share a single maker invocation, preventing cache stampede.
+
+The value parameter must be a pointer to []byte, string, or an object that can be unmarshaled from
+JSON. The maker returns the typed value to be marshaled and stored.
+
+If maker returns an error, the value is not cached, the error is returned to all waiters, and the
+next caller will retry. A value that cannot be stored, such as while its owner is unreachable, is returned
+nonetheless, and the next caller computes it again.
+
+The shared maker runs with the context of the caller that first entered it. If that context ends before
+the value is ready, one of the waiters takes over with its own maker and context. A waiter whose own context
+ends first returns the error of that context.
+
+A value whose key is written while the maker runs is returned to the callers that were waiting for it but
+not cached, as with [Cache.LoadOrCompute].
+*/
 func (c *Cache) GetOrCompute(ctx context.Context, key string, value any, maker func(ctx context.Context) (any, error), options ...StoreOption) error {
 	if maker == nil {
 		return errors.New("missing maker")

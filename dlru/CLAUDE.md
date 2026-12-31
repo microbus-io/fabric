@@ -278,8 +278,8 @@ The cache sends to its peers on a context with an empty frame (`ownFrame`), so w
 call depth. The peers use none of them, and the actor does harm: the connector of the owner verifies it before the
 cache's handler runs, and the token of a request expires soon after it. A `Go` routine that outlives its request would
 have its writes refused with a 401, which looks like a write that was not answered, so that each one resets the owner
-and clears its shard. Only the replicas of the microservice are served: `handle` refuses a message from another host,
-which the connector takes from the NATS subject.
+and clears its shard. Only the replicas of the microservice are served: the connector refuses a message to the
+private port from another host, which it takes from the NATS subject.
 
 ### A key has a length limit
 

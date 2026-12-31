@@ -44,7 +44,8 @@ func Bump(bump bool) LoadOption {
 }
 
 // MaxAge indicates to discard elements that were stored longer ago than this. It can shorten the cache's max age but
-// not extend it.
+// not extend it. The load removes an element that is too old from the cache, so later loads miss it too, whatever their
+// max age. A ttl of zero or less does not lift the limit: every element is then too old.
 func MaxAge(ttl time.Duration) LoadOption {
 	return func(opts *cacheOptions) {
 		opts.MaxAge = ttl
@@ -54,7 +55,8 @@ func MaxAge(ttl time.Duration) LoadOption {
 // StoreOption customizes storing in the cache.
 type StoreOption func(opts *cacheOptions)
 
-// Compress indicates whether to compress the stored data.
+// Compress indicates whether to compress the stored data. The default is not to compress. Loading an element decompresses
+// it as needed.
 func Compress(compress bool) StoreOption {
 	return func(opts *cacheOptions) {
 		opts.Compress = compress
