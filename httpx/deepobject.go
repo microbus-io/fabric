@@ -45,6 +45,9 @@ list or a number, is an error.
 A nil pointer or interface is written as null. A list, map or struct that is nil or empty is left out, unless it is an
 element of a list, where it is written as [] or {}. The text "null" is written in double quotes, to tell it from a nil,
 and so are the texts "[]" and "{}" in a list.
+
+A nested name, such as the key of a map, can include a dot, as in hosts[www.example.com]=1. A name with a bracket is an error,
+and so is one with a dot at the top level, since they could not be read back.
 */
 func EncodeDeepObject(obj any) (url.Values, error) {
 	buf, err := json.Marshal(obj, payloadOptions)
@@ -81,6 +84,9 @@ func encodeDeepValue(dec *jsontext.Decoder, prefix string, element bool, values 
 				return 0, err
 			}
 			child := name.String()
+			if strings.ContainsAny(child, "[]") || prefix == "" && strings.Contains(child, ".") {
+				return 0, errors.New("cannot encode name '%s' in a deep object", child)
+			}
 			if prefix != "" {
 				child = prefix + "[" + child + "]"
 			}
@@ -144,10 +150,16 @@ func unquoteDeepWord(val string, element bool) string {
 	return val
 }
 
+// deepSep separates the segments of a normalized key. It is a byte that is not in any valid UTF-8, so no name includes it.
+const (
+	deepSep       = '\xff'
+	deepSepString = "\xff"
+)
+
 // maxDeepNesting is the most segments that the name of an argument may have.
 const maxDeepNesting = 64
 
-// deepEntry is one argument of a deep object, with its name normalized to dot notation.
+// deepEntry is one argument of a deep object, with its name normalized to segments separated by deepSep.
 type deepEntry struct {
 	key string
 	val string
@@ -155,7 +167,8 @@ type deepEntry struct {
 
 /*
 DecodeDeepObject decodes query arguments into the object that obj points to. The names of nested fields are in brackets
-or in dot notation, as in color[R]=100&color[G]=200&color[B]=150 or color.R=100&color.G=200.
+or in dot notation, as in color[R]=100&color[G]=200&color[B]=150 or color.R=100&color.G=200. A dot inside brackets is part
+of the name: hosts[www.example.com]=1 sets the key www.example.com of hosts.
 
 Each argument sets only the value at its path, and leaves the rest of the object as it was: a map keeps its other keys
 and a slice its other elements. Struct fields are matched by their json tag or name exactly, or for a field with the
@@ -196,7 +209,7 @@ func DecodeDeepObject(values url.Values, obj any) error {
 			return errors.New("invalid UTF-8 in argument '%s'", strings.ToValidUTF8(k, string(utf8.RuneError)), http.StatusBadRequest)
 		}
 		key := normalizeDeepKey(k)
-		if strings.Count(key, ".") >= maxDeepNesting {
+		if strings.Count(key, deepSepString) >= maxDeepNesting {
 			return errors.New("argument nested more than %d levels deep", maxDeepNesting, http.StatusBadRequest)
 		}
 		entries = append(entries, deepEntry{key: key, val: val})
@@ -207,8 +220,8 @@ func DecodeDeepObject(values url.Values, obj any) error {
 	// A key and its extensions sort next to each other
 	for i := 1; i < len(entries); i++ {
 		prev, cur := entries[i-1].key, entries[i].key
-		if cur == prev || (len(cur) > len(prev) && cur[len(prev)] == '.' && cur[:len(prev)] == prev) {
-			return errors.New("conflicting values for argument '%s'", prev, http.StatusBadRequest)
+		if cur == prev || (len(cur) > len(prev) && cur[len(prev)] == deepSep && cur[:len(prev)] == prev) {
+			return errors.New("conflicting values for argument '%s'", displayDeepKey(prev), http.StatusBadRequest)
 		}
 	}
 	return setDeepLevel(v.Elem(), entries, 0)
@@ -281,7 +294,7 @@ func setDeepLevel(v reflect.Value, entries []deepEntry, pos int) error {
 			j := deepGroupEnd(entries, i, pos, seg)
 			index, ok := parseDeepIndex(seg)
 			if !ok || (v.Kind() == reflect.Slice && index > v.Len()) {
-				return errors.New("invalid index in argument '%s'", entries[i].key[:end], http.StatusBadRequest)
+				return errors.New("invalid index in argument '%s'", displayDeepKey(entries[i].key[:end]), http.StatusBadRequest)
 			}
 			if v.Kind() == reflect.Slice && index == v.Len() {
 				v.Set(reflect.Append(v, reflect.Zero(v.Type().Elem())))
@@ -414,33 +427,43 @@ func setDeepValue(v reflect.Value, e *deepEntry, element bool) error {
 
 // deepValueError reports a value that the type at the path of an argument does not accept.
 func deepValueError(name string, t reflect.Type) error {
-	return errors.New("invalid value for argument '%s' of type %s", name, t, http.StatusBadRequest)
+	return errors.New("invalid value for argument '%s' of type %s", displayDeepKey(name), t, http.StatusBadRequest)
 }
 
-// normalizeDeepKey converts bracket notation a[b][c] to dot notation a.b.c.
+// normalizeDeepKey converts the bracket notation a[b][c] and the dot notation a.b.c to segments separated by deepSep. A dot
+// inside brackets is part of its segment.
 func normalizeDeepKey(k string) string {
-	if !strings.ContainsAny(k, "[]") {
+	if !strings.ContainsAny(k, "[].") {
 		return k
 	}
-	var b strings.Builder
-	b.Grow(len(k))
+	b := make([]byte, 0, len(k))
+	bracketed := false
 	for i := range len(k) {
-		switch k[i] {
-		case ']':
-		case '[':
-			b.WriteByte('.')
+		switch {
+		case k[i] == '[':
+			b = append(b, deepSep)
+			bracketed = true
+		case k[i] == ']':
+			bracketed = false
+		case k[i] == '.' && !bracketed:
+			b = append(b, deepSep)
 		default:
-			b.WriteByte(k[i])
+			b = append(b, k[i])
 		}
 	}
-	return b.String()
+	return string(b)
 }
 
-// compareDeepKeys orders dot-notation keys segment by segment, a key before its extensions.
+// displayDeepKey returns a normalized key in dot notation, for an error.
+func displayDeepKey(key string) string {
+	return strings.ReplaceAll(key, deepSepString, ".")
+}
+
+// compareDeepKeys orders normalized keys segment by segment, a key before its extensions.
 func compareDeepKeys(a, b string) int {
 	for {
-		segA, restA, moreA := strings.Cut(a, ".")
-		segB, restB, moreB := strings.Cut(b, ".")
+		segA, restA, moreA := strings.Cut(a, deepSepString)
+		segB, restB, moreB := strings.Cut(b, deepSepString)
 		c := compareDeepSegments(segA, segB)
 		if c != 0 {
 			return c
@@ -500,7 +523,7 @@ func parseDeepIndex(seg string) (index int, ok bool) {
 
 // deepSegment returns the segment of key that starts at pos, and the position where it ends.
 func deepSegment(key string, pos int) (seg string, end int) {
-	end = strings.IndexByte(key[pos:], '.')
+	end = strings.IndexByte(key[pos:], deepSep)
 	if end < 0 {
 		return key[pos:], len(key)
 	}

@@ -30,6 +30,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/testarossa"
@@ -1178,12 +1179,23 @@ var deepTestNumberRegexp = regexp.MustCompile(`^(\-?)(0|([1-9][0-9]*))(\.[0-9]+)
 func decodeDeepObjectReference(values url.Values, obj any) error {
 	tree := make(map[string]any)
 	for k, vv := range values {
-		// A key is made valid UTF-8 first, as a JSON round trip makes it
-		buf, _ := json.Marshal(k)
-		_ = json.Unmarshal(buf, &k)
-		k = strings.ReplaceAll(k, "]", "")
-		k = strings.ReplaceAll(k, "[", ".")
-		segments := strings.Split(k, ".")
+		if !utf8.ValidString(k) {
+			return errors.New("invalid UTF-8") // Dropping a bracket can make it valid
+		}
+		var segments []string
+		for i, part := range strings.Split(k, "[") {
+			name, rest, closed := strings.Cut(part, "]")
+			switch {
+			case i == 0:
+				segments = strings.Split(strings.ReplaceAll(part, "]", ""), ".")
+			case !closed:
+				segments = append(segments, part)
+			default:
+				more := strings.Split(strings.ReplaceAll(rest, "]", ""), ".")
+				segments = append(segments, name+more[0])
+				segments = append(segments, more[1:]...)
+			}
+		}
 		if len(segments) > maxDeepNesting {
 			return errors.New("too deep")
 		}
@@ -1273,6 +1285,7 @@ func FuzzHttpx_DeepObject(f *testing.F) {
 		"a=1&a[b]=2",
 		"q=\"\\\x01\n\t&r=\xff\xfe&s= <>&&t=-0.5e10&u=007&v=1.",
 		"k\x00=v&[=1&]=2&.=3&a..b=4&a[]=5",
+		"a[b.c]=1&a.b.c=2&a[b.c].d[e.f]=3&a[b.c=4&a[b[c.d]e.f]=5",
 		"A=1&a=2&\xff=1&�=2",
 		"\xf4.0&\xf6.",
 	} {
@@ -1385,4 +1398,53 @@ func TestHttpx_DeepObjectStreamingDecoderNameOnly(t *testing.T) {
 	if assert.NoError(err) {
 		assert.Equal("94110", query.Address.Zip)
 	}
+}
+
+func TestHttpx_DeepObjectDotInKey(t *testing.T) {
+	t.Parallel()
+
+	type payload struct {
+		Hosts map[string]int                       `json:"hosts"`
+		Any   map[string]any                       `json:"any"`
+		Deep  map[string]map[string]map[string]int `json:"deep"`
+	}
+	t.Run("round_trip", func(t *testing.T) {
+		assert := testarossa.For(t)
+		in := payload{
+			Hosts: map[string]int{"www.example.com": 1, "www": 2, "a@b.co": 3, ".": 4, "1.5": 5},
+			Any:   map[string]any{"report.pdf": "x", "0.1": []any{"y"}},
+			Deep:  map[string]map[string]map[string]int{"a.b": {"c": {"d.e": 1}}},
+		}
+		values, err := EncodeDeepObject(in)
+		assert.NoError(err)
+		assert.Equal("1", values.Get("hosts[www.example.com]"))
+		var out payload
+		err = DecodeDeepObject(values, &out)
+		assert.NoError(err)
+		assert.Equal(in, out)
+	})
+
+	t.Run("notations", func(t *testing.T) {
+		assert := testarossa.For(t)
+		var out payload
+		err := DecodeDeepObject(url.Values{"hosts[a.b]": {"1"}, "hosts.c": {"2"}, "deep.x[y.z].w": {"3"}}, &out)
+		assert.NoError(err)
+		assert.Equal(map[string]int{"a.b": 1, "c": 2}, out.Hosts)
+		assert.Equal(3, out.Deep["x"]["y.z"]["w"])
+	})
+
+	t.Run("not_encodable", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for _, obj := range []any{
+			payload{Hosts: map[string]int{"a[b]": 1}},
+			map[string]int{"a[b]": 1},
+			map[string]int{"a.b": 1},
+			struct {
+				Flag int `json:"feature.flag"`
+			}{7},
+		} {
+			_, err := EncodeDeepObject(obj)
+			assert.Error(err)
+		}
+	})
 }

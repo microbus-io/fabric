@@ -257,8 +257,11 @@ handler.
 ### `DecodeDeepObject`: bracket and dot notation are interchangeable
 
 `DecodeDeepObject(values, target)` accepts both `a[b][c]=v` and `a.b.c=v` for the same key path. The first step
-normalizes brackets to dots (`normalizeDeepKey`), so callers don't need to pick one syntax. This matches the OpenAPI
-deepObject style on the input side and the human-friendly dot style on the output side.
+normalizes either to segments (`normalizeDeepKey`), so callers do not need to pick one syntax. A dot inside brackets is
+part of the name, so that a map can be keyed by a hostname or a file name. The segments are separated by the byte
+`0xFF`, which no name can include, since a key that is not valid UTF-8 is refused before. `EncodeDeepObject` always
+writes brackets. It refuses a name that has a bracket itself, and one with a dot at the top level, where no brackets are
+around it, rather than write what would be read back as another name.
 
 Because the two notations are aliases, two distinct keys can name the same field (`a[b]=1&a.b=2`), and a key can name
 a field that another key nests into (`a=1&a[b]=2`). Either is rejected with a 400 that names the field, rather than
