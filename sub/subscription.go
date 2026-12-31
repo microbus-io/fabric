@@ -87,13 +87,13 @@ type Subscription struct {
 }
 
 /*
-NewSubscription creates a new subscription registered by name. The name must be a legal Go-style
-upper-case identifier (e.g. "MyEndpoint2"). Exactly one feature option ([Function], [Web],
-[InboundEvent], [Task], [Workflow]) must be supplied. Defaults filled in after options are applied:
+NewSubscription creates a new subscription with the given name, which must start with an upper-case letter and contain
+only letters and digits, such as "MyEndpoint2". Exactly one feature option ([Function], [Web], [InboundEvent], [Task],
+[Workflow]) must be supplied. Defaults filled in after options are applied:
 
   - Method defaults to "ANY".
   - Route defaults to ":<port>/<kebab-name>" with the port determined by the feature type
-    (443 for function/web, 417 for inbound events, 428 for tasks/graphs).
+    (443 for functions and webs, 417 for inbound events, 428 for tasks and workflows).
   - Queue defaults to defaultHost.
 */
 func NewSubscription(name string, defaultHost string, handler HTTPHandler, options ...Option) (*Subscription, error) {
@@ -253,7 +253,7 @@ func validatePathArgs(path string) error {
 	return nil
 }
 
-// Apply the provided options to the subscription.
+// Apply applies the options to the subscription in order, and stops at the first one that returns an error.
 func (sub *Subscription) Apply(options ...Option) error {
 	for _, opt := range options {
 		err := opt(sub)
@@ -269,7 +269,8 @@ func (sub *Subscription) Canonical() string {
 	return fmt.Sprintf("%s:%s%s", sub.Host, sub.Port, sub.Path)
 }
 
-// RefreshHostname refreshes the subscription for a different hostname.
+// RefreshHostname resolves the route of the subscription again, relative to a different hostname. A route that includes a
+// hostname of its own keeps it.
 func (sub *Subscription) RefreshHostname(defaultHost string) error {
 	defaultHost = strings.ToLower(defaultHost)
 	joined := httpx.JoinHostAndPath(defaultHost, sub.specPath)

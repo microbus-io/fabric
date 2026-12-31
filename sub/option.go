@@ -26,14 +26,15 @@ import (
 	"github.com/microbus-io/errors"
 )
 
-// Option is used to construct a subscription in Connector.Subscribe
+// Option is used to construct a subscription in Connector.Subscribe.
 type Option func(sub *Subscription) error
 
 // maxQueueLength is the length of the longest queue name.
 const maxQueueLength = 1024
 
 // Queue names the queue of the subscription, in letters, digits and dots, up to 1024 characters.
-// Requests will be load-balanced among all consumers with the same queue name
+// Requests are load-balanced among all consumers with the same queue name.
+// An empty name is an error. Use [NoQueue] for a subscription without a queue.
 func Queue(queue string) Option {
 	return func(sub *Subscription) error {
 		if len(queue) > maxQueueLength {
@@ -52,7 +53,7 @@ func Queue(queue string) Option {
 }
 
 // NoQueue sets no queue for this subscription.
-// Requests will be not be load-balanced, all instances of this microservice will receive the request
+// Requests are not load-balanced: all instances of this microservice receive each request.
 func NoQueue() Option {
 	return func(sub *Subscription) error {
 		sub.Queue = ""
@@ -60,8 +61,8 @@ func NoQueue() Option {
 	}
 }
 
-// DefaultQueue names the queue of this subscription to the hostname of the service.
-// Requests will be load-balanced among all instances of this microservice.
+// DefaultQueue names the queue of this subscription after the hostname of the microservice, which is the default.
+// Requests are load-balanced among all instances of this microservice.
 func DefaultQueue() Option {
 	return func(sub *Subscription) error {
 		sub.Queue = sub.Host
@@ -69,11 +70,19 @@ func DefaultQueue() Option {
 	}
 }
 
-// RequiredClaims requires that the properties of the actor associated with the request satisfy the boolean expression.
-// For example: iss=='my_issuer' && (roles->'admin' || roles->'manager') && region=="US".
-// The =~ and !~ operators evaluate the left operand against a regexp.
-// String constants, including regexp patterns, must be quoted using single quotes, double quotes or backticks.
-// A request that doesn't satisfy the constraint is denied with a 403 forbidden error.
+/*
+RequiredClaims requires that the claims of the actor associated with the request satisfy the boolean expression.
+For example:
+
+	(roles->'admin' || roles->'manager') && region=="US"
+
+The =~ and !~ operators evaluate the left operand against a regexp.
+String constants, including regexp patterns, must be quoted using single quotes, double quotes or backticks.
+An expression that is empty or malformed is an error.
+
+A request whose actor does not satisfy the expression is denied with a 403 forbidden error, and one that carries no
+valid access token with a 401 unauthorized error.
+*/
 func RequiredClaims(boolExp string) Option {
 	return func(sub *Subscription) error {
 		expr, err := boolexp.Parse(boolExp)
@@ -85,8 +94,8 @@ func RequiredClaims(boolExp string) Option {
 	}
 }
 
-// Description sets a human-readable description for the subscription.
-// Used by the built-in OpenAPI handler.
+// Description sets a human-readable description for the subscription, which appears in the OpenAPI document of the
+// microservice.
 func Description(text string) Option {
 	return func(sub *Subscription) error {
 		sub.Description = text
@@ -94,11 +103,10 @@ func Description(text string) Option {
 	}
 }
 
-// TimeBudget declares the maximum duration the endpoint's handler may run.
-// The inbound request's context deadline is shortened to the smaller of the
-// caller-provided budget and this declared budget. A zero or negative duration
-// declares no budget. The deadline binds only this handler's own context; it
-// does not change what an upstream caller waits.
+// TimeBudget declares the maximum duration the endpoint's handler may run. The deadline of the request's context is
+// shortened to the smaller of the caller-provided budget and this declared budget. The handler has to return when its
+// context ends, since it is not stopped otherwise. A zero or negative duration declares no budget. The deadline binds
+// only this handler's own context: it does not change how long an upstream caller waits.
 func TimeBudget(d time.Duration) Option {
 	return func(sub *Subscription) error {
 		if d < 0 {
@@ -109,11 +117,9 @@ func TimeBudget(d time.Duration) Option {
 	}
 }
 
-// Method overrides the default "ANY" method for a Listen subscription.
-// Accepts one of the recognized HTTP methods (GET, HEAD, POST, PUT, DELETE, OPTIONS,
-// TRACE, PATCH) or "ANY" to match any method. Matching is case-insensitive; the value is
-// normalized to uppercase. Returns an error at option-application time if the method is
-// not recognized.
+// Method overrides the default "ANY" method of a subscription. It accepts GET, HEAD, POST, PUT, DELETE, OPTIONS, TRACE,
+// PATCH, or "ANY" to match any method. The method is case-insensitive and is normalized to uppercase. Any other method,
+// including an empty one, is an error.
 func Method(method string) Option {
 	return func(sub *Subscription) error {
 		upper := strings.ToUpper(method)
@@ -126,10 +132,15 @@ func Method(method string) Option {
 }
 
 /*
-Route overrides the default ":443/my-subscription" route for a Listen subscription.
+Route overrides the default route of a subscription, which is its name in kebab-case, such as ":443/my-subscription".
+The port of the default route is 443 for a [Function] or [Web], 417 for an [InboundEvent], and 428 for a [Task] or
+[Workflow]. An empty route stands for the default route.
+
 If the route does not include a hostname, it is resolved relative to the microservice's default hostname.
-If a port is not specified, 443 is used by default. Port 0 is used to designate any port.
+If the route does not specify a port, 443 is used, whatever the type of the subscription. Port 0 designates any port
+other than 127 and 666.
 The hostname * designates every hostname, so that the subscription receives the requests to a port of any microservice.
+Write such a route with a leading //*, since https://* is an error.
 Path arguments are designated by curly braces.
 
 Examples of valid routes:
@@ -157,7 +168,7 @@ func Route(route string) Option {
 }
 
 // At sets both the method and the route of a subscription in a single option.
-// It is shorthand for [Method] followed by [Route]. Same method validation rules apply.
+// It is shorthand for [Method] followed by [Route], and accepts the same methods and routes.
 func At(method string, route string) Option {
 	return func(sub *Subscription) error {
 		upper := strings.ToUpper(method)
@@ -196,7 +207,8 @@ func Web() Option {
 }
 
 // InboundEvent declares the subscription as an inbound event sink.
-// The inputs and outputs values are zero-value struct instances used for OpenAPI schema reflection.
+// The inputs and outputs values are zero-value struct instances of the event's arguments and results. They do not appear
+// in the OpenAPI document, which leaves out inbound events.
 func InboundEvent(inputs any, outputs any) Option {
 	return func(sub *Subscription) error {
 		if sub.Type != "" {
@@ -237,9 +249,10 @@ func Workflow(inputs any, outputs any) Option {
 	}
 }
 
-// Manual opts the subscription out of the connector's automatic activate/deactivate passes.
-// User code drives its lifecycle via [connector.Connector.ActivateSubscription] and
-// [connector.Connector.DeactivateSubscription].
+// Manual opts the subscription out of being activated and deactivated automatically when the microservice starts up and
+// shuts down. It receives no requests until you call Connector.ActivateSubscription, typically once a resource that the
+// handler depends on is ready. Call Connector.DeactivateSubscription before you release the resource, in OnShutdown at
+// the latest.
 func Manual() Option {
 	return func(sub *Subscription) error {
 		sub.Manual = true
@@ -255,11 +268,11 @@ func Automatic() Option {
 	}
 }
 
-// Tag attaches one or more free-form labels to the subscription. Tags are surfaced through
-// [connector.Connector.Subscriptions] and let user code group related subscriptions for
-// activation, deactivation, or other bulk operations. Tag names are not parsed by the
-// framework; convention is short, lowercase, hyphen-or-dot-free identifiers (e.g. "python",
-// "billing", "experimental"). Multiple calls accumulate; duplicates are preserved as written.
+// Tag attaches one or more free-form labels to the subscription. Connector.Subscriptions returns the tags of each
+// subscription, so that you can group related subscriptions for activation, deactivation, or other bulk operations.
+// The framework does not parse tags. By convention, a tag is a short, lowercase identifier without hyphens or dots, such
+// as "python", "billing" or "experimental". Tags of multiple calls accumulate, and duplicates are preserved as written.
+// An empty tag is an error.
 func Tag(tags ...string) Option {
 	return func(sub *Subscription) error {
 		for _, t := range tags {

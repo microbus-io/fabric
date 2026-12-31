@@ -15,7 +15,9 @@ limitations under the License.
 */
 
 /*
-Package sub is used for subscribing to handle requests.
-It contains the options to use in Connector.Subscribe
+Package sub provides the options that configure how a microservice subscribes to incoming requests.
+
+Pass the options to Connector.Subscribe. Exactly one of them must set the type of the endpoint: [Function], [Web],
+[InboundEvent], [Task] or [Workflow].
 */
 package sub
