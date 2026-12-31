@@ -39,17 +39,25 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
-// GET makes a GET request.
+// GET makes a GET request to the URL, then waits for a single response and returns it. If the endpoint returns an
+// error, so does GET. If no microservice takes the request, GET returns a 404 error with the fault code undelivered. If
+// the response does not arrive by the deadline of ctx, or within 15 minutes, GET returns a 504 error. If the
+// microservice that takes the request shuts down or goes away, GET can return a 503 error sooner.
 func (c *Connector) GET(ctx context.Context, url string) (*http.Response, error) {
 	return c.Request(ctx, []pub.Option{
 		pub.GET(url),
 	}...)
 }
 
-// POST makes a POST request.
-// Body of type io.Reader, []byte and string is serialized in binary form.
-// url.Values is serialized as form data.
-// All other types are serialized as JSON.
+/*
+POST makes a POST request to the URL, then waits for a single response and returns it. If the endpoint returns an error,
+so does POST. If no microservice takes the request, POST returns a 404 error with the fault code undelivered. If the
+response does not arrive by the deadline of ctx, or within 15 minutes, POST returns a 504 error. If the microservice
+that takes the request shuts down or goes away, POST can return a 503 error sooner.
+
+A body of type io.Reader, []byte or string is sent as is. [url.Values] and httpx.QArgs are serialized as form data. All
+other types are serialized as JSON. A nil body sends no body.
+*/
 func (c *Connector) POST(ctx context.Context, url string, body any) (*http.Response, error) {
 	return c.Request(ctx, []pub.Option{
 		pub.POST(url),
@@ -57,15 +65,32 @@ func (c *Connector) POST(ctx context.Context, url string, body any) (*http.Respo
 	}...)
 }
 
-// Request makes an HTTP request then awaits and returns a single response synchronously.
-// If no microservice acknowledges the request, or none of those that do has an answer to it, it returns a 404 error with
-// the fault code undelivered. If one does but its response does not arrive, it returns a 504 when the time budget runs
-// out, or a 503 marked severed when the responder goes silent.
-// If ctx is cancelled, Request returns an error that wraps [context.Canceled]: at once if it was cancelled before the
-// call, which then sends nothing, and otherwise once a responder acknowledged the request, or the 404 error if
-// none did, or if all those that did replied that they have no answer. The responder is not told, and may still complete
-// the request. If one that acknowledged the request did not reply before it was cancelled or timed out, or none had an
-// answer, the error comes with an http.Response whose frame identifies the responder.
+/*
+Request makes an HTTP request, then waits for a single response and returns it. If the endpoint returns an error, so
+does Request.
+
+The time budget of the request is the shorter of its [pub.Timeout] and the time left until the deadline of ctx. It is 15
+minutes if there is neither, and never longer than that.
+
+Request also returns an error, whose fault code you can read with [errors.FaultCode], in these cases:
+  - No microservice acknowledges the request, or none of those that do has an answer to it: a 404 with the fault code
+    undelivered.
+  - The microservice that takes the request is shutting down, or the body of the request stops arriving before it is
+    complete: a 503 with the fault code undelivered. The handler did not run.
+  - The time budget runs out, also while the body of the request or the response is still arriving: a 504.
+  - The work is cut off, because the responder shuts down or goes silent, or because its response stops arriving before
+    it is complete: a 503 with the fault code severed. The work may have been done. A silent responder is detected after
+    about 20 seconds, but not in the LOCAL deployment, nor if the time budget is 20 seconds or less.
+  - The ctx is cancelled: an error that wraps [context.Canceled].
+
+If ctx is cancelled before the call, Request sends nothing and returns at once. If it is cancelled later, Request
+returns once a responder acknowledged the request, or with the 404 error if none did, or if all those that did replied
+that they have no answer. The responder is not told of a cancellation or a timeout, and may still complete the request.
+
+An error that concerns a particular responder comes with an http.Response whose frame identifies the responder. This
+includes the 404 of a request that was acknowledged but had no answer. Otherwise, the http.Response of an error is nil. A
+request that is not valid, such as one whose headers are too large, returns an error without being sent.
+*/
 func (c *Connector) Request(ctx context.Context, options ...pub.Option) (*http.Response, error) {
 	options = append(options, pub.Unicast())
 	for qi := range c.Publish(ctx, options...) {
@@ -74,20 +99,39 @@ func (c *Connector) Request(ctx context.Context, options ...pub.Option) (*http.R
 	return nil, errors.New("no response")
 }
 
-// Publish makes an HTTP request and returns an iterator over its responses.
-// By default, it performs a multicast, to which there may be multiple responses, or none at all. It returns once the
-// request is sent, and the responses are awaited as they are iterated.
-// The request is bound to ctx. The context of a handler ends when the handler returns, so a request that must outlive
-// it, such as an event that is fired and forgotten, is made in a goroutine launched with [Connector.Go].
-// If ctx is cancelled before the call, nothing is sent, and the iteration yields one error that wraps
-// [context.Canceled]. If the request times out, or ctx is cancelled after it is sent, the iteration ends with an error
-// for each responder that acknowledged the request and did not respond yet, which comes with an http.Response whose
-// frame identifies it. The error of a cancellation wraps [context.Canceled]. The responders are not told, and may still
-// complete the request. A responder that goes silent yields such an error on its own, a 503 marked severed, while the
-// others are still awaited.
-// A responder can send several answers, each of which is yielded as it arrives, and is awaited until its last one.
-// With pub.Unicast(), Publish performs a unicast. It blocks until the response arrives, as [Connector.Request] does,
-// also if the response is not iterated.
+/*
+Publish makes an HTTP request and returns an iterator over its responses. By default, it performs a multicast, to which
+there may be multiple responses, or none at all. It returns once the request is sent, and the responses are awaited as
+they are iterated. A responder can send several answers, each of which is yielded as it arrives, and is awaited until
+its last one.
+
+With [pub.Unicast], Publish performs a unicast instead. It blocks until the single response arrives, also if the
+response is not iterated. If no microservice takes the request, the iteration yields a 404 error with the fault code
+undelivered.
+
+The request is bound to ctx. The context of a handler ends when the handler returns, so a request that must outlive it,
+such as an event that is fired and forgotten, is made in a goroutine launched with [Connector.Go]. The time budget of
+the request is the shorter of its [pub.Timeout] and the time left until the deadline of ctx. It is 15 minutes if there
+is neither, and never longer than that.
+
+Errors are yielded by the iteration too. If ctx is cancelled before the call, nothing is sent, and the iteration yields
+one error that wraps [context.Canceled]. If the request times out, or ctx is cancelled after it is sent, the iteration
+ends with an error for each responder that acknowledged the request and did not complete its response yet. The error of a
+timeout is a 504, and that of a cancellation wraps [context.Canceled]. A request that times out before it is known who
+took it also yields a 504 that is not of any responder. The responders are not told, and may still complete the request.
+
+A responder that fails does not end the iteration: it yields an error, and the others are still awaited. A responder that
+is shutting down when it takes the request, or to which the body of the request stops arriving, yields a 503 error with
+the fault code undelivered, and its handler did not run. A responder whose work is cut off by its shutdown, whose response
+stops arriving, or that goes silent, yields a 503 error with the fault code severed, and the work may have been done.
+Silence is detected after about 20 seconds, but not in the LOCAL deployment, nor if the time budget is 20 seconds or
+less.
+
+A responder that sends several answers can yield some of them and then fail, time out or be cancelled. The iteration then
+yields an error for each of its answers that is missing, or a single one if their number is not known.
+
+An error that concerns a particular responder comes with an http.Response whose frame identifies the responder.
+*/
 func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq[*pub.Response] {
 	// A request on a context that is already cancelled is not sent, and its body is not read
 	if ctx.Err() == context.Canceled {

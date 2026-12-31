@@ -14,5 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package connector implements the base class of all microservices.
+/*
+Package connector implements the base class of all microservices.
+
+The generated code of a microservice embeds a [Connector], so you call its methods on the microservice itself, such as
+svc.LogInfo or svc.Go.
+*/
 package connector

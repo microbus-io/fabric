@@ -80,6 +80,7 @@ func appendActorClaims(args []any, ctx context.Context) []any {
 	return args
 }
 
+// ANSI escape codes that set the color of the text printed to a terminal. Print Reset to go back to the default.
 const (
 	Gray    = "\033[38;2;128;128;128m" // #808080
 	Magenta = "\033[38;2;197;134;192m" // #c586c0
@@ -94,15 +95,16 @@ const (
 )
 
 /*
-LogDebug logs a message at DEBUG level.
-DEBUG level messages are ignored unless the MICROBUS_LOG_DEBUG environment variable is set. In PROD, they are never printed,
-but they are still exported to the OTLP collector, if one is configured for logs.
-The message should be static and concise. Optional arguments can be added for variable data.
-Arguments conform to the standard slog pattern.
+LogDebug logs a message at DEBUG level. DEBUG level messages are ignored unless the MICROBUS_LOG_DEBUG environment
+variable is set to 1 or true. In PROD, they are never printed, but they are still exported to the OTLP collector, if one
+is configured for logs. Nothing is logged before the microservice starts up.
+
+The message should be static and concise, since it is a label of the microbus_log_messages metric. Optional arguments
+can be added for variable data, and conform to the standard slog pattern.
 
 Example:
 
-	c.LogDebug(ctx, "Tight loop", "index", i)
+	svc.LogDebug(ctx, "Tight loop", "index", i)
 */
 func (c *Connector) LogDebug(ctx context.Context, msg string, args ...any) {
 	logger := c.logger.Load()
@@ -113,13 +115,14 @@ func (c *Connector) LogDebug(ctx context.Context, msg string, args ...any) {
 }
 
 /*
-LogInfo logs a message at INFO level.
-The message should be static and concise. Optional arguments can be added for variable data.
-Arguments conform to the standard slog pattern.
+LogInfo logs a message at INFO level. Nothing is logged before the microservice starts up.
+
+The message should be static and concise, since it is a label of the microbus_log_messages metric. Optional arguments
+can be added for variable data, and conform to the standard slog pattern.
 
 Example:
 
-	c.LogInfo(ctx, "File uploaded", "gb", sizeGB)
+	svc.LogInfo(ctx, "File uploaded", "gb", sizeGB)
 */
 func (c *Connector) LogInfo(ctx context.Context, msg string, args ...any) {
 	logger := c.logger.Load()
@@ -130,13 +133,14 @@ func (c *Connector) LogInfo(ctx context.Context, msg string, args ...any) {
 }
 
 /*
-LogWarn logs a message at WARN level.
-The message should be static and concise. Optional arguments can be added for variable data.
-Arguments conform to the standard slog pattern.
+LogWarn logs a message at WARN level. Nothing is logged before the microservice starts up.
+
+The message should be static and concise, since it is a label of the microbus_log_messages metric. Optional arguments
+can be added for variable data, and conform to the standard slog pattern.
 
 Example:
 
-	c.LogWarn(ctx, "Dropping job", "job", jobID)
+	svc.LogWarn(ctx, "Dropping job", "job", jobID)
 */
 func (c *Connector) LogWarn(ctx context.Context, msg string, args ...any) {
 	logger := c.logger.Load()
@@ -147,14 +151,14 @@ func (c *Connector) LogWarn(ctx context.Context, msg string, args ...any) {
 }
 
 /*
-LogError logs a message at ERROR level.
-The message should be static and concise. Optional arguments can be added for variable data.
-Arguments conform to the standard slog pattern.
-When logging an error object, name it "error".
+LogError logs a message at ERROR level. Nothing is logged before the microservice starts up.
+
+The message should be static and concise, since it is a label of the microbus_log_messages metric. Optional arguments
+can be added for variable data, and conform to the standard slog pattern. When logging an error object, name it "error".
 
 Example:
 
-	c.LogError(ctx, "Opening file", "error", err, "file", fileName)
+	svc.LogError(ctx, "Opening file", "error", err, "file", fileName)
 */
 func (c *Connector) LogError(ctx context.Context, msg string, args ...any) {
 	logger := c.logger.Load()
@@ -168,14 +172,15 @@ func (c *Connector) LogError(ctx context.Context, msg string, args ...any) {
 // no-op, matching the convenience LogDebug/LogInfo/LogWarn/LogError methods.
 var discardLogger = slog.New(slog.DiscardHandler)
 
-// Logger returns the structured logger of the microservice. Before Startup it returns a logger that discards all
-// records, matching the no-op behavior of LogDebug/LogInfo/LogWarn/LogError. Logging through the logger's
-// context-aware methods (DebugContext, InfoContext, WarnContext, ErrorContext) enriches each record with trace
-// correlation and actor identity drawn from the context; the non-context methods (Debug, Info, ...) log without
-// that enrichment. The convenience LogDebug/LogInfo/LogWarn/LogError methods delegate to the context-aware methods.
-//
-// Fetch the logger at point of use rather than caching it across Startup: the discard logger is replaced by the
-// real one during Startup, so a reference held from before Startup keeps discarding.
+/*
+Logger returns the structured logger of the microservice, such as to pass to a third-party library. Logging through the
+logger's context-aware methods (DebugContext, InfoContext, WarnContext, ErrorContext) enriches each record with trace
+correlation and actor identity drawn from the context, as LogDebug, LogInfo, LogWarn and LogError do. The non-context
+methods (Debug, Info, ...) log without that enrichment.
+
+Before the microservice starts up, Logger returns a logger that discards all records, and that keeps discarding them
+after the startup. Fetch the logger in OnStartup or later, rather than hold on to one from before.
+*/
 func (c *Connector) Logger() *slog.Logger {
 	logger := c.logger.Load()
 	if logger == nil {

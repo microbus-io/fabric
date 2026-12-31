@@ -249,11 +249,17 @@ func (c *Connector) termMeter(ctx context.Context) (err error) {
 	return nil
 }
 
-// MeterProvider returns the OpenTelemetry meter provider of the microservice, or a no-op provider when metrics are
-// not configured. Use it to instrument third-party libraries against the same pipeline and resource as the framework.
-// Every instrument it vends stamps the microservice's identity attributes (service, deployment, plane, ver, id) onto
-// each measurement, so a library's metrics carry the same labels as the framework's own microbus_* metrics and are
-// filterable by service and deployment without a target_info join.
+/*
+MeterProvider returns the OpenTelemetry meter provider of the microservice, or a no-op provider when metrics are not
+configured. Use it to instrument third-party libraries against the same pipeline and resource as the framework. Call it
+in OnStartup or later, since it returns a no-op provider before the microservice starts up.
+
+The instruments of the provider stamp the microservice's identity attributes (service, deployment, plane, ver, id) onto
+each measurement, so a library's metrics carry the same labels as the framework's own microbus_* metrics and are
+filterable by service and deployment without a target_info join. The exception is an observable instrument whose
+callback is given as an option when it is created, rather than to RegisterCallback: its measurements lack these
+attributes.
+*/
 func (c *Connector) MeterProvider() metric.MeterProvider {
 	c.metricLock.RLock()
 	defer c.metricLock.RUnlock()
@@ -362,7 +368,14 @@ func (c *Connector) observeMetrics(ctx context.Context) error {
 	return nil
 }
 
-// DescribeHistogram defines a new histogram metric.
+/*
+DescribeHistogram defines a new histogram metric. A name that is already defined is an error. The bucket bounds are the
+boundaries between the buckets, in any order. Having none, or the same one twice, is an error.
+
+The unit of the metric is taken from the end of the description if it is a lowercase word in brackets, such as
+"Processing time [seconds]", or else from a unit of time or bytes in the name, such as myapp_processing_seconds. Use
+[mtr.OnObserve] to record the metric just before the metrics are collected.
+*/
 func (c *Connector) DescribeHistogram(name string, desc string, bucketBounds []float64, options ...mtr.Option) (err error) {
 	if len(bucketBounds) < 1 {
 		return c.captureInitErr(errors.New("empty buckets"))
@@ -394,7 +407,13 @@ func (c *Connector) DescribeHistogram(name string, desc string, bucketBounds []f
 	return nil
 }
 
-// DescribeCounter defines a new counter metric.
+/*
+DescribeCounter defines a new counter metric. A name that is already defined is an error.
+
+The unit of the metric is taken from the end of the description if it is a lowercase word in brackets, such as
+"Processing time [seconds]", or else from a unit of time or bytes in the name, such as myapp_processing_seconds. Use
+[mtr.OnObserve] to record the metric just before the metrics are collected.
+*/
 func (c *Connector) DescribeCounter(name string, desc string, options ...mtr.Option) (err error) {
 	var opts mtr.Metric
 	err = opts.Apply(options...)
@@ -415,7 +434,13 @@ func (c *Connector) DescribeCounter(name string, desc string, options ...mtr.Opt
 	return nil
 }
 
-// DescribeGauge defines a new gauge metric.
+/*
+DescribeGauge defines a new gauge metric. A name that is already defined is an error.
+
+The unit of the metric is taken from the end of the description if it is a lowercase word in brackets, such as
+"Processing time [seconds]", or else from a unit of time or bytes in the name, such as myapp_processing_seconds. Use
+[mtr.OnObserve] to record the metric just before the metrics are collected.
+*/
 func (c *Connector) DescribeGauge(name string, desc string, options ...mtr.Option) (err error) {
 	var opts mtr.Metric
 	err = opts.Apply(options...)
@@ -465,8 +490,11 @@ func (c *Connector) inferMetricUnit(name string, desc string) (unit string) {
 	return ""
 }
 
-// IncrementCounter adds a non-negative value to a counter metric.
-// Attributes conform to the standard slog pattern.
+// IncrementCounter adds a value to a counter metric that was defined with [Connector.DescribeCounter]. A negative value
+// is an error. If metrics are not configured, nothing is recorded.
+//
+// Attributes are pairs of a name and a value, which can be a string, int, int64, float64 or bool, a slice of one of these,
+// or a [fmt.Stringer].
 func (c *Connector) IncrementCounter(ctx context.Context, name string, val float64, attributes ...any) (err error) {
 	if val < 0 {
 		return errors.New("counter '%s' can't be subtracted from", name)
@@ -514,8 +542,11 @@ func (c *Connector) IncrementCounter(ctx context.Context, name string, val float
 	return nil
 }
 
-// RecordGauge observes a value for a gauge metric.
-// Attributes conform to the standard slog pattern.
+// RecordGauge sets the current value of a gauge metric that was defined with [Connector.DescribeGauge]. If metrics
+// are not configured, nothing is recorded.
+//
+// Attributes are pairs of a name and a value, which can be a string, int, int64, float64 or bool, a slice of one of these,
+// or a [fmt.Stringer].
 func (c *Connector) RecordGauge(ctx context.Context, name string, val float64, attributes ...any) (err error) {
 	var gauge metric.Float64Gauge
 	c.metricLock.RLock()
@@ -560,8 +591,11 @@ func (c *Connector) RecordGauge(ctx context.Context, name string, val float64, a
 	return nil
 }
 
-// RecordHistogram observes a value for a histogram metric.
-// Attributes conform to the standard slog pattern.
+// RecordHistogram adds a value to the distribution of a histogram metric that was defined with
+// [Connector.DescribeHistogram]. If metrics are not configured, nothing is recorded.
+//
+// Attributes are pairs of a name and a value, which can be a string, int, int64, float64 or bool, a slice of one of these,
+// or a [fmt.Stringer].
 func (c *Connector) RecordHistogram(ctx context.Context, name string, val float64, attributes ...any) (err error) {
 	var histogram metric.Float64Histogram
 	c.metricLock.RLock()

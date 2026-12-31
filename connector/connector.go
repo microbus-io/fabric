@@ -52,9 +52,12 @@ var (
 )
 
 /*
-Connector is the base class of a microservice.
-It provides the microservice such functions as connecting to the NATS messaging bus,
-communications with other microservices, logging, config, etc.
+Connector is the base class of a microservice. It connects the microservice to the NATS messaging bus, and provides it
+with communication with other microservices, configuration, logging, metrics, tracing, tickers, resource files, etc.
+
+Set up the microservice, such as with [Connector.DefineConfig] and [Connector.Subscribe], before you call
+[Connector.Startup]. Startup fails if one of these calls failed, so you may ignore their errors. Check the errors of the
+calls that you make in OnStartup or later.
 */
 type Connector struct {
 	hostname    string
@@ -153,7 +156,8 @@ type Connector struct {
 	seams         *seamster.Seamster
 }
 
-// NewConnector constructs a new Connector.
+// NewConnector constructs a new Connector without a hostname. Set one with [Connector.SetHostname] before you subscribe
+// endpoints or start up the microservice.
 func NewConnector() *Connector {
 	c := &Connector{
 		id:                idPrefix + strings.ToLower(utils.RandomIdentifier(10)),
@@ -187,27 +191,36 @@ func NewConnector() *Connector {
 	return c
 }
 
-// New constructs a new Connector with the given hostname.
+// New constructs a new Connector with the given hostname, such as my.service.example. If the hostname is not valid, New
+// still returns a Connector, but the Connector fails to start up.
 func New(hostname string) *Connector {
 	c := NewConnector()
 	c.SetHostname(hostname)
 	return c
 }
 
-// Init enables a single-statement pattern for initializing the connector.
+// Init calls the initializer with the connector and returns the connector, so that you can create and set up a
+// microservice in a single statement. Call it before the microservice starts up. If the initializer returns an error,
+// the microservice fails to start up.
 func (c *Connector) Init(initializer func(c *Connector) (err error)) *Connector {
 	c.captureInitErr(initializer(c))
 	return c
 }
 
-// ID is a unique identifier of a particular instance of the microservice
+// ID returns the unique identifier of this replica of the microservice. A request whose hostname is the ID, a dot and
+// the hostname of the microservice reaches this replica only.
 func (c *Connector) ID() string {
 	return c.id
 }
 
-// SetHostname sets the hostname of the microservice, such as my.service.example, which must be valid per
-// [httpx.ValidateHostname]. It must be called before the microservice starts. The relative routes of the subscriptions
-// made so far move to the new hostname, and it returns an error if one of them then overlaps with another.
+/*
+SetHostname sets the hostname of the microservice, such as my.service.example. It must be called before the microservice
+starts up. The relative routes of the subscriptions made so far move to the new hostname, and SetHostname returns an
+error if one of them then overlaps with another.
+
+A hostname consists of segments of lowercase letters, digits and hyphens, separated by single dots, and has at most 252
+characters. It may not start with id-, loc- or ext-, which are reserved, nor be "all" or "null", nor end in ".all".
+*/
 func (c *Connector) SetHostname(hostname string) error {
 	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
@@ -251,7 +264,8 @@ func (c *Connector) Description() string {
 	return c.description
 }
 
-// SetVersion sets the sequential version number of the microservice.
+// SetVersion sets the sequential version number of the microservice. It must be called before the microservice starts
+// up. A negative version is an error.
 func (c *Connector) SetVersion(version int) error {
 	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
@@ -263,12 +277,12 @@ func (c *Connector) SetVersion(version int) error {
 	return nil
 }
 
-// Version is the sequential version number of the microservice.
+// Version returns the sequential version number of the microservice.
 func (c *Connector) Version() int {
 	return c.version
 }
 
-// Deployment environments
+// Deployment environments of a microservice, as returned by [Connector.Deployment].
 const (
 	PROD    string = "PROD"    // PROD for a production environment
 	LAB     string = "LAB"     // LAB for all non-production environments such as dev integration, test, staging, etc.
@@ -276,24 +290,32 @@ const (
 	TESTING string = "TESTING" // TESTING when running inside a testing app
 )
 
-// Deployment indicates what deployment environment the microservice is running in:
-// PROD for a production environment;
-// LAB for all non-production environments such as dev integration, test, staging, etc.;
-// LOCAL when developing on the local machine;
-// TESTING when running inside a testing app.
+/*
+Deployment returns the deployment environment that the microservice is running in:
+  - PROD for a production environment
+  - LAB for all non-production environments such as dev integration, test, staging, etc.
+  - LOCAL when developing on the local machine
+  - TESTING when running inside a testing app
+
+If not explicitly set, it is the value of the MICROBUS_DEPLOYMENT environment variable. If that is not set either, it is
+TESTING under go test, PROD if MICROBUS_NATS names a server that is not on the local machine, and LOCAL otherwise. Until
+the microservice starts up, only a value that was explicitly set is returned.
+*/
 func (c *Connector) Deployment() string {
 	return c.deployment
 }
 
-// SetDeployment sets what deployment environment the microservice is running in.
-// It must be set before startup, and overrides the MICROBUS_DEPLOYMENT environment variable.
-// Setting an empty value will clear this override.
-//
-// Valid values are:
-// PROD for a production environment;
-// LAB for all non-production environments such as dev integration, test, staging, etc.;
-// LOCAL when developing on the local machine;
-// TESTING when running inside a testing app.
+/*
+SetDeployment sets what deployment environment the microservice is running in. It must be called before the microservice
+starts up, and overrides the MICROBUS_DEPLOYMENT environment variable. Setting an empty value clears this override.
+Adding the microservice to an application replaces the value with that of the application.
+
+Valid values, in either case, are:
+  - PROD for a production environment
+  - LAB for all non-production environments such as dev integration, test, staging, etc.
+  - LOCAL when developing on the local machine
+  - TESTING when running inside a testing app
+*/
 func (c *Connector) SetDeployment(deployment string) error {
 	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
@@ -311,21 +333,29 @@ func (c *Connector) setDeployment(deployment string) error {
 	return nil
 }
 
-// Plane is a unique prefix set for all communications sent or received by this microservice.
-// It is used to isolate communication among a group of microservices over a NATS cluster
-// that is shared with other microservices.
-// If not explicitly set, it is the value of the MICROBUS_PLANE environment variable. If that is not set either, it is
-// a hash of the test's name under go test, the name of the project in LOCAL, and "microbus" in any other deployment.
+/*
+Plane returns the prefix of all communications sent or received by this microservice. It is used to isolate
+communication among a group of microservices over a NATS cluster that is shared with other microservices.
+
+An application that runs with RunInTest sets a random plane. If none is explicitly set, it is the value of the
+MICROBUS_PLANE environment variable. If that is not set either, it is a hash of the test's name under go test.
+Otherwise, in LOCAL, it is the lowercase name of the directory of the project's go.mod, or a hash of that name if it
+contains characters other than letters and digits. In any other deployment, or if there is no go.mod, it is "microbus".
+Until the microservice starts up, only a value that was explicitly set is returned.
+*/
 func (c *Connector) Plane() string {
 	return c.plane
 }
 
-// SetPlane sets a unique prefix for all communications sent or received by this microservice.
-// A plane is used to isolate communication among a group of microservices over a NATS cluster
-// that is shared with other microservices.
-// It must be set before startup, and overrides the MICROBUS_PLANE environment variable.
-// The plane can only contain alphanumeric case-sensitive characters.
-// Setting an empty value will clear this override.
+/*
+SetPlane sets a unique prefix for all communications sent or received by this microservice. A plane is used to isolate
+communication among a group of microservices over a NATS cluster that is shared with other microservices, so set the
+same plane on all the microservices of the group.
+
+SetPlane must be called before the microservice starts up, and overrides the MICROBUS_PLANE environment variable. The
+plane can only contain letters and digits, and is case-sensitive. Setting an empty value clears this override. Adding the
+microservice to an application replaces the plane with that of the application.
+*/
 func (c *Connector) SetPlane(plane string) error {
 	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
@@ -342,15 +372,18 @@ func (c *Connector) setPlane(plane string) error {
 	return nil
 }
 
-// SetLocality sets the geographic locality of the microservice which is used to optimize routing.
-// Localities are hierarchical with the broadest identifier first, separated by hyphens, similar to AWS region/AZ
-// identifiers such as "us-west-b-1" or arbitrarily "europe-italy-rome".
-// DNS-style dot notation with the most specific identifier first is also accepted: "1.b.west.us" is equivalent
-// to "us-west-b-1".
-// Only lowercase letters, numbers and hyphens are allowed.
-// The special values "AWS" or "GCP", in either case, determine the locality at startup from the cloud provider's
-// meta-data servers.
-// It must be set before startup, and overrides the MICROBUS_LOCALITY environment variable.
+/*
+SetLocality sets the geographic locality of the microservice, which is used to optimize routing. It must be called
+before the microservice starts up, and overrides the MICROBUS_LOCALITY environment variable.
+
+Localities are hierarchical with the broadest identifier first, separated by hyphens, similar to AWS region/AZ
+identifiers such as "us-west-b-1" or arbitrarily "europe-italy-rome". Only lowercase letters, numbers and hyphens are
+allowed. DNS-style dot notation with the most specific identifier first is also accepted: "1.b.west.us" is equivalent to
+"us-west-b-1".
+
+The special values "AWS" or "GCP", in either case, determine the locality at startup from the cloud provider's meta-data
+servers. If the servers do not provide it, the microservice fails to start up.
+*/
 func (c *Connector) SetLocality(locality string) error {
 	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
@@ -380,24 +413,27 @@ func (c *Connector) setLocality(locality string) error {
 	return nil
 }
 
-// Locality returns the geographic locality of the microservice.
+// Locality returns the geographic locality of the microservice, with the broadest identifier first, such as
+// "us-west-b-1". It is empty if no locality is set. One that comes from the MICROBUS_LOCALITY environment variable or the
+// cloud provider is known once OnStartup is called.
 func (c *Connector) Locality() string {
 	return c.locality
 }
 
 /*
-NewDistribCache creates a cache that stores data among all the replicas of the microservice. Each replica holds at
-most maxMemory bytes of it, and each element is kept for at most maxAge from when it was stored, however often it is
-loaded. A maxMemory or maxAge of zero or less disables the cache, which then stores nothing, so that a config can
-turn it off. The name tells the microservice's caches apart: a letter followed by letters or digits, used once,
-regardless of case.
-Create the cache in OnStartup and close it in OnShutdown. A cache left open when OnShutdown returns is taken off the
-bus and reported.
+NewDistribCache creates a cache that stores data among all the replicas of the microservice. Create the cache in
+OnStartup and close it in OnShutdown. A cache left open when OnShutdown returns is taken off the bus and logged.
 
-A distributed cache is slower than a local cache, since its operations cross the network, but its capacity grows
-with the number of replicas. A load never returns a value older than one that a completed store or delete left.
-Elements can be lost at any time, among others whenever a replica joins or leaves, so cache only what can be
-computed again, and do not use the cache to share state among replicas.
+The name tells the microservice's caches apart. It is a letter followed by letters or digits, and can be used only once,
+regardless of case, even after the cache is closed. Each replica holds at most maxMemory bytes of the cache, and each
+element is kept for at most maxAge from when it was stored, however often it is loaded. A maxMemory or maxAge of zero or
+less disables the cache, which then stores nothing, so that a config can turn it off.
+
+A distributed cache is slower than a local cache, since its operations cross the network, but its capacity grows with
+the number of replicas. A load does not return a value older than one that a completed store or delete left, other than
+after a rare failure, such as when a replica is cut off from NATS. Elements can be lost at any time, among others
+whenever a replica joins or leaves, so cache only what can be computed again, and do not use the cache to share state
+among replicas.
 */
 func (c *Connector) NewDistribCache(ctx context.Context, name string, maxMemory int, maxAge time.Duration) (cache *dlru.Cache, err error) {
 	key := strings.ToLower(name)
@@ -432,11 +468,13 @@ func (c *Connector) NewDistribCache(ctx context.Context, name string, maxMemory 
 }
 
 /*
-ExternalizeURL converts an internal Microbus URL to the root-relative URL at which the HTTP ingress proxy exposes it.
-The internal Microbus URL is assumed relative to the hostname of this connector. Relative URLs are returned as is.
-The result has no scheme or host, so a browser resolves it against the page it is on, and it never starts with // or
-\, which a browser would read as a link to another host. A link that must work outside the request, such as in an
-email, needs an absolute URL, which an app configures rather than derives from a request.
+ExternalizeURL converts an internal Microbus URL to the root-relative URL at which the HTTP ingress proxy exposes it. A
+path that starts with / is taken to be on the hostname of this microservice. A URL that is relative to the current page
+is returned as is.
+
+The result has no scheme or host, so a browser resolves it against the page it is on, and it never starts with // or \,
+which a browser would read as a link to another host. A link that must work outside the request, such as in an email,
+needs an absolute URL, which an app configures rather than derives from a request.
 
 Examples:
   - https://my.host/my/path -> /my.host/my/path

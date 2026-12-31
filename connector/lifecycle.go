@@ -47,7 +47,9 @@ const (
 	shutDown
 )
 
-// SetOnStartup sets the function to be called during the starting up of the microservice.
+// SetOnStartup sets the function to be called during the starting up of the microservice, when its configs are
+// available and it can call other microservices. If the function returns an error, the microservice fails to start up,
+// and OnShutdown is called to clean up. SetOnStartup must be called before the microservice starts up.
 func (c *Connector) SetOnStartup(handler service.StartupHandler) error {
 	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
@@ -56,7 +58,9 @@ func (c *Connector) SetOnStartup(handler service.StartupHandler) error {
 	return nil
 }
 
-// SetOnShutdown sets the function to be called during the shutting down of the microservice.
+// SetOnShutdown sets the function to be called during the shutting down of the microservice. The function is also
+// called if the startup fails once OnStartup was called, so it has to handle resources that OnStartup did not get to
+// set up. SetOnShutdown must be called before the microservice starts up.
 func (c *Connector) SetOnShutdown(handler service.ShutdownHandler) error {
 	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
@@ -65,11 +69,17 @@ func (c *Connector) SetOnShutdown(handler service.ShutdownHandler) error {
 	return nil
 }
 
-// Startup the microservice by connecting to the transport and activating the subscriptions.
-// The deadline on ctx, if any, bounds the time allotted to the operation, OnStartup included.
-// A startup that is still running when ctx is done fails, even if OnStartup returned without an error.
-// If startup fails, the microservice is shut down with a budget of its own of 8 seconds.
-// A microservice starts up once: once it has started, or failed to, Startup returns an error.
+/*
+Startup starts up the microservice by connecting to the messaging bus, calling OnStartup, and activating the
+subscriptions. A microservice starts up once: once it has started, or failed to, Startup returns an error.
+
+The deadline on ctx, if any, applies to the whole operation, OnStartup included. When ctx is done, so is the context of
+OnStartup, but Startup waits for OnStartup to return, even past the deadline. The startup then fails, even if OnStartup
+returned without an error. If startup fails, the microservice is shut down with a budget of its own of 8 seconds, which
+includes calling OnShutdown if OnStartup was called.
+
+In the PROD deployment, Startup fails if the connection to NATS does not use TLS.
+*/
 func (c *Connector) Startup(ctx context.Context) (err error) {
 	if !c.phase.CompareAndSwap(notStarted, startingUp) {
 		return errors.New("already started once")
@@ -311,11 +321,26 @@ func (c *Connector) refuseInsecureTransport(ctx context.Context, secure bool) er
 	return nil
 }
 
-// Shutdown the microservice by deactivating subscriptions and disconnecting from the transport.
-// The deadline on ctx, if any, bounds the time allotted to the operation: the requests in flight and the goroutines
-// launched with Go are drained on a share of it, then OnShutdown and the teardown share what's left. Steps that need
-// time are skipped once ctx is done, and steps that need none, such as disconnecting, still run.
-// Shutdown returns an error while the microservice is starting up: wait for Startup to return, or cancel its context.
+/*
+Shutdown shuts down the microservice by deactivating its subscriptions, calling OnShutdown, and disconnecting from the
+messaging bus. If OnShutdown returns an error, Shutdown completes nonetheless and then returns an error.
+
+The deadline on ctx, if any, applies to the whole operation. The requests in flight, the tickers and the goroutines
+launched with [Connector.Go] have up to half of that time to complete before their contexts are cancelled, and up to a
+quarter of it to return after that. If ctx has no deadline, these are 4 and 2 seconds. Work that ignores the
+cancellation can still be running during OnShutdown, so release resources in a way that late work fails on cleanly.
+
+OnShutdown and the teardown share what's left. Steps that need time are skipped once ctx is done, and steps that need
+none, such as disconnecting, still run. OnShutdown is called in any case, and Shutdown waits for it to return, even past
+the deadline.
+
+Shutdown does not wait for the requests on subscriptions marked sub.Manual, which take requests until OnShutdown takes
+them off with [Connector.DeactivateSubscription]. One that is still active after OnShutdown is taken off without waiting
+for its requests.
+
+Shutdown returns an error if the microservice is not started. While the microservice is starting up, wait for Startup to
+return, or cancel its context.
+*/
 func (c *Connector) Shutdown(ctx context.Context) (err error) {
 	if !c.phase.CompareAndSwap(startedUp, shuttingDown) {
 		if c.isPhase(startingUp) {
@@ -586,7 +611,7 @@ func (c *Connector) shutdownDrainBudget(ctx context.Context) time.Duration {
 	return min(max(remaining/4, minDrain), maxDrain, remaining)
 }
 
-// IsStarted indicates if the microservice has been successfully started up.
+// IsStarted reports whether the microservice has successfully started up and has not begun to shut down.
 func (c *Connector) IsStarted() bool {
 	return c.isPhase(startedUp)
 }
@@ -626,12 +651,21 @@ func (c *Connector) captureInitErr(err error) error {
 	return err
 }
 
-// Go launches a goroutine that runs f on a context carrying the actor, baggage and trace span of ctx. Its errors and
-// panics are logged. The goroutine may outlive the request that launched it, but not the start of the microservice's
-// shutdown: shutdown waits for up to half of its budget for it to complete, then cancels its context, before it calls
-// OnShutdown. Go refuses to launch once shutdown cancels its context, which includes OnShutdown. Use it for work that
-// finishes; a loop that runs for the microservice's lifetime belongs on a goroutine of its own, rooted in Lifetime and
-// stopped by OnShutdown.
+/*
+Go launches a goroutine that runs f on a context carrying the actor, baggage and trace span of ctx, but not its deadline
+or cancellation. The errors and panics of f are logged.
+
+The goroutine may outlive the request that launched it, but not the start of the microservice's shutdown: shutdown waits
+for up to half of its budget for the goroutine to complete, then cancels its context, and gives it up to a quarter of the
+budget to return before it calls OnShutdown. A goroutine that ignores the cancellation can still be running during
+OnShutdown.
+
+You can call Go from OnStartup on. Before that, and once shutdown cancels that context, which includes OnShutdown, Go
+returns an error and does not run f.
+
+Use Go for work that finishes. A loop that runs for the microservice's lifetime belongs on a goroutine of its own,
+rooted in [Connector.Lifetime] and stopped by OnShutdown.
+*/
 func (c *Connector) Go(ctx context.Context, f func(ctx context.Context) (err error)) error {
 	if !c.isPhase(startedUp, startingUp, shuttingDown) {
 		return errors.New("not started")
@@ -696,13 +730,15 @@ func (c *Connector) launch(parent context.Context, ctx context.Context, f func(c
 	}()
 }
 
-// Parallel executes multiple jobs in parallel, waits for all of them to complete,
-// and returns the first error it encounters.
-// Jobs are passed a cancelable subcontext of the parent context that is canceled when any job errors,
-// allowing the remaining jobs to abandon their work early.
-// It is a convenient pattern for calling multiple other microservices and thus amortize the network latency.
-// There is no mechanism to identify the failed jobs so this pattern isn't suited for jobs that
-// update data and require to be rolled back on failure.
+/*
+Parallel executes multiple jobs in parallel, waits for all of them to complete, and returns the first error it
+encounters. A job that panics counts as one that returns an error. Jobs are passed a cancelable subcontext of ctx that
+is canceled when any job errors, allowing the remaining jobs to abandon their work early.
+
+Use Parallel to call multiple other microservices at the same time rather than wait for them one after the other. The
+error does not identify the job that failed, so Parallel isn't suited for jobs that update data and have to be rolled
+back on failure.
+*/
 func (c *Connector) Parallel(ctx context.Context, jobs ...func(ctx context.Context) (err error)) error {
 	n := len(jobs)
 	subCtx, cancel := context.WithCancel(ctx)

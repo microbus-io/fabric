@@ -219,15 +219,26 @@ func subjectOfResponse(plane, srcHostname, hostname, id string) string {
 	return sb.String()
 }
 
-// SubjectOfRequestSub is the subject a microservice subscribes to in order to receive incoming requests for a given
-// route. The source is wildcarded, and port 0 and method "ANY" become wildcards.
+/*
+SubjectOfRequestSub returns the NATS subject that a microservice subscribes to in order to receive the requests to a
+given route, from any microservice. Port 0, method "ANY", hostname "*" and the path arguments become wildcards. It is
+meant for tools that work with NATS subjects, such as to verify permissions.
+
+The idOrLocality is empty for the requests to the hostname itself. Otherwise, it is the ID of a replica, or a locality
+prefixed by loc-, such as loc-us-west.
+*/
 func SubjectOfRequestSub(plane, port, hostname, idOrLocality, method, path string) string {
 	return subjectOf(true, plane, port, "", hostname, idOrLocality, method, path)
 }
 
-// SubjectOfRequest is the subject a microservice publishes an outgoing request to.
-// Argument order mirrors the on-wire segment order. Exposed alongside
-// SubjectOfRequestSub for cross-tool wire-format verification.
+/*
+SubjectOfRequest returns the NATS subject that a microservice publishes an outgoing request to. It is meant for tools
+that work with NATS subjects, such as to verify permissions. The arguments are in the order of the segments of the
+subject.
+
+The idOrLocality is empty for a request to the hostname itself. Otherwise, it is the ID of a replica, or a locality
+prefixed by loc-, such as loc-us-west.
+*/
 func SubjectOfRequest(plane, port, srcHostname, hostname, idOrLocality, method, path string) string {
 	return subjectOf(false, plane, port, srcHostname, hostname, idOrLocality, method, path)
 }

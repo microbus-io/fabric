@@ -48,10 +48,10 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
-// HTTPHandler extends the standard http.Handler to also return an error
+// HTTPHandler extends the standard http.Handler to also return an error.
 type HTTPHandler = sub.HTTPHandler
 
-// SubscriptionInfo is a read-only snapshot of one subscription as it appears in the connector.
+// SubscriptionInfo is a read-only snapshot of one subscription, as returned by [Connector.Subscriptions].
 type SubscriptionInfo struct {
 	Name           string
 	Description    string
@@ -59,32 +59,36 @@ type SubscriptionInfo struct {
 	Port           string
 	Method         string
 	Path           string
-	Queue          string
-	Type           string
-	RequiredClaims string
+	Queue          string // Empty if requests are not load-balanced
+	Type           string // One of the constants of the sub package, such as sub.TypeFunction
+	RequiredClaims string // Empty if no claims are required
 	Tags           []string
 	Manual         bool
 	NoTrace        bool
-	Active         bool
+	Active         bool // Whether it is on the bus
 }
 
 /*
-Subscribe subscribes a handler under a typed name. The name must be a Go-style upper-case
-identifier (e.g. "MyEndpoint2") and unique within the connector. Exactly one feature option
-([sub.Function], [sub.Web], [sub.InboundEvent], [sub.Task], [sub.Workflow]) must be supplied.
+Subscribe registers a handler of the requests to an endpoint under the given name, which must start with an upper-case
+letter, contain only letters and digits, such as "MyEndpoint2", and be unique within the microservice. Exactly one
+feature option ([sub.Function], [sub.Web], [sub.InboundEvent], [sub.Task], [sub.Workflow]) must be supplied.
+
+The subscription is activated when the microservice goes live, normally once OnStartup returns, or at once if it is live
+already. One that is marked [sub.Manual] stays inactive until you call [Connector.ActivateSubscription].
 
 Defaults filled in after options are applied:
   - Method defaults to "ANY".
   - Route defaults to ":443/my-subscription" with the port determined by the feature type
-    (443 for function/web, 417 for inbound events, 428 for tasks/graphs).
-  - Queue defaults to the connector's hostname.
+    (443 for functions and webs, 417 for inbound events, 428 for tasks and workflows).
+  - Queue defaults to the hostname of the microservice.
 
-No request may match two subscriptions of the connector, whatever their queues and whether they are active, since it
+No request may match two subscriptions of the microservice, whatever their queues and whether they are active, since it
 would reach either one at random, or both. For example, "/orders/search" overlaps with "/orders/{id}" for the same
 method, and ":0/{path...}" overlaps with the built-in endpoints on port 888.
 
-Returns an error if the name is invalid or already registered, if the option set is malformed, or if the route overlaps
-with that of another subscription.
+Subscribe returns an error if the hostname of the microservice is not set, if the handler is nil, if the name is invalid
+or already registered, if an option is invalid, if there is not exactly one feature option, or if the route overlaps with
+that of another subscription.
 */
 func (c *Connector) Subscribe(name string, handler sub.HTTPHandler, options ...sub.Option) error {
 	if c.hostname == "" {
@@ -143,11 +147,10 @@ func (c *Connector) checkSubOverlap(s *sub.Subscription) error {
 	return nil
 }
 
-// Subscriptions returns a read-only snapshot of every subscription registered with the connector,
-// in no particular order. Callers iterate the result and act on names of interest via
-// [Connector.ActivateSubscription] and [Connector.DeactivateSubscription]. Filter by any
-// combination of fields ([SubscriptionInfo.Tags], [SubscriptionInfo.Type], etc.) to express
-// "all Python tasks" or "all manual subs" without a custom query API.
+// Subscriptions returns a read-only snapshot of every subscription of the microservice, in no particular order. Once
+// the microservice starts up, these include the built-in endpoints on port 888. Filter the result by any combination of
+// fields, such as Tags or Type, to find the names of the subscriptions to pass to [Connector.ActivateSubscription] or
+// [Connector.DeactivateSubscription].
 func (c *Connector) Subscriptions() []SubscriptionInfo {
 	c.subsLock.Lock()
 	defer c.subsLock.Unlock()
@@ -195,11 +198,15 @@ func (c *Connector) ActivateAutomaticSubscriptions() (err error) {
 	return nil
 }
 
-// ActivateSubscription puts the named subscriptions on the bus, typically [sub.Manual] ones once the resource behind
-// them is ready, and waits for NATS to confirm them; a failed confirmation is logged rather than returned. A
-// subscription generated from definition.go is named by its declaration's Name, such as myapi.MyFunction.Name. Active
-// subscriptions are skipped, and no names activate nothing. It refuses once shutdown begins. Returns an error, and
-// activates nothing, if a name is not registered.
+/*
+ActivateSubscription puts the named subscriptions on the bus, typically [sub.Manual] ones once the resource behind them
+is ready. A subscription generated from definition.go is named by its declaration's Name, such as myapi.MyFunction.Name.
+Active subscriptions are skipped, and no names activate nothing. ActivateSubscription waits for NATS to confirm the
+subscriptions, but logs a failed confirmation rather than return it.
+
+You can activate subscriptions from OnStartup until shutdown begins. At any other time, ActivateSubscription returns an
+error. It also returns an error, and activates nothing, if a name is not registered.
+*/
 func (c *Connector) ActivateSubscription(names ...string) error {
 	c.subsLock.Lock()
 	// The phase is checked under the lock, which shutdown takes to take the subscriptions off
@@ -245,18 +252,19 @@ func (c *Connector) ActivateSubscription(names ...string) error {
 
 /*
 DeactivateSubscription takes the named subscriptions off the bus, leaving them registered so that
-[Connector.ActivateSubscription] can bring them back. It returns once the requests in flight on them complete, so
-that the resource behind them can be released safely, or once ctx ends, in which case it returns an error with the
-subscriptions off the bus nonetheless. It also returns an error, with the status 409, if one of them is activated
-again before that. Callers get a 404 marked undelivered while a subscription is off, and load balancing routes
-around the replica.
+[Connector.ActivateSubscription] can bring them back. It returns once the requests in flight on them complete, so that
+the resource behind them can be released safely, or once ctx ends, in which case it returns an error with the
+subscriptions off the bus nonetheless. It also returns an error, with the status 409, if one of them is activated again
+before that. While a subscription is off, load balancing routes around the replica, and unicast callers get a 404 marked
+undelivered if no other replica takes the request.
 
-In OnShutdown, take the manual subscriptions off this way before releasing what they use. The requests in flight
-then have up to half of the time left of the shutdown to complete before their contexts are canceled, as those on
-the automatic subscriptions do before OnShutdown.
+In OnShutdown, take the manual subscriptions off this way before releasing what they use. The requests in flight then
+have up to half of the time left of the shutdown to complete before their contexts are canceled, as those on the
+automatic subscriptions do before OnShutdown. If a request still does not complete, DeactivateSubscription returns an
+error.
 
-A request on one of the subscriptions must not deactivate it, since it would wait for itself. Returns an error, and
-deactivates nothing, if a name is not registered.
+A request on one of the subscriptions must not deactivate it, since it would wait for itself. DeactivateSubscription
+returns an error, and deactivates nothing, if the microservice is not started or if a name is not registered.
 */
 func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string) (err error) {
 	if !c.isPhase(startingUp, startedUp, shuttingDown) {
@@ -368,8 +376,9 @@ func (c *Connector) deactivateLeftoverSubs(ctx context.Context) error {
 	return lastErr // No trace
 }
 
-// Unsubscribe removes the subscription registered with [Connector.Subscribe] under the given name.
-// Returns an error if no subscription with that name exists.
+// Unsubscribe removes the subscription registered with [Connector.Subscribe] under the given name. It does not wait for
+// the requests in flight on the subscription to complete. To release a resource that the handler uses, call
+// [Connector.DeactivateSubscription] first. Unsubscribe returns an error if no subscription with that name exists.
 func (c *Connector) Unsubscribe(name string) error {
 	var err error
 	c.subsLock.Lock()

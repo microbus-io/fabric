@@ -33,9 +33,9 @@ import (
 	"github.com/microbus-io/fabric/pub"
 )
 
-// DefineConfig defines a property used to configure the microservice.
-// Properties must be defined before the service starts.
-// Config property names are case sensitive.
+// DefineConfig defines a property used to configure the microservice. Properties must be defined before the
+// microservice starts up. Property names are case sensitive. A name that is empty or already defined is an error, and
+// so is one that YAML reads as null.
 func (c *Connector) DefineConfig(name string, options ...cfg.Option) error {
 	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
@@ -57,10 +57,17 @@ func (c *Connector) DefineConfig(name string, options ...cfg.Option) error {
 	return nil
 }
 
-// Config returns the value of a previously defined property.
-// The value of the property is available after the microservice has started
-// after being obtained from the configurator microservice.
-// Config property names are case sensitive.
+/*
+Config returns the value of a configuration property, or an empty string if the property is not defined. Property names
+are case sensitive.
+
+By the time OnStartup is called, the value has been obtained from the configurator microservice. If the configurator has
+none, it is the value in the config.yaml or config.local.yaml that applies to the working directory, or else the default
+value of the property. It can change later when the configs are refreshed.
+
+Before the microservice starts up, and in the TESTING deployment, it is the default value unless [Connector.SetConfig]
+set another.
+*/
 func (c *Connector) Config(name string) (value string) {
 	c.configLock.Lock()
 	config, ok := c.configs[name]
@@ -71,10 +78,18 @@ func (c *Connector) Config(name string) (value string) {
 	return value
 }
 
-// SetConfig sets the value of a previously defined configuration property.
-// This action is restricted to the TESTING deployment in which the fetching of values from the configurator is disabled.
-// Before startup, when the deployment may not be known yet, the call is accepted, and Startup fails outside TESTING.
-// It may not be called from a config's callback. Config property names are case sensitive.
+/*
+SetConfig sets the value of a previously defined configuration property. This action is restricted to the TESTING
+deployment, in which the fetching of values from the configurator is disabled. Before startup, when the deployment may
+not be known yet, the call is accepted, and Startup fails outside TESTING.
+
+The value is converted to a string. A value that does not pass the validation of the property is an error, and the
+property keeps its current value. Once the microservice has started up, a change of the value calls the OnChanged
+callback of the property. If the callback fails, SetConfig returns its error, but the property keeps the new value.
+
+SetConfig may not be called from a config's callback, and returns an error while one is running. Property names are case
+sensitive.
+*/
 func (c *Connector) SetConfig(name string, value any) error {
 	if !c.isPhase(notStarted) && c.deployment != TESTING {
 		return errors.New("setting value of config property '%s' is not allowed outside %s deployment", name, TESTING)
@@ -126,9 +141,18 @@ func (c *Connector) SetConfig(name string, value any) error {
 	return nil
 }
 
-// ResetConfig resets the value of a previously defined configuration property to its default value.
-// It is restricted as SetConfig is.
-// Config property names are case sensitive.
+/*
+ResetConfig resets a previously defined configuration property to its default value. This action is restricted to the
+TESTING deployment. Before startup, when the deployment may not be known yet, the call is accepted, and Startup fails
+outside TESTING.
+
+A default that does not pass the validation of the property, as when a required property has none, is an error, and the
+property keeps its current value. Once the microservice has started up, a change of the value calls the OnChanged
+callback of the property. If the callback fails, ResetConfig returns its error, but the property keeps the default.
+
+ResetConfig may not be called from a config's callback, and returns an error while one is running.
+Property names are case sensitive.
+*/
 func (c *Connector) ResetConfig(name string) error {
 	c.configLock.Lock()
 	config, ok := c.configs[name]

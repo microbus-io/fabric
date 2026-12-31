@@ -37,7 +37,9 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// SetResFS initialized the connector to load resource files from an arbitrary FS.
+// SetResFS sets the file system from which the microservice loads its resource files. The generated code of a
+// microservice sets it to the embedded resources directory. If it is not set, it is the working directory. SetResFS must
+// be called before the microservice starts up. A file system with a malformed text.yaml is an error.
 func (c *Connector) SetResFS(resFileSys fs.FS) error {
 	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
@@ -50,25 +52,26 @@ func (c *Connector) SetResFS(resFileSys fs.FS) error {
 	return nil
 }
 
-// SetResFSDir initialized the connector to load resource files from a directory.
+// SetResFSDir sets the directory from which the microservice loads its resource files, in place of the resources directory
+// that the generated code of a microservice embeds. It must be called before the microservice starts up. A directory with
+// a malformed text.yaml is an error.
 func (c *Connector) SetResFSDir(directoryPath string) error {
 	err := c.SetResFS(os.DirFS(directoryPath))
 	return errors.Trace(err)
 }
 
-// ResFS returns the FS associated with the connector.
+// ResFS returns the file system from which the microservice loads its resource files.
 func (c *Connector) ResFS() fs.FS {
 	return c.resourcesFS
 }
 
-// ReadResFile returns the content of a resource file.
+// ReadResFile returns the content of a resource file. If there is no such file, the error matches [fs.ErrNotExist].
 func (c *Connector) ReadResFile(name string) ([]byte, error) {
 	b, err := fs.ReadFile(c.resourcesFS, name)
 	return b, errors.Trace(err)
 }
 
-// MustReadResFile returns the content of a resource file, or nil if not found.
-// It panics if the resource file is not found.
+// MustReadResFile returns the content of a resource file. It panics if the file cannot be read.
 func (c *Connector) MustReadResFile(name string) []byte {
 	b, err := fs.ReadFile(c.resourcesFS, name)
 	if err != nil {
@@ -77,14 +80,14 @@ func (c *Connector) MustReadResFile(name string) []byte {
 	return b
 }
 
-// ReadResTextFile returns the content of a resource file as a string.
+// ReadResTextFile returns the content of a resource file as a string. If there is no such file, the error matches
+// [fs.ErrNotExist].
 func (c *Connector) ReadResTextFile(name string) (string, error) {
 	b, err := fs.ReadFile(c.resourcesFS, name)
 	return string(b), errors.Trace(err)
 }
 
-// MustReadResTextFile returns the content of a resource file as a string, or "" if not found.
-// It panics if the resource file is not found.
+// MustReadResTextFile returns the content of a resource file as a string. It panics if the file cannot be read.
 func (c *Connector) MustReadResTextFile(name string) string {
 	b, err := fs.ReadFile(c.resourcesFS, name)
 	if err != nil {
@@ -93,7 +96,15 @@ func (c *Connector) MustReadResTextFile(name string) string {
 	return string(b)
 }
 
-// ServeResFile serves the content of a resources file as a response to a web request.
+/*
+ServeResFile serves the content of a resource file as a response to a web request. If the file cannot be read, it
+returns an error with the status code 404.
+
+The Content-Type is detected from the content of the file unless you set the header first. Set it for formats that
+are not detected, such as CSS, JavaScript, JSON and SVG. The browser may cache the response for an hour,
+and for another hour while it revalidates it, unless you set the Cache-Control header first. It carries an ETag, and a
+request whose If-None-Match header matches it gets a 304 without the content.
+*/
 func (c *Connector) ServeResFile(name string, w http.ResponseWriter, r *http.Request) error {
 	b, err := fs.ReadFile(c.resourcesFS, name)
 	if err != nil {
@@ -124,15 +135,19 @@ func (c *Connector) ServeResFile(name string, w http.ResponseWriter, r *http.Req
 	return nil
 }
 
-// WriteResTemplate parses the resource file as a template, executes it given the data, writing the result to the writer.
-//
-// The template is assumed to be a text template unless the file name ends in .html, in which case it is processed as an HTML template.
-// {{ var | attr }}, {{ var | url }}, {{ var | css }} or {{ var | safe }} may be used to prevent the escaping of a variable in an HTML template.
-// These map to [htmltemplate.HTMLAttr], [htmltemplate.URL], [htmltemplate.CSS] and [htmltemplate.HTML] respectively.
-// Use of these types presents a security risk.
-//
-// This method does not support customizing execution with a func map or changing the delimiters.
-// If either is required, use the standard library pattern instead.
+/*
+WriteResTemplate parses the resource file as a template, and executes it given the data, writing the result to the
+writer.
+
+The template is assumed to be a text template unless the file name ends in .html, in which case it is processed as an
+HTML template. In an HTML template, {{ .Var | attr }}, {{ .Var | url }}, {{ .Var | css }} or {{ .Var | safe }} prevents
+the escaping of Var, a string field or map key of the data. These map to [html/template.HTMLAttr], [html/template.URL],
+[html/template.CSS] and [html/template.HTML] respectively. Their use presents a security risk, so use them only for
+content that you trust.
+
+This method does not support customizing execution with a func map or changing the delimiters. If either is required,
+use the standard library pattern instead.
+*/
 func (c *Connector) WriteResTemplate(w io.Writer, name string, data any) (err error) {
 	templateFile, err := fs.ReadFile(c.resourcesFS, name)
 	if err != nil {
@@ -201,19 +216,21 @@ func (c *Connector) initStringBundle() error {
 }
 
 /*
-LoadResString returns a localized string from the string bundle best matched to the locale of the context.
-The string bundle is a YAML file that must be loadable from the service's resource FS with the name text.yaml.
-The YAML should map a string key to its localized values on a per language basis:
+LoadResString returns a localized string from the string bundle, best matched to the locale of the context, which is
+that of the Accept-Language header of the request. The string bundle is a YAML file that must be loadable from the
+resource files of the microservice with the name text.yaml. The YAML should map a string key to its localized values on
+a per language basis:
 
 	Localized:
 	  en: Localized
-	  en-UK: Localised
+	  en-GB: Localised
 	  fr: Localisée
 	  it: Localizzato
 	  default: Localized
 
-If a default is not explicitly provided, English (en) is used as the fallback language.
-String keys and ISO 639 language codes are case sensitive.
+If no language matches, the default is used, or if there is none, English: en, or else en-US. A string that has none of
+these is returned empty, without an error. A string key that is not in the bundle is an error, and so is a missing
+bundle. String keys and ISO 639 language codes are case sensitive.
 */
 func (c *Connector) LoadResString(ctx context.Context, stringKey string) (value string, err error) {
 	if c.stringBundle == nil {
@@ -272,7 +289,8 @@ func (c *Connector) LoadResString(ctx context.Context, stringKey string) (value 
 	return result, nil
 }
 
-// MustLoadResString returns a string from the string bundle. It panics if the string is not found.
+// MustLoadResString returns a string from the string bundle text.yaml, best matched to the locale of the context. It
+// panics if the string key or the string bundle is not found.
 func (c *Connector) MustLoadResString(ctx context.Context, stringKey string) string {
 	s, err := c.LoadResString(ctx, stringKey)
 	if err != nil {
@@ -281,7 +299,8 @@ func (c *Connector) MustLoadResString(ctx context.Context, stringKey string) str
 	return s
 }
 
-// LoadResStrings returns all strings from the string bundle best matched to the locale in the context.
+// LoadResStrings returns all strings from the string bundle text.yaml by their keys, best matched to the locale of the
+// context. It returns an error if the string bundle is not found.
 func (c *Connector) LoadResStrings(ctx context.Context) (valuesByStringKey map[string]string, err error) {
 	if c.stringBundle == nil {
 		return nil, errors.New("string bundle text.yaml not found in resource FS")
@@ -296,7 +315,8 @@ func (c *Connector) LoadResStrings(ctx context.Context) (valuesByStringKey map[s
 	return valuesByStringKey, nil
 }
 
-// MustLoadResStrings returns all strings from from the string bundle. It panics if the string bundle is not found.
+// MustLoadResStrings returns all strings from the string bundle text.yaml by their keys, best matched to the locale of
+// the context. It panics if the string bundle is not found.
 func (c *Connector) MustLoadResStrings(ctx context.Context) (valuesByStringKey map[string]string) {
 	m, err := c.LoadResStrings(ctx)
 	if err != nil {

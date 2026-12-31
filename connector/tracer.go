@@ -120,12 +120,13 @@ func (c *Connector) termTracer(ctx context.Context) (err error) {
 	return nil
 }
 
-// StartSpan creates a tracing span and a context containing the newly-created span.
-// If the context provided already contains asSpan then the newly-created
-// span will be a child of that span, otherwise it will be a root span.
-//
-// Any Span that is created must also be ended. This is the responsibility of the user.
-// Implementations of this API may leak memory or other resources if spans are not ended.
+/*
+StartSpan creates a tracing span and a context containing the newly-created span. If ctx already contains a span, the
+new span is its child, otherwise it is a root span. If tracing is not configured, the methods of the returned span do
+nothing.
+
+You must end the span with its End method, or it may leak memory or other resources.
+*/
 func (c *Connector) StartSpan(ctx context.Context, spanName string, opts ...trc.Option) (context.Context, trc.Span) {
 	tracer := c.tracer.Load()
 	if tracer != nil {
@@ -140,14 +141,15 @@ func (c *Connector) StartSpan(ctx context.Context, spanName string, opts ...trc.
 	}
 }
 
-// Span returns the tracing span stored in the context.
+// Span returns the tracing span stored in the context. If there is none, the methods of the returned span do nothing.
 func (c *Connector) Span(ctx context.Context) trc.Span {
 	span := trace.SpanFromContext(ctx)
 	return trc.NewSpan(span)
 }
 
-// TracerProvider returns the OpenTelemetry tracer provider of the microservice, or a no-op provider when tracing is
-// not configured. Use it to instrument third-party libraries against the same pipeline and resource as the framework.
+// TracerProvider returns the OpenTelemetry tracer provider of the microservice, or a no-op provider when tracing is not
+// configured. Use it to instrument third-party libraries against the same pipeline and resource as the framework. Call
+// it in OnStartup or later, since it returns a no-op provider before the microservice starts up.
 func (c *Connector) TracerProvider() trace.TracerProvider {
 	provider := c.traceProvider.Load()
 	if provider == nil {
@@ -156,7 +158,16 @@ func (c *Connector) TracerProvider() trace.TracerProvider {
 	return provider
 }
 
-// ForceTrace forces the trace containing the span to be exported
+/*
+ForceTrace exports the trace that contains the span of ctx, and asks the other microservices to export the spans of it
+that they still hold. It has an effect only in the PROD deployment, in which a trace is otherwise exported only on
+certain errors, such as when an endpoint fails with a 5xx other than 503. Other deployments export every trace.
+
+The trace can be incomplete. The other microservices are asked on a best effort basis, and each one holds only a limited
+number of its recent spans. A span of the trace that ends after the call is normally exported if it ends within about 20
+seconds of the last time that its microservice was asked to export any trace. Call ForceTrace as the operation of
+interest ends, when most of its spans are still held.
+*/
 func (c *Connector) ForceTrace(ctx context.Context) {
 	if c.traceProcessor != nil {
 		traceID := c.Span(ctx).TraceID()

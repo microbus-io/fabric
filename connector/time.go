@@ -36,9 +36,19 @@ type tickerCallback struct {
 	Done     chan bool
 }
 
-// StartTicker initiates a recurring job at a set interval.
-// Tickers do not run when the connector is running in the TESTING deployment environment.
-// Ticker names are case sensitive.
+/*
+StartTicker starts a recurring job that calls the handler at a set interval, the first time one interval after the
+ticker starts. If the microservice has not started up yet, the ticker starts once it has. Tickers do not run in the
+TESTING deployment.
+
+If the handler runs for longer than the interval, the iterations that it overlaps are skipped. An error of the handler
+is logged, and the ticker goes on. When the microservice shuts down, it waits for up to half of its shutdown budget for
+a running handler to complete, then cancels the context of the handler. A handler that ignores the cancellation can
+still be running during OnShutdown.
+
+Ticker names are case sensitive. A name that is empty or already in use is an error, and so is an interval of zero or
+less. A nil handler starts no ticker.
+*/
 func (c *Connector) StartTicker(name string, interval time.Duration, handler service.TickerHandler) error {
 	if name == "" {
 		return c.captureInitErr(errors.New("ticker name is required"))
@@ -69,8 +79,8 @@ func (c *Connector) StartTicker(name string, interval time.Duration, handler ser
 	return nil
 }
 
-// StopTicker stops a running ticker.
-// Ticker names are case sensitive.
+// StopTicker stops a ticker, after which its name can be used again. It does not interrupt the handler if it is
+// running, nor wait for it to return. Ticker names are case sensitive, and a name that is not in use is an error.
 func (c *Connector) StopTicker(name string) error {
 	c.tickersLock.Lock()
 	defer c.tickersLock.Unlock()
