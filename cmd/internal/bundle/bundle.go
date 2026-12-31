@@ -412,22 +412,49 @@ func (a *analyzer) ignoredFiles(p *goPackage) {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(p.Dir, name), nil, parser.ImportsOnly|parser.ParseComments)
+		f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(p.Dir, name), nil, parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil || f.Name.Name != p.Name {
 			continue
 		}
 		if isIgnoreTag(f) {
 			continue // A program of its own, such as a generator
 		}
+		mayCall := requestsByName(f)
 		for _, spec := range f.Imports {
 			path, _ := strconv.Unquote(spec.Path.Value)
 			isMain := a.modulePath != "" && (path == a.modulePath || strings.HasPrefix(path, a.modulePath+"/"))
-			if strings.HasPrefix(path, frameworkModule+"/") || strings.HasSuffix(path, "api") || isMain {
-				a.warn(at(a.fileName(filepath.Join(p.Dir, name)), "the build leaves this file out, so the calls that it makes, and the microservices that it creates, get no credentials; run with the GOOS, GOARCH and build tags of the deployment"))
-				break
-			}
+			mayCall = mayCall || strings.HasPrefix(path, frameworkModule+"/") || strings.HasSuffix(path, "api") || isMain
+		}
+		if mayCall {
+			a.warn(at(a.fileName(filepath.Join(p.Dir, name)), "the build leaves this file out, so the calls that it makes, and the microservices that it creates, get no credentials; run with the GOOS, GOARCH and build tags of the deployment"))
 		}
 	}
+}
+
+// requestsByName reports whether a file, whose types are not known, has a call with the form of a request of a
+// microservice that needs no import: x.GET(ctx, url), x.POST(ctx, url, body), or x.Request or x.Publish with options that
+// are spread.
+func requestsByName(f *ast.File) bool {
+	found := false
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return !found
+		}
+		sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+		if ok {
+			switch sel.Sel.Name {
+			case "GET":
+				found = found || len(call.Args) == 2
+			case "POST":
+				found = found || len(call.Args) == 3
+			case "Request", "Publish":
+				found = found || call.Ellipsis.IsValid()
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 // isIgnoreTag reports whether the build constraint of a file is "ignore".

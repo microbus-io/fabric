@@ -84,8 +84,9 @@ compiler checks: a declaration of an endpoint that is renamed or removed then fa
   `pub.Grant` or `pub.GrantURL`.
 - **The code does not show the microservice that makes a call, or that is given to a shared function:** take the microservice
   by its type there, or pass it as a parameter from code that does.
-- **A shared function used as a value, or a method that can be called through an interface:** call it directly with the
-  microservice.
+- **A shared function used as a value:** call it directly with the microservice.
+- **A method that can be called through an interface:** have the type of the method keep the microservice by its type,
+  in a field, rather than take it as an argument of the method.
 - **A client that is not called in the expression that creates it:** call it there. Otherwise every endpoint of its microservice
   is permitted, other than those on port `:666`.
 - **A call to the trust root port through a parameter:** make it in a function that takes the microservice by its type. Confirm

@@ -132,11 +132,12 @@ type site struct {
 
 // keptClient is a client that is not called in the expression that creates it.
 type keptClient struct {
-	fc   *funcCtx
-	api  *apiPackage
-	ctor string
-	src  source
-	pos  string
+	fc      *funcCtx
+	api     *apiPackage
+	ctor    string
+	src     source
+	forHost string // the ForHost that it is created with: empty if none, or * if it is not a literal
+	pos     string
 }
 
 // funcCtx is a function of the code.
@@ -238,7 +239,7 @@ func (a *analyzer) funcCtx(cp *checkedPackage, d *ast.FuncDecl, fn *types.Func) 
 			fc.recv = v
 		}
 	}
-	fc.optVars = a.optionVars(cp.info, d.Type, d.Body)
+	fc.optVars = a.optionVars(cp.info, d, d.Body)
 	return fc
 }
 
@@ -257,15 +258,15 @@ func (a *analyzer) walk(fc *funcCtx, root ast.Node) {
 		case *ast.Ident:
 			a.ident(fc, x, stack)
 		case *ast.AssignStmt:
-			if len(x.Lhs) == len(x.Rhs) {
-				for i, lhs := range x.Lhs {
-					sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr)
-					if ok {
-						field, _ := fc.pkg.info.Uses[sel.Sel].(*types.Var)
-						a.storeUnread(fc, field, x.Rhs[i])
-					}
+			for i, lhs := range x.Lhs {
+				if len(x.Lhs) == len(x.Rhs) {
+					a.storeUnread(fc, storedIn(fc.pkg.info, lhs), x.Rhs[i], fc.pkg.info.TypeOf(x.Rhs[i]))
+				} else if results, ok := fc.pkg.info.TypeOf(x.Rhs[0]).(*types.Tuple); ok && i < results.Len() {
+					a.storeUnread(fc, storedIn(fc.pkg.info, lhs), x.Rhs[0], results.At(i).Type())
 				}
 			}
+		case *ast.SendStmt:
+			a.storeUnread(fc, storedIn(fc.pkg.info, x.Chan), x.Value, fc.pkg.info.TypeOf(x.Value))
 		case *ast.CompositeLit:
 			a.literalUnread(fc, x)
 		}
@@ -283,14 +284,35 @@ func (a *analyzer) isUnread(pkg *types.Package) bool {
 	return !a.checked[pkg.Path()] && p != nil && !p.Standard && !strings.HasPrefix(pkg.Path(), frameworkModule+"/")
 }
 
-// storeUnread warns of a microservice that the code stores in a field of a package that is not read, which can make
-// requests with it.
-func (a *analyzer) storeUnread(fc *funcCtx, field *types.Var, value ast.Expr) {
-	if field == nil || !field.IsField() || !a.isUnread(field.Pkg()) {
+// storedIn returns the variable or the field that an expression on the left side of an assignment stores a value in,
+// possibly as an element of it, or nil.
+func storedIn(info *types.Info, e ast.Expr) *types.Var {
+	for {
+		switch x := ast.Unparen(e).(type) {
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.StarExpr:
+			e = x.X
+		case *ast.SelectorExpr:
+			v, _ := info.Uses[x.Sel].(*types.Var)
+			return v
+		case *ast.Ident:
+			v, _ := info.Uses[x].(*types.Var)
+			return v
+		default:
+			return nil
+		}
+	}
+}
+
+// storeUnread warns of a microservice, of a type, that the code stores in a variable or a field of a package that is not
+// read, which can make requests with it.
+func (a *analyzer) storeUnread(fc *funcCtx, v *types.Var, value ast.Expr, valueType types.Type) {
+	if v == nil || !a.isUnread(v.Pkg()) {
 		return
 	}
-	if a.carriesBus(fc.pkg.info.TypeOf(value)) && canRequest(field.Type()) {
-		a.warn(at(a.pos(value), "the requests that %s.%s makes with the microservice that it holds get no grant, because its package is not read; "+adviceProject, field.Pkg().Name(), field.Name()))
+	if a.carriesBus(valueType) && canRequest(v.Type()) {
+		a.warn(at(a.pos(value), "the requests that %s.%s makes with the microservice that it holds get no grant, because its package is not read; "+adviceProject, v.Pkg().Name(), v.Name()))
 	}
 }
 
@@ -309,10 +331,10 @@ func (a *analyzer) literalUnread(fc *funcCtx, lit *ast.CompositeLit) {
 			key, ok := kv.Key.(*ast.Ident)
 			if ok {
 				field, _ := fc.pkg.info.Uses[key].(*types.Var)
-				a.storeUnread(fc, field, kv.Value)
+				a.storeUnread(fc, field, kv.Value, fc.pkg.info.TypeOf(kv.Value))
 			}
 		} else if i < st.NumFields() {
-			a.storeUnread(fc, st.Field(i), elt)
+			a.storeUnread(fc, st.Field(i), elt, fc.pkg.info.TypeOf(elt))
 		}
 	}
 }
@@ -385,11 +407,43 @@ func (a *analyzer) unread(fc *funcCtx, call *ast.CallExpr, args []ast.Expr, fn *
 	}
 }
 
-// carriesBus reports whether a value of a type is a microservice, or what makes requests of one.
-func (a *analyzer) carriesBus(t types.Type) bool {
-	if t == nil {
-		return false
+// heldTypes returns a type and those of the values that one of it leads to: the elements of a list, a map or a channel,
+// what a pointer points to, and the results of a function.
+func heldTypes(t types.Type) (held []types.Type) {
+	var find func(t types.Type, depth int)
+	find = func(t types.Type, depth int) {
+		if t == nil || depth > 4 {
+			return
+		}
+		held = append(held, t)
+		switch x := types.Unalias(t).Underlying().(type) {
+		case *types.Pointer:
+			find(x.Elem(), depth+1)
+		case *types.Slice:
+			find(x.Elem(), depth+1)
+		case *types.Array:
+			find(x.Elem(), depth+1)
+		case *types.Map:
+			find(x.Elem(), depth+1)
+		case *types.Chan:
+			find(x.Elem(), depth+1)
+		case *types.Signature:
+			for i := range x.Results().Len() {
+				find(x.Results().At(i).Type(), depth+1)
+			}
+		}
 	}
+	find(t, 0)
+	return held
+}
+
+// carriesBus reports whether a value of a type is a microservice, or what makes requests of one, or holds or returns one.
+func (a *analyzer) carriesBus(t types.Type) bool {
+	return slices.ContainsFunc(heldTypes(t), makesRequests)
+}
+
+// makesRequests reports whether a type has a method that makes a request.
+func makesRequests(t types.Type) bool {
 	for _, typ := range []types.Type{t, types.NewPointer(t)} {
 		methods := types.NewMethodSet(typ)
 		for i := range methods.Len() {
@@ -402,9 +456,14 @@ func (a *analyzer) carriesBus(t types.Type) bool {
 	return false
 }
 
-// canRequest reports whether a parameter of a type can make requests: an interface or a type parameter with a method
-// that makes a request.
+// canRequest reports whether what is given or stored as a type can make requests: an interface or a type parameter with a
+// method that makes a request, or what holds or returns one.
 func canRequest(t types.Type) bool {
+	return slices.ContainsFunc(heldTypes(t), isRequester)
+}
+
+// isRequester reports whether a type is an interface or a type parameter with a method that makes a request.
+func isRequester(t types.Type) bool {
 	t = types.Unalias(t)
 	if tp, ok := t.(*types.TypeParam); ok {
 		t = tp.Constraint()
@@ -442,7 +501,14 @@ func (a *analyzer) ident(fc *funcCtx, id *ast.Ident, stack []ast.Node) {
 	if fn.Name() == "NewService" && sig.Recv() == nil && a.roots[pkgPath(fn)] != nil {
 		a.serviceUses = append(a.serviceUses, serviceUse{svc: a.roots[pkgPath(fn)], holder: fc.key})
 	}
-	if isCalled(stack) || sig.Recv() != nil && a.clientType(sig.Recv().Type()) != "" {
+	if isCalled(stack) {
+		return
+	}
+	if sig.Recv() != nil && a.clientType(sig.Recv().Type()) != "" {
+		sel, ok := nodeAt(stack, len(stack)-2).(*ast.SelectorExpr)
+		if fn.Name() == "ForHost" && ok && !a.isChain(fc.pkg.info, sel.X) {
+			a.looseForHost = true // The method value sets the host of a client that is not created here
+		}
 		return
 	}
 	if requestMethod(fn) != "" || isSubscribeMethod(fn) {
@@ -483,7 +549,7 @@ func (a *analyzer) chain(fc *funcCtx, call *ast.CallExpr, stack []ast.Node, api 
 		j := up(stack, i)
 		sel, ok := nodeAt(stack, j).(*ast.SelectorExpr)
 		if !ok {
-			a.kept = append(a.kept, &keptClient{fc: fc, api: api, ctor: ctor, src: src, pos: a.pos(call)})
+			a.kept = append(a.kept, &keptClient{fc: fc, api: api, ctor: ctor, src: src, forHost: forHost, pos: a.pos(call)})
 			return
 		}
 		k := up(stack, j)
@@ -492,7 +558,10 @@ func (a *analyzer) chain(fc *funcCtx, call *ast.CallExpr, stack []ast.Node, api 
 		switch sel.Sel.Name {
 		case "ForHost", "WithOptions":
 			if !called {
-				a.kept = append(a.kept, &keptClient{fc: fc, api: api, ctor: ctor, src: src, pos: a.pos(call)})
+				if sel.Sel.Name == "ForHost" {
+					forHost = "*" // Whatever the method value is called with
+				}
+				a.kept = append(a.kept, &keptClient{fc: fc, api: api, ctor: ctor, src: src, forHost: forHost, pos: a.pos(call)})
 				return
 			}
 			if sel.Sel.Name == "ForHost" && len(outer.Args) == 1 {
@@ -531,8 +600,9 @@ func (a *analyzer) chain(fc *funcCtx, call *ast.CallExpr, stack []ast.Node, api 
 		results := fn.Type().(*types.Signature).Results()
 		for i := range results.Len() {
 			if a.clientType(results.At(i).Type()) != "" {
-				// The client that it returns is kept, as one that is not called where it is created
-				a.kept = append(a.kept, &keptClient{fc: fc, api: api, ctor: ctor, src: src, pos: pos})
+				// The client that it returns is kept, as one that is not called where it is created, and the method can
+				// have set its host
+				a.kept = append(a.kept, &keptClient{fc: fc, api: api, ctor: ctor, src: src, forHost: "*", pos: pos})
 				break
 			}
 		}
@@ -653,16 +723,21 @@ func (a *analyzer) isChain(info *types.Info, e ast.Expr) bool {
 }
 
 // expandKept grants each client that is not called in the expression that creates it every endpoint, or event, that
-// its package declares, other than on the trust root port, and on any host if the code sets the host of a client that
-// it does not create there.
+// its package declares, other than on the trust root port, on the host that it is created with, or on any host if the code
+// sets the host of a client that it does not create there.
 func (a *analyzer) expandKept() {
 	for _, k := range a.kept {
 		if k.ctor == "NewSubgraph" {
 			continue
 		}
-		forHost, where := "", k.api.hostname
+		forHost, where := k.forHost, k.api.hostname
 		if a.looseForHost {
-			forHost, where = "*", "any hostname"
+			forHost = "*"
+		}
+		if forHost == "*" {
+			where = "any hostname"
+		} else if forHost != "" {
+			where = forHost
 		}
 		what, kind := "endpoint", Publish
 		kinds := []string{"Function", "Web"}
@@ -698,6 +773,7 @@ func (a *analyzer) expandKept() {
 		if len(excluded) > 0 {
 			warning += ", except on the trust root port: " + strings.Join(excluded, ", ")
 		}
+		warning += "; call it there"
 		for _, c := range calls {
 			a.act(k.fc, &action{src: k.src, call: c, warning: warning})
 		}
@@ -795,7 +871,7 @@ func (a *analyzer) subscribe(fc *funcCtx, call *ast.CallExpr) {
 	}
 	if !inSight {
 		x.call = Call{Pos: pos}
-		x.warning = at(pos, "granting nothing for this subscription beyond the microservice's own hostname, because its route is not a literal")
+		x.warning = at(pos, "granting nothing for this subscription beyond the microservice's own hostname, because its route is not a literal; write the route as a literal")
 	}
 	a.act(fc, x)
 }
@@ -951,7 +1027,7 @@ func (a *analyzer) resolve(services []*Service) {
 	}
 
 	// A function whose calls are made by its callers must have callers that the code shows
-	interfaces := a.interfaces()
+	interfaces, embedding := a.interfaces(), a.embedding()
 	for _, key := range slices.Sorted(maps.Keys(a.summaries)) {
 		if len(a.summaries[key]) == 0 {
 			continue
@@ -970,13 +1046,52 @@ func (a *analyzer) resolve(services []*Service) {
 		if recvVar == nil || a.clientType(recvVar.Type()) != "" {
 			continue
 		}
+		holders := append([]types.Type{recvVar.Type()}, embedding[key]...)
 		for _, iface := range interfaces {
-			if implementsByName(recvVar.Type(), iface.iface, fn.Name()) {
-				a.warn(at(a.pos(fn), "the calls that %s makes with the microservice that it is given may be refused, because it can be called through %s, so its callers cannot be found", name, iface.name))
+			if slices.ContainsFunc(holders, func(t types.Type) bool { return implementsByName(t, iface.iface, fn.Name()) }) {
+				a.warn(at(a.pos(fn), "the calls that %s makes with the microservice that it is given may be refused, because it can be called through %s, so its callers cannot be found; keep the microservice by its type in what has the method, rather than give it to the method", name, iface.name))
 				break
 			}
 		}
 	}
+}
+
+// embedding returns the types of the code that have a method by way of a field that they embed, by the key of the method.
+func (a *analyzer) embedding() map[string][]types.Type {
+	out := map[string][]types.Type{}
+	add := func(t types.Type) {
+		st, ok := t.Underlying().(*types.Struct)
+		if !ok {
+			return
+		}
+		embeds := false
+		for i := range st.NumFields() {
+			embeds = embeds || st.Field(i).Embedded()
+		}
+		if !embeds {
+			return
+		}
+		methods := types.NewMethodSet(types.NewPointer(t))
+		for i := range methods.Len() {
+			if len(methods.At(i).Index()) > 1 {
+				fn := methods.At(i).Obj().(*types.Func)
+				out[funcKey(fn)] = append(out[funcKey(fn)], t)
+			}
+		}
+	}
+	for _, cp := range a.pkgs {
+		for _, obj := range cp.info.Defs {
+			if tn, ok := obj.(*types.TypeName); ok && !tn.IsAlias() {
+				add(tn.Type())
+			}
+		}
+		for e, tv := range cp.info.Types {
+			if _, ok := e.(*ast.StructType); ok {
+				add(tv.Type)
+			}
+		}
+	}
+	return out
 }
 
 // discover finds the microservices of the application: those whose NewService the code that it can run uses. The code

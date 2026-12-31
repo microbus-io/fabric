@@ -237,8 +237,8 @@ func (o *pubOptions) calls(pos string, name string) (calls []Call, warning strin
 // forms that no other code can change: declared with a literal of options, or with none, added to by an append that is
 // assigned back to it, and spread into a request or into pub.Options, directly or through append. A grant in the literal
 // applies to every request with the options, and one that an append adds may not. Any other use puts the options out of
-// sight, and so does a parameter.
-func (a *analyzer) optionVars(info *types.Info, ft *ast.FuncType, body ast.Node) map[*types.Var]*pubOptions {
+// sight, and so do a parameter, a receiver, and a variable declared in another way, such as by a type switch.
+func (a *analyzer) optionVars(info *types.Info, d *ast.FuncDecl, body ast.Node) map[*types.Var]*pubOptions {
 	optionVar := func(obj types.Object) *types.Var {
 		v, ok := obj.(*types.Var)
 		if ok && isPubOptions(v.Type()) {
@@ -267,8 +267,11 @@ func (a *analyzer) optionVars(info *types.Info, ft *ast.FuncType, body ast.Node)
 	declared := map[*types.Var]*pubOptions{}
 	appended := map[*types.Var]*pubOptions{}
 	outOfSight := map[*types.Var]bool{}
-	params := func(ft *ast.FuncType) {
-		for _, field := range ft.Params.List {
+	params := func(fields *ast.FieldList) {
+		if fields == nil {
+			return
+		}
+		for _, field := range fields.List {
 			for _, name := range field.Names {
 				if v := optionVar(info.Defs[name]); v != nil {
 					outOfSight[v] = true
@@ -276,8 +279,18 @@ func (a *analyzer) optionVars(info *types.Info, ft *ast.FuncType, body ast.Node)
 			}
 		}
 	}
-	if ft != nil {
-		params(ft)
+	if d != nil {
+		params(d.Recv)
+		params(d.Type.Params)
+		if d.Type.Results != nil {
+			for _, field := range d.Type.Results.List {
+				for _, name := range field.Names {
+					if v := optionVar(info.Defs[name]); v != nil {
+						declared[v] = &pubOptions{} // A named result starts with no options
+					}
+				}
+			}
+		}
 	}
 	var stack []ast.Node
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -288,7 +301,7 @@ func (a *analyzer) optionVars(info *types.Info, ft *ast.FuncType, body ast.Node)
 		stack = append(stack, n)
 		switch x := n.(type) {
 		case *ast.FuncLit:
-			params(x.Type)
+			params(x.Type.Params)
 		case *ast.Ident:
 			if v := optionVar(info.Defs[x]); v != nil {
 				value, ok := declaredValue(stack)
@@ -332,7 +345,7 @@ func (a *analyzer) optionVars(info *types.Info, ft *ast.FuncType, body ast.Node)
 			continue
 		}
 		if vars[v] == nil {
-			vars[v] = &pubOptions{}
+			vars[v] = &pubOptions{outOfSight: true}
 		}
 		vars[v].mayGrant = vars[v].mayGrant || len(o.grants) > 0
 		o.grants = nil

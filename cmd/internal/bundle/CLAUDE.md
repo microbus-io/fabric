@@ -7,6 +7,11 @@ permissions, and `cmd/gentopology` into the edges of its diagram.
 The rule it must keep: a call is granted to the microservice that makes it, or it gives a warning. A grant that is missing
 shows only in production, as a `404` `undelivered`.
 
+Read the common forms of a call, and for any other give a warning that says how to write the call in one of them. Do not
+extend the analysis to follow a rare form exactly: each one has more behind it, and a wrong guess grants a call to the
+wrong microservice. A form so rare that it needs no warning, such as a microservice given to a dependency as the key of
+a map, or a method that only an instance of a generic type gives to an interface, is left out.
+
 ## How the application is read
 
 `go list -export -deps` lists every package that is built into the application, with its compiled form, for the system and
@@ -14,18 +19,20 @@ the build tags of the environment. An application thus has only its own code: a 
 has the token services is not counted in the one that has the foreman.
 
 The packages that can make calls, those that use Microbus directly or through another, and those of the main module, are
-checked with `go/types` from their code. The packages that they import come from their compiled form, so the dependencies
-are not checked again. A package of the project that does not import Microbus can still make a call, through an interface
-of its own with the `GET` of the connector, which a microservice satisfies. A dependency outside the main module can too,
-and is not read: a microservice that the code gives to a function of such a package, or stores in a field of its types, as
-an interface or a type parameter that can make requests, gets a warning (`unread`, `storeUnread`). Those that the
-`application` and `connector` packages are built of are the framework's, and are not read: their requests are covered by
-the rules that every microservice has, or are made on behalf of the code that calls them, such as those of a distributed
-cache. On the framework's own application, the reading and the checking take about 0.5s with a warm build cache, on an
-Apple M1 Pro.
+checked with `go/types` from their code. The packages that they import come from their compiled form, so the
+dependencies are not checked again. A package of the project that does not import Microbus can still make a call,
+through an interface of its own with the `GET` of the connector, which a microservice satisfies. A dependency outside
+the main module can too, and is not read: a microservice that the code gives to a function of such a package, or stores
+in a variable of the package or a field of its types, as an interface or a type parameter that can make requests, gets a
+warning (`unread`, `storeUnread`), also in a list, a map or a channel, or as the result of a function (`heldTypes`).
+Those that the `application` and `connector` packages are built of are the framework's, and are not read: their requests
+are covered by the rules that every microservice has, or are made on behalf of the code that calls them, such as those
+of a distributed cache. On the framework's own application, the reading and the checking take about 0.5s with a warm
+build cache, on an Apple M1 Pro.
 
-The code must compile. A file that the build leaves out and that imports the framework, an `*api` package or the main module
-gets a warning, since its calls are not seen; one with the build constraint `ignore` is a program of its own.
+The code must compile. A file that the build leaves out and that imports the framework, an `*api` package or the main
+module gets a warning, since its calls are not seen, and so does one with a call that has the form of a request, such as
+`svc.GET(ctx, url)`, which needs no import; one with the build constraint `ignore` is a program of its own.
 
 A package and its compiled form are two views of it, whose objects differ: `*orders.Service` from one is not identical to the
 same type from the other. So a function is identified by its full name (`funcKey`), a microservice's type by the path of its
@@ -65,10 +72,11 @@ names through the syntax grants calls to the wrong microservice, `:666` included
 from a sibling argument, a variable set in another file, a function whose known caller hides an unknown one. A guess fails in the worst direction, since a wrong caller takes the warning away.
 Following only parameters, by their position, needs no guess: each call site gives the argument.
 
-A function whose calls are made by its callers must have callers that the code shows. One that is used as a value, or a method
-that can be called through an interface, gets a warning, since its callers cannot be found. The interfaces are those that the
-packages of the application declare, those that the code writes out, such as a parameter of type `interface{ Run() }`, and the
-instances of generic ones, whose methods with a type parameter match a method of that name.
+A function whose calls are made by its callers must have callers that the code shows. One that is used as a value, or a
+method that can be called through an interface, gets a warning, since its callers cannot be found. That includes an
+interface that only a type that embeds the type of the method implements (`embedding`). The interfaces are those that
+the packages of the application declare, those that the code writes out, such as a parameter of type `interface{ Run()
+}`, and the instances of generic ones, whose methods with a type parameter match a method of that name.
 
 **Code that the application does not run gives neither a grant nor a warning** (`reachability`), so a shared function
 that only another application of the project uses is not counted there, `:666` included, nor is a function in the
@@ -88,9 +96,11 @@ the trust root port of any host.
 
 - **A client called in the expression that creates it** is granted the endpoint that it calls, with its `ForHost`: the literal,
   or `*` for anything else. A method of the client that is not an endpoint is one written by hand, which is read as above.
-- **A client that is not called there**, such as one kept in a variable, is granted every endpoint of its microservice, or every
-  event for a hook, other than those on `:666`, with a warning. If the code sets the host of a client that it does not create
-  in the same expression, it is granted on any host.
+- **A client that is not called there**, such as one kept in a variable, is granted every endpoint of its microservice,
+  or every event for a hook, other than those on `:666`, with a warning. It is granted on the host that it is created
+  with, or on any host if that is not a literal, or if a method written by hand returned the client, since the method
+  can have set another. If the code sets the host of a client that it does not create in the same expression, it is
+  granted on any host.
 - **A request** is made with `Request`, `Publish`, `GET` or `POST` of a microservice, also through an interface or a type
   parameter with the method of the connector. It is granted its literal URLs, each with each literal method, `POST` if none.
   Its options are read in the function that makes it, through the variables and the `append` calls that build them
@@ -98,9 +108,10 @@ the trust root port of any host.
   a literal, and a warning.
 - **A variable of options** is read only in a few forms that no other code can change (`optionVars`): declared with a
   literal of options, or with none, added to by an append that is assigned back to it, and spread into a request or into
-  `pub.Options`, directly or through `append`. Any other use, a read of an element or of its length included, puts its
-  options out of sight. A list of what is safe is short, and the analysis needs no case for each kind of change, such as a
-  `copy` into the slice, a view of it that another variable holds, or a function that it is given to.
+  `pub.Options`, directly or through `append`. A receiver, a parameter, and the variable of a type switch hold options
+  that the function does not show. Any other use, a read of an element or of its length included, puts its options out
+  of sight. A list of what is safe is short, and the analysis needs no case for each kind of change, such as a `copy`
+  into the slice, a view of it that another variable holds, or a function that it is given to.
 - **`pub.Grant` and `pub.GrantURL`** in the options of a request take the place of that broad grant, and end its warning. The
   request is refused at run time unless it matches them, so granting them is what the request can do. That holds only for a
   grant that every such request has: one in the arguments of the request, or in the literal that declares the variable of
