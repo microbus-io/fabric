@@ -435,15 +435,13 @@ func (_c MulticastClient) Terminate(ctx context.Context, flowKey string, reason 
 }
 
 /*
-Fork starts a new flow at a recorded step of a closed flow, using the graphs stored with the original. The step can
-be inside a subgraph. Entries in stateOverrides replace fields of the step's input, and null deletes a field.
-The original flow retains its state and history.
-The fork's history begins at the selected step. Its siblings in a fan-out retain their original outcomes, including
-failures. To rerun every branch, fork at the step that fans out.
+Fork starts a new flow at a recorded step of a closed flow, using the graphs stored with the original. Use it to recover
+a flow that failed. The step can be inside a subgraph. Entries in stateOverrides replace fields of the step's input, and
+null deletes a field. The original flow retains its state and history.
 
-The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
-of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
-unless one is set.
+The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps
+that of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default
+FairnessWeight unless one is set.
 
 An integer of 2^53 or more in stateOverrides is rounded, even if it comes from an int64 field. Pass an ID that can be
 that large as a string.
@@ -468,15 +466,13 @@ func (_res *ForkResponse) Get() (newFlowKey string, err error) { // MARKER: Fork
 }
 
 /*
-Fork starts a new flow at a recorded step of a closed flow, using the graphs stored with the original. The step can
-be inside a subgraph. Entries in stateOverrides replace fields of the step's input, and null deletes a field.
-The original flow retains its state and history.
-The fork's history begins at the selected step. Its siblings in a fan-out retain their original outcomes, including
-failures. To rerun every branch, fork at the step that fans out.
+Fork starts a new flow at a recorded step of a closed flow, using the graphs stored with the original. Use it to recover
+a flow that failed. The step can be inside a subgraph. Entries in stateOverrides replace fields of the step's input, and
+null deletes a field. The original flow retains its state and history.
 
-The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
-of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
-unless one is set.
+The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps
+that of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default
+FairnessWeight unless one is set.
 
 An integer of 2^53 or more in stateOverrides is rounded, even if it comes from an int64 field. Pass an ID that can be
 that large as a string.

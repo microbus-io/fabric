@@ -28,7 +28,8 @@ with this signature:
 	func (svc *Service) ProcessOrder(ctx context.Context) (graph *workflow.Graph, err error)
 
 To obtain the graphs, genworkflowmmd calls these methods from a program that it generates in the tmp subdirectory of the
-microservice, without starting up the microservice. It deletes the tmp subdirectory afterward, unless you set -keep-tmp. A workflow that runs as a subgraph is shown as a single node.
+microservice, without starting up the microservice. It deletes the tmp subdirectory afterward, unless you set -keep-tmp.
+A workflow that runs as a subgraph is shown as a single node.
 */
 package main
 

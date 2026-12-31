@@ -657,9 +657,10 @@ its tool definition.
 
 Use `MethodURL()` rather than `URL()`: a URL without a method stands for `POST`, and fails the call if the endpoint takes another.
 
-`Chat` accepts functions whose required claims the caller meets. Use `ChatLoop` for a workflow tool, which runs as a
-dynamic subgraph. The MCP portal exposes functions only. The tool name combines the endpoint name and a hash of its
-method and URL, and the endpoint's godoc supplies the tool description.
+`Chat` accepts only functions, and not web handlers, which have no typed input to describe to the LLM. The call fails if
+a tool is of another type, or if the caller's claims do not meet its required claims. Use `ChatLoop` for a workflow
+tool, which runs as a dynamic subgraph. The MCP portal exposes functions only. The tool name combines the endpoint name
+and a hash of its method and URL, and the endpoint's godoc supplies the tool description.
 
 The LLM sees the arguments of a function side by side, whether they are in its path, its query or the fields of its `httpRequestBody`.
 

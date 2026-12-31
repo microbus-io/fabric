@@ -28,11 +28,11 @@ Shards lists the databases that hold flows and their steps. Use these fields in 
   - Index identifies the shard in flow keys. Use a unique positive integer and keep the mapping from Index to DSN
     consistent across replicas and restarts.
   - DSN is the database connection string, used as written.
-  - MaxConnections is the budget shared by replicas that dispatch the shard. Other replicas have separate reader
-    pools. Use 0 for the engine's automatic budget.
-  - Weight is the shard's relative share of new flows. An omitted or zero weight means 1. When all eligible weights
-    are 1, a replica prefers the shards it dispatches. A different eligible weight enables weighted placement
-    across replicas.
+  - MaxConnections is how many connections the replicas that run the steps of the shard share. Every other replica
+    opens one or two of its own. Use 0 to derive the number from the database.
+  - Weight is the shard's share of new flows, relative to the other shards. An omitted or zero weight means 1. While
+    the weights of all shards that are not cordoned are 1, a replica places new flows on the shards whose steps it
+    runs, if there are any. With any other weight, every replica spreads its new flows over the shards by weight.
   - Cordoned excludes the shard from placement for Create and Run. Existing flows, their subgraphs, continuations
     and forks can still use the shard.
 
@@ -278,15 +278,13 @@ type TerminateOut struct { // MARKER: Terminate
 }
 
 /*
-Fork starts a new flow at a recorded step of a closed flow, using the graphs stored with the original. The step can
-be inside a subgraph. Entries in stateOverrides replace fields of the step's input, and null deletes a field.
-The original flow retains its state and history.
-The fork's history begins at the selected step. Its siblings in a fan-out retain their original outcomes, including
-failures. To rerun every branch, fork at the step that fans out.
+Fork starts a new flow at a recorded step of a closed flow, using the graphs stored with the original. Use it to recover
+a flow that failed. The step can be inside a subgraph. Entries in stateOverrides replace fields of the step's input, and
+null deletes a field. The original flow retains its state and history.
 
-The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
-of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
-unless one is set.
+The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps
+that of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default
+FairnessWeight unless one is set.
 
 An integer of 2^53 or more in stateOverrides is rounded, even if it comes from an int64 field. Pass an ID that can be
 that large as a string.

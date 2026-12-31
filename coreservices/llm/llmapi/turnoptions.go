@@ -22,12 +22,12 @@ TurnOptions are the options of a Turn. A field that is left at its zero value ta
 MaxTokens limits the reply. If the reply reaches the limit, Turn returns what there is of it with the stop reason
 [StopReasonMaxTokens]. By default, Claude is given the limit of the model, and the other providers apply their own.
 
-Use an Effort value supported by the selected model. Claude, Gemini and LiteLLM forward the value as supplied.
-The ChatGPT provider forwards it only for model names it recognizes as reasoning models. An empty value leaves the
-provider's default in effect.
+Effort is how much the model reasons before it answers. Use a level that the model supports, such as low, medium or
+high, since a model can refuse any other. Claude, Gemini and LiteLLM are sent the value as it is, and ChatGPT only for a
+model whose name it recognizes as one that reasons. By default, the provider decides.
 */
 type TurnOptions struct {
 	MaxTokens   int      `json:"maxTokens,omitzero" jsonschema_description:"MaxTokens is the most tokens that the reply can have"`
 	Temperature *float64 `json:"temperature,omitzero" jsonschema_description:"Temperature is how random the answers are, and 0 is the least random. Leave it out for the default of the provider. Claude ignores it"`
-	Effort      string   `json:"effort,omitzero" jsonschema_description:"Effort is a reasoning level supported by the selected model. Omit it to use the provider default"`
+	Effort      string   `json:"effort,omitzero" jsonschema_description:"Effort is a reasoning level that the model supports, such as low, medium or high. Leave it out for the default of the provider"`
 }

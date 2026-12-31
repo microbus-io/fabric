@@ -131,8 +131,8 @@ method or ANY means POST. Chat resolves the tools against the caller's claims be
 Workflow tools return 400. Use ChatLoop to call them.
 
 A truncated reply returns 507. A refusal can return an empty answer. On an error, Chat returns no partial
-conversation. Retrying can execute tools again. Use [RetryAfter] to check for a provider retry delay, or use ChatLoop
-to keep the conversation in a durable flow.
+conversation. Retrying can execute tools again. Use llmapi.RetryAfter to check for a provider retry delay, or use
+ChatLoop to keep the conversation in a durable flow.
 */
 var Chat = define.Function{ // MARKER: Chat
 	Name: "Chat",
@@ -272,17 +272,22 @@ type ExecuteToolOut struct { // MARKER: ExecuteTool
 }
 
 /*
-ChatLoop runs a conversation and its function or workflow tools in a durable flow. It uses the same provider and
-model selection as Chat and retries provider errors that specify a retry delay. RateLimitHorizon limits the total
-retry backoff.
+ChatLoop sends a conversation to an LLM and runs its requested function or workflow tools in a durable flow, which
+survives a restart. It tries again when the provider limits the rate, is overloaded or is not on the bus, for as long as
+the RateLimitHorizon config allows.
+
+Set provider to a provider hostname. An empty value or "any" selects a provider at random from those that report support
+for the model, or fails with a 503 if none do. The model can be a tier (fast, default or smart), an alias or a model
+name. An empty model uses the default tier.
 
 Supply toolURLs as method and URL pairs. A missing method or ANY means POST. ChatLoop resolves them against the
 flow actor's claims before the first turn. Tool failures become results for the model. In LAB and PROD, only 4xx
 errors keep their full message. After the tool-round limit, the model gets one final turn without tools. A truncated
 reply fails the flow with 507. A refusal can return an empty answer.
 
-An interrupted dispatch can run again. Make tools with side effects idempotent. A workflow tool's tasks can use
-their step keys to deduplicate work when a step is dispatched again.
+A tool can run more than once for one call of the LLM, such as after a shutdown cut it off, so make tools with side
+effects safe to repeat. The tasks of a workflow tool can key their work by their step key, which stays the same when a
+step runs again.
 */
 var ChatLoop = define.Workflow{ // MARKER: ChatLoop
 	Name: "ChatLoop",

@@ -16,6 +16,7 @@ limitations under the License.
 
 package utils
 
-// MaxHeaderBytes is the most bytes of headers that the HTTP ingress and egress take in one message from outside the application. It is
-// half of what a message on the bus sets aside for headers, and the rest is for those that the bus adds.
+// MaxHeaderBytes is the most bytes of headers that the HTTP ingress and egress take in one message from outside the
+// application. It is half of what a message on the bus sets aside for headers, and the rest is for those that the bus
+// adds.
 const MaxHeaderBytes = 32 << 10

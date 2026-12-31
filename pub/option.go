@@ -159,10 +159,10 @@ endpoint is given by its method and its URL, as the MethodURL of its definition 
 	pub.GrantURL("GET https://orders.example/orders/{id}", "ANY https://*:0/{path...}")
 
 The scheme may be left out. The method ANY admits any method, the host * any host, and port 0 any port but 127 and 666.
-A path argument such as {id} admits any segment, and a greedy one such as {path...} at its end one or more. If the URL
-of the request addresses one instance or locality of a microservice, only the hostname of the microservice is compared.
-For the address of a WebSocket client, that is the hostname of the HTTP ingress. Without any endpoints, GrantURL refuses
-every request.
+A path argument such as {id}, or a segment that is *, admits any segment, and a greedy one such as {path...} at its end
+one or more. If the URL of the request addresses one instance or locality of a microservice, only the hostname of the
+microservice is compared. For the address of a WebSocket client, that is the hostname of the HTTP ingress. Without any
+endpoints, GrantURL refuses every request.
 
 If the code does not show the URL of the request, cmd/gencreds derives the NATS permissions of the microservice from the
 endpoints declared here. The options of a request may include more than one grant, and the request must then match each

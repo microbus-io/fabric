@@ -783,8 +783,7 @@ graph.AddTransition("OnFailure", workflow.End)
 Splitting the follow-up into its own task is what makes it durable: a crash between the subgraph completing and
 the notification being delivered is recovered like any other step, and the delivery is not tied to a caller
 staying connected. Doing the follow-up inside CallSubgraph instead would couple it to the subgraph call's own
-attempt and lose that independent retry. This is the guaranteed-delivery replacement for the removed best-effort
-stop event.
+attempt and lose that independent retry.
 
 **Interrupts are not a terminal outcome.** The orchestrator observes the subgraph's terminal outcome (success or
 failure); it cannot react to the subgraph *interrupting*, because an interrupt parks the whole chain including

@@ -40,9 +40,9 @@ SetRequestBody sets the body of the request, in place of any earlier one, by its
   - All other types are serialized as JSON.
 
 The Content-Type header is set to match the body, unless the request already has one or there is no body, in which case
-the header stays as it is. That of an [io.Reader], []byte or string is detected from its content. The Content-Length header is set to the length of the body,
-or removed if there is none. GetBody is set too, so that an HTTP client can send the body again when it follows a
-redirect.
+the header stays as it is. That of an [io.Reader], []byte or string is detected from its content. The Content-Length
+header is set to the length of the body, or removed if there is none. GetBody is set too, so that an HTTP client can
+send the body again when it follows a redirect.
 
 A []byte or a [BodyReader] is not copied: the request takes ownership of its bytes, and they must not be modified or
 reused afterwards. A [BodyReader] is sent whole, including any bytes that were already read.
