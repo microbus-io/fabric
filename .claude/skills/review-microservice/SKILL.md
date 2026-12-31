@@ -179,6 +179,7 @@ you considered and kept, with the reason.
 #### Step 10: Documentation
 
 - **`CLAUDE.md`** - does the file contain meaningful content beyond the H1 hostname heading? Is the design rationale captured (the *why*, not just the *what*)?
+- **Accuracy** - do the godoc, `CLAUDE.md` and the `jsonschema_description` tags match what the code does, such as defaults, limits, errors and examples? If they differ, work out which of the two is wrong before you file the finding.
 - **`PROMPTS.md`** - if present, does it accurately describe how to reproduce the microservice in its current form?
 - **Complex logic** - are non-obvious algorithms, business rules, or workarounds explained with inline comments? Flag complex blocks that are hard to follow without explanation.
 - **TODO/FIXME** - grep the code for `TODO`, `FIXME`, `HACK`, `XXX` comments. Flag any that indicate unfinished work.

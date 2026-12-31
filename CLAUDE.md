@@ -173,6 +173,28 @@ Match the prose to the page's job. A landing page leads with what the reader can
 what the reader should see. A runbook says when to act and how to verify the result. A mission statement keeps its
 author's point of view.
 
+### Doc comments
+
+The godoc of exported identifiers follows [Go's guide to doc comments](https://go.dev/doc/comment) in its form, which
+wins over the rest of this section where the two differ:
+
+- **Start with the name of the identifier,** in a complete sentence that stands on its own, since package listings show
+  only that sentence: "JoinHostAndPath joins the path to the hostname". Use "reports whether" for a boolean result. Address
+  the reader as "you" only after it, for what the caller has to do.
+- **Say what the signature does not:** the errors that a caller can check for, what a zero or nil argument does, whether
+  the caller has to close or cancel something, and whether it is safe for concurrent use, if that is not what the reader
+  would assume. Leave out what the signature already says.
+- **Say "is an error" of an argument that an option refuses,** since the error surfaces later, from the function that takes
+  the option.
+- **Comment on an exported field only if its name and type do not say enough.**
+- **Godoc is not markdown.** Backticks, bold and `[text](url)` show up literally. Indent a code block, and start the
+  items of a list with an indented dash.
+- **Link another identifier as `[Name]`, `[Type.Method]` or `[pkg.Name]`** where the reader would want to follow it, and
+  not at every mention. A link to another package works only if the file imports it: otherwise write the plain name, such
+  as Connector.Subscribe.
+- **Mark a deprecated identifier with a paragraph of its own that starts with `Deprecated:`** and names the replacement,
+  so that tools recognize it.
+
 ### Conventions
 
 These win over the style guide where the two differ:
