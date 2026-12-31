@@ -102,6 +102,32 @@ func TestToolSchema_TakesObject(t *testing.T) {
 func TestToolSchema_Input(t *testing.T) {
 	t.Parallel()
 
+	t.Run("description_of_body", func(t *testing.T) {
+		doc := document(t, map[string]string{
+			"IN":   `{"type":"object","description":"Type","additionalProperties":{"type":"string"}}`,
+			"Any":  `true`,
+			"Node": `{"type":"object","properties":{"next":{"$ref":"#/components/schemas/Node"}}}`,
+		})
+		op := operation(t, `{"$ref":"#/components/schemas/IN"}`)
+		equalJSON(t, `{"type":"object","description":"Type","additionalProperties":{"type":"string"}}`, doc, op)
+		op.RequestBody.Description = "Labels by name"
+		equalJSON(t, `{"type":"object","description":"Labels by name","additionalProperties":{"type":"string"}}`, doc, op)
+		testarossa.Equal(t, "Type", doc.Components.Schemas["IN"].Description) // The document is not changed
+
+		op.Parameters = []*openapi.Parameter{{Name: "id", In: "query", Schema: &jsonschema.Schema{Type: "string"}}}
+		equalJSON(t, `{"type":"object","description":"Labels by name","additionalProperties":{"type":"string"},
+			"properties":{"id":{"type":"string"}}}`, doc, op)
+
+		op = operation(t, `{"$ref":"#/components/schemas/Any"}`)
+		op.RequestBody.Description = "Anything"
+		equalJSON(t, `{"type":"object","description":"Anything"}`, doc, op)
+
+		op = operation(t, `{"$ref":"#/components/schemas/Node"}`)
+		op.RequestBody.Description = "First node"
+		equalJSON(t, `{"type":"object","description":"First node","properties":{"next":{"$ref":"#/$defs/Node"}},
+			"$defs":{"Node":{"type":"object","properties":{"next":{"$ref":"#/$defs/Node"}}}}}`, doc, op)
+	})
+
 	t.Run("nested_types", func(t *testing.T) {
 		doc := document(t, map[string]string{
 			"IN":    `{"$ref":"#/components/schemas/Outer"}`,

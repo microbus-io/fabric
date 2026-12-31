@@ -209,12 +209,22 @@ func merge(parameters *jsonschema.Schema, body *jsonschema.Schema) *jsonschema.S
 	return &merged
 }
 
-// bodySchema returns the schema of the operation's request body, or nil if it has none.
+// bodySchema returns the schema of the operation's request body, or nil if it has none. The description of the body, which
+// the document holds beside the schema, takes the place of the description of its type.
 func bodySchema(doc *openapi.Document, op *openapi.Operation) *jsonschema.Schema {
 	if op.RequestBody == nil {
 		return nil
 	}
-	return contentSchema(doc, op.RequestBody.Content)
+	schema := contentSchema(doc, op.RequestBody.Content)
+	if schema == nil || op.RequestBody.Description == "" || isBoolean(schema, false) {
+		return schema
+	}
+	described := jsonschema.Schema{} // Admits any input too, but can be given a description
+	if !isBoolean(schema, true) {
+		described = *schema
+	}
+	described.Description = op.RequestBody.Description
+	return &described
 }
 
 // contentSchema returns the schema of the JSON of a request or a response, or nil if it has none. A reference is followed
