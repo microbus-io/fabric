@@ -52,6 +52,9 @@ func URL(url string) Option {
 		if err != nil {
 			return errors.Trace(err)
 		}
+		if u.RawQuery != "" && req.queryArgs != "" {
+			u.RawQuery += "&"
+		}
 		u.RawQuery += req.queryArgs
 		req.URL = utils.UnescapeBraces(u.String())
 		return nil

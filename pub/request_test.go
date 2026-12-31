@@ -291,6 +291,32 @@ func TestPub_QueryArgs(t *testing.T) {
 
 // Whitespace in the query of a URL would break the request line over NATS, so it is refused whichever transport the
 // request takes. In a path it is escaped.
+func TestPub_QueryArgsBeforeURL(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	u := "https://my.host/path"
+	for _, tc := range []struct {
+		options  []Option
+		expected string
+	}{
+		{[]Option{QueryArg("b", 2), GET(u + "?a=1")}, u + "?a=1&b=2"},
+		{[]Option{QueryString("b=2&c=3"), GET(u + "?a=1")}, u + "?a=1&b=2&c=3"},
+		{[]Option{Query(url.Values{"b": {"2"}}), URL(u + "?a=1")}, u + "?a=1&b=2"},
+		{[]Option{QueryArg("b", 2), GET(u + "?a=1"), QueryArg("c", 3)}, u + "?a=1&b=2&c=3"},
+		{[]Option{GET(u + "?a=1"), QueryArg("b", 2), URL(u + "?z=9")}, u + "?z=9&b=2"},
+		{[]Option{QueryArg("b", 2), GET(u)}, u + "?b=2"},
+		{[]Option{GET(u + "?a=1")}, u + "?a=1"},
+		{[]Option{GET(u)}, u},
+		{[]Option{QueryArg("id", 5), GET(u + "/{id}?a=1")}, u + "/5?a=1"},
+	} {
+		req, err := NewRequest(tc.options...)
+		if assert.NoError(err) {
+			assert.Equal(tc.expected, req.URL)
+		}
+	}
+}
+
 func TestPub_WhitespaceInURL(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
