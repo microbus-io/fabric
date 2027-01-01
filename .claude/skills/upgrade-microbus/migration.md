@@ -20,7 +20,7 @@ DEST   = v1.56.0
 The fields of Out structs are in the reply also when they are zero, other than a nil pointer (1), which code that reads replies as JSON can
 notice (2). The `Temperature` of an LLM call is a pointer (3). The `dv8` module is stricter about its tags, and treats
 pointers differently (4). An interrupt of a workflow has a name, by which it is answered (5). Then tell the user what else
-changed, and how to upgrade the databases of the foreman (6).
+changed, and how to upgrade the databases of the foreman (7). In between, look for two declarations that are now refused (6).
 
 ### 1. Take `omitzero` Off the Out Structs (Scripted)
 
@@ -150,7 +150,20 @@ the step or the flow when they run:
 - **A graph in which a branch of a fan-out ends at a task without transitions,** or in which the name of the graph or of a task
   contains a `|`. It is refused when a flow is created. Give the task a transition to the fan-in.
 
-### 6. Tell the User
+### 6. Correct Declarations That Are Now Refused (Grep-Guided)
+
+```bash
+grep -rn --include=definition.go --exclude-dir=vendor --exclude-dir=.claude -A8 'define\.Metric{' .
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '//[^/ "]+:127\b' .
+```
+
+- **A `define.Metric` without an `OTelName`** makes `genservice` fail. Such a metric recorded nothing. Give it a name in snake case, such
+  as `myapp_orders`, without a `_total` suffix.
+- **A subscription to port `:127` of another host,** such as `//other.host:127/path`, keeps the microservice from starting. Only the
+  replicas of a microservice can call that port, so nobody could call the endpoint. Remove it, or ask the user which port was meant.
+  A route such as `:127/path`, on the microservice's own host, is fine.
+
+### 7. Tell the User
 
 Tell the user, as far as it applies to the project:
 
@@ -169,6 +182,10 @@ Tell the user, as far as it applies to the project:
   at least one element, since `dv8` accepts an empty one. Use `len>0` for one that must not be empty.
 - Clients outside the application get the fields that were missing from the replies when they were zero. One that refuses a
   field that it does not know needs a change.
+- A microservice in `PROD` refuses a NATS server that does not offer TLS at every connection, and not only at startup. In `LAB`, one with
+  a `nats://` URL logs a warning: use a `tls://` URL to require TLS there.
+- During an outage of NATS, a request fails at once with a `503` marked `undelivered`, where it used to be sent once NATS was back.
+- Metrics can gain labels, since attributes of any type are now recorded. Check the queries and alerts that rely on the exact set.
 - `gencreds` no longer takes a call for one of a microservice because the code is in its directory. If a helper there keeps
   the microservice in a field or a variable whose type is an interface, its calls get a warning and no permission, so they
   would fail in production. Run
