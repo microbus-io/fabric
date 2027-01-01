@@ -7,8 +7,8 @@ tool github.com/microbus-io/copyrighter
 require (
 	github.com/andybalholm/brotli v1.3.0
 	github.com/coder/websocket v1.8.17
-	github.com/dop251/goja v0.0.0-20261227223636-5aa26726fbbb
-	github.com/emersion/go-smtp v0.26.0
+	github.com/dop251/goja v0.0.0-20261231123138-920737dd7ef2
+	github.com/emersion/go-smtp v0.26.1
 	github.com/go-letters/letters v0.4.3
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/invopop/jsonschema v0.14.0
@@ -59,7 +59,7 @@ require (
 	github.com/buger/jsonparser v1.8.0 // indirect
 	github.com/cenkalti/backoff/v7 v7.1.5 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/dlclark/regexp2/v2 v2.18.0 // indirect
+	github.com/dlclark/regexp2/v2 v2.19.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
@@ -68,9 +68,9 @@ require (
 	github.com/go-sql-driver/mysql v1.11.0 // indirect
 	github.com/golang-sql/civil v0.0.0-20220223132316-b832511892a9 // indirect
 	github.com/golang-sql/sqlexp v0.1.0 // indirect
-	github.com/gomarkdown/markdown v0.0.0-20261228132006-e4239212c9a4 // indirect
+	github.com/gomarkdown/markdown v0.0.0-20261231205212-d84b1aec08fd // indirect
 	github.com/google/go-tpm v0.9.8 // indirect
-	github.com/google/pprof v0.0.0-20261228195408-5a52a5d4ca5e // indirect
+	github.com/google/pprof v0.0.0-20261230204839-d7239a2d8d7f // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.35.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
